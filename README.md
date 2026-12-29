@@ -369,8 +369,8 @@ route supports precision-only fits and a bounded joint independent-grouping
 model; source-specific covariance and full-marginal interval diagnostics remain
 separate from frozen-R admission and recovery evidence.
 GLLVModels.jl remains an experimental partial R-to-Julia bridge, not 0.7 parity.
-Precision-only fitting offers `residual_mode=:shared` alongside the unchanged
-trait-specific default; the joint grouping route remains trait-specific.
+Precision-only fitting and the joint grouping route offer `residual_mode=:shared`
+(one residual variance for all traits) alongside the unchanged trait-specific default.
 Eligible independent Gaussian grouping models also have an explicit
 `grouped_gaussian_variance_profile(Y, fit; term=:unit, trait=1)` route;
 inspect its status and limitations in the grouping guide before using endpoints.

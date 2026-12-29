@@ -8,7 +8,7 @@
  "verdict": "PASS",
  "row_status": "binds: the plan's pass rule holds on both engines",
  "pass_rule": {
-  "rule": "the rule applied to the four grouping rows, taken from the merged PR #593 receipts, which record no R Hessian leg, so none is claimed: name parity PASS with the misspelt-keyword negative control rejected by both engines; the #593 receipt's own verdict PASS; R convergence 0 and Julia converged true in the paired fit; the paired logLik within 1e-6; and a replay on current main that verifies the fixture hashes, passes name parity again and reproduces the receipt's logLik within 1e-6",
+  "rule": "the rule applied to the four grouping rows, taken from the grouping receipts of PR #593 (run again for #824), which record no R Hessian leg, so none is claimed: name parity PASS with the misspelt-keyword negative control rejected by both engines; the grouping receipt's own verdict PASS; R convergence 0 and Julia converged true in the paired fit; the paired logLik within 1e-6; and a replay that verifies the fixture hashes, passes name parity again and reproduces the receipt's logLik within 1e-6",
   "legs": {
    "name_parity_PASS": true,
    "negative_control_rejected_on_both_sides": true,
@@ -23,7 +23,7 @@
  },
  "level": "cluster",
  "source_receipt": "docs/dev-log/core070/true-parity-latest/receipts/grouping/cluster.json",
- "source_receipt_sha256": "fa56005bcfd12c9c42a7b2badfe73921ded2d78b983655de6140d59b865829e1",
+ "source_receipt_sha256": "c4a1c33d0b3c83cff123832ddd4b2ec409b0a03bb1b07024188465b9c5811582",
  "name_parity": "PASS",
  "name_parity_method": "measured by calling each engine with the keyword (the paired fit) and with a misspelt keyword (negative control); signatures were not read",
  "paired_fit": {
@@ -32,14 +32,14 @@
    "call": "value ~ 0 + trait + indep(0 + trait | cluster_id); unit = unit, cluster = cluster_id",
    "convergence": 0,
    "optimizer_message": "relative convergence (4)",
-   "max_abs_gradient": 2.97952713954208e-06,
-   "fit_seconds": 0.0242650508880615
+   "max_abs_gradient": 3.76139787111663e-06,
+   "fit_seconds": 0.0323288440704346
   },
   "julia": {
    "call": "fit_gllvm(Y; family=Normal(), grouping=[GroupingTerm(:cluster; mode=:indep)], cluster=<labels>, iterations=1000)",
    "converged": true,
    "iterations": 8,
-   "fit_seconds": 0.09221196174621582,
+   "fit_seconds": 0.1588888168334961,
    "start": "fitter default (independent of R)"
   },
   "structural_zero": {
@@ -50,25 +50,25 @@
  },
  "replay": {
   "level": "cluster",
-  "glvmodels_commit_of_replay": "896a0a2286c224fe9979d3cf7e7e2c6be27f9357",
+  "glvmodels_commit_of_replay": "27600cf82b4fc26402264186aea0b764f3a8ee63",
   "oracle_reference_commit": "9539352f66f2db2cc26b1c393e67212a359b60c9",
   "gllvmTMB_version": "0.7.1",
-  "R_version": "R version 4.6.0 (2026-04-24)",
-  "julia_version": "1.10.0",
-  "host": "w-kw3k3y6229.psych.ualberta.ca",
+  "R_version": "R version 4.6.1 (2026-06-24)",
+  "julia_version": "1.10.12",
+  "host": "totoro",
   "fixture_sha256_verified": true,
   "name_parity_pass": true,
   "r_convergence": 0,
   "julia_converged": true,
-  "replay_r_logLik": -54.7892245188646,
-  "replay_julia_logLik": -54.78922451886703,
-  "replay_abs_logLik_r_vs_julia": 2.4300561562995426e-12,
-  "receipt_r_logLik": -54.7892245188646,
-  "receipt_julia_logLik": -54.78922451886703,
+  "replay_r_logLik": -54.7892245188647,
+  "replay_julia_logLik": -54.78922451886705,
+  "replay_abs_logLik_r_vs_julia": 2.3518964553659316e-12,
+  "receipt_r_logLik": -54.7892245188647,
+  "receipt_julia_logLik": -54.78922451886705,
   "max_abs_logLik_vs_receipt": 0.0,
   "wall_seconds": {
-   "r_all_levels": 2.028308868408203,
-   "julia_all_levels_including_compile": 6.079855918884277
+   "r_all_levels": 1.3132429122924805,
+   "julia_all_levels_including_compile": 10.236944198608398
   },
   "threads": {
    "OPENBLAS_NUM_THREADS": "1",
@@ -90,16 +90,16 @@
    "call": "value ~ 0 + trait + indep(0 + trait | cluster_id); unit = unit, cluster = cluster_id",
    "convergence": 0,
    "optimizer_message": "relative convergence (4)",
-   "max_abs_gradient": 2.97952713954208e-06,
-   "fit_seconds": 0.0242650508880615
+   "max_abs_gradient": 3.76139787111663e-06,
+   "fit_seconds": 0.0323288440704346
   },
   "julia": {
    "engine": "GLLVModels.fit_gllvm",
    "call": "fit_gllvm(Y; family=Normal(), grouping=[GroupingTerm(:cluster; mode=:indep)], cluster=<labels>, iterations=1000)",
    "converged": true,
    "iterations": 8,
-   "fit_seconds": 0.09221196174621582,
-   "glvmodels_commit_of_source_receipt": "db5b9ed2e2467e296b153e24671874a017496907"
+   "fit_seconds": 0.1588888168334961,
+   "glvmodels_commit_of_source_receipt": "27600cf82b4fc26402264186aea0b764f3a8ee63"
   }
  },
  "comparison": {
@@ -108,10 +108,10 @@
    {
     "case_id": "grouping-p1/cluster/logLik",
     "quantity": "logLik",
-    "r_value": -54.7892245188646,
-    "julia_value": -54.78922451886703,
+    "r_value": -54.7892245188647,
+    "julia_value": -54.78922451886705,
     "diff_source": "recomputed by the checker from r_value and julia_value",
-    "max_abs_diff": 2.4300561562995426e-12,
+    "max_abs_diff": 2.3518964553659316e-12,
     "tolerance": 1e-06,
     "tolerance_rule": "1e-6 absolute on the marginal log-likelihood",
     "tolerance_status": "twin: #576 reports 1e-8, #563 reports 9e-8",
@@ -121,8 +121,8 @@
   ]
  },
  "read_from": {
-  "docs/dev-log/core070/true-parity-latest/receipts/grouping/cluster.json": "fa56005bcfd12c9c42a7b2badfe73921ded2d78b983655de6140d59b865829e1",
+  "docs/dev-log/core070/true-parity-latest/receipts/grouping/cluster.json": "c4a1c33d0b3c83cff123832ddd4b2ec409b0a03bb1b07024188465b9c5811582",
   "docs/dev-log/core070/true-parity-latest/receipts/grouping/fixtures/cluster.csv": "eed99dade526648ce54fdbe794003c2667ca20a59775e3b77151f571ffe58338",
-  "docs/dev-log/core070/true-parity-latest/receipts/fit-input/campaign/raw/c5_replay_cluster.json.gz (uncompressed sha256)": "d449fab3e258674e4c381c9e62e202b38e7a450f5647878284c6ecbc65ec3d69"
+  "docs/dev-log/core070/true-parity-latest/receipts/fit-input/campaign/raw/c5_replay_cluster.json.gz (uncompressed sha256)": "a70ea98b3c7d3abaf0bbe2f24ee3f5b3bb189e3722b938600fe93193d71bb3f1"
  }
 }

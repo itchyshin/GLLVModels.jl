@@ -211,13 +211,14 @@ for _f in (:fit_precision_multivariate, :fit_joint_phylo_grouped_gaussian)
 end
 
 # `fit_precision_multivariate` takes no `mask` keyword. Its source file is byte-pinned by frozen
-# receipts (`test_destination_b_phylo_uncertainty.jl`), so the refusal for a mask is a method
-# here and the fitter's own file is untouched. It covers a dense real `Y`; any other matrix type
-# with a `mask` still ends in the fitter's own `MethodError`.
-function fit_precision_multivariate(Y::Matrix{<:Real}, phy::PrecisionPhy; mask = nothing, kwargs...)
+# receipts (`test_destination_b_phylo_uncertainty.jl`), so the refusal for a mask, and the one that
+# names the first NaN or Inf cell (#1147), is a method here and the fitter's own file is untouched.
+# `PrecisionPhy{<:Real}` makes this method more specific than the fitter's own for every real matrix
+# type (transposed, view and sparse included). The builders return `PrecisionPhy{Float64}`; one
+# filled by hand with another real type is converted by the fitter and has to come here too.
+function fit_precision_multivariate(Y::AbstractMatrix{<:Real}, phy::PrecisionPhy{<:Real};
+                                    mask = nothing, kwargs...)
     _refuse_mask_route("fit_precision_multivariate", mask)
-    # The pinned Real method only says "Y must be finite and complete". Name the cell here
-    # without editing `precision_multivariate_fit.jl` (#1147).
     _refuse_na_response("fit_precision_multivariate", Y; nan = true)
     return invoke(fit_precision_multivariate, Tuple{AbstractMatrix{<:Real}, PrecisionPhy},
                   Y, phy; kwargs...)
@@ -559,9 +560,16 @@ only `Normal()` takes one.
 
 `weights` multiplies each observed cell's conditional log-density by its weight, as
 gllvmTMB's `weights` argument does (a weight of 0 drops the cell; fractional weights are
-allowed). The fit then maximises a weighted objective; the fit's `loglik` field holds it,
-and `loglikelihood` / `aic` / `bic` / `confint` refuse a weighted fit, as gllvmTMB's
-`logLik()` does for non-unit weights. Accepted:
+allowed). The weight enters inside the Laplace marginal over each site's latent scores, so
+its meaning depends on `K`. With `K = 0` there is no latent term: integer site weights on
+a column-stacked duplicate design match repeating each site that many times, and scaling
+every weight by a constant `c` scales the fit's `loglik` by `c`. With `K ≥ 1` the weight
+multiplies the conditional log-density inside the integral over `z`, so integer weights are
+**not** frequency weights (one weighted site is not the same as stacking that unit `w`
+times), and a constant weight does **not** scale `loglik` by that constant. The fit then
+maximises this weighted objective; the fit's `loglik` field holds it, and `loglikelihood`
+/ `aic` / `bic` / `confint` refuse a weighted fit, as gllvmTMB's `logLik()` does for
+non-unit weights. Accepted:
 
 - `nothing` (the default): unweighted, bit-identical to a call without the keyword;
 - a real scalar, applied to every cell;

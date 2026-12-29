@@ -398,7 +398,7 @@ function fit_grouped_gaussian(Y::AbstractMatrix{<:Real}; mask = nothing, terms,
     _refuse_na_response("fit_grouped_gaussian", Y; nan = true)
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("grouped fitting needs at least one trait and two observations"))
-    all(isfinite, Y) || throw(ArgumentError("grouped fitting requires finite complete responses"))
+    _refuse_na_response("fit_grouped_gaussian", Y; nan = true)
     isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("g_tol must be finite and positive"))
     iterations >= 0 || throw(ArgumentError("iterations must be non-negative"))
     all(term -> term isa GroupingTerm, terms) ||
