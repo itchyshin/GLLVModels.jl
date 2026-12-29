@@ -201,3 +201,42 @@ The one genuinely deliberate name clash is `Multinomial`, which is documented
 separately under [Response families](response-families.md) — always write
 `GLLVModels.Multinomial()` for the family marker and `Distributions.Multinomial(...)`
 for the count-vector law.
+
+## Formula fits do not keep names, and `coef(fit)` varies by family
+
+On the default `Normal()` route (`GllvmFit`), `pervar = true`
+(`GaussianPerVarFit`), and every non-Gaussian `@formula` route (`GllvmCovFit`,
+`*GroupedCovFit`, `OrdinalPerTraitCovFit`, `ZIPCovFit`, `ZINBCovFit`, and the
+no-covariate family fits), `gllvm(@formula(...), ...)` discards the covariate
+and factor-level names that `StatsModels` builds. `GLLVModels` does not define
+`StatsModels.coefnames` on any fit type, and no fit stores `species_names` (the
+long-format route sorts species and site keys without recording those labels on
+the fit). Only the explicit `sources`, `grouping`, and `phylo = PrecisionPhy(...)`
+formula routes store `fit.coefficient_names`.
+
+In addition, `coef(fit)` returns a different subset of parameters depending on
+the family for the same formula `y ~ 1 + x1 + g3` (`p` species, `q` covariate
+columns):
+
+- **`Normal()` (`GllvmFit`, `GaussianPerVarFit`):** returns length `p + q` — the
+  `p` per-trait intercepts first (or 1 common intercept with `Σ_phy`), followed
+  by the `q` shared covariate slopes.
+- **Non-Gaussian with covariates (`Poisson()`, `Binomial()`, `Exponential()`,
+  `NegativeBinomial()`, `Beta()`, `Gamma()`, `NB1()`, `BetaBinom()`,
+  `Ordinal()` / `OrdinalLogit()`):** returns length `q` — the shared covariate
+  slopes `fit.γ` only. Per-species intercepts are stored separately in `fit.β`.
+- **`ZIPoisson()` and `ZINegBin()` with covariates:** returns length `2q` —
+  `vcat(fit.γz, fit.γc)`, while per-species intercepts stay in `fit.βz` and
+  `fit.βc`.
+- **Non-Gaussian without covariates (`y ~ 1`):** one-part families return the
+  `p` per-species intercepts `fit.β`; two-part / zero-inflated / hurdle
+  families return `vcat(fit.βz, fit.βc)` (length `2p`); `Multinomial()`
+  returns the empty `(K_cat - 1) × 0` matrix `fit.γ` (category intercepts stay
+  in `fit.β`).
+
+Because `GllvmFit` and `GllvmCovFit` do not keep the design or contrast schema
+when covariates are present, `coef_table(fit, Y)` and `confint(fit, Y)` require
+`X = X` explicitly and report positional labels (`beta[1]`, …, `gamma[1]`, …).
+See the summary table in the
+[General-model interface tour](tutorial.md)
+for the complete per-family breakdown.
