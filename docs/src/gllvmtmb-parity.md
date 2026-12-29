@@ -4601,6 +4601,39 @@ fit = gllvm(:(responses(c, a, b) ~ 1 + latent(1 | id, d = 1, unique = true)),
 split = extract_residual_split(fit; rule = :gllvmtmb)
 ```
 
+The long formula fits the same independent unit diagonal. In Julia,
+`pervar = true` adds the diagonal and `keep_data = true` retains the
+labels. The fixed observation SD matches the convention of the wide
+formula. Compare results by the reported response labels.
+
+```r
+stacked <- stack(data[c("c", "a", "b")])
+long_data <- data.frame(
+  unit = rep(data$id, times = 3L), response = stacked$ind, value = stacked$values
+)
+fit_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = TRUE),
+  long_data, response = "response", unit = "unit", control = gllvmTMBcontrol(se = FALSE)
+)
+split_long <- extract_residual_split(fit_long)
+```
+
+```julia
+using Statistics
+
+long_data = (
+    unit = repeat(data.id, 3),
+    response = repeat(["c", "a", "b"]; inner = length(data.id)),
+    value = vcat(data.c, data.a, data.b),
+)
+fixed_residual_sd = max(1e-3 * std(long_data.value), 1e-6)
+fit_long = gllvm(
+    @formula(value ~ 1), long_data; unit = :unit, response = :response,
+    K = 1, pervar = true, fixed_residual_sd, keep_data = true,
+)
+split_long = extract_residual_split(fit_long; rule = :gllvmtmb)
+```
+
 Both reports put the response labels in the first column, named `trait`
 for compatibility. The other columns give implicit distribution or link
 variance (`sigma2_d`), the observation-level diagonal (`sigma2_e`), and
@@ -4638,6 +4671,20 @@ wide_fit = gllvm(
     measurements; unit = :id,
 )
 communalities = extract_communality(wide_fit)
+```
+
+For long input, use the matching `long_fit` from the
+[unit-by-response example](#unit-effect-sd), with the same four
+responses as `measurements`. Both layouts divide the shared
+loading variance by the full fitted unit variance of each response.
+The long Julia `pervar` fitter requires at least one latent axis.
+
+```r
+communalities_long <- extract_communality(long_fit)
+```
+
+```julia
+communalities_long = extract_communality(long_fit)
 ```
 
 For the grouped Beta fit, supply `y = Y` and the response names in Julia.

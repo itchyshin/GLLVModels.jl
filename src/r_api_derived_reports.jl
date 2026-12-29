@@ -44,9 +44,14 @@ The Beta point report follows native R/TMB and averages the fitted means
 over the full retained training grid. A tier without a
 reduced-rank term returns `nothing`. Intervals use other fit-specific routes.
 """
-function extract_communality(fit::_PointCommunalityFit; level = :unit,
-                             link_residual = :auto, ci::Bool = false,
-                             response_names = nothing, kwargs...)
+function extract_communality(fit::_PointCommunalityFit; kwargs...)
+    fitted_names = fit isa WideGaussianFit ? fit.traits : nothing
+    return _point_communality(fit, fitted_names; kwargs...)
+end
+
+function _point_communality(fit, fitted_names; level = :unit,
+                            link_residual = :auto, ci::Bool = false,
+                            response_names = nothing, kwargs...)
     ci && throw(ArgumentError("This communality report supports point estimates."))
     tier = _sigma_choice(_sigma_tier(level), "level", ("unit", "unit_obs", "phy"))
     link = _sigma_choice(link_residual, "link_residual", ("auto", "none"))
@@ -55,8 +60,8 @@ function extract_communality(fit::_PointCommunalityFit; level = :unit,
     shared === nothing && return nothing
     total = _communality_total_diagonal(fit, tier, link; options...)
     estimate = [_safe_ratio(s, t) for (s,t) in zip(diag(shared.Sigma), total)]
-    labels = if response_names === nothing && fit isa WideGaussianFit
-        copy(fit.traits)
+    labels = if response_names === nothing && fitted_names !== nothing
+        copy(fitted_names)
     else
         _bridge_prediction_names(response_names, length(estimate), "trait")
     end

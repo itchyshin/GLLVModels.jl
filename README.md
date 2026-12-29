@@ -256,6 +256,8 @@ The [spatial mesh example](docs/src/structured-dependence.md#paired-spatial-mesh
 draws the shared triangulation and observed locations.
 The [fitted variance views](docs/src/gllvmtmb-parity.md#fit-variance-views)
 show repeatability, communality and the fitted variance components.
+The [Gaussian variance reports](docs/src/gllvmtmb-parity.md#paired-residual-split)
+show residual split and communality from wide and retained long fits.
 The [paired phylogenetic covariance comparison](docs/src/gllvmtmb-parity.md#paired-two-psi-comparisons)
 refits diagonal and full response covariances from a Gaussian fit.
 The [paired Gaussian simulation example](docs/src/gllvmtmb-parity.md#bridge-gaussian-simulation)

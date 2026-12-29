@@ -17,6 +17,39 @@ terms(object::_RetainedGaussianPerVarFit) = deepcopy(object.formula)
 extract_Sigma(object::_RetainedGaussianPerVarFit; kwargs...) =
     _gaussian_unit_sigma(object.fit, string.(object.response_levels); kwargs...)
 
+"""
+    extract_residual_split(fit::_RetainedGaussianPerVarFit; rule = :gllvmtmb,
+                          response_names = nothing)
+
+Report named residual variance components for a complete long Gaussian fit
+with `pervar = true` and `keep_data = true`. The independent diagonal belongs
+to the unit covariance. As in the wide report, both residual columns are zero.
+"""
+function extract_residual_split(fit::_RetainedGaussianPerVarFit; rule = :gllvmtmb,
+                                response_names = nothing)
+    rule === :gllvmtmb || throw(ArgumentError("Use rule = :gllvmtmb for the Gaussian residual report."))
+    n = length(fit.response_levels)
+    labels = response_names === nothing ? string.(fit.response_levels) :
+             _bridge_prediction_names(response_names, n, "trait")
+    return _residual_split_table(labels, zeros(n), zeros(n))
+end
+
+function _communality_matrix(fit::_RetainedGaussianPerVarFit, tier, part, link_residual; kwargs...)
+    tier in ("unit_obs", "phy") && return nothing
+    return extract_Sigma(fit; level = tier, part, link_residual, kwargs...)
+end
+
+"""
+    extract_communality(fit::_RetainedGaussianPerVarFit; level = :unit,
+                        link_residual = :auto, ci = false, response_names = nothing)
+
+Return the named shared variance fraction for a complete long Gaussian fit
+with `pervar = true` and `keep_data = true`. The denominator is the unit
+covariance including the fitted independent diagonal.
+"""
+extract_communality(fit::_RetainedGaussianPerVarFit; kwargs...) =
+    _point_communality(fit, string.(fit.response_levels); kwargs...)
+
 const _RE_SD_BLOCKS = ("diag_unit", "diag_unit_obs", "diag_species", "phylo", "re_int", "equalto")
 
 function _re_sd_block(block)
