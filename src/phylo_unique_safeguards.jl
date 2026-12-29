@@ -36,3 +36,26 @@ function _phy_unique_stalled_at_origin(σ_phy::AbstractVector, logLik::Real,
     ll0 = _phy_unique_loglik_without_block(y, Λ_B, σ_eps)
     return abs(logLik - ll0) ≤ max(_PHY_UNIQUE_NOPHYLO_LLTOL, 1e-8 * max(1.0, abs(ll0)))
 end
+
+# Cold-restart σ_phy start after a σ_phy origin stall (refs #2291): the first PPCA
+# trait loading, rescaled to root-mean-square s0. The constant start of #1179
+# can leave EM in a local optimum where one trait carries the phylogenetic
+# signal and the site factor carries the shared one; a start whose σ_phy follows
+# the trait loadings lets the phylogenetic term take over the shared signal.
+function _ppca_sigma_phy_start(y::AbstractMatrix, K_B::Integer, s0::Real)
+    Λ0, _ = GLLVModels.ppca_init(y, K_B)
+    v = Vector{Float64}(Λ0[:, 1])
+    r = sqrt(mean(abs2, v))
+    (isfinite(r) && r > 0 && all(isfinite, v)) || return fill(float(s0), length(v))
+    sp = float(s0) .* v ./ r
+    # A zero entry can pin a whole clade at σ_phy = 0; nudge it off zero.
+    tiny = 1e-3 * abs(float(s0))
+    return [x == 0 ? tiny : x for x in sp]
+end
+
+_phy_unique_restart_improves(cand, best_ll::Real) =
+    isfinite(cand.logLik) && cand.logLik > best_ll + 1e-8 && !_sigma_phy_collapsed(cand.σ_phy)
+
+# The cold restart starts without the previous fit's parameters and can approach
+# the optimum slowly, so it gets its own doubled budget (refs #2291).
+_cold_restart_max_iter(max_iter) = 2 * max_iter

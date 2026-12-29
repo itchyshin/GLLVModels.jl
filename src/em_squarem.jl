@@ -156,8 +156,12 @@ moved halfway toward −1, and α = −1 makes θ' = θ2 (two EM steps) exactly.
 per-cycle monotonicity does NOT rule out the global path-dependence above, which
 is what the safety check guards.
 
-As in `em_fit_phylo`, a fit that stalls with `σ_phy` at the origin is restarted once
-from a `Σ_phy`-scaled value when `phy_unique_boundary_restart` is `true` (default).
+As in `em_fit_phylo`, a fit that stalls with `σ_phy` at the origin is restarted
+from a `Σ_phy`-scaled value and from a cold start with `σ_phy` set from the PPCA
+trait loadings when `phy_unique_boundary_restart` is `true` (default); the best
+fit is kept (refs #2291).
+The cold restart runs plain EM with its own budget of `2 * max_iter` iterations
+(2,000 by default), stopping earlier once the usual tolerance is met.
 If it remains stalled, `sigma_phy_boundary` is `true` and `converged` is false
 (refs #1179).
 
@@ -433,9 +437,17 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
                                tol = tol, max_iter = max_iter,
                                assert_monotone = assert_monotone,
                                phy_unique_boundary_restart = false)
-            if alt.logLik > ll_final + 1e-8 && !_sigma_phy_collapsed(alt.σ_phy)
-                return alt
+            best = alt.logLik > ll_final + 1e-8 && !_sigma_phy_collapsed(alt.σ_phy) ? alt : nothing
+            # Cold restart from the PPCA trait loadings, as in `em_fit_phylo` (refs #2291).
+            cold = em_fit_phylo(yf, K_B, Σ_phy;
+                                σ_phy_init = _ppca_sigma_phy_start(yf, K_B, s0),
+                                tol = tol, max_iter = _cold_restart_max_iter(max_iter),
+                                assert_monotone = assert_monotone,
+                                phy_unique_boundary_restart = false)
+            if _phy_unique_restart_improves(cold, best === nothing ? ll_final : best.logLik)
+                best = cold
             end
+            best === nothing || return best
         end
         sigma_phy_boundary = true
     end

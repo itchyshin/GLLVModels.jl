@@ -899,8 +899,13 @@ from the final E-step. If an M-step clamps `σ_eps²` to
 floor so rescaling `y` cannot flip the flags.
 
 When the fit stalls with `σ_phy` at the origin and `phy_unique_boundary_restart`
-is `true` (default), EM restarts once from a `Σ_phy`-scaled value of `σ_phy` and
-keeps that fit if it has a higher log-likelihood and a non-collapsed `σ_phy`.
+is `true` (default), EM restarts from a `Σ_phy`-scaled value of `σ_phy` and from a
+cold start with `σ_phy` set from the PPCA trait loadings, and keeps the best fit
+that has a higher log-likelihood and a non-collapsed `σ_phy` (refs #2291).
+The cold restart has its own budget of `2 * max_iter` iterations (2,000 by default),
+because EM can approach the optimum slowly from that start; it still stops as
+soon as the usual tolerance is met. The initial fit and the `Σ_phy`-scaled restart
+keep the `max_iter` limit.
 If the fit remains stalled, `sigma_phy_boundary` is `true` and `converged` is
 false (refs #1179).
 
@@ -1118,9 +1123,20 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
                                σ_phy_init = fill(s0, p),
                                tol, max_iter, assert_monotone, phy,
                                force_dense_estep, phy_unique_boundary_restart = false)
-            if alt.logLik > ll_final + 1e-8 && !_sigma_phy_collapsed(alt.σ_phy)
-                return alt
+            best = alt.logLik > ll_final + 1e-8 && !_sigma_phy_collapsed(alt.σ_phy) ? alt : nothing
+            # Cold restart (refs #2291): the scaled restart keeps the stalled
+            # (Λ_B, σ_eps) and a constant σ_phy, which can settle in a local
+            # optimum. Also rerun from the default (Λ_B, σ_eps) with σ_phy set
+            # from the PPCA trait loadings, and keep the best finite fit.
+            cold = em_fit_phylo(yf, K_B, Σ_phy;
+                                σ_phy_init = _ppca_sigma_phy_start(yf, K_B, s0),
+                                tol, max_iter = _cold_restart_max_iter(max_iter),
+                                assert_monotone, phy,
+                                force_dense_estep, phy_unique_boundary_restart = false)
+            if _phy_unique_restart_improves(cold, best === nothing ? ll_final : best.logLik)
+                best = cold
             end
+            best === nothing || return best
         end
         sigma_phy_boundary = true
     end
