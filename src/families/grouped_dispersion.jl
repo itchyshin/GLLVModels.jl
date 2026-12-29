@@ -1780,8 +1780,8 @@ set `hessian=:fisher` to retain the expected-information approximation.
 as in [`fit_nb_gllvm`](@ref); the per-group `φ` still starts at `φ₀ = 10`.
 
 A species that has its own precision and one response value in all its observed cells has no
-finite maximum-likelihood precision, so it is refused with an `ArgumentError`, unless its
-`offset` varies over those cells. A group in which every species is constant is refused too.
+finite maximum-likelihood precision, so it is refused with an `ArgumentError`, with or without
+an `offset`. A group in which every species is constant is refused too.
 
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
 fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
@@ -1824,7 +1824,7 @@ function _fit_beta_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:beta, Y, msk; caller = "fit_beta_gllvm_grouped")
     _check_beta_grouped_link(link, "fit_beta_gllvm_grouped")
-    _check_constant_species(Y, msk, gidx; caller = "fit_beta_gllvm_grouped", offset = offset)
+    _check_constant_species(Y, msk, gidx; caller = "fit_beta_gllvm_grouped")
     Yc  = _sanitize_unobserved(Y, msk, 0.5)
     Zemp = [linkfun(link, clamp(float(Yc[t, i]), 1e-6, 1 - 1e-6)) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)
@@ -2324,8 +2324,8 @@ row-means as intercepts + SVD of row-centred log-Y as loadings + a moderate per-
 objective; set `hessian=:fisher` to retain the expected-information approximation.
 
 A species that has its own shape and one response value in all its observed cells has no
-finite maximum-likelihood shape, so it is refused with an `ArgumentError`, unless its
-`offset` varies over those cells. A group in which every species is constant is refused too.
+finite maximum-likelihood shape, so it is refused with an `ArgumentError`, with or without
+an `offset`. A group in which every species is constant is refused too.
 
 `Λ_init` (p×K) replaces the default warm-start loadings when given, as in
 [`fit_nb_gllvm_grouped`](@ref).
@@ -2372,7 +2372,7 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:positive, Y, msk; caller = "fit_gamma_gllvm_grouped")
-    _check_constant_species(Y, msk, gidx; caller = "fit_gamma_gllvm_grouped", offset = offset)
+    _check_constant_species(Y, msk, gidx; caller = "fit_gamma_gllvm_grouped")
     Yc  = _sanitize_unobserved(Y, msk, 1.0)
     Zemp = log.(max.(Yc, 1e-6))
     offset === nothing || (Zemp .-= offset)
