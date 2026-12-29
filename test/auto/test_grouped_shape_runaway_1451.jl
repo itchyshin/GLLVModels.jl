@@ -26,7 +26,9 @@ const _G1451_X = [-0.285272847276066, -0.29428766642912391, -0.09240788799050436
             _G1451_Y; X = X, K = 2, _flag_runaway = false)
         @test maximum(fit.α) > 1e12
         @test !fit.converged
-        @test plain.converged
+        # Without the runaway rule the fit is still not converged: the flat-shape rule of the
+        # covariate fitter (main, refs #1451) refuses a large shape with no curvature.
+        @test !plain.converged
         # the numbers are the ones the search returned
         @test fit.loglik == plain.loglik
         @test fit.α == plain.α

@@ -2635,11 +2635,8 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     any(upper) && maximum(α̂g) <= _GROUPED_SHAPE_RUNAWAY && @warn "Gamma grouped-cov fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
     # A stop on "no change" is tested for a real optimum (refs #505), not past the runaway bound.
     loglik, conv, iters = _gamma_grouped_verdict(res, negll, α̂g)
-    any(upper) && @warn "Gamma grouped-cov fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
     unidentified = _gamma_cov_unidentified_upper(negll, θ̂, α̂g)
     any(unidentified) && @warn "Gamma grouped-cov fit has unidentified shape α for group(s) $(findall(unidentified)): α is above 1e5 and the Laplace log-likelihood is nearly flat in log α, so the shape is not a sharp estimate. The maximised log-likelihood is kept, and converged is false (refs #1451)." maxlog=1
-    # A stop on "no change" is tested for a real optimum (refs #505).
-    loglik, conv, iters = _fit_verdict(res, negll)
     conv = _eta_cap_verdict(conv, link, β̂, _build_offset(X_fit, γ̂_free); mask = msk,
                             caller = "fit_gamma_gllvm_grouped_cov")
     conv = _flag_runaway ? _grouped_runaway_verdict(conv, "fit_gamma_gllvm_grouped_cov", "the shape α", α̂g) : conv
