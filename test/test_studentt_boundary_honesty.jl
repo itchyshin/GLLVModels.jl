@@ -87,9 +87,12 @@ const _STT_COLLAPSE = r"did not settle at a maximum of the likelihood in the sca
         r = MersenneTwister(101)
         Yt = randn(r, 4, n)
         Yt[2, randperm(r, n)[1:round(Int, 0.6n)]] .= 0.0
-        f = collapsed(() -> fit_studentt_gllvm(Yt; K = K, disp_group = :species))
+        f = @test_logs (:warn, r"of trait 2: ") match_mode = :any fit_studentt_gllvm(
+            Yt; K = K, disp_group = :species)
         @test !f.converged
-        @test f.σ[2] < 1e-4 && all(>(0.1), f.σ[[1, 3, 4]])
+        # The other σ are not checked: the likelihood has no maximum, and where the search
+        # leaves them depends on the CPU (0.02 to 1.4 seen on x86).
+        @test f.σ[2] < 1e-4
     end
 end
 
