@@ -23,6 +23,16 @@ const _NW_1163 = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522993893
     @test f.logLik >= g.logLik - 1e-4
     @test f.logLik > f0.logLik + 30
 
+    # n_iter counts every run once, the accepted restart included.
+    h = fit_gaussian_gllvm(
+        0.8 .* (cholesky(Symmetric(Σ)).L * randn(MersenneTwister(2), p)) .+
+        0.5 .* randn(MersenneTwister(12), p, 20); K = 1, K_phy = 1, Σ_phy = Σ)
+    for fit in (f, h)
+        stages = GLLVModels.optimizer_info(fit).stages
+        @test any(s -> s.name === :phy_boundary_restart && s.accepted, stages)
+        @test fit.n_iter == sum(GLLVModels.Optim.iterations(s.result) for s in stages)
+    end
+
     # Same when the response is in other units.
     fs = fit_phylo_dep_gllvm(1000 .* Y, phy)
     @test fs.logLik + length(Y) * log(1000) >= g.logLik - 1e-4
