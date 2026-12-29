@@ -7,6 +7,11 @@ shared `_best_of_starts` helper. Two differences from the count families: the dr
 scaled by the response spread (identity link), and a fit flagged only for `nu` at the Gaussian
 limit ranks with converged fits, so a higher boundary maximum is not passed over.
 
+Student-t does not use the `reports_stall` rule that #2247 added for the count families. It was
+tried here and let an unconverged point with one scale collapsing (-71.12, sigma 0.004 of the
+spread) beat a converged start (-75.60); the case is now a test. So an unconverged start with a
+higher log-likelihood does not displace a converged one.
+
 ## Evidence
 
 Seed-2 draw of #1153 with the default shared scale, one thread, kohaku:

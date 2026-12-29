@@ -15,10 +15,7 @@ using Test, DelimitedFiles, GLLVModels
     @test f6.loglik > f1.loglik + 4
     # f6.converged is not asserted: since the stationarity test (refs #505) every one of the
     # six starts is refused on 1.13, each with a higher point nearby (by 0.003 to 0.6).
-    # A start refused that way is still ranked by its log-likelihood.
-    stalled = Ref(false)
-    s1 = GLLVModels._fit_studentt_gllvm_start(Y; K = 2, stalled = stalled)
-    @test s1.converged != stalled[]
+    # With no converged start, the refused ones are ranked by log-likelihood.
     one = fit_studentt_gllvm(Y; K = 2, n_init = 1)
     @test one.loglik == f1.loglik && one.Λ == f1.Λ
     # the front door (one scale per trait there) passes the keyword on
@@ -66,4 +63,19 @@ end
          0.0 0.02 0.0 0.0 0.0 -0.58 0.35 0.0 0.21 0.0 0.37 0.51 0.0 0.0 0.0 0.24]
     fit = fit_studentt_gllvm(Z; K = 1, n_init = 6)
     @test !GLLVModels._studentt_runaway(fit, Z)
+end
+
+# One start converges (about -75.60). Another, unconverged, has a higher log-likelihood (about
+# -71.12) with one trait's σ at about 0.004 of its spread, above the run-away threshold. The
+# converged one must be kept. (Table drawn with `MersenneTwister(4)` on Julia 1.10.)
+@testset "Student-t n_init keeps a converged start over a higher unconverged one" begin
+    Y = [-1.72 -1.15 -0.34 1.59 0.9 0.6 0.0 -2.04 0.02 -0.08 -1.65 0.0 0.83 -1.4 0.0 -1.38
+         0.92 -0.68 0.0 0.0 -0.03 1.3 -0.38 0.59 0.0 0.6 -1.43 0.73 0.0 0.93 0.1 0.0
+         -0.7 0.4 0.0 0.0 0.0 -0.57 -1.04 1.4 0.11 -2.35 0.82 -0.03 0.96 0.0 -0.1 0.0
+         0.0 -0.99 0.38 1.48 0.0 0.0 -0.43 -1.9 -2.29 0.0 -0.6 -0.59 -1.73 0.0 0.0 -0.24]
+    one = fit_studentt_gllvm(Y; K = 1, disp_group = :species)
+    six = fit_studentt_gllvm(Y; K = 1, disp_group = :species, n_init = 6)
+    @test one.converged
+    @test six.converged
+    @test six.loglik >= one.loglik
 end
