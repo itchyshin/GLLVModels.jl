@@ -1,12 +1,17 @@
 """Run with python3 -B tools/r_oracle/test_ledger.py /path/to/gllvmTMB."""
+import argparse
 import csv
-import sys
 
 from pathlib import Path
 
 from ledger import OUT, ROOT, build
 
-repo = Path(sys.argv[1])
+parser = argparse.ArgumentParser(description="Verify the pinned R–Julia API inventory and its evidence.")
+parser.add_argument("repo", type=Path, help="Local gllvmTMB repository with the pinned revision")
+parser.add_argument("--require-complete", action="store_true",
+                    help="Fail if any pinned key lacks a tested case or a recorded exception")
+args = parser.parse_args()
+repo = args.repo
 path = OUT / "ledger.csv"
 with path.open() as source:
     if build(repo, source) != path.read_text():
@@ -49,4 +54,11 @@ for case in cases:
         if not (ROOT / check).is_file():
             raise AssertionError(f"missing check for {case['case']}: {check}")
 print(f"{len(cases)} verified cases name inventory keys and existing checks.")
-print(f"{len(evidenced_keys)} of {len(keys)} pinned keys have scoped cases, leaving {len(keys - evidenced_keys)} without a scoped case.")
+unscoped = keys - evidenced_keys
+print(f"{len(evidenced_keys)} of {len(keys)} pinned keys have scoped cases, "
+      f"leaving {len(unscoped)} without a scoped case.")
+if args.require_complete and unscoped:
+    for name, kind, s3_class in sorted(unscoped):
+        qualified = f"{name}.{s3_class}" if s3_class else name
+        print(f"Unscoped {kind}: {qualified}")
+    raise SystemExit(1)
