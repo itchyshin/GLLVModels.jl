@@ -212,14 +212,14 @@ end
 
     @testset "ext_extract_coevolution_modules rank cases" begin
         K4 = _cross_K(n_H = 2, n_P = 2)
-        # rank 2, both singular values informative
+        # rank 2 with two traits a side: each block of ΛΛᵀ has full rank 2, so the whitened
+        # cross block is orthogonal and both singular values are exactly 1 (shares 1/2 each)
         Λ2 = [1.0 0.15; 0.2 0.9; 0.7 -0.25; 0.1 0.8]
         fit2 = _sources_from_loadings(Λ2, K4)
         Sigma2 = Λ2 * transpose(Λ2)
         mo2 = _check_sources_modules(fit2, Sigma2, 1:2, 3:4)
-        @test mo2.modules.singular_value[2] > 1e-2
-        @test mo2.modules.squared_share[1] > mo2.modules.squared_share[2]
-        @test mo2.modules.squared_share[1] < 1
+        @test mo2.modules.singular_value ≈ [1, 1] atol = 1e-8
+        @test mo2.modules.squared_share ≈ [0.5, 0.5] atol = 1e-8
 
         # rank 1: one structural singular value, a numerical zero beside it
         Λ1 = reshape([1.0, 0.5, -0.4, 0.8], 4, 1)
@@ -237,7 +237,8 @@ end
               -0.2 0.3 0.1 1.1]
         fitf = _sources_from_loadings(Λf, K4)
         @test only(fitf.sources).mode === :dep
-        _check_sources_modules(fitf, Λf * transpose(Λf), 1:2, 3:4)
+        mof = _check_sources_modules(fitf, Λf * transpose(Λf), 1:2, 3:4)
+        @test mof.modules.squared_share[1] > mof.modules.squared_share[2] > 1e-2   # two unequal modules
 
         # small-p: one trait on each side, a single module
         Λs = reshape([0.8, -0.5], :, 1)
