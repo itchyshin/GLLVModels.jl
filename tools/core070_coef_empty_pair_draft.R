@@ -10,18 +10,24 @@
 # Under --vanilla the installed library is not on the search path: set R_LIBS to the library that holds the
 # gllvmTMB build (on Totoro, R_LIBS=/home/snakagaw/R/lib), or the script stops with 'no package gllvmTMB'.
 #
-# It needs an installed gllvmTMB built from that same source tree. It refuses to run when
-# R/vcov-coef.R in <pinned-R-source-root> is not the blob at the pin.
+# It needs an installed gllvmTMB with a P1 CORE070_SOURCE_PIN.toml build
+# marker and the P1 R/vcov-coef.R blob in <pinned-R-source-root>.
 args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) == 2L)
 src <- normalizePath(args[[1]], mustWork = TRUE)
 out <- args[[2]]
 PIN_COMMIT <- "9539352f66f2db2cc26b1c393e67212a359b60c9"
 PIN_BLOB_VCOV_COEF <- "a707d537e209fe2963dd09a688fe51a611ca3de2"  # git rev-parse PIN:R/vcov-coef.R
-blob <- trimws(system2("git", c("hash-object", file.path(src, "R/vcov-coef.R")), stdout = TRUE))
+blob <- trimws(system2("git", c("hash-object", shQuote(file.path(src, "R/vcov-coef.R"))), stdout = TRUE))
 if (!identical(blob, PIN_BLOB_VCOV_COEF)) stop("R/vcov-coef.R is not the blob at the pin: ", blob)
 
 suppressMessages(library(gllvmTMB))
+script <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+root <- dirname(dirname(normalizePath(script, mustWork = TRUE)))
+source(file.path(root, "tools", "core070_source_pin.R"))
+loaded_library <- dirname(getNamespaceInfo(asNamespace("gllvmTMB"), "path"))
+source_pin <- core070_source_pin(root, loaded_library, "P1", PIN_COMMIT)
+
 set.seed(42)
 p <- 5L; K <- 1L; n <- 80L
 lam <- c(0.8, 0.5, 0.3, -0.2, 0.1)
@@ -56,7 +62,7 @@ jsonlite::write_json(list(
   schema = "core070-coef-empty-pair-draft-r-diagnostic/v1",
   binding = FALSE,
   note = "DIAGNOSTIC, NON-BINDING. Not a receipt. Public gllvmTMB() fits at the pin, coef() length and names only.",
-  reference_commit = PIN_COMMIT,
+  reference_commit = source_pin$reference_commit,
   vcov_coef_blob = blob,
   gllvmTMB_version = as.character(utils::packageVersion("gllvmTMB")),
   p = p, n = n, K = K,

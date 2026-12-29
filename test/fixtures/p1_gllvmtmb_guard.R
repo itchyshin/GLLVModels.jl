@@ -14,11 +14,36 @@ p1_assert_gllvmtmb <- function(
   if (!nzchar(pkg_dir)) {
     stop("gllvmTMB is not installed on .libPaths().", call. = FALSE)
   }
-  ver <- if (is.null(installed_version)) {
-    as.character(utils::packageVersion("gllvmTMB"))
-  } else {
-    as.character(installed_version)
+  loaded <- "gllvmTMB" %in% loadedNamespaces()
+  if (loaded) {
+    loaded_dir <- getNamespaceInfo(asNamespace("gllvmTMB"), "path")
+    if (!identical(normalizePath(pkg_dir), normalizePath(loaded_dir))) {
+      stop(
+        sprintf(
+          paste0("Loaded gllvmTMB is at %s, but the guard was given %s.\n",
+                 "> Start a fresh R session with the pinned library first on .libPaths()."),
+          loaded_dir, pkg_dir
+        ),
+        call. = FALSE
+      )
+    }
   }
+  ver <- if (loaded) {
+    getNamespaceVersion("gllvmTMB")
+  } else if (is.null(installed_version)) {
+    installed_dir <- find.package("gllvmTMB", lib.loc = dirname(pkg_dir), quiet = TRUE)
+    if (length(installed_dir) != 1L ||
+        !identical(normalizePath(pkg_dir), normalizePath(installed_dir))) {
+      stop(
+        sprintf("gllvmTMB is not installed at %s.\n> Pass the path to the installed gllvmTMB package.", pkg_dir),
+        call. = FALSE
+      )
+    }
+    utils::packageVersion("gllvmTMB", lib.loc = dirname(pkg_dir))
+  } else {
+    installed_version
+  }
+  ver <- as.character(ver)
   if (!identical(ver, expected_version)) {
     stop(
       sprintf(

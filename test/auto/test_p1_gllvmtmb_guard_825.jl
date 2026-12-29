@@ -19,37 +19,16 @@ using TOML
     @test occursin("P1_GLLVMTMB_VERSION <- \"$expected_ver\"", guard_src)
     @test occursin("P1_GLLVMTMB_COMMIT <- \"$expected_sha\"", guard_src)
     @test occursin("p1_assert_gllvmtmb <- function(", guard_src)
-    @test occursin("packageVersion(\"gllvmTMB\")", guard_src)
+    @test occursin("packageVersion(\"gllvmTMB\", lib.loc = dirname(pkg_dir))", guard_src)
     @test occursin("system.file(package = \"gllvmTMB\")", guard_src)
     @test occursin("\"GLLVMTMB_COMMIT\"", guard_src)
     @test occursin("\"GLLVMTMB_P1_COMMIT\"", guard_src)
     @test occursin("invisible(commit)", guard_src)
 
-    ver_esc = replace(expected_ver, "." => "\\.")
-    ver_pat = Regex("(?:gllvmTMB|packageVersion|version)[^\\n]{0,80}" * ver_esc, "i")
-    load_pat = r"\b(?:library|require|requireNamespace)\s*\(\s*[\"']?gllvmTMB[\"']?\s*[,)]"
-    p1_path_pat = r"(?:^|[/._-])p1(?:[/._-]|$)"i
-    tools_p1_name_pat = r"_p1(_|\.)"
-
-    function is_p1_generator(rel::AbstractString, src::AbstractString)
-        basename(rel) == "p1_gllvmtmb_guard.R" && return false
-        loads_gllvmtmb = occursin(load_pat, src) || occursin("gllvmTMB::", src)
-        loads_gllvmtmb || return false
-        is_p1_path = occursin(p1_path_pat, rel)
-        mentions_p1_sha = occursin(expected_sha[1:9], src)
-        mentions_p1_tag = occursin(r"gllvm-parity-tag:\s*P1\b", src) ||
-            occursin("p1_gllvmtmb_guard.R", src)
-        # Version 0.7.1 alone is not enough: historical twin receipts can
-        # mention that version while pinning a different commit (for example
-        # gen_wtier_crosscov_twin.R pins 8010cfd4c).
-        cites_foreign_commit = any(begin
-            h = m.match
-            !(startswith(expected_sha, h) || startswith(h, expected_sha[1:9]))
-        end for m in eachmatch(r"\b[0-9a-f]{9,40}\b", src))
-        is_p1_src = mentions_p1_sha || mentions_p1_tag ||
-            (occursin(ver_pat, src) && !cites_foreign_commit)
-        return is_p1_path || is_p1_src
+    if !isdefined(@__MODULE__, :_p1_fixture_runner)
+        include(joinpath(repo_root, "tools", "p1_fixture_discovery.jl"))
     end
+    tools_p1_name_pat = r"_p1(_|\.)"
 
     function discover_p1_generators(
         dir::AbstractString;
@@ -64,7 +43,7 @@ using TOML
                 full = joinpath(root, f)
                 rel = replace(relpath(full, base_dir), '\\' => '/')
                 src = read(full, String)
-                if is_p1_generator(rel, src)
+                if _p1_fixture_runner(rel, src, expected_ver, expected_sha)
                     push!(found, rel)
                 end
             end
