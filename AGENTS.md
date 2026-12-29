@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Zero-inflated training designs (2026-12-29, local API parity lane).** Ordinary wide and long zero-inflated fits report their count-intercept designs, fitted cells and residual degrees of freedom. All 40 Julia assertions and both R runs passed. The native zero-trial row count is documented. See docs/dev-log/after-task/2026-12-29-zi-training-design.md.
+
 - **Long Julia-engine Wald reports (2026-12-29, local API parity lane).** Complete retained long Gaussian fits now expose the Julia-engine Wald matrix while the native call retains fixed-effect rows. Both R JuliaCall builds and all 57 focused and neighboring Julia assertions passed. See docs/dev-log/after-task/2026-12-29-bridge-wald-reader-layouts.md.
 
 - **Named Gaussian kernel report layouts (2026-12-29, local API parity lane).** The paired guide shows direct long and wide formulas for rank-two kernel covariance and signal. All 17 Julia assertions and both R runs passed. See docs/dev-log/after-task/2026-12-29-gaussian-kernel-reader-layouts.md.

@@ -23634,3 +23634,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: The named Gaussian rank-two kernel covariance and signal examples now show both layouts. Both R builds reproduce the report tables. All 17 Julia assertions passed, including the provider projection after swapping two labelled nodes. See after-task `2026-12-29-gaussian-kernel-reader-layouts.md`.
 
 2026-12-29: The paired Julia-engine Wald example now includes retained long Gaussian and direct long Poisson formulas. The ordinary Gaussian report uses the fitted response grid and explicitly checks its measurement mask. Both live R JuliaCall runs and 57 focused and neighboring Julia assertions passed. See after-task `2026-12-29-bridge-wald-reader-layouts.md`.
+
+2026-12-29: Ordinary wide and long zero-inflated count fits now expose their count-intercept design, fitted observation count and residual degrees of freedom. Both R builds replay six matched designs and count rows. All 40 Julia assertions passed. The zero-trial R refusal and Julia's native row count were tested separately. See after-task `2026-12-29-zi-training-design.md`.

@@ -2356,6 +2356,21 @@ function _check_bridge_loglikelihood_format(format)
 end
 
 """
+    nobs(fit::ZiFit)
+
+Return the number of count cells in the training grid retained by a wide or
+long zero-inflated formula fit. A supplied grouped-binomial cell with zero
+trials counts as a row, although it contributes no binomial information.
+For a fit constructed from a matrix, use `nobs(fit, Y)`.
+"""
+function nobs(fit::ZiFit)
+    grid = fit.training
+    grid === nothing && throw(ArgumentError(
+        "nobs requires a retained zero-inflated formula fit or the original response matrix. Use nobs(fit, Y) for a matrix fit."))
+    return length(grid.values)
+end
+
+"""
     dof_residual(fit)
     dof_residual(fit, Y; mask = nothing)
 
@@ -2363,17 +2378,17 @@ Return the fitted observation count minus the number of freely estimated
 parameters, following `df.residual()` in R's gllvmTMB. This count uses the
 same parameter definition as the likelihood criteria and can be negative.
 Supply the original response matrix and observation mask for fits that need
-them for `nobs`. This method supports Gaussian fits and Poisson or binomial
-fits that retain a likelihood-fitting record. Non-unit Poisson likelihood
-weights propagate the ordinary likelihood refusal.
+them for `nobs`. This method supports Gaussian and zero-inflated count fits,
+and Poisson or binomial fits that retain a likelihood-fitting record.
+Non-unit Poisson likelihood weights propagate the ordinary likelihood refusal.
 """
-function dof_residual(fit::Union{GllvmFit,WideGaussianFit,GaussianSourcesFit,PoissonFit,BinomialFit})
+function dof_residual(fit::Union{GllvmFit,WideGaussianFit,GaussianSourcesFit,PoissonFit,BinomialFit,ZiFit})
     _check_residual_likelihood(fit)
     return _residual_observation_count(fit) - dof(fit)
 end
 
 # Laplace and AGHQ fitters retain diagnostics that the legacy VA constructors omit.
-_has_residual_likelihood(::Union{GllvmFit,WideGaussianFit,GaussianPerVarFit,GaussianSourcesFit}) = true
+_has_residual_likelihood(::Union{GllvmFit,WideGaussianFit,GaussianPerVarFit,GaussianSourcesFit,ZiFit}) = true
 _has_residual_likelihood(fit::PoissonFit) =
     fit.optimizer_info !== nothing || fit.integration !== nothing
 _has_residual_likelihood(fit::BinomialFit) =
@@ -2392,12 +2407,27 @@ function _residual_observation_count(fit::GllvmFit)
     return nobs(fit)
 end
 
-function dof_residual(fit::Union{GllvmFit,GaussianPerVarFit,PoissonFit,BinomialFit},
+function dof_residual(fit::Union{GllvmFit,GaussianPerVarFit,PoissonFit,BinomialFit,ZiFit},
                       Y::AbstractMatrix; mask = nothing)
     _check_residual_likelihood(fit)
     mask === nothing || size(mask) == size(Y) ||
         throw(DimensionMismatch("mask must have the same size as the response matrix."))
     return nobs(fit, Y; mask) - dof(fit)
+end
+
+"""
+    modelmatrix(fit::ZiFit)
+
+Return the count-intercept design for a wide or long zero-inflated formula
+fit. The columns follow the fitted response order. The rows run through the
+responses within each fitted unit and include all supplied count cells.
+"""
+function modelmatrix(fit::ZiFit)
+    grid = fit.training
+    grid === nothing && throw(ArgumentError(
+        "modelmatrix requires a wide or long zero-inflated formula fit with a retained training grid."))
+    responses, units = size(grid.values)
+    return repeat(Matrix{Float64}(I, responses, responses), units, 1)
 end
 
 """

@@ -8133,6 +8133,39 @@ binomial. Both packages check the link against the family when fitting.
 Use grouped counts for zero-inflated binomial responses so the success
 probability and the structural-zero probability can be identified.
 
+### [Inspect zero-inflated count designs](@id zi-training-design)
+
+Use the wide and long count fits from the
+[zero-inflated fitting examples](#fit-wide-zero-inflated).
+Each design column corresponds to one fitted count intercept.
+The rows identify which response each observation belongs to.
+
+```r
+wide_design <- model.matrix(poisson_fit)
+long_design <- model.matrix(poisson_fit_long)
+fits <- list(poisson_fit, nb_fit, binomial_fit,
+             poisson_fit_long, nb_fit_long, binomial_fit_long)
+counts <- cbind(cells = vapply(fits, nobs, integer(1)),
+                residual_df = vapply(fits, df.residual, numeric(1)))
+```
+
+```julia
+wide_design = modelmatrix(poisson_fit)
+long_design = modelmatrix(poisson_fit_long)
+fits = (poisson_fit, nb_fit, binomial_fit,
+        poisson_fit_long, nb_fit_long, binomial_fit_long)
+counts = (; cells = nobs.(fits), residual_df = dof_residual.(fits))
+```
+
+Julia returns the numeric matrix in fitted response order, with one
+row per response within each fitted unit. R's column names may use
+the synthetic wide response label or the name in the long formula.
+The residual count subtracts all free fitted coordinates, including the
+structural-zero intercepts, loadings, and NB2 dispersion where applicable.
+For grouped binomial, use positive trial totals to compare the two packages.
+R refuses zero trials. A supplied zero-trial cell in Julia remains a row
+in the design and observation count and contributes no binomial information.
+
 ### [Read zero-inflated binomial probabilities](@id predict-zi-training)
 
 Use the same grouped binomial data and complete training grid as in the
