@@ -1222,7 +1222,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     # lower-triangular loadings (0.5 on the response scale, then 0.5 on the σ_eps
     # scale, which does not depend on the units) and keep a restart only when it
     # is higher and finite. An explicit λ_phy_init is left as the caller set it.
-    n_iter_restart = 0
+    n_iter_dropped = 0   # runs not kept; `_gaussian_judge_stop!` counts the kept one
     if K_phy > 0 && !has_phy_unique && isnothing(λ_phy_init) && iterations > 0
         at = profile_recover(Optim.minimizer(res), y; spec = spec, X = X_fit,
                              Σ_phy = Σ_phy, profile_beta = do_profile_beta)
@@ -1238,7 +1238,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                          isfinite(nll(Optim.minimizer(alt)))
                 _optimizer_stage!(stages, :phy_boundary_restart, outer_optimizer,
                                   :forwarddiff, controls, alt; accepted = better)
-                n_iter_restart += Optim.iterations(alt)
+                n_iter_dropped += Optim.iterations(better ? res : alt)
                 better && (res = alt)
             end
             params_hat = Optim.minimizer(res)
@@ -1248,7 +1248,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     res, params_hat, stop_ok, n_iter_total =
         _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
                               g_tol = g_tol, iterations = iterations)
-    n_iter_total += n_iter_restart
+    n_iter_total += n_iter_dropped
     t1 = time()
 
     # Recover user-facing parameters
