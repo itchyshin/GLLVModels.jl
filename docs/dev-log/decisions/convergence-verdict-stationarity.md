@@ -215,6 +215,11 @@ log-likelihood or iteration counts.
 
 ## Where the rule is used
 
+Note (28 December 2026): `fit_studentt_gllvm` does not pass its objective. Its scale-collapse
+check decides, and with this rule on top that check no longer ran on collapsed fits and ordinary
+fits beside a jump of the `:observed` objective were refused. What is written below about the
+Student-t fitter describes the version that is not in the code.
+
 Eight fitters pass their objective: `fit_studentt_gllvm`, `fit_quadratic_gllvm`,
 `fit_nb_gllvm` (through `_nb_shared_r_verdict`), `fit_fourthcorner_gllvm`,
 `fit_gamma_gllvm_grouped`, `fit_gamma_gllvm_grouped_cov`, `fit_zip_gllvm_cov` and

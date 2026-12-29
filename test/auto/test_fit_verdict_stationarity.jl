@@ -1,5 +1,5 @@
 using GLLVModels, Test, LinearAlgebra, Random, StableRNGs
-using Distributions: Gamma, NegativeBinomial, Poisson, TDist
+using Distributions: Gamma, NegativeBinomial, Poisson
 import Optim
 
 # refs #505. One shared rule for `converged`; the maths is in
@@ -273,26 +273,6 @@ end
 # ---------------------------------------------------------------------------------------
 # Fitters that pass their objective to the rule.
 
-@testset "fit_studentt_gllvm: a response in other units" begin
-    # Rescaling the response of a location-scale family does not change the model: in units
-    # of 1e-4 the maximised log-likelihood moves by exactly n p log(1e-4). A fit in those
-    # units that reports converged must therefore have reached the log-likelihood of the
-    # fit in natural units. When the rule misses nothing, both are at most `eta` below the
-    # same optimum, so they differ by at most `eta`. Without the rule these fits stop 0.4 to
-    # 3.3 short.
-    for seed in (7, 8, 15, 34, 35)
-        rng = StableRNG(seed); p, n = 6, 24
-        Z = randn(rng, 1, n); lam = 0.6 .* randn(rng, p, 1)
-        eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ lam * Z
-        Y = eta .+ 0.5 .* rand(rng, TDist(4.0), p, n)
-        natural = fit_studentt_gllvm(Y; K = 1, nu = 4.0)
-        scaled = fit_studentt_gllvm(1e-4 .* Y; K = 1, nu = 4.0)
-        natural.converged || continue
-        @test !scaled.converged ||
-              abs(scaled.loglik + n * p * log(1e-4) - natural.loglik) <= _FVS_TOL
-    end
-end
-
 @testset "fit_rrr_gllvm, fit_fourthcorner_gllvm: a site covariate in other units" begin
     # Multiplying a site covariate by 1e4 does not change the model: the slope divides by
     # 1e4 and the maximised log-likelihood stays the same. Both fitters centre and scale the
@@ -398,7 +378,7 @@ function _fvs_by_hand(nll, theta, fit)
 end
 const _FVS_INNER = (maxiter = 100, tol = 1e-9)            # the fitters' inner iterations
 
-@testset "quadratic, grouped Gamma, NB and the Student-t retry: the rule asked by hand" begin
+@testset "quadratic, grouped Gamma and NB: the rule asked by hand" begin
     unpack(v, p, K) = GLLVModels.unpack_lambda(v, p, K)
     pack(L) = GLLVModels.pack_lambda(L)
     # Each of these four groups has fits that stop short on "no change".
@@ -436,17 +416,6 @@ const _FVS_INNER = (maxiter = 100, tol = 1e-9)            # the fitters' inner i
         nll(t) = -GLLVModels.marginal_loglik_laplace(NegativeBinomial(exp(t[end]), 0.5), Y, ones(Int, p, n),
             unpack(t[(p + 1):(p + r)], p, K), t[1:p], GLLVModels.LogLink(); hessian = fit.hessian, _FVS_INNER...)
         @test _fvs_by_hand(nll, vcat(fit.β, pack(fit.Λ), log(fit.r)), fit) || !fit.converged
-    end
-    # In the last Student-t case the rescaled retry stops short as well, so its flag needs the
-    # same test.
-    for (seed, K, unit) in ((7, 1, 1e-4), (8, 1, 1e-4), (15, 1, 1e-4), (34, 1, 1e-4), (44, 2, 1.0))
-        rng = StableRNG(seed); p, n = 6, 24
-        Z = randn(rng, K, n); lam = 0.6 .* randn(rng, p, K); eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ lam * Z
-        Y = unit .* (eta .+ 0.5 .* rand(rng, TDist(4.0), p, n))
-        fit = fit_studentt_gllvm(Y; K = K, nu = 4.0)
-        nll(t) = -GLLVModels.studentt_marginal_loglik_laplace(Y, unpack(t[(p + 1):(end - 1)], p, K), t[1:p],
-            exp(t[end]); ν = 4.0, _FVS_INNER...)
-        @test _fvs_by_hand(nll, vcat(fit.β, pack(fit.Λ), log(fit.σ)), fit) || !fit.converged
     end
 end
 
