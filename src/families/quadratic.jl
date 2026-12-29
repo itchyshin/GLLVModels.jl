@@ -371,11 +371,11 @@ function Base.show(io::IO, f::QuadraticFit)
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
-# Decision #1244 A: the quadratic model contains the linear GLLVM (D = 0), so its maximum
-# likelihood is at least that of the linear fit. A quadratic fit that ends below the linear
-# fit has not converged (detection only, no refit). Where the data support no curvature or no
-# latent factor the two maxima are equal, and the fits then differ by rounding and by where each
-# optimiser stopped, so a shortfall within `slack` is a tie.
+# Decision #1244: the quadratic model contains the linear GLLVM (D = 0), so its maximum
+# likelihood is at least that of the linear fit. A quadratic fit that still ends below the
+# linear fit has not converged. Where the data support no curvature or no latent factor the
+# two maxima are equal, and the fits then differ by rounding and by where each optimiser
+# stopped, so a shortfall within `slack` is a tie.
 function _quadratic_veto_converged_below_nested(loglik::Real, nested_loglik::Real,
         converged::Bool, slack::Real = 1e-6)
     converged && isfinite(nested_loglik) && isfinite(loglik) &&
@@ -388,23 +388,69 @@ end
 # 7e-6 seen at the default 1e-5). The floor of 1e-6 is for rounding.
 _quadratic_nested_slack(g_tol::Real) = max(1e-6, 10 * g_tol)
 
-function _quadratic_nested_linear_loglik(Y::AbstractMatrix, family, K::Integer, link::Link,
+function _quadratic_nested_linear_fit(Y::AbstractMatrix, family, K::Integer, link::Link,
         N; g_tol::Real, iterations::Integer, newton_maxiter::Integer, newton_tol::Real)
     kwargs = (; K = K, link = link, g_tol = g_tol, iterations = iterations,
               newton_maxiter = newton_maxiter, newton_tol = newton_tol)
-    # Beta must use its shared-dispersion fitter: `fit_gllvm` gives Beta one dispersion per
-    # trait, which is not nested here.
+    # Beta and NB1 must use their shared-dispersion fitters: `fit_gllvm` gives them one
+    # dispersion per trait, which is not nested here.
     # The linear fit is silent: its warnings name a model the user did not ask for and advise on
     # estimates that are never returned. Errors still reach the caller.
     # Only the binomial fitter takes trial counts, as integers; the quadratic fitter has already
     # checked that they are whole numbers.
-    nf = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+    return Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
         family isa Beta ? fit_beta_gllvm(Y; kwargs...) :
+        family isa NB1 ? fit_nb1_gllvm(Y; kwargs...) :
         family isa Binomial && N !== nothing ?
             fit_gllvm(Y; family = family, N = Matrix{Int}(N), kwargs...) :
         fit_gllvm(Y; family = family, kwargs...)
     end
-    return nf.loglik
+end
+
+function _quadratic_nested_linear_loglik(Y::AbstractMatrix, family, K::Integer, link::Link,
+        N; g_tol::Real, iterations::Integer, newton_maxiter::Integer, newton_tol::Real)
+    return _quadratic_nested_linear_fit(Y, family, K, link, N; g_tol = g_tol,
+        iterations = iterations, newton_maxiter = newton_maxiter,
+        newton_tol = newton_tol).loglik
+end
+
+_quadratic_linear_disp(nf::NBFit)    = nf.r
+_quadratic_linear_disp(nf::BetaFit)  = nf.φ
+_quadratic_linear_disp(nf::GammaFit) = nf.α
+_quadratic_linear_disp(nf::NB1Fit)   = nf.φ
+_quadratic_linear_disp(nf)           = NaN
+
+# Pack a nested linear fit (`D = 0`) into the quadratic parameter vector `θ`.
+# Returns `nothing` if the linear fit has non-finite log-likelihood or parameters.
+function _quadratic_linear_start_theta(nf, p::Integer, K::Integer, has_disp::Bool)
+    nf === nothing && return nothing
+    (hasproperty(nf, :loglik) && isfinite(nf.loglik)) || return nothing
+    (hasproperty(nf, :β) && hasproperty(nf, :Λ)) || return nothing
+    β = nf.β
+    Λ = nf.Λ
+    (length(β) == p && size(Λ) == (p, K)) || return nothing
+    (all(isfinite, β) && all(isfinite, Λ)) || return nothing
+    Λl = istril(Λ) ? Float64.(Λ) : _lower_triangular_loadings(Float64.(Λ))
+    D0 = zeros(Float64, p, K)
+    if has_disp
+        disp = _quadratic_linear_disp(nf)
+        (isfinite(disp) && disp > 0) || return nothing
+        θ = vcat(Float64.(β), pack_lambda(Λl), vec(D0), log(Float64(disp)))
+    else
+        θ = vcat(Float64.(β), pack_lambda(Λl), vec(D0))
+    end
+    return all(isfinite, θ) ? θ : nothing
+end
+
+# Compare two quadratic-start candidates: higher finite log-likelihood wins; within `tie_tol`
+# prefer a converged candidate, then strictly higher log-likelihood.
+function _quadratic_better_candidate(cand, best, tie_tol::Real)
+    isfinite(cand.ll) || return false
+    isfinite(best.ll) || return true
+    cand.ll > best.ll + tie_tol && return true
+    best.ll > cand.ll + tie_tol && return false
+    cand.conv != best.conv && return cand.conv
+    return cand.ll > best.ll
 end
 
 """
@@ -420,9 +466,10 @@ the per-species quadratic coefficients `D` (p×K) encode species optima/toleranc
 `Binomial()`, `Beta()`, or `Gamma()` — and dispatches the marginal (its dispersion,
 where present, is jointly estimated). `Y` is `p × n`; `N` supplies Binomial trial
 counts (default all-ones). Finite-difference gradient (the Laplace inner mode-finder
-is not forward-AD-friendly). Warm start: empirical link-scale intercepts `β0`
-(`_cov_zemp` row means), an SVD loadings init `Λ0`, and `D0 = 0` — i.e. the fit
-starts at the linear model and lets the optimiser bend in the quadratic surface.
+is not forward-AD-friendly). Multi-start: runs L-BFGS from both (1) empirical link-scale
+intercepts `β0` (`_cov_zemp` row means), an SVD loadings init `Λ0`, and `D0 = 0`, and
+(2) the fitted nested linear GLLVM's estimates with `D0 = 0` when available, keeping the
+higher log-likelihood (preferring a converged fit on ties within slack).
 
 A parameter value at which the mode search fails at any site has no likelihood value
 (see `GLLVModels.quadratic_loglik_site`) and the optimiser steps back from it. With strong curvature a site can have several modes and the Laplace
@@ -431,10 +478,9 @@ value can be far from the integral, so a higher `loglik` is not proof of a bette
 A reported `converged = true` also requires the quadratic log-likelihood to be at
 least that of the nested linear fit (`D = 0`, the same family and `K`). A shortfall of
 up to `10 * g_tol` (and never less than 1e-6) is accepted, because the two optimisers
-do not stop at exactly the same point. A quadratic fit that ends further below that
-reference is reported as not converged. The check is
-detection only: the quadratic parameters are not replaced by the linear fit. If the
-linear fit cannot be done, a warning says so and `converged` is left as it was.
+do not stop at exactly the same point. A quadratic fit that still ends further below
+that reference is reported as not converged. If the linear fit cannot be done, a
+warning says so and `converged` is left as it was.
 
 ```julia
 fit = fit_quadratic_gllvm(Y; family = Poisson(), K = 2)
@@ -455,7 +501,7 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     _check_family_response_support(family, Y, nothing; caller = "fit_quadratic_gllvm", N = N)
     pK = p * K
 
-    # warm start: link-scale empirical intercepts + SVD loadings, D0 = 0 (linear model)
+    # Start 1: link-scale empirical intercepts + SVD loadings, D0 = 0 (linear model).
     Zemp = _cov_zemp(family, Y, Nm, lk)
     β0 = vec(sum(Zemp; dims = 2)) ./ n
     Zc = Zemp .- β0
@@ -485,32 +531,62 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
         return isfinite(v) ? v : 1e12
     end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    θ̂ = Optim.minimizer(res)
+    opts = Optim.Options(g_tol = g_tol, iterations = iterations)
+    slack = _quadratic_nested_slack(g_tol)
+
+    res_svd = Optim.optimize(negll, θ0, ls, opts; autodiff = :finite)
+
+    # Nested linear fit (D = 0): provides both a second warm start and the exact
+    # nesting reference that a converged quadratic fit cannot fall below (refs #1244).
+    nested_fit, nested_err = try
+        (_quadratic_nested_linear_fit(Y, family, K, lk, N; g_tol = g_tol,
+                                      iterations = iterations,
+                                      newton_maxiter = newton_maxiter,
+                                      newton_tol = newton_tol), nothing)
+    catch e
+        e isa InterruptException && rethrow()
+        (nothing, e)
+    end
+    nested_ll = nested_fit === nothing ? NaN : Float64(nested_fit.loglik)
+
+    # Start 2: nested linear fit estimates with D = 0, when available and finite.
+    θ_lin = _quadratic_linear_start_theta(nested_fit, p, K, has_disp)
+    res_lin = if θ_lin !== nothing && !_nll_failed(negll(θ_lin))
+        try
+            Optim.optimize(negll, θ_lin, ls, opts; autodiff = :finite)
+        catch e
+            e isa InterruptException && rethrow()
+            nothing
+        end
+    else
+        nothing
+    end
+
+    function _eval_quadratic_start(res)
+        ll, raw_conv, iters = _fit_verdict(res)
+        # Apply the nested-linear check first, then test stops on "no change" for
+        # stationarity (refs #1244, #505).
+        conv = _quadratic_veto_converged_below_nested(ll, nested_ll, raw_conv, slack)
+        conv && (conv = _fit_verdict(res, negll)[2])
+        return (res = res, ll = ll, raw_conv = raw_conv, conv = conv, iters = iters)
+    end
+
+    best = _eval_quadratic_start(res_svd)
+    if res_lin !== nothing
+        cand_lin = _eval_quadratic_start(res_lin)
+        _quadratic_better_candidate(cand_lin, best, slack) && (best = cand_lin)
+    end
+
+    if best.raw_conv && nested_err !== nothing
+        @warn "fit_quadratic_gllvm: the linear fit (D = 0) that `converged` is checked against could not be done, so that check was skipped." error = sprint(showerror, nested_err)
+    end
+
+    θ̂ = Optim.minimizer(best.res)
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     D̂ = reshape(θ̂[(p + rr + 1):(p + rr + pK)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + rr + pK + 1]) : NaN
-    # The linear check goes first: a stop that the stationarity rule refuses is still checked,
-    # and a check that cannot be done is still reported (refs #1244).
-    loglik, conv, iters = _fit_verdict(res)
-    if conv
-        nested_ll = try
-            _quadratic_nested_linear_loglik(Y, family, K, lk, N; g_tol = g_tol,
-                                            iterations = iterations,
-                                            newton_maxiter = newton_maxiter,
-                                            newton_tol = newton_tol)
-        catch e
-            e isa InterruptException && rethrow()
-            @warn "fit_quadratic_gllvm: the linear fit (D = 0) that `converged` is checked against could not be done, so that check was skipped." error = sprint(showerror, e)
-            NaN
-        end
-        conv = _quadratic_veto_converged_below_nested(loglik, nested_ll, conv,
-                                                      _quadratic_nested_slack(g_tol))
-    end
-    # A stop on "no change" is tested for a real optimum (refs #505).
-    conv && (conv = _fit_verdict(res, negll)[2])
+    loglik, conv, iters = best.ll, best.conv, best.iters
     # Binomial trial counts are kept so `getLV` / `predict` can default to them.
     Nstore = (N !== nothing && family isa Binomial &&
               all(x -> x isa Real && isfinite(x) && x == round(x), N)) ? Matrix{Int}(N) : nothing

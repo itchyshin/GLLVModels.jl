@@ -115,8 +115,10 @@ using GLLVModels, Test, Random, Distributions
             family = Poisson(), K = 1, link = GLLVModels.InverseLink())
     end
 
-    # Three data sets on which the quadratic search stops 0.7 to 6.9 below its linear fit (seen on
-    # Julia 1.10 and 1.13). If the last test here fails, the search has improved: pick other data.
+    # Three data sets on which the SVD-only quadratic search stopped 0.7 to 6.9 below its linear
+    # fit (seen on Julia 1.10 and 1.13). With the nested linear fit (D = 0) included as a second
+    # start, none of them should finish below its linear reference, and any fit that does cannot
+    # report `converged = true`.
     binomial_counts = (
         "46345432463552524267867235155051733323726146255434135555674243757166254457416445",
         "55543865443466235332353363555755225733331453414436435554315665323454553335852355",
@@ -124,19 +126,19 @@ using GLLVModels, Test, Random, Distributions
         "45427225325221381361122346314430541183642301254520356764762286720575016725457411",
         "66233158434112153861113517611861253185632425230651437866872787554650127722628630",
         "35442431535536342406444232343347635234063375313434631330142224343334641356344373")
-    @testset "a fit that ends below its linear fit is not converged" begin
+    @testset "previously-below-linear data sets respect nesting" begin
         Yb = [parse(Int, row[s]) for row in binomial_counts, s in 1:80]
-        below = Bool[]
         for (family, Y, N) in (
                 (Poisson(), cell(Poisson(), 40, 4, 2, 37, -0.15), nothing),
                 (Gamma(), cell(Gamma(), 40, 5, 2, 4, 0.0), nothing),
                 (Binomial(), Yb, fill(8, 6, 80)),
                 (Binomial(), Yb, fill(8.0, 6, 80)))
             quad = fit_quadratic_gllvm(Y; family = family, K = 2, N = N)
-            push!(below, quad.loglik < nested_loglik(Y, family, 2, N) - 1e-4)
-            @test !(below[end] && quad.converged)
+            ref_ll = nested_loglik(Y, family, 2, N)
+            below = quad.loglik < ref_ll - 1e-4
+            @test !below
+            @test !(below && quad.converged)
         end
-        @test any(below)
     end
 
     # Two-valued data where two responses are the same 0/1 column, so the linear fit warns
