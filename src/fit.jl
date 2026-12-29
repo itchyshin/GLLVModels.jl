@@ -960,7 +960,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         loglik_lv, stop_ok, _ = _fit_verdict(Optim.minimum(res), stop_ok, n_iter_lv)
         # then the limits of the model (`_gaussian_limit_verdict`)
         conv_lv, convergence_lv = _gaussian_limit_verdict(model_lv, pars_lv, loglik_lv, res,
-            stop_ok, Σ_phy, nll, params_hat, blocks; flag_limits = _flag_limits)
+            stop_ok, Σ_phy, y, X, g_tol; nll_lv = nll, flag_limits = _flag_limits)
 
         return GllvmFit(
             model_lv,
@@ -1350,7 +1350,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     stop_ok = _fit_verdict(Optim.minimum(res), stop_ok, n_iter_total)[2]
     # then the limits of the model (`_gaussian_limit_verdict`)
     conv, convergence = _gaussian_limit_verdict(model, pars, rec.logLik, res, stop_ok, Σ_phy,
-        nll, params_hat, blocks; flag_limits = _flag_limits)
+        y, X, g_tol; flag_limits = _flag_limits)
 
     return GllvmFit(
         model,

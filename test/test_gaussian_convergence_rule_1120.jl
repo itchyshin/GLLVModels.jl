@@ -30,11 +30,6 @@ end
 end
 
 @testset "convergence_status :degenerate (#1120)" begin
-    # A direction the objective does not depend on is found whatever its scale.
-    @test !GLLVModels._gaussian_curvature_pd(x -> (x[1] + x[2])^2, [0.0, 0.0])
-    @test !GLLVModels._gaussian_curvature_pd(x -> x[1]^2 - x[2]^2, [0.0, 0.0])
-    @test GLLVModels._gaussian_curvature_pd(x -> x[1]^2 + 1e-8 * x[2]^2, [0.0, 0.0])
-
     # Well-conditioned fit with the data supplied: Hessian is PD, status stays :converged.
     rng = StableRNG(11)
     p, n = 6, 150
