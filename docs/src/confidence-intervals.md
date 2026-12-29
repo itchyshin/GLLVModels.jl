@@ -14,7 +14,7 @@ R-style call:
 ```julia
 using GLLVModels, Distributions
 
-fit = fit_gllvm(Y; family = Poisson(), K = 2)
+fit = gllvm(@formula(y ~ 1), Y, NamedTuple(); family = Poisson(), K = 2)
 
 # Julia defaults to Wald; R `gllvmTMB` defaults to profile (see gllvmtmb-parity.md).
 confint(fit, Y; method = :wald)                          # observed-information Wald

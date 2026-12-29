@@ -71,7 +71,7 @@ overdispersion, imperfect detection, or uneven effort.
 ## Fit a two-axis Poisson GLLVM
 
 ```julia
-fit = fit_gllvm(Y; family = Poisson(), K = 2)
+fit = gllvm(@formula(y ~ 1), Y, NamedTuple(); family = Poisson(), K = 2)
 
 (converged = fit.converged, loglikelihood = fit.loglik)
 ```

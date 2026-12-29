@@ -30,15 +30,15 @@ using GLLVModels, Distributions, Random
 
 ## 1. Core family interfaces
 
-The most direct entry is the **unified** `fit_gllvm`, which dispatches on a
-`Distributions.jl` family marker (the GLM.jl convention) and forwards `K` and any
-family-specific keywords to the underlying fitter:
+Use `gllvm` with an intercept-only formula for a response matrix
+without unit covariates. `NamedTuple()` supplies an empty covariate table.
+The family selects the likelihood and `K` sets the latent rank.
 
 ```julia
-fit = fit_gllvm(Y; family = Poisson(), K = 2)   # counts, log link, Laplace marginal
+fit = gllvm(@formula(y ~ 1), Y, NamedTuple(); family = Poisson(), K = 2)   # counts, log link, Laplace marginal
 ```
 
-`fit_gllvm` dispatches `Normal()`, `Poisson()`, `Binomial()`,
+The matrix interface `fit_gllvm` dispatches `Normal()`, `Poisson()`, `Binomial()`,
 `NegativeBinomial()`, `Beta()`, `Gamma()`, `Exponential()`, and `Ordinal()`.
 Each is equivalently reachable through its **family-specific driver**, which is
 where the family-specific keyword arguments live:
