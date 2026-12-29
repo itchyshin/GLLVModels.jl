@@ -890,6 +890,14 @@ end
     dof(fit) -> Integer
 
 Return the degrees of freedom (number of free estimated parameters) of `fit`.
+
+For Gaussian fits, [`fit_gaussian_gllvm`](@ref) with `X = nothing` (and
+[`gllvm`](@ref)`(@formula(y ~ 0), ...; family = Normal())`) estimates a
+**zero-mean** factor model, so `dof` omits the `p` per-trait intercepts. By
+contrast, [`fit_gllvm`](@ref)`(Y; family = Normal(), K)`, an explicit one-hot
+trait `X`, and [`gllvm`](@ref)`(@formula(y ~ 1), ...; family = Normal())`
+estimate and count those `p` intercepts (matching gllvmTMB's default
+`value ~ 0 + trait + latent(...)`).
 """
 StatsAPI.dof(fit::AnyGllvmFit) = _nparams(fit)
 
@@ -923,6 +931,12 @@ end
 
 Akaike information criterion `2k − 2ℓ`: `k` the free-parameter count (`dof(fit)`),
 `ℓ` the maximised marginal log-likelihood (`loglikelihood(fit)`).
+
+For Gaussian fits, [`fit_gaussian_gllvm`](@ref) with `X = nothing` is a
+zero-mean model whose [`dof`](@ref) omits `p` trait intercepts; at matched
+log-likelihood its `aic` is exactly `2p` below [`fit_gllvm`](@ref)`(Y; family = Normal(), K)`
+and gllvmTMB's default `value ~ 0 + trait + latent(...)`. Compare `aic` only
+between fits sharing the same mean parameterisation.
 """
 StatsAPI.aic(fit::AnyGllvmFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelihood(fit)
 
@@ -934,6 +948,12 @@ Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
 observation count (pass [`nobs`](@ref) explicitly if a non-default count is
 wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
 cell-count convention, not the number of sites.
+
+For Gaussian fits, [`fit_gaussian_gllvm`](@ref) with `X = nothing` is a
+zero-mean model whose [`dof`](@ref) omits `p` trait intercepts; at matched
+log-likelihood its `bic` is `p·log(n)` below [`fit_gllvm`](@ref)`(Y; family = Normal(), K)`
+and gllvmTMB's default `value ~ 0 + trait + latent(...)`. Compare `bic` only
+between fits sharing the same mean parameterisation.
 
 A `GllvmCovFit` does not store its observation count, so `bic(fit)` on one is an
 `ArgumentError` that asks for `Y` or `n`.
