@@ -183,7 +183,8 @@ categories contributes no rows. On checked unweighted, unpenalized
 Gaussian and ordinary Poisson fits, `extract_cutpoints(fit; format = :r)`
 returns the same typed empty columns as R. Retained ordinary Binomial,
 NB1, NB2, Beta and Gamma fits also support this report. Use
-`keep_data = true` to retain the Julia formula fit.
+`keep_data = true` to retain those Julia formula fits. The report
+is also available on [zero-inflated count fits](@ref zi-training-design).
 
 For example, use the same Bernoulli outcomes in a wide table (`unit`,
 `a`, `b`) or a long table (`unit`, `response`, `value`).

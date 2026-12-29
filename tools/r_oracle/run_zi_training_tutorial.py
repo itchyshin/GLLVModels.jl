@@ -35,6 +35,14 @@ binomial_data <- read_wide("zi_binomial")
 R_CHECKS = r'''
 for (i in seq_along(fits)) {
     fit <- fits[[i]]
+    for (quiet in c(FALSE, TRUE)) {
+        empty <- extract_cutpoints(fit, quiet = quiet)
+        stopifnot(nrow(empty) == 0L,
+                  identical(names(empty), c("trait", "cutpoint_index", "cutpoint_label",
+                                            "tau_estimate", "tau_se")),
+                  identical(unname(vapply(empty, typeof, "")),
+                            c("character", "integer", "character", "double", "double")))
+    }
     D <- model.matrix(fit)
     response <- as.character(fit$data[[fit$trait_col]])
     unit <- as.character(fit$data[[fit$unit_col]])

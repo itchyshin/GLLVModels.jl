@@ -2,7 +2,16 @@
 import StatsModels
 
 @testset "Zero-inflated fitted training frames" begin
+    empty_cutpoints = (; trait=String[], cutpoint_index=Int[], cutpoint_label=String[],
+                        tau_estimate=Float64[], tau_se=Float64[])
     for (i, fit) in enumerate(fits)
+        for quiet in (true, false)
+            report = @test_logs extract_cutpoints(fit; format=:r, quiet)
+            @test typeof(report) === typeof(empty_cutpoints)
+            @test report == empty_cutpoints
+        end
+        @test_throws MethodError extract_cutpoints(fit)
+        @test_throws ArgumentError extract_cutpoints(fit; format=:invalid)
         expected, _ = readdlm(joinpath(ARGS[2], "frame-$i.tsv"), '\t', Any; header=true)
         pinned = Dict((string(row[1]), string(row[2])) => row[3:end] for row in eachrow(expected))
         frame = modelframe(fit)

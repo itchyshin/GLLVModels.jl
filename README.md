@@ -230,6 +230,7 @@ The [Julia-engine coefficient and likelihood example](docs/src/gllvmtmb-parity.m
 shows the explicit report formats for the checked Gaussian and Poisson fits.
 The [zero-inflated design example](docs/src/gllvmtmb-parity.md#zi-training-design)
 shows training counts, count-intercept terms and residual degrees of freedom in both layouts.
+Use `extract_cutpoints(fit; format = :r)` for an empty ordinal-report table on those fits.
 The [paired Wald interval example](docs/src/gllvmtmb-parity.md#bridge-wald-intervals)
 shows the labeled report from ordinary Julia `confint` on both layouts.
 The [paired fit summary example](docs/src/gllvmtmb-parity.md#bridge-summary)

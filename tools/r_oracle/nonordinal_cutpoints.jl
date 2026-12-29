@@ -57,9 +57,12 @@ end
                    missing = miss_control(response = "include"))
     @test masked.fit.converged
     check_empty(masked)
-    @test_throws ArgumentError gllvm(formula, table; options..., keep_data = true,
-                                     weights = ones(length(table.unit)),
-                                     missing = miss_control(response = "include"))
+    unit_weighted = gllvm(formula, table; options..., keep_data = true,
+                          weights = ones(length(table.unit)),
+                          missing = miss_control(response = "include"))
+    @test loglikelihood(unit_weighted) == loglikelihood(masked)
+    @test unit_weighted.fit.weights === nothing
+    check_empty(unit_weighted)
     check_empty(gllvm(formula, complete; options..., weights = ones(length(complete.unit))))
     check_empty(gllvm(formula, complete; options..., weights = fill(1 + 1e-10, length(complete.unit))))
     active = gllvm(formula, complete; options...,

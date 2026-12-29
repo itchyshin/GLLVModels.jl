@@ -1,5 +1,5 @@
 using DelimitedFiles: readdlm
-using GLLVModels: gllvm, modelframe, terms, zi_binomial
+using GLLVModels: extract_cutpoints, gllvm, modelframe, terms, zi_binomial
 using Test: @test, @testset
 
 @testset "Long zero-inflated binomial training frame" begin
@@ -18,6 +18,9 @@ using Test: @test, @testset
     frame = modelframe(fit)
     @test keys(frame) == (:successes, :total, :outcome)
     @test frame.successes == rows[:, 3]
+    @test extract_cutpoints(fit; format=:r) ==
+        (; trait=String[], cutpoint_index=Int[], cutpoint_label=String[],
+           tau_estimate=Float64[], tau_se=Float64[])
     @test frame.total == rows[:, 4]
     @test frame.outcome == string.(rows[:, 2])
     @test terms(fit).lhs.exorig == :(cbind(successes, total - successes))

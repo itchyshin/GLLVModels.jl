@@ -23642,3 +23642,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: The final GLLVM verification now requires all pinned API keys before any package or site run. The strict checker reports the nine assigned keys and exits 1 on the current inventory. A synthetic complete set exits 0. All 62 package-input differences on the review archive have exact-hash receipt references. See after-task `2026-12-29-strict-final-inventory.md`.
 
 2026-12-29: The final replay now executes the exact wide and long zero-inflated training code in R and Julia. The local R candidate matched all 19 pinned reports, 124 Julia assertions passed and both sections rendered. A changed grouped-binomial frame failed the table comparison. See after-task `2026-12-29-final-zi-tutorial-replay.md`.
+
+2026-12-29: Ordinary wide and long zero-inflated count fits now expose the explicit R-format empty cutpoint report. Both pinned R builds verify the five typed columns for Poisson, NB2 and grouped binomial with both quiet settings. See after-task `2026-12-29-zi-empty-cutpoints.md`.

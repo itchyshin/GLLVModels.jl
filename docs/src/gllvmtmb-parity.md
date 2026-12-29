@@ -8141,6 +8141,7 @@ long_design <- model.matrix(poisson_fit_long)
 wide_frame <- model.frame(binomial_fit)
 long_frame <- model.frame(binomial_fit_long)
 long_terms <- terms(binomial_fit_long)
+long_cutpoints <- extract_cutpoints(binomial_fit_long, quiet = TRUE)
 fits <- list(poisson_fit, nb_fit, binomial_fit,
              poisson_fit_long, nb_fit_long, binomial_fit_long)
 counts <- cbind(cells = vapply(fits, nobs, integer(1)),
@@ -8153,6 +8154,7 @@ long_design = modelmatrix(poisson_fit_long)
 wide_frame = modelframe(binomial_fit)
 long_frame = modelframe(binomial_fit_long)
 long_terms = terms(binomial_fit_long)
+long_cutpoints = extract_cutpoints(binomial_fit_long; format = :r, quiet = true)
 fits = (poisson_fit, nb_fit, binomial_fit,
         poisson_fit_long, nb_fit_long, binomial_fit_long)
 counts = (; cells = nobs.(fits), residual_df = dof_residual.(fits))
@@ -8169,7 +8171,9 @@ successes and failures, as in R. In both packages the long count-pair formula
 requires positive trial totals. Julia also accepts a single success column
 with a separate response-by-unit `trials` matrix. On that route a zero-trial
 cell remains in the design and observation count and contributes no
-binomial information.
+binomial information. None of the three zero-inflated count families
+has ordinal thresholds. Both packages return a typed empty table for
+the cutpoint call shown above.
 
 ### [Read zero-inflated binomial probabilities](@id predict-zi-training)
 

@@ -158,17 +158,18 @@ end
 
 Return an empty cutpoint table for an ordinary Gaussian or Poisson fit
 without active likelihood weights or priors, or a retained ordinary
-binomial, NB1, NB2, Beta or Gamma fit. The columns follow the R report:
+binomial, NB1, NB2, Beta or Gamma fit. Zero-inflated count fits also
+return this empty report. The columns follow the R report:
 `trait`, `cutpoint_index`, `cutpoint_label`, `tau_estimate`, and `tau_se`.
 No standard errors are calculated, and `quiet` is accepted for the same
 call across fit types.
 """
 function extract_cutpoints(object::Union{GllvmFit,WideGaussianFit{GllvmFit},
-                                         PoissonFit,_RetainedResponseFit};
+                                         PoissonFit,ZiFit,_RetainedResponseFit};
                            format::Symbol = :native, quiet::Bool = false)
     format === :native && throw(MethodError(extract_cutpoints, (object,)))
     format === :r || throw(ArgumentError("Use format = :r for an empty nonordinal cutpoint table."))
-    fit = object isa Union{GllvmFit,PoissonFit} ? object : object.fit
+    fit = object isa Union{WideGaussianFit,_RetainedResponseFit} ? object.fit : object
     if fit isa GllvmFit
         haskey(fit.pars, :prior_resolution) && throw(ArgumentError(
             "extract_cutpoints is unavailable for prior-penalized fits."))
