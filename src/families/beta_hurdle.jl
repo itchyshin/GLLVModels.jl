@@ -271,11 +271,24 @@ family the observed count-part weight is not yet specialised, so both selectors
 currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
 DeltaGamma is the only two-part family whose observed weight is implemented).
 Exposing the kwarg is the measurement prerequisite for closing that gap.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref).
+Start 1 is the usual SVD warm start; starts `2:n_init` use seeded lower-triangular
+`0.3 * randn` loadings. Fit time is roughly `n_init` times the single-start time. A start
+that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
-function fit_beta_hurdle_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
+function fit_beta_hurdle_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_beta_hurdle_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_beta_hurdle_gllvm_start, Y, K, n_init, kwargs; startkw = :_Λ_init)
+end
+
+function _fit_beta_hurdle_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _Λ_init = nothing)
     _refuse_mask_route("fit_beta_hurdle_gllvm", mask)
     p, n = size(Y)
     hessian in (:observed, :fisher) || throw(ArgumentError(
@@ -331,6 +344,7 @@ function fit_beta_hurdle_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
     @inbounds for j in 1:kk
         Λc0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
+    Λc0 = _n_init_loading_start(Λc0, _Λ_init, p, K, "fit_beta_hurdle_gllvm")
 
     # --- Objective (negative Laplace marginal) -----------------------------
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0), log(φ0))

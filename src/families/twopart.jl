@@ -832,15 +832,28 @@ that sdlog out of the number range (below 1.5e-154). The estimates and `loglik` 
 returned as they are. Other data can have the same defect
 (for `K >= 1`, two species that are both positive at one site only); those are not
 tested.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref).
+Start 1 is the usual SVD warm start; starts `2:n_init` use seeded lower-triangular
+`0.3 * randn` loadings. Fit time is roughly `n_init` times the single-start time. A start
+that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
-function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
+function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_delta_lognormal_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_delta_lognormal_gllvm_start, Y, K, n_init, kwargs; startkw = :_Λ_init)
+end
+
+function _fit_delta_lognormal_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         predictor::Symbol = :separate,
         disp_group::Symbol = :species,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        _unbounded_species::Union{Nothing, Vector{Int}} = nothing)
+        _unbounded_species::Union{Nothing, Vector{Int}} = nothing,
+        _Λ_init = nothing)
     _refuse_mask_route("fit_delta_lognormal_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -889,6 +902,7 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     @inbounds for j in 1:kk
         Λc0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
+    Λc0 = _n_init_loading_start(Λc0, _Λ_init, p, K, "fit_delta_lognormal_gllvm")
     logσ0 = disp_group === :shared ? [log(σ0)] : log.(σ0vec)
 
     if predictor === :separate
@@ -1062,13 +1076,26 @@ family the observed count-part weight is not yet specialised, so both selectors
 currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
 DeltaGamma is the only two-part family whose observed weight is implemented).
 Exposing the kwarg is the measurement prerequisite for closing that gap.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref).
+Start 1 is the usual SVD warm start; starts `2:n_init` use seeded lower-triangular
+`0.3 * randn` loadings. Fit time is roughly `n_init` times the single-start time. A start
+that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
-function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
+function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_hurdle_poisson_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_hurdle_poisson_gllvm_start, Y, K, n_init, kwargs; startkw = :_Λ_init)
+end
+
+function _fit_hurdle_poisson_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        _warn_zero_columns::Bool = true)
+        _warn_zero_columns::Bool = true,
+        _Λ_init = nothing)
     Y = _ordinary_response(Y; caller = "fit_hurdle_poisson_gllvm")
     _refuse_mask_route("fit_hurdle_poisson_gllvm", mask)
     p, n = size(Y)
@@ -1099,6 +1126,7 @@ function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::
     @inbounds for j in 1:kk
         Λc0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
+    Λc0 = _n_init_loading_start(Λc0, _Λ_init, p, K, "fit_hurdle_poisson_gllvm")
 
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0))
     function negll(θ)
@@ -1239,12 +1267,25 @@ family the observed count-part weight is not yet specialised, so both selectors
 currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
 DeltaGamma is the only two-part family whose observed weight is implemented).
 Exposing the kwarg is the measurement prerequisite for closing that gap.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref).
+Start 1 is the usual SVD warm start; starts `2:n_init` use seeded lower-triangular
+`0.3 * randn` loadings. Fit time is roughly `n_init` times the single-start time. A start
+that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
-function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
+function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_hurdle_nb_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_hurdle_nb_gllvm_start, Y, K, n_init, kwargs; startkw = :_Λ_init)
+end
+
+function _fit_hurdle_nb_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _Λ_init = nothing)
     Y = _ordinary_response(Y; caller = "fit_hurdle_nb_gllvm")
     _refuse_mask_route("fit_hurdle_nb_gllvm", mask)
     p, n = size(Y)
@@ -1274,6 +1315,7 @@ function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integ
     @inbounds for j in 1:kk
         Λc0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
+    Λc0 = _n_init_loading_start(Λc0, _Λ_init, p, K, "fit_hurdle_nb_gllvm")
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0), log(10.0))
     function negll(θ)
         βz = θ[1:p]; βc = θ[(p + 1):(2p)]
@@ -1500,13 +1542,26 @@ standardised positives.
 `:fisher`); the mode search does not depend on it. DeltaGamma is the one
 two-part family whose observed count-part weight is implemented, so the two
 selectors genuinely differ here. This holds under both `predictor` modes.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref).
+Start 1 is the usual SVD warm start; starts `2:n_init` use seeded lower-triangular
+`0.3 * randn` loadings. Fit time is roughly `n_init` times the single-start time. A start
+that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
-function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
+function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_delta_gamma_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_delta_gamma_gllvm_start, Y, K, n_init, kwargs; startkw = :_Λ_init)
+end
+
+function _fit_delta_gamma_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing, hessian::Symbol = :observed,
         predictor::Symbol = :separate,
         disp_group::Symbol = :species,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _Λ_init = nothing)
     _refuse_mask_route("fit_delta_gamma_gllvm", mask)
     # Validated up front: the objective wraps its body in a try/catch that converts any
     # throw into a large penalty, so a typo'd symbol would otherwise be laundered into
@@ -1563,6 +1618,7 @@ function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
     @inbounds for j in 1:kk
         Λc0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
+    Λc0 = _n_init_loading_start(Λc0, _Λ_init, p, K, "fit_delta_gamma_gllvm")
 
     logα0 = disp_group === :shared ? [log(α0)] : log.(α0vec)
 
@@ -1852,13 +1908,26 @@ On such data the observed surface keeps rising as the site precision approaches
 singularity, so there is no interior maximum to report (gllvmTMB's `zi_poisson()`
 also fails there; #1006). `hessian = :fisher` gives a converged Fisher-weight Laplace
 fit, whose `loglik` is on that different surface.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref).
+Start 1 is the usual SVD warm start; starts `2:n_init` use seeded lower-triangular
+`0.3 * randn` loadings. Fit time is roughly `n_init` times the single-start time. A start
+that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
-function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
+function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_zip_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_zip_gllvm_start, Y, K, n_init, kwargs; startkw = :_Λ_init)
+end
+
+function _fit_zip_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        _warn_zero_columns::Bool = true)
+        _warn_zero_columns::Bool = true,
+        _Λ_init = nothing)
     Y = _ordinary_response(Y; caller = "fit_zip_gllvm")
     _refuse_mask_route("fit_zip_gllvm", mask)
     p, n = size(Y)
@@ -1870,6 +1939,7 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zip_gllvm")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K; offset = offset)
+    Λc0 = _n_init_loading_start(Λc0, _Λ_init, p, K, "fit_zip_gllvm")
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0))
     function negll(θ)
         βz = θ[1:p]; βc = θ[(p + 1):(2p)]
@@ -2168,12 +2238,25 @@ observed curvature goes negative the site precision can approach singularity, so
 smallest eigenvalue is below `ZI_LAPLACE_EIGMIN_FLOOR` is a failed evaluation (as on the
 `zi_nbinom2()` route), and an optimum within 10% of the floor is reported
 `converged = false`. `:fisher` is unchanged and unguarded.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref).
+Start 1 is the usual SVD warm start; starts `2:n_init` use seeded lower-triangular
+`0.3 * randn` loadings. Fit time is roughly `n_init` times the single-start time. A start
+that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
-function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
+function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_zinb_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_zinb_gllvm_start, Y, K, n_init, kwargs; startkw = :_Λ_init)
+end
+
+function _fit_zinb_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _Λ_init = nothing)
     Y = _ordinary_response(Y; caller = "fit_zinb_gllvm")
     _refuse_mask_route("fit_zinb_gllvm", mask)
     p, n = size(Y)
@@ -2184,6 +2267,7 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     _check_twopart_support("fit_zinb_gllvm", Y, _tp_count_ok, "non-negative integer counts")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K; offset = offset)
+    Λc0 = _n_init_loading_start(Λc0, _Λ_init, p, K, "fit_zinb_gllvm")
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0), log(10.0))
     function negll(θ)
         βz = θ[1:p]; βc = θ[(p + 1):(2p)]
@@ -2531,12 +2615,25 @@ family the observed count-part weight is not yet specialised, so both selectors
 currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
 DeltaGamma is the only two-part family whose observed weight is implemented).
 Exposing the kwarg is the measurement prerequisite for closing that gap.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref).
+Start 1 is the usual SVD warm start; starts `2:n_init` use seeded lower-triangular
+`0.3 * randn` loadings. Fit time is roughly `n_init` times the single-start time. A start
+that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
-function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N::Integer,
+function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_zib_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_zib_gllvm_start, Y, K, n_init, kwargs; startkw = :_Λ_init)
+end
+
+function _fit_zib_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _Λ_init = nothing)
     Y = _ordinary_response(Y; caller = "fit_zib_gllvm")
     _refuse_mask_route("fit_zib_gllvm", mask)
     p, n = size(Y)
@@ -2547,6 +2644,7 @@ function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N:
     _check_twopart_support("fit_zib_gllvm", Y, _tp_count_ok, "integer counts 0..N")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zib_warmstart(Y, N, K; offset = offset)
+    Λc0 = _n_init_loading_start(Λc0, _Λ_init, p, K, "fit_zib_gllvm")
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0))
     function negll(θ)
         βz = θ[1:p]; βc = θ[(p + 1):(2p)]

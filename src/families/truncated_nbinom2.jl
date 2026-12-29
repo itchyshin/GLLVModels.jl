@@ -305,8 +305,21 @@ there, the higher-loglik of the two fits is reported with `converged = false` an
 warning. An estimate of `r` below 1e-6 (the dispersion boundary: extreme
 overdispersion) is reported with `converged = false` and a warning; above 1e6 (the
 Poisson limit, where `r` is not identified) the fit only warns.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref)
+(start 1 is the usual warm start or your `Λ_init`; starts `2:n_init` use seeded
+lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init` times the
+single-start time. A start that throws is skipped; if all of starts `2:n_init` fail, the first
+fit is returned.
 """
-function fit_truncated_nbinom2_gllvm(Y::AbstractMatrix; K::Integer,
+function fit_truncated_nbinom2_gllvm(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_truncated_nbinom2_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_truncated_nbinom2_gllvm_start, Y, K, n_init, kwargs)
+end
+
+function _fit_truncated_nbinom2_gllvm_start(Y::AbstractMatrix; K::Integer,
         link::Link = LogLink(), mask = nothing, offset = nothing,
         hessian::Symbol = :observed,
         eigmin_floor::Real = TRUNCNB2_LAPLACE_EIGMIN_FLOOR,

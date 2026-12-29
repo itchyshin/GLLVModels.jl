@@ -21,15 +21,27 @@ probabilities and `simulate` returns counts using retained trials. At new sites,
 provide trials and offsets explicitly when training used nonunit/nonzero values.
 The original seed43 five-node R/Julia comparison remains a known failed gate;
 this API is not a full parity or calibrated-inference claim.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref)
+(start 1 is the usual warm start or your `Λ_init`; starts `2:n_init` use seeded
+lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init` times the
+single-start time. A start that throws is skipped; if all of starts `2:n_init` fail, the first
+fit is returned. `n_init > 1` is not available with `aghq`
+(`aghq_control.multistart` is its own multistart).
 """
-function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),kwargs...)
+function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=false,aghq_control=(;),kwargs...)
     Y = _ordinary_response(Y; caller = "fit_binomial_gllvm")
+    n_init>=1 || throw(ArgumentError("fit_binomial_gllvm: n_init must be at least 1; got $n_init"))
     kwargs=_entry_offset_kwargs(kwargs,Y,"fit_binomial_gllvm")
     request=_aghq_request(aghq);c=_aghq_controls(aghq_control)
+    n_init>1 && request!==:off && throw(ArgumentError(
+        "fit_binomial_gllvm: n_init > 1 is not available with aghq; use aghq_control=(multistart=true,)"))
     if request!==:off && isfinite(get(kwargs,:loading_ridge,Inf))
         throw(ArgumentError("fit_binomial_gllvm: loading_ridge is not supported together with aghq (aghq != false)"))
     end
-    request===:off && return _fit_binomial_gllvm_laplace(Y;K=K,kwargs...)
+    request===:off && return _best_of_starts(_fit_binomial_gllvm_laplace, Y, K, n_init, kwargs)
     c=_aghq_controls(merge(c,(mode_maxiter=get(kwargs,:newton_maxiter,c.mode_maxiter),mode_tol=get(kwargs,:newton_tol,c.mode_tol))))
     base_controls=deepcopy((;kwargs...))
     p,n=size(Y);k=request===:auto ? 5 : request

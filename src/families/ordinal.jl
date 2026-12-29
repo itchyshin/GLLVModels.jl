@@ -828,8 +828,21 @@ init. Unsupported links throw `ArgumentError` before response access. `Y` may al
 `Union{Missing, Float64}` matrix: the mask is derived from `missing`, and whole-valued floats
 (3.0) are converted to `Int`; a non-whole or non-finite observed cell is an `ArgumentError`.
 `mask` goes through the shared `_resolve_obs_mask`, as in the other families.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref)
+(start 1 is the usual warm start or your `Λ_init`; starts `2:n_init` use seeded
+lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init` times the
+single-start time. A start that throws is skipped; if all of starts `2:n_init` fail, the first
+fit is returned.
 """
-function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
+function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_ordinal_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_ordinal_gllvm_start, Y, K, n_init, kwargs)
+end
+
+function _fit_ordinal_gllvm_start(Y::AbstractMatrix{<:Integer}; K::Integer,
         link::Link = LogitLink(), Λ_init = nothing, mask = nothing,
         X_lv::Union{Nothing, AbstractMatrix} = nothing,
         alpha_lv_init = nothing, C::Union{Nothing, Integer} = nothing,
@@ -998,8 +1011,21 @@ trait gives a warning, whatever `C` is. Only `LogitLink()` and `ProbitLink()`
 are supported; other links throw `ArgumentError` before response access. The shared-cutpoint
 [`fit_ordinal_gllvm`](@ref) is preserved for experiments and old tests. `Y` may also be a `Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats
 are converted to `Int`; a non-whole or non-finite observed cell is an `ArgumentError`).
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref)
+(start 1 is the usual warm start or your `Λ_init`; starts `2:n_init` use seeded
+lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init` times the
+single-start time. A start that throws is skipped; if all of starts `2:n_init` fail, the first
+fit is returned.
 """
-function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
+function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_ordinal_gllvm_pertrait: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_ordinal_gllvm_pertrait_start, Y, K, n_init, kwargs)
+end
+
+function _fit_ordinal_gllvm_pertrait_start(Y::AbstractMatrix{<:Integer}; K::Integer,
         link::Link = LogitLink(), Λ_init = nothing, mask = nothing,
         C::Union{Nothing, Integer, AbstractVector{<:Integer}} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,

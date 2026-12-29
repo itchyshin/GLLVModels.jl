@@ -350,7 +350,7 @@ end
 # Only the keywords that fitter takes are forwarded; every other structural or
 # dispersion route is refused here rather than silently ignored.
 const _PER_COLUMN_KWARGS = (:links, :N, :offset, :β_init, :Λ_init, :dispersion_init,
-                            :g_tol, :iterations, :newton_maxiter, :newton_tol)
+                            :g_tol, :iterations, :newton_maxiter, :newton_tol, :n_init)
 
 function _fit_gllvm_per_column(Y, family::AbstractVector; K, num_lv, row_eff, disp_group,
         pervar, grouping, unit, unit_obs, cluster, cluster2, phylo, phylo_rank, phylo_mode,
@@ -583,7 +583,7 @@ accepted there. Weights are supported on the Poisson Laplace route only
 `Binomial()`, `NegativeBinomial()`, `Gamma()`, `Beta()`); the fit shares one `K`-dimensional
 latent block across the rows and is [`fit_mixed_gllvm`](@ref), which it returns
 (`MixedFamilyFit`). A homogeneous vector gives the single-family fit. Accepted keywords:
-`K` (or `num_lv`), `links`, `N`, `offset`, and the optimiser controls of `fit_mixed_gllvm`;
+`K` (or `num_lv`), `links`, `N`, `offset`, `n_init`, and the optimiser controls of `fit_mixed_gllvm`;
 `row_eff`, `disp_group`, `pervar`, `grouping`, `phylo`, `weights` and the like throw an
 `ArgumentError`.
 
@@ -1016,8 +1016,13 @@ _fit_gllvm(::NegativeBinomial, Y::AbstractMatrix; kwargs...) = fit_nb_gllvm(Y; k
 _fit_gllvm(::Beta,     Y::AbstractMatrix; kwargs...) = fit_beta_gllvm(Y; kwargs...)
 # `aghq` / `aghq_control` are peeled here so the Laplace fitter's keyword set is
 # untouched; `aghq = false` (default) is exactly the previous call.
-function _fit_ordinal_route(Y::AbstractMatrix; aghq = false, aghq_control = (;), kwargs...)
-    _aghq_request(aghq) === :off && return fit_ordinal_gllvm_pertrait(Y; kwargs...)
+function _fit_ordinal_route(Y::AbstractMatrix; aghq = false, aghq_control = (;), n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_gllvm: n_init must be at least 1; got $n_init"))
+    if _aghq_request(aghq) === :off
+        return fit_ordinal_gllvm_pertrait(Y; n_init = n_init, kwargs...)
+    end
+    n_init > 1 && throw(ArgumentError(
+        "fit_gllvm: n_init > 1 is not available with aghq; use aghq_control=(multistart=true,)"))
     return fit_ordinal_gllvm_pertrait_aghq(Y; aghq = aghq, aghq_control = aghq_control, kwargs...)
 end
 _fit_gllvm(::Ordinal,  Y::AbstractMatrix; kwargs...) = _fit_ordinal_route(Y; kwargs...)
@@ -1054,9 +1059,13 @@ _fit_gllvm(::DeltaLogNormal, Y::AbstractMatrix; disp_group = :species, kwargs...
 # `aghq` / `aghq_control` are peeled here so the Laplace fitter's keyword set is
 # untouched; `aghq = false` (default) is exactly the previous call.
 function _fit_delta_gamma_route(Y::AbstractMatrix; disp_group = :species, aghq = false,
-        aghq_control = (;), kwargs...)
-    _aghq_request(aghq) === :off &&
-        return fit_delta_gamma_gllvm(Y; disp_group = disp_group, kwargs...)
+        aghq_control = (;), n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_gllvm: n_init must be at least 1; got $n_init"))
+    if _aghq_request(aghq) === :off
+        return fit_delta_gamma_gllvm(Y; disp_group = disp_group, n_init = n_init, kwargs...)
+    end
+    n_init > 1 && throw(ArgumentError(
+        "fit_gllvm: n_init > 1 is not available with aghq; use aghq_control=(multistart=true,)"))
     return fit_delta_gamma_gllvm_aghq(Y; disp_group = disp_group, aghq = aghq,
                                       aghq_control = aghq_control, kwargs...)
 end

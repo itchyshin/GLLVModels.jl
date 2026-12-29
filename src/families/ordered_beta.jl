@@ -480,8 +480,21 @@ refuses with an `ArgumentError`. A completed fit on such data is also reported a
 not converged (`converged = false`), even if the optimiser accepted the step.
 Nearly constant interior data are not refused, but a fitted `φ` above `1e12` (or
 non-finite) is reported as `converged = false` with `loglik = -Inf`.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref)
+(start 1 is the usual warm start or your `Λ_init`; starts `2:n_init` use seeded
+lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init` times the
+single-start time. A start that throws is skipped; if all of starts `2:n_init` fail, the first
+fit is returned.
 """
-function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
+function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_ordered_beta_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_ordered_beta_gllvm_start, Y, K, n_init, kwargs)
+end
+
+function _fit_ordered_beta_gllvm_start(Y::AbstractMatrix; K::Integer,
         c0_init::Real = -1.0, c1_init::Real = 1.0, mask = nothing,
         β_init = nothing, Λ_init = nothing, φ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
