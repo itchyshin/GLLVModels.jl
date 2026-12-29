@@ -393,7 +393,7 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
         σ²_B_init::Real = 0.5, σ²_W_init::Real = 0.5,
         g_tol::Real = 1e-8, iterations::Integer = _TWOLEVEL_ITERATIONS,
         lambda_constraint = nothing, lambda_constraint_W = nothing)
-    _refuse_na_response("fit_twolevel_gaussian", y)
+    _refuse_na_response("fit_twolevel_gaussian", y; nan = true)
     p, ntot = size(y)
     length(individual) == ntot ||
         throw(DimensionMismatch("individual length must equal n_obs = $ntot"))

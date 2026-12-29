@@ -395,6 +395,7 @@ function fit_grouped_gaussian(Y::AbstractMatrix{<:Real}; mask = nothing, terms,
         X=nothing, coefficient_names=nothing, start=nothing,
         g_tol::Real=1e-5, iterations::Integer=100)
     _refuse_mask_route("fit_grouped_gaussian", mask)
+    _refuse_na_response("fit_grouped_gaussian", Y; nan = true)
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("grouped fitting needs at least one trait and two observations"))
     all(isfinite, Y) || throw(ArgumentError("grouped fitting requires finite complete responses"))
