@@ -40,6 +40,7 @@ include("phy_unique_modes.jl")           # mode search for the has_phy_unique sc
 include("fit.jl")
 include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
+include("aireml.jl")          # AI-REML search used by fit_gaussian_reml(algorithm = :ai_reml)
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
 include("twolevel.jl")                    # Gaussian two-level (between/within-individual) reduced-rank decomposition
