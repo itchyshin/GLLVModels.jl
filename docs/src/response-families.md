@@ -200,6 +200,13 @@ For count data (`Y` a `p × n` integer matrix). Uses a log link and a Laplace
 marginal. Poisson GLLVMs are a natural starting point for species-abundance
 matrices before considering overdispersion.
 
+On the Poisson Laplace route only, pass `weights` to multiply each observed cell's
+conditional log-density by its weight (see [`fit_gllvm`](@ref)). With `K = 0`, integer site
+weights match stacking duplicate sites, and a constant weight scales `loglik` by that
+constant. With `K ≥ 1` the weight is inside the latent integral, so integer weights are
+not frequency weights and a constant weight does not scale `loglik` by that constant (same
+convention as gllvmTMB).
+
 ### Zero-truncated Poisson — `TruncatedPoisson()`
 
 
@@ -611,8 +618,11 @@ packed vector is contrast-major, `[β₂…β_K; γ₂; …; γ_K]`, of length
 directly on `fit_multinomial_gllvm` and passes through `fit_gllvm`. The
 returned `MultinomialFit` carries `β` (length `K−1`), `γ` (`(K−1)×p`),
 `n_categories`, `link`, `loglik`, `converged`, `iterations`, and
-`theta_packed`; there are no loadings on that route. Multinomial fits have no Wald
-confidence-interval dispatch and no R-bridge route.
+`theta_packed`; there are no loadings on that route. After a fit, `predict`,
+`fitted`, `residuals`, and `simulate` work on the training data; `getLV(fit, Y)`
+returns an `n×0` score matrix because that route has no latent variables.
+Covariate `predict` and `residuals` need the training `X`. Multinomial fits have
+no Wald confidence-interval dispatch and no R-bridge route.
 
 One shared site factor is a separate **EXPERIMENTAL** fitter,
 [`fit_multinomial_gllvm_latent`](@ref). It is not selected by
@@ -863,6 +873,18 @@ on the family marker when using `fit_gllvm`; use the `nu` keyword on
 payload** — it is always estimated (returned as `fit.σ`), so `StudentTFamily(4.0)`
 and `StudentTFamily(4.0, 9.0)` give the same fit; seed it with `σ_init` on the
 named fitter instead.
+
+The identity link is the only one; any other `link` is an `ArgumentError`. With
+one site, or with many exactly equal responses in a trait (zeros, ratings,
+rounded data), the likelihood can rise without limit as `σ` goes to zero. A check
+after the search looks for this. If `σ` has not settled at a maximum, the fit
+gives a warning and `converged = false`, also when that `σ` looks ordinary. With
+many equal responses, a larger fixed `ν`, such as `StudentTFamily(4.0)`, can give
+the likelihood a maximum. A fit at a proper local maximum stays converged,
+although the likelihood can be higher at a `σ` near zero. The check does not find
+a run-away fit without equal responses, as can happen with `K + 1` sites or fewer
+or data of exact low rank, so do not trust a very small `σ` there even with
+`converged = true`.
 
 Student-t is a **no-X** surface: `fit_gllvm` and `gllvm(@formula(y ~ 1), …)` are
 admitted. Shared and per-species dispersion are supported; this does not

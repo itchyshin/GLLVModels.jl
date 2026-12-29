@@ -337,7 +337,8 @@ For `Normal()`, `pervar=true` instead selects
 `fixed_residual_sd=c` passes an explicit fixed residual scale to this route;
 it does not choose R's data-dependent scale automatically. Categorical contrasts
 follow StatsModels' rank rules. Do not also supply `X` with a formula; every route
-throws an `ArgumentError` if you do.
+throws an `ArgumentError` if you do. After a `pervar=true` fit, `predict(fit, Y)` and
+`getLV(fit, Y)` work on the training data without `X`.
 The default shared-variance route uses the same design when the formula has
 covariates.
 With no covariates it reduces to the intercept-only fit. Supplied table columns

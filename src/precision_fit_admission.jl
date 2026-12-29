@@ -10,6 +10,29 @@ const _PRECISION_FIT_LOGDET_TOL = 1e-8
     throw(ArgumentError("$(tag): $(msg)"))
 end
 
+# The raw bundle exposes mutable CSC buffers. Validate them before sparse
+# indexing, symmetry checks or handing the arrays to a native factorizer.
+function _precision_fit_validate_csc(Q::SparseMatrixCSC)
+    pointers = Q.colptr
+    rows = rowvals(Q)
+    values = nonzeros(Q)
+    length(pointers) == size(Q, 2) + 1 && first(pointers) == 1 &&
+        length(rows) == length(values) && last(pointers) == length(values) + 1 &&
+        issorted(pointers) || _precision_fit_input_gate("GJL-GATE-PRECISION-FIT-DIM",
+            "Q has inconsistent sparse column pointers or storage lengths")
+    for j in 1:size(Q, 2)
+        previous = 0
+        for k in pointers[j]:(pointers[j + 1] - 1)
+            row = rows[k]
+            previous < row <= size(Q, 1) || _precision_fit_input_gate(
+                "GJL-GATE-PRECISION-FIT-DIM",
+                "Q sparse row indices must be in bounds and strictly increasing within each column")
+            previous = row
+        end
+    end
+    return nothing
+end
+
 """
     _validate_precision_fit_input(phy::PrecisionPhy) -> PrecisionPhy{Float64}
 
@@ -32,6 +55,7 @@ function _validate_precision_fit_input(phy::PrecisionPhy)
     size(Q) == (n_aug, n_aug) ||
         _precision_fit_input_gate("GJL-GATE-PRECISION-FIT-DIM",
             "Q has size $(size(Q)); expected ($(n_aug), $(n_aug))")
+    _precision_fit_validate_csc(Q)
     all(isfinite, nonzeros(Q)) ||
         _precision_fit_input_gate("GJL-GATE-PRECISION-FIT-NONFINITE",
             "Q entries must be finite")
@@ -48,7 +72,7 @@ function _validate_precision_fit_input(phy::PrecisionPhy)
     length(labels) == n_aug ||
         _precision_fit_input_gate("GJL-GATE-PRECISION-FIT-LABEL",
             "node_labels length ($(length(labels))) must equal n_aug ($(n_aug))")
-    all(!isempty, labels) ||
+    all(label -> !isempty(strip(label)), labels) ||
         _precision_fit_input_gate("GJL-GATE-PRECISION-FIT-LABEL",
             "node_labels must be non-empty strings")
 
@@ -85,7 +109,8 @@ function _validate_precision_fit_input(phy::PrecisionPhy)
         _precision_fit_input_gate("GJL-GATE-PRECISION-FIT-LOGDET",
             "could not independently verify shipped log_det")
     end
-    abs_diff <= _PRECISION_FIT_LOGDET_TOL ||
+    isfinite(recomputed) && isfinite(shipped) && isfinite(abs_diff) &&
+        abs_diff <= _PRECISION_FIT_LOGDET_TOL ||
         _precision_fit_input_gate("GJL-GATE-PRECISION-FIT-LOGDET",
             "shipped log_det ($(shipped)) disagrees with recomputed ($(recomputed)) by $(abs_diff)")
 
