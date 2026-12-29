@@ -8094,10 +8094,9 @@ binomial_fit_long <- gllvmTMB(
 )
 ```
 
-In Julia, the long formula accepts the complete count grid
-with its response and unit keys. For grouped binomial data,
-pass trials as a response-by-unit matrix in fitted label order.
-Build that matrix from the same successes and failures.
+In Julia, give the long formula the same complete count grid
+with its response and unit keys. The grouped binomial formula
+keeps both count columns together.
 
 ```julia
 function to_long(wide)
@@ -8117,13 +8116,9 @@ poisson_fit_long = gllvm(@formula(value ~ 1), poisson_long;
 nb_fit_long = gllvm(@formula(value ~ 1), nb_long;
                     K = 1, response = :response, unit = :unit, family = zi_nbinom2())
 
-units = sort(unique(binomial_long.unit))
-cell_keys = zip(binomial_long.response, binomial_long.unit)
-trial_counts = Dict(zip(cell_keys, binomial_long.value .+ binomial_long.failures))
-trials = [trial_counts[(name, id)] for name in ("a", "b", "c"), id in units]
 binomial_fit_long = gllvm(
-    @formula(value ~ 1), binomial_long; K = 1, response = :response, unit = :unit,
-    family = zi_binomial(), trials,
+    :(cbind(value, failures) ~ 1), binomial_long;
+    K = 1, response = :response, unit = :unit, family = zi_binomial(),
 )
 ```
 
@@ -8143,6 +8138,9 @@ The rows identify which response each observation belongs to.
 ```r
 wide_design <- model.matrix(poisson_fit)
 long_design <- model.matrix(poisson_fit_long)
+wide_frame <- model.frame(binomial_fit)
+long_frame <- model.frame(binomial_fit_long)
+long_terms <- terms(binomial_fit_long)
 fits <- list(poisson_fit, nb_fit, binomial_fit,
              poisson_fit_long, nb_fit_long, binomial_fit_long)
 counts <- cbind(cells = vapply(fits, nobs, integer(1)),
@@ -8152,6 +8150,9 @@ counts <- cbind(cells = vapply(fits, nobs, integer(1)),
 ```julia
 wide_design = modelmatrix(poisson_fit)
 long_design = modelmatrix(poisson_fit_long)
+wide_frame = modelframe(binomial_fit)
+long_frame = modelframe(binomial_fit_long)
+long_terms = terms(binomial_fit_long)
 fits = (poisson_fit, nb_fit, binomial_fit,
         poisson_fit_long, nb_fit_long, binomial_fit_long)
 counts = (; cells = nobs.(fits), residual_df = dof_residual.(fits))
@@ -8162,9 +8163,13 @@ row per response within each fitted unit. R's column names may use
 the synthetic wide response label or the name in the long formula.
 The residual count subtracts all free fitted coordinates, including the
 structural-zero intercepts, loadings, and NB2 dispersion where applicable.
-For grouped binomial, use positive trial totals to compare the two packages.
-R refuses zero trials. A supplied zero-trial cell in Julia remains a row
-in the design and observation count and contributes no binomial information.
+The grouped binomial frame in Julia has separate count columns. Use
+`modelframe(fit; format = :r_table)` for a single two-column matrix of
+successes and failures, as in R. In both packages the long count-pair formula
+requires positive trial totals. Julia also accepts a single success column
+with a separate response-by-unit `trials` matrix. On that route a zero-trial
+cell remains in the design and observation count and contributes no
+binomial information.
 
 ### [Read zero-inflated binomial probabilities](@id predict-zi-training)
 

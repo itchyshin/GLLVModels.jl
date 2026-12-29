@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Zero-inflated training frames (2026-12-29, local API parity lane).** Ordinary complete wide and long formulas report the measured counts and count-intercept terms. Long zero-inflated binomial accepts paired counts. Both R builds and 357 focused and neighboring Julia assertions passed. See docs/dev-log/after-task/2026-12-29-zi-training-frame.md.
 - **Zero-inflated training designs (2026-12-29, local API parity lane).** Ordinary wide and long zero-inflated fits report their count-intercept designs, fitted cells and residual degrees of freedom. All 40 Julia assertions and both R runs passed. The native zero-trial row count is documented. See docs/dev-log/after-task/2026-12-29-zi-training-design.md.
 
 - **Long Julia-engine Wald reports (2026-12-29, local API parity lane).** Complete retained long Gaussian fits now expose the Julia-engine Wald matrix while the native call retains fixed-effect rows. Both R JuliaCall builds and all 57 focused and neighboring Julia assertions passed. See docs/dev-log/after-task/2026-12-29-bridge-wald-reader-layouts.md.

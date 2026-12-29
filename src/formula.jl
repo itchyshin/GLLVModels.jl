@@ -637,6 +637,10 @@ fits with response intercepts, pass `keep_data = true` and
 `missing = miss_control(response = "include")` to report missing responses in
 source row order with [`predict_missing`](@ref). For grouped binomial
 observations use the quoted formula `:(cbind(successes, failures) ~ 1)`.
+For complete zero-inflated binomial data, use
+`:(cbind(successes, failures) ~ 1)` or supply a success column and a
+response-by-unit `trials` matrix. Zero-inflated formula fits retain their
+count frame for `modelframe` and count-intercept terms for `terms`.
 Use `disp_group = :response` to match the R response-specific Gamma shapes.
 On the retained Poisson route, use a named `weights` column or one weight per
 submitted row. These are likelihood weights. A measured count with zero
@@ -736,10 +740,13 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
         return fit_temporal_gllvm(long_data; formula, temporal, trait, unit = unit_col, options...)
     end
     cols = Tables.columntable(long_data)
-    paired = retain_response && family isa Binomial && formula.lhs isa StatsModels.FunctionTerm
+    paired = ((retain_response && family isa Binomial) || family isa ZiBinomial) &&
+             formula.lhs isa StatsModels.FunctionTerm
     if paired
         spec = _wide_response_term(formula.lhs.exorig, family)
-        haskey(kwargs, :N) && throw(ArgumentError("Supply trial counts through the formula or N, not both."))
+        trial_keyword = family isa ZiBinomial ? :trials : :N
+        (haskey(kwargs, :N) || haskey(kwargs, trial_keyword)) &&
+            throw(ArgumentError("Supply trial counts through the formula or $trial_keyword, not both."))
         value_key = spec.success
     else
         formula.lhs isa Term || throw(ArgumentError(
@@ -865,7 +872,7 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
         kwargs = merge((; kwargs...), (; disp_group = groups))
     end
     if paired
-        kwargs = merge((; kwargs...), (; N = trials))
+        kwargs = merge((; kwargs...), NamedTuple{(trial_keyword,)}((trials,)))
         formula = FormulaTerm(Term(value_key), formula.rhs)
     end
     if retain_pervar && any(ismissing, Y)
@@ -885,7 +892,15 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
     end
     fit = gllvm(formula, Y, site_data; family, K, contrasts, kwargs...)
     if fit isa ZiFit
-        return _zi_with_training_grid(fit, Y, response_levels, unit_levels, unit_key; is_wide = false)
+        outcome_key = value_key
+        if paired
+            outcome_key = _RetainedBinomialOutcome(value_key, spec.other, spec.total)
+        elseif family isa ZiBinomial
+            other = first(name for name in (:failures, :trials, :total) if name ∉ (value_key, response_key))
+            outcome_key = _RetainedBinomialOutcome(value_key, other, other !== :failures)
+        end
+        return _zi_with_training_grid(fit, Y, response_levels, unit_levels, unit_key;
+                                     is_wide=false, response_column=response_key, outcome_key)
     end
     keep_data || return fit
     if retain_pervar

@@ -104,11 +104,12 @@ function _retained_measured_rows(object::_RetainedResponseFit)
     return rows
 end
 
-function _retained_training_columns(object::_RetainedResponseFit, format)
+_retained_training_columns(object::_RetainedResponseFit, format) =
+    _retained_training_columns(object.outcome_key, object.response_key, object.source_order === nothing, format)
+
+function _retained_training_columns(outcome, response, is_wide, format)
     format in (:native, :r_table) || throw(ArgumentError("Use format=:native or :r_table."))
-    outcome = object.outcome_key
-    response = object.response_key
-    if format === :r_table && object.source_order === nothing
+    if format === :r_table && is_wide
         outcome = outcome isa Symbol ? Symbol(".y_wide_") :
                   _RetainedBinomialOutcome(Symbol(".succ_wide_"), Symbol(".fail_wide_"), false)
         response = :trait
@@ -156,21 +157,22 @@ function modelframe(object::_RetainedResponseFit; format=:native, rule=:native)
     p = size(object.responses, 1)
     y = collect(skipmissing(vec(object.responses)[rows]))
     labels = object.response_labels[mod1.(rows, p)]
-    if outcome isa Symbol
-        frame = NamedTuple{(outcome, response)}((y, labels))
-        name = object.offset_column
-        name === nothing && return frame
-        return merge(frame, NamedTuple{(name,)}((object.fit.offset[rows],)))
-    end
+    trials = outcome isa Symbol ? nothing : vec(object.trials)[rows]
+    frame = _retained_outcome_frame(outcome, response, y, labels, trials, format)
+    name = object.offset_column
+    outcome isa Symbol && name !== nothing || return frame
+    return merge(frame, NamedTuple{(name,)}((object.fit.offset[rows],)))
+end
 
-    trials = vec(object.trials)[rows]
+function _retained_outcome_frame(outcome, response, y, labels, trials, format)
+    outcome isa Symbol && return NamedTuple{(outcome, response)}((y, labels))
     failures = trials .- y
     if format === :r_table
         other = outcome.other_is_total ? "$(outcome.other) - $(outcome.success)" : string(outcome.other)
         pair = Symbol("cbind($(outcome.success), $other)")
         return NamedTuple{(pair, response)}((hcat(y, failures), labels))
     end
-    other = outcome.other_is_total ? trials : failures
+    other = outcome.other_is_total ? copy(trials) : failures
     return NamedTuple{(outcome.success, outcome.other, response)}((y, other, labels))
 end
 
@@ -202,6 +204,10 @@ retains both count terms in its left-hand side. Names follow the selected model 
 function terms(object::_RetainedResponseFit; format=:native, rule=:native)
     _check_training_design_rule(rule)
     outcome, response = _retained_training_columns(object, format)
+    return _retained_outcome_terms(outcome, response)
+end
+
+function _retained_outcome_terms(outcome, response)
     lhs = outcome isa Symbol ? Term(outcome) : _retained_binomial_term(outcome)
     return lhs ~ (StatsModels.ConstantTerm(0) + Term(response))
 end
@@ -471,11 +477,11 @@ end
 
 # `cbind` is formula syntax. Its two columns are read by the same count
 # parser that the wide route uses, without evaluating a Julia cbind call.
-function _fit_quoted_retained_binomial(formula, data; family, response, unit, kwargs...)
+function _fit_quoted_long_binomial(formula, data; family, response, unit, kwargs...)
     _, lhs, rhs = formula.args
     rhs === 1 || throw(ArgumentError("Use cbind(successes, failures) ~ 1 and specify latent rank with K."))
     spec = _wide_response_term(lhs, family)
-    term = StatsModels.FunctionTerm(hcat, [Term(spec.success), Term(spec.other)], lhs)
+    term = _retained_binomial_term(_RetainedBinomialOutcome(spec.success, spec.other, spec.total))
     return gllvm(FormulaTerm(term, StatsModels.ConstantTerm(1)), data; family, response, unit, kwargs...)
 end
 

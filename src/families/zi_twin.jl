@@ -319,11 +319,13 @@ function zi_marginal_loglik_laplace(family::_ZiTwinFamily, Y::AbstractMatrix,
     return acc
 end
 
-struct _ZiTrainingGrid
+struct _ZiTrainingGrid{O}
     values::Matrix{Float64}
     responses::Vector{String}
     units::Vector{String}
     unit_column::Symbol
+    response_column::Symbol
+    outcome_key::O
     is_wide::Bool
 end
 

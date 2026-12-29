@@ -21,7 +21,7 @@
     end
 
     zero_values = copy(binomial_long.value)
-    zero_trials = copy(trials)
+    zero_trials = copy(binomial_fit_long.trials)
     zero_values[2] = 0
     zero_trials[1,2] = 0
     zero = gllvm(

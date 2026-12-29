@@ -229,7 +229,7 @@ shows how Julia reports ordinary likelihood and an explicitly selected variation
 The [Julia-engine coefficient and likelihood example](docs/src/gllvmtmb-parity.md#bridge-coefficients-and-likelihood)
 shows the explicit report formats for the checked Gaussian and Poisson fits.
 The [zero-inflated design example](docs/src/gllvmtmb-parity.md#zi-training-design)
-shows fitted count intercepts and residual degrees of freedom in both layouts.
+shows training counts, count-intercept terms and residual degrees of freedom in both layouts.
 The [paired Wald interval example](docs/src/gllvmtmb-parity.md#bridge-wald-intervals)
 shows the labeled report from ordinary Julia `confint` on both layouts.
 The [paired fit summary example](docs/src/gllvmtmb-parity.md#bridge-summary)
@@ -284,7 +284,7 @@ reuses an R prior table for a Julia factor and its interactions. The
 [paired ridge example](docs/src/gllvmtmb-parity.md#fixed-prior-ridge) fits a
 zero-centered coefficient penalty on the same scale in both packages.
 The [paired zero-inflated example](docs/src/gllvmtmb-parity.md#fit-wide-zero-inflated)
-uses the same explicit link names and wide response formulas. The
+uses explicit link names and pairs binomial successes and failures in both layouts. The
 [paired prediction example](docs/src/gllvmtmb-parity.md#predict-zi-training)
 shows how to request grouped-binomial probabilities. The
 [new-data example](docs/src/gllvmtmb-parity.md#predict-zi-newdata) shows

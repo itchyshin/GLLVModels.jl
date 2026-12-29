@@ -1017,13 +1017,13 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
                                              unit, response, kernel_env, kernel_labels, kwargs...)
         end
     end
-    if family isa Binomial && get(kwargs, :keep_data, false) === true &&
+    if (family isa ZiBinomial || (family isa Binomial && get(kwargs, :keep_data, false) === true)) &&
        Meta.isexpr(formula, :call, 3) && first(formula.args) === :~ &&
        Meta.isexpr(formula.args[2], :call) && first(formula.args[2].args) === :cbind
         ismissing(disp_group) && offset === nothing && weights === nothing &&
             isempty(kernel_env) && kernel_labels === nothing ||
-            throw(ArgumentError("The retained long binomial formula does not take weights, offsets, dispersion groups or kernels."))
-        return _fit_quoted_retained_binomial(formula, data; family, response, unit, kwargs...)
+            throw(ArgumentError("The long binomial count-pair formula does not take weights, offsets, dispersion groups or kernels."))
+        return _fit_quoted_long_binomial(formula, data; family, response, unit, kwargs...)
     end
     retain_response = family isa _RetainedResponseFamily && get(kwargs, :keep_data, false) === true &&
                       all(key -> key in (:keep_data, :missing), keys(kwargs))
@@ -1165,9 +1165,12 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
 end
 
 
-function _zi_with_training_grid(fit::ZiFit, Y, responses, units, unit_column; is_wide = true)
+function _zi_with_training_grid(fit::ZiFit, Y, responses, units, unit_column;
+                                is_wide=true, response_column=:response,
+                                outcome_key=fit.family === :zi_binomial ?
+                                    _RetainedBinomialOutcome(:successes, :failures, false) : :value)
     grid = _ZiTrainingGrid(Matrix{Float64}(Y), string.(collect(responses)),
-                           string.(collect(units)), unit_column, is_wide)
+                           string.(collect(units)), unit_column, response_column, outcome_key, is_wide)
     return ZiFit(fit.family, fit.β, fit.Λ, fit.logit_zi, fit.zi, fit.phi, fit.trials, fit.loglik,
                  fit.converged, fit.iterations, fit.min_site_eigen, fit.eigmin_floor, grid)
 end
@@ -2423,9 +2426,7 @@ fit. The columns follow the fitted response order. The rows run through the
 responses within each fitted unit and include all supplied count cells.
 """
 function modelmatrix(fit::ZiFit)
-    grid = fit.training
-    grid === nothing && throw(ArgumentError(
-        "modelmatrix requires a wide or long zero-inflated formula fit with a retained training grid."))
+    grid = _zi_report_grid(fit, :modelmatrix)
     responses, units = size(grid.values)
     return repeat(Matrix{Float64}(I, responses, responses), units, 1)
 end

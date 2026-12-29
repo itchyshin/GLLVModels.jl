@@ -1,3 +1,40 @@
+function _zi_report_grid(fit::ZiFit, accessor)
+    grid = fit.training
+    grid === nothing && throw(ArgumentError(
+        "$accessor requires a wide or long zero-inflated formula fit with a retained training grid."))
+    return grid
+end
+
+"""
+    modelframe(fit::ZiFit; format=:native)
+
+Return the counts and response labels of a zero-inflated formula fit in
+`modelmatrix(fit)` row order. A grouped binomial frame retains both count
+columns. With `format = :r_table`, grouped binomial counts are returned as
+a single two-column matrix and wide fits use the R model-frame names.
+"""
+function modelframe(fit::ZiFit; format=:native)
+    grid = _zi_report_grid(fit, :modelframe)
+    outcome, response = _retained_training_columns(grid.outcome_key, grid.response_column, grid.is_wide, format)
+    y = vec(copy(grid.values))
+    labels = repeat(grid.responses, size(grid.values, 2))
+    trials = fit.family === :zi_binomial ? vec(fit.trials) : nothing
+    return _retained_outcome_frame(outcome, response, y, labels, trials, format)
+end
+
+"""
+    terms(fit::ZiFit; format=:native)
+
+Return the count-intercept formula for a zero-inflated formula fit. The
+outcome and response-label names follow the selected `modelframe` view,
+including both count terms for grouped binomial.
+"""
+function terms(fit::ZiFit; format=:native)
+    grid = _zi_report_grid(fit, :terms)
+    outcome, response = _retained_training_columns(grid.outcome_key, grid.response_column, grid.is_wide, format)
+    return _retained_outcome_terms(outcome, response)
+end
+
 function _zi_training_counts(fit::ZiFit, y)
     if y === nothing
         fit.training === nothing && throw(ArgumentError("Supply the original response matrix as y."))

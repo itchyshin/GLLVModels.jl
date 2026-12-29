@@ -101,6 +101,11 @@ A quoted complete Gaussian relationship fit supplies `modelmatrix(fit)`,
 frame follow the submitted order. See the
 [paired structured design example](@ref gaussian-source-design).
 
+Complete zero-inflated formula fits supply `modelframe(fit)`, `terms(fit)`
+and `modelmatrix(fit)`. The grouped binomial long formula can pair
+successes and failures with `cbind`. See the
+[paired count design example](@ref zi-training-design).
+
 For fixed ordinal probit and logit, use `responses(...) ~ 1` in the
 wide formula or `@formula(value ~ 1)` with response and unit labels in
 long data. The [paired ordinal example](gllvmtmb-parity.md#fit-ordinal-probit-and-report-cutpoints)
