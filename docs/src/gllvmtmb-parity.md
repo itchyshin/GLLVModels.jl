@@ -2831,6 +2831,51 @@ count_ci = confint(count_fit, Y; rule = :gllvmtmb_julia, method = :wald, level =
                    parm = ["Lambda[4,1]", "beta[1]", "Lambda[4,1]"])
 ```
 
+For long data, use the same response order in R and Julia before
+selecting any coordinate by index. The Julia long formula sorts
+response labels. In this example the fourth response in the long
+formula is `r4`, while the fourth response in the wide formula above
+is `r2`. Keep the fitted response grid for the Gaussian interval report.
+
+```r
+response_names_long <- sort(c("r3", "r1", "r4", "r2"))
+to_long <- function(data) {
+  values <- stack(data[response_names_long])
+  data.frame(unit = rep(data$unit, times = length(response_names_long)),
+             response = values$ind, value = values$values)
+}
+long_formula <- value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE)
+gaussian_long <- gllvmTMB(long_formula, to_long(gaussian_data), unit = "unit",
+                         response = "response", family = gaussian(), engine = "julia")
+count_long <- gllvmTMB(long_formula, to_long(count_data), unit = "unit",
+                      response = "response", family = poisson(), engine = "julia")
+gaussian_ci_long <- confint(gaussian_long, method = "wald")
+count_ci_long <- confint(count_long, method = "wald", level = 0.90,
+                        parm = c("Lambda[4,1]", "beta[1]", "Lambda[4,1]"))
+```
+
+```julia
+response_names_long = sort(["r3", "r1", "r4", "r2"])
+function to_long(data, responses)
+    return (
+        unit = repeat(data.unit, length(responses)),
+        response = repeat(responses; inner = length(data.unit)),
+        value = vcat((getproperty(data, Symbol(label)) for label in responses)...),
+    )
+end
+gaussian_long = gllvm(@formula(value ~ 1), to_long(gaussian_data, response_names_long);
+                      K = 1, unit = :unit, response = :response, keep_data = true)
+count_grid = to_long(count_data, response_names_long)
+count_long = gllvm(@formula(value ~ 1), count_grid; K = 1, unit = :unit, response = :response,
+                   family = GLLVModels.Poisson())
+counts = Dict(zip(zip(count_grid.unit, count_grid.response), count_grid.value))
+Y_long = [counts[(id, label)] for label in response_names_long, id in sort(unique(count_grid.unit))]
+
+gaussian_ci_long = confint(gaussian_long; rule = :gllvmtmb_julia, method = :wald)
+count_ci_long = confint(count_long, Y_long; rule = :gllvmtmb_julia, method = :wald, level = 0.90,
+                        parm = ["Lambda[4,1]", "beta[1]", "Lambda[4,1]"])
+```
+
 With masked Julia Poisson data, pass the same response-by-unit mask used
 to fit the model. The R Julia engine uses a stored interval report if
 one was computed at fit time. Otherwise it refits with Wald. Julia's

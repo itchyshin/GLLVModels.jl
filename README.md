@@ -229,7 +229,7 @@ shows how Julia reports ordinary likelihood and an explicitly selected variation
 The [Julia-engine coefficient and likelihood example](docs/src/gllvmtmb-parity.md#bridge-coefficients-and-likelihood)
 shows the explicit report formats for the checked Gaussian and Poisson fits.
 The [paired Wald interval example](docs/src/gllvmtmb-parity.md#bridge-wald-intervals)
-shows the labeled report from ordinary Julia `confint`.
+shows the labeled report from ordinary Julia `confint` on both layouts.
 The [paired fit summary example](docs/src/gllvmtmb-parity.md#bridge-summary)
 shows the Julia-engine summary and point-estimate tables.
 The [paired training prediction example](docs/src/gllvmtmb-parity.md#bridge-training-prediction)

@@ -498,6 +498,11 @@ It is refused for `icc` too (#827), as gllvmTMB withdraws the repeatability prof
 [`repeatability_ci`](@ref) already makes). The penalty-based `profile_ci_derived`
 route that served them stays available as an exploratory internal function.
 
+For a complete long Gaussian formula fit retained with `keep_data = true`,
+`confint(fit; rule = :gllvmtmb_julia)` reports the R Julia-engine Wald bounds
+for observation residual SD and loadings. Select rows by exact report names
+or one-based positions in the fitted response order.
+
 ```julia
 fit = fit_gaussian_gllvm(y; K = 2)
 confint(fit, y)                                             # Wald, every term
@@ -514,7 +519,14 @@ function confint(fit::GllvmFit;
                  X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                  Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                  method = :wald,
+                 rule::Symbol = :native,
                  kwargs...)
+    if rule === :gllvmtmb_julia
+        (y === nothing && X === nothing && Σ_phy === nothing && isempty(kwargs)) ||
+            throw(ArgumentError("The retained long Gaussian bridge Wald rule uses the fitted responses and design."))
+        return _retained_gaussian_bridge_wald(fit, parm, method, level)
+    end
+    rule === :native || throw(ArgumentError("Use rule = :native or :gllvmtmb_julia."))
     return _confint_gaussian(fit, y, level, parm, X, Σ_phy, method, kwargs)
 end
 

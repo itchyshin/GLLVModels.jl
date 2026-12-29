@@ -1346,6 +1346,30 @@ function _julia_bridge_wald_method(method)
     throw(ArgumentError("The Julia bridge interval rule on this fit supports method = :wald."))
 end
 
+function _retained_gaussian_bridge_wald(fit::GllvmFit, parm, method, level)
+    _julia_bridge_wald_method(method)
+    saved = get(fit.pars, :training_frame, nothing)
+    info = saved === nothing ? nothing : get(saved, :comparison, nothing)
+    info === nothing && throw(ArgumentError(
+        "Julia bridge Wald intervals require a retained long Gaussian formula fit. Use keep_data = true."))
+    model = fit.model
+    record = _has_gaussian_record(fit) ? fit.integration : nothing
+    record !== nothing && !all(record.data.mask) && throw(ArgumentError(
+        "Julia bridge Wald intervals require a complete response grid on the retained long Gaussian route."))
+    ordinary_laplace = fit.integration === nothing ||
+        (record !== nothing && record.actual === :laplace && all(iszero, record.data.offset))
+    (info.ordinary && ordinary_laplace && model.K_W == model.K_phy == 0 &&
+     !model.has_diag && !model.has_phy_unique &&
+     get(fit.pars, :alpha_lv, nothing) === nothing &&
+     !any(something(get(fit.pars, :β_fixed, nothing), ()))) ||
+        throw(ArgumentError("The retained long Gaussian bridge Wald rule requires an ordinary unpenalized loadings-only fit."))
+    data = _gaussian_report_data(fit)
+    _require_complete_y("Julia bridge Wald intervals", data.Y)
+    ci = confint(fit, data.Y; X = data.X, level)
+    rows = findall(term -> !startswith(term, "beta["), ci.term)
+    return _julia_bridge_wald_matrix(ci, parm, level; rows)
+end
+
 function _julia_bridge_ci_indices(parm, terms)
     parm === nothing && return eachindex(terms)
     selectors = parm isa AbstractVector ? parm : [parm]

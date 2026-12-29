@@ -101,8 +101,10 @@ Dispersion parameters are estimated on the log scale internally; their interval
 
 Use the [paired confidence-interval example](gllvmtmb-parity.md#bridge-wald-intervals)
 to reproduce the Wald report from `gllvmTMB(..., engine = "julia")`.
-For a complete wide Gaussian fit, `confint(fit; rule = :gllvmtmb_julia)`
-reports the observation residual SD and loadings. For an ordinary
+For a complete Gaussian fit, `confint(fit; rule = :gllvmtmb_julia)`
+reports the observation residual SD and loadings. Use `keep_data = true`
+when fitting the long formula so the report can use its fitted responses
+and design. For an ordinary
 unweighted Poisson Laplace fit without offsets or predictor-informed
 scores, use `confint(fit, Y; rule = :gllvmtmb_julia)`. Pass the
 fitted mask if some measurements were unobserved.
