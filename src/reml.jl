@@ -90,6 +90,9 @@ end
 Result of [`fit_gaussian_reml`](@ref): GLS fixed effects `β` (length q), loadings `Λ`
 (p×K), residual SD `σ_eps`, the maximised `reml_loglik` (REML criterion), `converged`,
 `iterations`.
+
+`algorithm` is the search that produced the result: `:lbfgs`, `:ai_reml` or `:closed_form`.
+`fallback_used` is `true` when `:ai_reml` was requested but L-BFGS had to finish the fit.
 """
 struct GaussianREMLFit
     β::Vector{Float64}
@@ -98,7 +101,12 @@ struct GaussianREMLFit
     reml_loglik::Float64
     converged::Bool
     iterations::Int
+    algorithm::Symbol
+    fallback_used::Bool
 end
+
+GaussianREMLFit(β, Λ, σ_eps, reml_loglik, converged, iterations) =
+    GaussianREMLFit(β, Λ, σ_eps, reml_loglik, converged, iterations, :lbfgs, false)
 
 function Base.show(io::IO, f::GaussianREMLFit)
     p, K = size(f.Λ)
@@ -273,16 +281,31 @@ function _gaussian_reml_negloglik_and_grad!(G::AbstractVector, y::AbstractMatrix
 end
 
 """
-    fit_gaussian_reml(y, X; K, g_tol=1e-6, iterations=500) -> GaussianREMLFit
+    fit_gaussian_reml(y, X; K, algorithm=:lbfgs, g_tol=1e-6, iterations=500) -> GaussianREMLFit
 
 Fit a Gaussian GLLVM by REML over `[vec(Λ); log σ_eps]` (the fixed effects `β` are
 profiled out via GLS each step, so they are not optimised parameters). `y` is `p×n`;
 `X` the `p×n×q` fixed-effect design (include an intercept column to REML-adjust for
-trait means). Warm start = OLS `β` → PPCA on the residuals. MoreThuente line search
+trait means). Warm start = OLS `β` → PPCA on the residuals. HagerZhang line search
 with analytic Woodbury gradient.
+
+`algorithm` chooses how the REML criterion is maximised, not what is estimated. Both searches
+find a local maximum; with few sites there can be several.
+
+- `:lbfgs` (default): L-BFGS with the analytic gradient.
+- `:ai_reml`: average-information REML. Steps use the average of the observed and expected
+  information. If every trait has its own coefficients for the same site-level design (for
+  example trait intercepts only), the optimum has a closed form and no search is run. If the
+  search cannot finish, L-BFGS takes over and `fallback_used` records it; if that fails too,
+  or the likelihood has no maximum, `converged` is `false`. `g_tol` applies only to the
+  fallback; convergence means a predicted gain in log-likelihood of at most `1e-9`
+  (`1e-14` times the log-likelihood if that is larger) at a point that is not a saddle. Traits
+  on very different scales (a factor of 1000 or more) are slow and may not converge.
 """
 function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask = nothing, K::Integer,
-        g_tol::Real = 1e-6, iterations::Integer = 500)
+        algorithm::Symbol = :lbfgs, g_tol::Real = 1e-6, iterations::Integer = 500)
+    algorithm in (:lbfgs, :ai_reml) || throw(ArgumentError(
+        "fit_gaussian_reml: algorithm must be :lbfgs or :ai_reml; got :$algorithm"))
     _refuse_mask_route("fit_gaussian_reml", mask)
     y = _complete_response("fit_gaussian_reml", y)
     p, n = size(y)
@@ -324,18 +347,46 @@ function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask 
         end
         yres[t, s] = y[t, s] - μ
     end
+    if algorithm === :ai_reml
+        # Unit residual scale, so damping and tolerances do not depend on the units of y.
+        s = sqrt(sum(abs2, yres) / length(yres))
+        (isfinite(s) && s > 0) || (s = 1.0)
+        Λs, σs = ppca_init(yres ./ s, K)
+        a = _aireml_fit(Matrix{Float64}(y) ./ s, X, _pack_reml_design(X, Float64), Int(K),
+            vcat(pack_lambda(Λs), log(σs)); g_tol = g_tol, iterations = iterations)
+        Λ̂ = unpack_lambda(a.θ[1:rr], p, K) .* s
+        σ̂ = exp(a.θ[rr + 1]) * s
+        ok = a.converged
+        β̂ = try
+            collect(Float64, _gaussian_gls(y, X, Λ̂, σ̂)[1])
+        catch e
+            e isa PosDefException || rethrow()
+            ok = false
+            fill(NaN, q)
+        end
+        return GaussianREMLFit(β̂, Λ̂, σ̂, -a.f - (p * n - q) * log(s), ok, a.steps, a.algorithm, a.fallback_used)
+    end
     Λ0, σ0 = ppca_init(yres, K)
     θ0 = vcat(pack_lambda(Λ0), log(σ0))
 
     y_f = y isa Matrix{Float64} ? y : Matrix{Float64}(y)
     X_mat = _pack_reml_design(X, Float64)
     fg!(F, G, θ) = _gaussian_reml_fg!(F, G, θ, y_f, X_mat, p, K, q)
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.MoreThuente())
-    res = Optim.optimize(Optim.only_fg!(fg!), θ0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations))
-    θ̂ = Optim.minimizer(res)
+    # HagerZhang: MoreThuente's unscaled first step can leave the region where the criterion
+    # is finite; it then returned to the start, and "no change" was reported as converged.
+    ls = Optim.LBFGS(linesearch = Optim.LineSearches.HagerZhang())
+    nll(θ) = fg!(0.0, nothing, θ)
+    θ̂, verdict = try
+        res = Optim.optimize(Optim.only_fg!(fg!), θ0, ls,
+                             Optim.Options(g_tol = g_tol, iterations = iterations))
+        Optim.minimizer(res), _fit_verdict(res, nll)
+    catch e
+        # The line search asserts finite values, which an unbounded criterion breaks.
+        e isa InterruptException && rethrow()
+        θ0, _fit_verdict(nll(θ0), false, 0)
+    end
     Λ̂ = unpack_lambda(θ̂[1:rr], p, K)
     σ̂ = exp(θ̂[rr + 1])
     β̂, _ = _gaussian_gls(y, X, Λ̂, σ̂)
-    return GaussianREMLFit(collect(Float64, β̂), Λ̂, σ̂, _fit_verdict(res)...)
+    return GaussianREMLFit(collect(Float64, β̂), Λ̂, σ̂, verdict...)
 end

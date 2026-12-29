@@ -40,6 +40,7 @@ include("phy_unique_modes.jl")           # mode search for the has_phy_unique sc
 include("fit.jl")
 include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
+include("aireml.jl")          # AI-REML search used by fit_gaussian_reml(algorithm = :ai_reml)
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
 include("twolevel.jl")                    # Gaussian two-level (between/within-individual) reduced-rank decomposition
@@ -79,6 +80,7 @@ include("likelihood_contrasts.jl")       # Gaussian marginal log-lik on contrast
 include("edge_incidence.jl")             # Edge-node incidence sparse representation (Bolker phylog.rmd)
 include("likelihood_edge_incidence.jl")  # Gaussian marginal log-lik via edge-node incidence
 include("phylo_branch_re.jl")            # Single-variance branch random-effects model
+include("phylo_unique_safeguards.jl")    # σ_phy origin stall in the EM fitters (#1179)
 include("em_phylo.jl")                   # Gradient-free EM for Gaussian phylogenetic GLLVM
 include("em_squarem.jl")                 # SQUAREM acceleration for phylogenetic EM
 include("relaxed_clock.jl")              # Relaxed-clock per-branch evolution rates
