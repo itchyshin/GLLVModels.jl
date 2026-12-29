@@ -83,7 +83,7 @@ end
     predict(fit; newdata = nothing, type = :link, re_form = :all, se_fit = false)
     predict(fit, newdata; type = :link, re_form = :all, se_fit = false)
 
-Point predictions for Gaussian response-column coefficient fits through
+Predictions for Gaussian response-column coefficient fits through
 `gllvm`. Training predictions return the stored unit and response columns
 with `est`. The default includes conditional coefficient effects. Set
 `re_form = :zero` for fixed effects only, corresponding to R's `~0`.
@@ -93,7 +93,10 @@ result keeps the supplied columns and adds `est`, calculated with the
 fitted fixed design. Requesting all effects on fresh data warns that the
 response-column effects are omitted, as in gllvmTMB. Missing fixed
 predictors yield missing estimates at the same row positions.
-These point fits require `se_fit = false`.
+Fit with `se = true` to compute training standard errors. Ask for
+`se_fit = true` to add a column of fixed-effect standard errors, holding
+the fitted response-column effects fixed. The R spelling `var"se.fit"`
+adds the column `se.fit`. Fresh data supports point predictions.
 """
 function StatsAPI.predict(fit::_ResponseKernelFit, data = nothing; newdata = nothing,
                           type = :link, re_form = nothing, var"re.form" = nothing,
@@ -108,16 +111,24 @@ function StatsAPI.predict(fit::_ResponseKernelFit, data = nothing; newdata = not
         throw(ArgumentError("predict type must be response or link for Gaussian coefficients"))
     se = something(se_fit, var"se.fit", false)
     se isa Bool || throw(ArgumentError("se_fit must be a Bool"))
-    se && throw(ArgumentError("prediction standard errors require fitted uncertainty; use se_fit = false"))
     training = fit.training
     training === nothing && throw(ArgumentError("fit with gllvm to retain prediction data"))
     fixed = _response_predict_fixed_only(re_form === nothing ? var"re.form" : re_form)
     fresh = data === nothing ? newdata : data
+    se && fresh !== nothing &&
+        throw(ArgumentError("prediction standard errors require training rows"))
     if fresh === nothing
         unit_key, group = training.unit_key, Symbol(fit.term.group)
         values = fixed ? training.fixed : training.fitted
-        return NamedTuple{(unit_key, group, :est)}(
+        point = NamedTuple{(unit_key, group, :est)}(
             (copy(training.columns[unit_key]), copy(training.columns[group]), copy(values)))
+        se || return point
+        errors = get(training, :prediction_se, nothing)
+        errors === nothing && throw(ArgumentError("fit with se = true to compute prediction standard errors"))
+        key = var"se.fit" === nothing ? :se_fit : Symbol("se.fit")
+        haskey(point, key) && throw(ArgumentError("prediction SE column conflicts with a fitted label"))
+        any(ismissing, errors) && @warn "Prediction standard errors are unavailable because the fitted information is not positive definite."
+        return merge(point, NamedTuple{(key,)}((copy(errors),)))
     end
     out = _response_predict_fresh(fit, training, fresh)
     fixed || @warn "Fresh predictions omit fitted response-column effects. Use re_form = :zero for fixed-effects-only predictions."

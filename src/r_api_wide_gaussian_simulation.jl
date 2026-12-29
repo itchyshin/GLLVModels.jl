@@ -109,3 +109,111 @@ function _bridge_simulation_rank(fit, simulations, y, observed_cells, responses,
              seed = fill(isnothing(seed) ? missing : seed, n), condition_on_RE = trues(n))
     return _DiagnosticResidualReport(table, fit)
 end
+
+
+function _ordinary_gaussian_draw_data(object)
+    data = _diagnostic_training(object)
+    fit = data.fit
+    _ordinary_gaussian_prediction_check(fit, :all)
+    units, keep_masked = if object isa WideGaussianFit
+        object.units, object.report_missing
+    else
+        info = fit.pars.training_frame.comparison
+        info.units, info.report_missing
+    end
+    mask = _training_gaussian_mask(fit, data.Y)
+    mask === nothing && (mask = .!ismissing.(data.Y))
+    cells = keep_masked ? collect(data.order) : filter(i -> mask[i], data.order)
+    return (; data..., units, mask, cells)
+end
+
+function _ordinary_gaussian_draw_stream(nsim, seed, rng)
+    nsim isa Integer && !(nsim isa Bool) && 1 <= nsim <= typemax(Int) ||
+        throw(ArgumentError("nsim must be a positive integer"))
+    seed === nothing || rng === nothing || throw(ArgumentError("Supply either seed or rng."))
+    r_seed = _coefficient_seed(seed)
+    stream = r_seed === nothing ? nothing : _RUniformStream(r_seed)
+    generator = something(rng, default_rng())
+    return stream === nothing ? () -> randn(generator) : () -> _r_normal!(stream)
+end
+
+function _ordinary_gaussian_fresh_draws(object, fit, newdata, nsim, seed, rng, level_order, loading_signs)
+    level_order === nothing && loading_signs === nothing ||
+        throw(ArgumentError("Level order and loading signs apply to marginal training draws."))
+    normal = _ordinary_gaussian_draw_stream(nsim, seed, rng)
+    means = predict(object; newdata, format=:r_table).est
+    sigma = fit.pars.σ_eps
+    return [mu + (iszero(sigma) ? 0.0 : sigma * normal()) for mu in means, _ in 1:Int(nsim)]
+end
+
+function _ordinary_gaussian_simulations(data, nsim, seed, rng, conditional, level_order, loading_signs)
+    normal = _ordinary_gaussian_draw_stream(nsim, seed, rng)
+    fit, cells = data.fit, data.cells
+    center = conditional ? predict(fit, data.Y; X=data.X) : _fitted_mean(fit, data.Y, data.X)
+    sigma = fit.pars.σ_eps
+    rank = fit.model.K
+    levels = nothing
+    factor = nothing
+    if !conditional && rank > 0
+        levels, nlevels = _twolevel_sim_order(data.units, level_order, :level_order)
+        factor = _twolevel_sim_factor(fit.pars.Λ, loading_signs)
+    elseif !(level_order === nothing && loading_signs === nothing)
+        throw(ArgumentError("Level order and loading signs apply to marginal draws with a fitted latent tier."))
+    end
+    draws = Matrix{Float64}(undef, length(cells), Int(nsim))
+    for j in axes(draws, 2)
+        means = if levels === nothing
+            center
+        else
+            scores = [normal() for _ in 1:rank, _ in 1:nlevels]
+            center + factor * scores[:, levels]
+        end
+        for (row, cell) in pairs(cells)
+            draws[row, j] = means[cell] + (iszero(sigma) ? 0.0 : sigma * normal())
+        end
+    end
+    observed = data.mask[cells]
+    return all(observed) ? draws : ifelse.(observed, draws, missing)
+end
+
+"""
+    simulate(fit::GllvmFit; nsim=1, seed=nothing, condition_on_RE=false,
+             rng=nothing, level_order=nothing, loading_signs=nothing, newdata=nothing)
+
+Draw fitted rows of a retained ordinary long Gaussian formula fit. The native
+R rule uses one matrix column per draw and stores masked responses as
+`missing`. Set `condition_on_RE = true` to keep the fitted modes. For a
+marginal replay, `level_order` can supply the fitted R factor order and
+`loading_signs` can align the fitted loadings to the reference axis signs.
+Fresh long rows draw around their conditional predictions in input order.
+The native positional matrix method remains available.
+"""
+function simulate(fit::GllvmFit; nsim=1, seed=nothing, condition_on_RE::Bool=false,
+                  rng=nothing, level_order=nothing, loading_signs=nothing, rule=:gllvmtmb,
+                  newdata=nothing)
+    rule === :gllvmtmb || throw(ArgumentError("Use rule = :gllvmtmb for this retained simulation."))
+    newdata === nothing || return _ordinary_gaussian_fresh_draws(fit, fit, newdata,
+                                                nsim, seed, rng, level_order, loading_signs)
+    data = _ordinary_gaussian_draw_data(fit)
+    return _ordinary_gaussian_simulations(data, nsim, seed, rng, condition_on_RE,
+                                           level_order, loading_signs)
+end
+
+function _ordinary_gaussian_rank(fit; nsim=nothing, ndraws=nothing, seed=nothing,
+                                  scale=:normal, response=nothing, trait=nothing,
+                                  condition_on_RE::Bool=true,
+                                  level_order=nothing, loading_signs=nothing)
+    scale, selector = _gaussian_rq_options(scale, seed, response, trait)
+    draws = _diagnostic_draw_count(nsim, ndraws)
+    data = _ordinary_gaussian_draw_data(fit)
+    ids = mod1.(data.cells, length(data.labels))
+    selected = _diagnostic_response_ids(selector, data.labels)
+    rows = findall(in(selected), ids)
+    cells = data.cells[rows]
+    measured = ifelse.(data.mask[cells], data.Y[cells], missing)
+    simulations = _ordinary_gaussian_simulations(data, draws, seed, nothing, condition_on_RE,
+                                                  level_order, loading_signs)
+    rank_seed = seed === nothing ? nothing : _coefficient_seed(_coefficient_seed(seed) + 1)
+    return _gaussian_rank_report(fit, rows, data.labels, ids[rows], measured, simulations;
+                                 scale, seed, rank_seed, condition_on_RE)
+end

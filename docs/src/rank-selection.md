@@ -7,6 +7,9 @@ covariance source can carry shared trait axes. Rows of `Y` are traits
 and columns are measurement units. The examples use fixed phylogenetic
 and nonphylogenetic kernels.
 
+For one ordinary Gaussian latent source with a separate intercept per
+response, run the [wide or long formula comparison](@ref diagnostic-rank-display).
+
 ## Compare a Gaussian rank grid
 
 The synthetic example has five traits measured on 24 units. Rank zero

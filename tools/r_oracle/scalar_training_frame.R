@@ -16,12 +16,14 @@ make_fixture <- function(tag) {
     counts <- switch(tag,
         nb1 = rnbinom(length(mu), size = mu / rep(c(.7, 1.3, 2.2), each = n), mu = mu),
         nb2 = rnbinom(length(mu), size = shape, mu = mu),
-        gamma = rgamma(length(mu), shape = shape, scale = mu / shape)
+        gamma = rgamma(length(mu), shape = shape, scale = mu / shape),
+        beta = rbeta(length(mu), shape1 = plogis(log(mu)) * shape,
+                     shape2 = (1 - plogis(log(mu))) * shape)
     )
     y <- matrix(counts, n, 3L)
     y[2, 1] <- y[3, 2] <- NA
     y[23, ] <- NA
-    y[22, 1] <- if (tag == "gamma") 1 else 0L
+    y[22, 1] <- switch(tag, gamma = 1, beta = 0.5, 0L)
     wide <- data.frame(unit = seq_len(n), a = y[, 1L], b = y[, 2L], c = y[, 3L])
     long <- do.call(rbind, lapply(labels, function(label) {
         data.frame(unit = wide$unit, response = label, value = wide[[label]])
@@ -103,7 +105,11 @@ check_fit <- function(tag, family, fixture, layout, policy, rank) {
         "loglik", format(ll, digits = 17), "\n")
 }
 
-families <- list(nb1 = nbinom1(), nb2 = nbinom2(), gamma = Gamma(link = "log"))
+families <- if ("--beta-only" %in% args[-1L]) {
+    list(beta = Beta())
+} else {
+    list(nb1 = nbinom1(), nb2 = nbinom2(), gamma = Gamma(link = "log"))
+}
 for (tag in names(families)) {
     fixture <- make_fixture(tag)
     for (layout in c("wide", "long")) {

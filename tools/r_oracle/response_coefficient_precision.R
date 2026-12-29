@@ -41,6 +41,8 @@ cases <- list(
 run <- function(formula) {
   gllvmTMB(formula, data, unit = "unit", trait = "trait", control = gllvmTMBcontrol(se = FALSE), silent = TRUE)
 }
+inference_cases <- c("animal_dense_inverse", "animal_sparse_inverse", "animal_pedigree",
+                     "phylo_sparse_estimated", "phylo_tree")
 for (key in names(cases)) {
   case <- cases[[key]]
   fit <- run(case[[1L]])
@@ -59,6 +61,30 @@ for (key in names(cases)) {
                    rho_status = result$rho_status, part = result$part, nobs = nobs(fit)), "summary")
   write(predict(fit), "prediction")
   cat(key, "kernel error", error, "likelihood", as.numeric(logLik(fit)), "\n")
+  if (key %in% inference_cases) {
+    fit_se <- gllvmTMB(case[[1L]], data, unit = "unit", trait = "trait",
+                       control = gllvmTMBcontrol(se = TRUE), silent = TRUE)
+    V <- vcov(fit_se)
+    correlation <- vcov(fit_se, corr = TRUE)
+    fixed <- tidy(fit_se, effects = "fixed")
+    idx <- which(rownames(fit_se$sd_report$cov.fixed) == "b_fix")
+    expected_V <- fit_se$sd_report$cov.fixed[idx, idx, drop = FALSE]
+    skipped <- tryCatch(vcov(fit), error = identity)
+    stopifnot(isTRUE(fit_se$sd_report$pdHess),
+              max(abs(V - expected_V)) < 1e-12,
+              max(abs(correlation - cov2cor(expected_V))) < 1e-12,
+              identical(rownames(V), colnames(V)), identical(rownames(V), fixed$term),
+              max(abs(sqrt(diag(V)) - fixed$std.error)) < 1e-12,
+              inherits(skipped, "gllvmTMB_confint_no_sdreport"))
+    write(V, "vcov")
+    write(correlation, "vcov-corr")
+    write(fixed, "fixed")
+    if (key == "phylo_tree") {
+      fit_se$sd_report$pdHess <- FALSE
+      unavailable <- suppressWarnings(vcov(fit_se))
+      stopifnot(all(is.na(unavailable)), identical(dimnames(unavailable), dimnames(V)))
+    }
+  }
 }
 
 must_refuse <- function(formula, phrase) {

@@ -324,6 +324,7 @@ struct _ZiTrainingGrid
     responses::Vector{String}
     units::Vector{String}
     unit_column::Symbol
+    is_wide::Bool
 end
 
 """

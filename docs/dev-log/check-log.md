@@ -23466,3 +23466,163 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Gamma variational fixed-effect Wald. The independent 15-coordinate information calculation passed 12 checks, the ordinary Julia Gamma fit passed 23 public comparisons, and 119 other fitted VA-Wald cases and 22 native Gamma assertions passed. The uncalibrated covariance includes fitted response shapes. See docs/dev-log/after-task/2026-12-29-gamma-va-wald.md.
 
 2026-12-29: API scope and owned ridge guard. The two approved private R study-printer exceptions passed their pinned R checks. The nine other keys remain assigned to existing work. The #2282 three-line hunk passed 210 ridge checks. Exact newer main b4dcbe167 reproduced seven known test failures with 506 passes and zero errors. All fourteen previously changed inputs have focused or rendered evidence, including 24 README and 2,853 Q–Q checks. See docs/dev-log/after-task/2026-12-29-api-ownership-and-ridge.md.
+
+2026-12-29: Gaussian response-coefficient training prediction SE. Six Julia and pinned R fits passed 249 paired checks, with 65 native checks including the capped fit. The maximum SE difference was 1.46e-7. The spatial spot check was within 8.89e-9. Both copied guides rendered and their 288 keyed point and SE pairs matched within 2.1e-9. See after-task `2026-12-29-response-coefficient-prediction-se.md`.
+
+2026-12-29: fixed covariance for Gaussian response coefficients. Five pinned precision-source fits agreed within 3.07e-8. The precision replay passed 186 checks, with 71 native and 249 prediction checks. Both copied tree and pedigree examples ran and rendered. Their twelve matrix entries agreed within 3.07e-8. See after-task `2026-12-29-response-coefficient-vcov.md`.
+
+2026-12-29: ordinary wide and long Gaussian named-kernel SD priors. The 34 paired, 17 formula and 30 source-prior checks passed. Largest objective-component gap 1.76e-7 and keyed fitted prediction gap 5.53e-8. Both copied guides ran and rendered. See after-task `2026-12-29-gllvm-named-kernel-sd-prior.md`.
+
+2026-12-29: ordinary mixed Gaussian kernel priors. Reordered wide and sorted long response aliases passed 18 pinned mixed checks and 81 adjacent checks. Criterion totals agreed within 1.02e-7 and keyed training predictions within 4.09e-7. Both copied guides ran and rendered. See after-task `2026-12-29-gllvm-mixed-kernel-prior.md`.
+
+2026-12-29: named Gaussian kernel prior with missing responses. Pinned R and ordinary Julia matched four wide/long and include/drop fits. Julia passed 46 paired and 99 neighboring checks. Each likelihood used 60 measured cells, with 66 include and 60 drop predictions. Both guide snippets ran and rendered. All 66 guide predictions agreed within 3.63e-8. See after-task `2026-12-29-gllvm-masked-kernel-prior.md`.
+
+2026-12-29: explicit R Julia-engine training-design rule for retained NB1, NB2 and Gamma fits. Both R builds returned 18 identical accessor refusals across six wide and long fits. Julia passed 408 scalar training-design and 316 adjacent Poisson and binomial checks. The R runtime pin, ledger deletion controls and source reader check passed. See after-task `2026-12-29-bridge-scalar-training-design.md`.
+
+2026-12-29: DOC97 Gaussian covariance guide evaluates the loadings-only and default-Psi models in both R layouts. All four fits have 900 measured cells. Likelihoods, keyed predictions and both labelled covariance views agree exactly within each model. The pinned R build matches the likelihoods. The local article render checks both navigation links, 369 HTML paths and four byte-identical figures. See after-task `2026-12-29-covariance-guide-wide-layout.md`.
+
+2026-12-29: completed DS70 actual R Julia-engine training-design family checks. Pinned and response-naming builds produced 21 identical refusals on the additional scalar and mixed-family fixtures. Ordinary Julia passed 88 new and 516 scalar regression assertions. The ledger deletion controls passed for 1,311 cases across 275 of 284 keys. The 22 package paths changed since the full sweep have matching source receipts. See after-task `2026-12-29-bridge-training-design-families.md`.
+
+2026-12-29: ordinary retained Beta training design (TF17). Both R runtimes produced 32 identical outputs on six fits with 355 measured cells. All 238 Julia checks passed, including the fitted training rows and native post-fit smoke tests. The guide snippets ran and rendered, with likelihoods within 7.18e-11. See after-task `2026-12-29-retained-beta-training-design.md`.
+
+2026-12-29: PF6 zero-truncated Poisson and NB2 link admission and TF18 ordinary Beta update. Both pinned and naming R verified 16 descriptor rows, 32 fit refusals, and four immediate or deferred Beta update refusals. Julia passed 161 focused and 99 neighboring checks. The explicit constructor rule preserves the fitted log-link default. See after-task `2026-12-29-truncated-link-admission.md`.
+
+2026-12-29: Retained Poisson predictive checks in the local API parity lane. The pinned and naming R runtimes returned 37 identical tables. The final Julia replay passed 484 focused, 59 native Poisson and 2,854 retained Q–Q checks. The copied wide grouped and long density examples matched 3 and 3,120 rows. Both density figures were inspected and the Julia reader contract passed with 27 source files. The R runtime checks passed on all 297 pinned package inputs and the installed shared library. The ledger has 1,324 scoped cases on 275 of 284 keys. Scope and remaining cases are in `docs/dev-log/after-task/2026-12-29-retained-poisson-plot-modes.md`.
+
+2026-12-29: The R mixed-family and temporal articles run six exact long/wide pairs at naming commit `4868b13e`. The legacy-spelling R pin reproduces the comparison values. Cross-family likelihood agrees to 5.61e-9 and labelled covariance to 4.57e-6. The four temporal pairs match 27 measured cells and nine state keys each, with parameter, covariance and prediction gaps within 1.51e-10. The two refreshed article pages pass the 382-input, 369-path audit and preserve both original figure files. DOC97 remains open for the rest of the site. See `docs/dev-log/after-task/2026-12-29-cross-family-temporal-layouts.md`.
+
+2026-12-29: Ordinary Gaussian `select_lv(@formula(value ~ 1), long)` now uses the wide formula's candidate fitter with the same BIC defaults. The archived and naming R tables match on both fixtures. Julia passed 144 paired checks, eight new native checks and 121 existing rank-selection assertions. Both copied guides printed identical candidate tables in both layouts. The standalone guide rendered and the Julia reader-source audit passed. See `docs/dev-log/after-task/2026-12-29-gaussian-long-rank.md`.
+
+2026-12-29: The ordinary wide fixed ordinal formulas match the long probit and logit fits in both pinned R runtimes. All 128 paired, 18 native and 122 existing variational checks passed. The checked inputs include a fully unmeasured unit and a two-category response with no free cutpoint. Both layouts run in the copied guide. The ledger has 1,327 scoped cases on 275 of 284 pinned keys. See `docs/dev-log/after-task/2026-12-29-ordinal-fixed-wide.md`.
+
+2026-12-29: Ordinal Laplace formulas accept wide response columns on the ordinary Julia route. Rank-one probit and rank-two logit passed 140 paired checks on complete and masked responses. Julia and pinned R agreed on keyed link predictions, shared covariance, free cutpoints and Wald errors. All 24 native and 122 variational checks passed. The copied R and Julia guides used the same 160-unit download. The ledger has 1,329 scoped cases on 275 of 284 pinned keys. See `docs/dev-log/after-task/2026-12-29-ordinal-latent-wide.md`.
+
+2026-12-29: The R spatial article now runs both correlated wide companions in naming commit `870c1414`. Both runtime builds matched each independent, latent and full-covariance pair on 300 measured keys, the fitted projection and finite-element matrices, range, total covariance and conditional fitted link values. The latent pair has a degenerate verdict and the tutorial withholds its AIC. The refreshed page passes the 382-input and 369-page checks and preserves the original mesh figure. See `docs/dev-log/after-task/2026-12-29-spatial-reader-layouts.md`.
+
+2026-12-29: The Gaussian summary, 90 percent fixed-effect intervals and rank comparison now run in wide and long forms on the same 180 keyed measurements. The archived and naming R runtimes agree and all 33 paired Julia assertions passed. The local Julia build passed 39 pages, 26 navigation targets, 482 input hashes and byte checks through both rendered CSV download links. See `docs/dev-log/after-task/2026-12-29-gaussian-summary-layouts.md`.
+
+2026-12-29: Ordinary retained Poisson Laplace summary passed 454 paired assertions against both native R builds across five wide and long cases. The copied guide and Documenter method lookup passed. The first predictive regression used the wrong input order and reproduced the same 60 failures with the pre-summary source. The original recorded permuted fixture passed all 484 checks. The wide R drop adapter counts 393 filtered cells as the total, while long R and both Julia layouts count 400 original cells and seven drops. See `docs/dev-log/after-task/2026-12-29-poisson-native-summary.md`.
+
+2026-12-29: Ordinary retained logit binomial summary passed 591 paired assertions across the two layouts and both native R builds. The grouped include fixture scores 353 measured cells and 2,118 trials. Rank-zero SEs were independently checked at the fitted coefficients. The 454 Poisson and 227 binomial training-frame regressions passed, and the copied guide and Documenter method check passed. See `docs/dev-log/after-task/2026-12-29-binomial-native-summary.md`.
+
+2026-12-29: Ordinary retained NB2 summary passed 507 Julia checks across five wide and long cases against both native R builds and a separate shared-size fit. The unit covariance is latent only. Communality adds the trigamma of each response's size. The copied guide and Documenter method check passed, as did 591 binomial and 454 Poisson summary regressions. See `docs/dev-log/after-task/2026-12-29-nb2-native-summary.md`.
+
+2026-12-29: Retained ordinary Beta and Gamma Laplace summaries passed 984 paired Julia checks against 40 native R reports across both layouts. Beta communality uses the fitted precision and the conditional mean under the actual row policy. Gamma uses the fitted shape, with response-level dispersion explicit in the matched Julia calls. The copied guides and Documenter method lookup passed, along with all 454 Poisson summary regressions. See `docs/dev-log/after-task/2026-12-29-continuous-native-summary.md`.
+
+2026-12-29: Retained ordinary NB1 Laplace summary passed 472 paired checks in wide and long data against both native R builds. The oracle checks fitted dispersion and conditional means separately from communality and verifies the five missing responses on the 360-cell grid. The copied example and Documenter method lookup passed, along with 507 NB2 summary regressions. See `docs/dev-log/after-task/2026-12-29-nb1-native-summary.md`.
+
+2026-12-29: Fresh Gaussian points on ordinary wide and retained long formulas. Both R builds passed, and 66 paired Julia assertions plus 8 masked and rank-zero regression checks and 16 training checks passed. The paired standalone guide matched within 7.41e-6. See `2026-12-29-gaussian-fresh-prediction.md`.
+
+2026-12-29: The rank-two Binomial variational guide ran both R layouts on 720 keyed Bernoulli measurements in the pinned and naming builds. Maximum difference 8.63e-9 for fitted response covariance. The standalone preview shows the Julia wide and both R formulas. See `2026-12-29-variational-rank-two-reader.md`.
+
+2026-12-29: Retained Gaussian training predict and fitted passed both native R builds for include and drop, 36 paired Julia assertions, nine package regressions and 66 fresh prediction checks. The paired guide matched all 180 keys and estimates within 7.41e-6. See `2026-12-29-gaussian-retained-training.md`.
+
+2026-12-29: Retained Gaussian training prediction SEs paired at ranks zero and one under include and drop. Both R builds matched their independent fixed-covariance projections. All 806 paired, 18 package and 36 point checks passed. The paired guide SE gap was at most 5.11e-8. See `2026-12-29-gaussian-training-standard-errors.md`.
+
+2026-12-29: Wide Gaussian training SEs paired at ranks zero and one under explicit include and drop. Both R builds gave identical keyed tables. All 108 paired, seven native, 806 retained-long and 66 fresh checks passed. The clean wide example matched 180 row keys and the largest SE gap was 5.11e-8. See `2026-12-29-gaussian-wide-training-standard-errors.md`.
+
+2026-12-29: Retained nonordinal cutpoint reports now match both R builds on 15 fitted wide and long cases, including a loading-only Binomial ridge. The residual degrees of freedom also agree. All 196 paired and five package checks passed. The copied Bernoulli section ran in both languages and rendered. See `2026-12-29-retained-nonordinal-cutpoints.md`.
+
+2026-12-29: Retained non-Gaussian training predict and fitted SEs passed 663 paired and eleven native Julia assertions. Both R builds returned 34 identical tables across 17 fits. The clean grouped Binomial guide matched 353 keys and SEs within 6.88e-9. See `2026-12-29-retained-response-prediction-se.md`.
+
+2026-12-29: confidence interval guide with ordinary wide and long Poisson formulas. The exact Julia example passed 11 checks and all 40 bootstrap refits per layout converged. Both pinned R and the response-naming build returned identical 24-cell likelihoods and interval bounds across their two layouts. The largest R–Julia Wald and profile endpoint gaps were 4.79e-8 and 6.43e-5. The exact standalone HTML and reader-surface checks passed. See after-task `2026-12-29-confidence-interval-layouts.md`.
+
+2026-12-29: native R prior-table article under DOC97. The exact three wide and long pairs match 152 fitted row keys, prior selections, objective components, coefficients and the checked covariance components in both R builds. The local R naming commit is `cf1c596e`. The staged site verifies 382 active source hashes and the same 369 HTML paths, including the newly rendered prior page and earlier no-SE companions. See after-task `2026-12-29-r-prior-table-layouts.md`.
+
+2026-12-29: the R structured slopes article now fits the same phylogenetic Poisson model in long and sparse wide data. Both native R builds exactly match 300 keyed outcomes and predictions, fixed estimates, likelihood and the labelled augmented covariance. The wide path drops 600 unmeasured cells. The local stage verifies 382 active inputs and 369 HTML paths. R candidate commit `ee567e4d`. See after-task `2026-12-29-r-poisson-slope-layouts.md`.
+
+2026-12-29: Gaussian relationship training prediction standard errors on the ordinary Julia fit. Eight pinned fit pairs cover phylogenetic independent, dependent and latent-plus-unique covariance and animal dependent covariance in wide and reordered long form. All 192 paired and 27 native assertions passed, with a maximum training SE difference of 1.61e-8. R projects the full fitted fixed-effect covariance while holding conditional source modes fixed. The exact R and C++ naming source matched the archived installed library. The older shared R install retains the old parser. See after-task `2026-12-29-gaussian-source-training-se.md`.
+
+2026-12-29: ordinary Gaussian relationship residuals and Q–Q on four complete source structures in both layouts. Both R builds returned 24 identical tables. All 440 Julia assertions passed for exact normal and uniform residuals, selected training positions, caller RNG and rendered plot point coordinates. Largest paired normal residual gap 4.30e-8. Both exact reader snippets returned the same 128 selected positions and rendered Q–Q figures. See after-task `2026-12-29-gaussian-source-diagnostics.md`.
+
+2026-12-29: exact Julia main `44c8331c2` and the current parity worktree reproduced the same seven mapped failures with identical evaluated values. Main reported 462 passes and the candidate 460. The two extra main checks audit Gamma stationarity. Both had zero errors. The live manifest has 3,057 inputs, including 30 changes and ten additions since the frozen 3,047-input suite. All 40 have identical hashes in a saved receipt manifest. The pinned R runtime, 1,355 recorded cases and both ledger deletion controls reverified. See after-task `2026-12-29-api-baseline-44c8331.md`.
+
+2026-12-29: Gaussian relationship simulation and conditional rank diagnostics. Two native R builds produced 40 identical tables for eight wide and long fits. Julia passed 312 paired and 440 adjacent checks. Both guide sessions ran, matching 1,280 draws within 9.91e-7 and 128 ranks within 5e-16. The fitted marginal covariance agrees while the seed mapping differs. See `after-task/2026-12-29-gaussian-source-simulation.md`.
+
+2026-12-29: Unrestricted zero-mean Gaussian table formulas. Julia passed 25 focused checks, 87 neighboring checks and 10 exact guide checks. Both R builds reproduced the same 720 keyed predictions. The largest difference against Julia was 1.15e-6. The standalone guide contains the exact executed code. See `after-task/2026-12-29-working-fit-layouts.md`.
+
+2026-12-29: Paired reader layouts for the first Gaussian, exponential, truncated Poisson and lognormal examples. Julia passed 17 copied-guide assertions. Both R builds returned identical numeric reports. The Gaussian profile endpoint gap was 2.37e-5. Standalone previews preserve eight exact code blocks. The GBIF R article pairs 1,800 keyed counts and rendered all downstream diagnostics and figures locally at 26b3a502. See `after-task/2026-12-29-gaussian-intro-layouts.md`.
+
+2026-12-29: Controlled Gaussian and shared NB2 matrix-to-formula migrations. Forty Julia migration assertions and four deprecated profile forwarder assertions passed. All 434 saved values are byte-identical for the archived v0.3.0 and current matrix fitters. The standalone migration excerpt rendered. See `after-task/2026-12-29-qualified-matrix-migrations.md`.
+
+2026-12-29: Ran 908 targeted Julia checks together and verified the 3,059 package input hashes before and after. All 47 deltas after the frozen package sweep have exact receipts. The R site has one article change with a verified standalone render. The failure classifier distinguishes the seven exact main assertions and the separately repaired ridge regression. See `after-task/2026-12-29-integrated-delta-revalidation.md`.
+
+2026-12-29: retained Poisson exposure in ordinary wide and long formulas. Pinned native and naming-candidate R emit identical reference tables. Julia passes 51 native, 84 paired, 26 neighboring and two guide checks. The largest training link gap is 1.999e-5 and both seeded columns match. See `after-task/2026-12-29-retained-poisson-offset.md`.
+
+2026-12-29: exact retained grouped binomial conditional residual and Q–Q reports through ordinary methods. Four wide and long logit fits passed 232 pinned checks including Q–Q point layers. Both R builds reproduced the same tables. The 16 native checks and 11 retained prediction SE checks passed. The rendered guide residuals agree within 5.37e-6. See `after-task/2026-12-29-retained-binomial-exact-rq.md`.
+
+2026-12-29: R binary priors article uses canonical long selectors and exact paired wide fits. Pinned and naming builds match fitted coefficients, priors, objective components, covariance and 540 keyed predictions. The five-node probit AGHQ pair converges and agrees. Incremental R pkgdown audit matches 382 source inputs and 369 HTML paths. R candidate 6195ebdd. See after-task/2026-12-29-binary-priors-layouts.md.
+
+2026-12-29: ordinary Gaussian seeded training and fresh simulation and rank diagnostics in both layouts. Both R runtimes reproduce 48 tables. All 232 Julia paired checks pass. Conditional and marginal training draws agree within 1.49e-5. The rendered guide compares 360 training and six fresh rows and 120 ranks. See `after-task/2026-12-29-ordinary-gaussian-seeded.md`.
+
+2026-12-29: ordinary retained long Poisson fits accept row likelihood weights with known exposure offsets. Both pinned R runtimes reproduce eight exact tables. 110 paired, 14 focused native and 51 offset checks pass. The fitted mean gap is at most 1.33e-5. See after-task/2026-12-29-retained-poisson-long-weights.md.
+
+2026-12-29: retained NB1, NB2, Gamma and Beta exact conditional CDF residuals and Q–Q points on both layouts. Both R runtimes returned 32 identical tables. All 408 paired, 28 native and 49 neighboring assertions passed. The largest fitted CDF gap was 1.06e-6. See after-task/2026-12-29-retained-grouped-exact-rq.md.
+
+2026-12-29: retained NB1, NB2, Gamma and Beta fresh simulation on both layouts. Both pinned R runtimes returned 32 identical tables. All 256 paired, eight package, 162 fresh-count and 782 training assertions passed. The rendered guide matches 40 Beta draws within 2.11e-7. See after-task/2026-12-29-retained-grouped-fresh-simulation.md.
+
+2026-12-29: GLLVM released forwarding methods. Julia passed 28 checks including all seven released warnings and the Gaussian scalar alias. The loaded candidate retains all 502 released exports. Both pinned R builds match the Gaussian alias and canonical formula on 256 measured cells. See after-task/2026-12-29-released-forwarders.md.
+
+2026-12-29: both ordinary binary table layouts in Working with a fitted model. All 13 exact-source checks pass on 2,400 outcomes. The three fits give likelihood -1618.5335420593026 and identical fitted probabilities. The standalone render preserves both snippets and the communality reference. See after-task/2026-12-29-binary-reader-layouts.md.
+
+2026-12-29: mixed-family R wide and long article examples now execute and converge on 900 Gaussian, Bernoulli and Poisson outcomes. Both R pins reproduce the family assignments, fitted response within 2.12e-9 and covariance within 4.38e-10. The incremental local article is the only changed HTML page among 369 paths. See after-task/2026-12-29-r-mixed-reader-layouts.md.
+
+2026-12-29: isolated replay of exact #2185 ridge display on the current parity source with the #2282 rank-zero guard. The 111 owner, 210 ridge-regression and five pinned-print assertions passed. Live integration awaits the local reuse decision. See after-task/2026-12-29-ridge-display-owner-replay.md.
+
+2026-12-29: isolated #2194 replay on the live parity engine. Nine baseline and nine patched grouped Binomial checks distinguish five masked cells from an observed zero. The 336 owner and 232 retained pinned R assertions pass. The native source patch stays with #2194. See after-task/2026-12-29-native-binomial-mask-owner-replay.md.
+
+2026-12-29: ordinary Gaussian response-coefficient fixed-effect Wald intervals on IID, dense kernel and slope-only fits with dropped or retained outcomes. Both R builds return 24 identical tables. All 110 paired and ten native checks pass. The exact rendered guide agrees within 5.22e-9. See after-task/2026-12-29-response-coefficient-wald.md.
+
+2026-12-29: ordinary Gaussian response-coefficient AIC, BIC and residual degrees of freedom. Both pinned R builds returned identical tables across 12 fits. All 84 Julia checks passed. Include retains 288 fitted positions and uses 267 measured responses for BIC and residual df. See after-task/2026-12-29-response-coefficient-information.md.
+
+2026-12-29: exact Julia main cda579962 and the live parity source reproduce seven matching numerical assertions. The changed upstream boundary fixture passes 74 checks on main. The response metadata reader now runs in both layouts in pinned R and Julia with 96 observations and six fixed columns. See after-task/2026-12-29-current-main-closeout.md.
+
+2026-12-29: current-source Gaussian default, profile retention, covariance and variance-share checks. All 179 Julia assertions and three byte-identical paired R reference reports pass. The final independent signoff still depends on the frozen integration. See after-task/2026-12-29-g8-current-gaussian-sentinels.md.
+
+2026-12-29: local NB2 fixed-effect variational Wald covariance and selected intervals. All 42 focused Julia checks passed on complete rank one and retained-missing ranks one and two. Both R builds returned the same tables. Shared-coordinate full covariance agrees to 3.01e-9. See after-task `2026-12-29-nb2-va-wald.md`.
+
+2026-12-29: paired the masked rank-zero Gaussian wide R formula with the existing long formulas. The two R layouts agree at 160 measured cells, five fitted parameters and the same likelihood. The largest R layout coefficient or SE gap is 5.08e-11. Exact Julia replay and least-squares controls identify the earlier 6.15e-6 R slope difference. See `2026-12-29-masked-gaussian-reader-width.md`.
+
+2026-12-29: isolated #2065 owner replay reproduced 166 passes and two recovery failures. The dense profiled reference passed 12 checks and found the same fit on both datasets. The two pinned R builds reproduced the same tables and their SD interval endpoints agree with the owner matrix method to 7.35e-6. Both R builds refuse an augmented indep() formula before fitting. The owner implementation and tests were left intact. See `2026-12-29-slope-owner-diagnostic.md`.
+
+2026-12-29: prepared the one-time local integrated verification commands. Two source receipts agreed on 3,614 Julia inputs, 565 R inputs and seven project or manifest files. The pinned R check, exact baseline classifier replay and earlier-site navigation checks passed. The Julia navigation command uses the generated Documenter configuration. See `2026-12-29-final-verification-preflight.md`.
+
+2026-12-29: checked the ordinary AGHQ profile entry points on the 165-cell nested Poisson fixture. R wide and long likelihood profiles agree to 1.37e-12. Julia's ordinary long entry reaches loadings-only AGHQ, while the quoted wide entry refuses the AGHQ keyword. The nested formula and fitted boundary handling remain with the owner draft. See `2026-12-29-aghq-public-admission.md`.
+
+2026-12-29: exact #2190 passes 69 prepared-row tests and 15 shared-fixture assertions. Both R builds draw identical forest, confidence-eye, heatmap and ellipse marks. Forest intervals use supplied endpoints while the eyes use a Fisher-scale width centered at the estimate. Julia drawing remains with #2190. See `2026-12-29-covariance-plot-drawing.md`.
+
+2026-12-29: refreshed the held #2110 range geometry against the exact pinned R build. Both R libraries produce identical ggplot and base figures on the two fitted spatial fixtures. All 26 exact-draft Julia checks pass and normalized circle coordinates agree within 3.56e-15. Drawing and default behavior stay with the owner under D-394. See `2026-12-29-anisotropy-drawing.md`.
+
+2026-12-29: the rank-two Poisson variational tutorial now also starts from long data. Both R builds retain 1,050 positions and 1,041 measurements, and the two R layouts agree on the evidence lower bound within 2.77e-9. All nine exact Julia checks passed after reconstructing the wide table from reversed long input. Local preview and reader source audit passed. See `2026-12-29-poisson-va-reader-long.md`.
+
+2026-12-29: The Poisson Q–Q and rootogram guide uses the ordinary wide and long fits. All 400 keyed observations and 40 observed bins agree by layout. The maximum R CDF gap was 7.05e-11, while layout-dependent draw order changed randomized residuals. All eight focused Julia checks passed. See after-task `2026-12-29-poisson-diagnostics-layouts.md`.
+
+2026-12-29: Added long input to the rank-two Gaussian variational guide. Both R builds agree across layouts to 2.48e-8 on the bound and 2.35e-5 on loading covariance. Julia reconstructed the original table from reversed long rows and matched the pinned wide covariance to 6.74e-6. See after-task `2026-12-29-gaussian-va-reader-long.md`.
+
+2026-12-29: The variational Lognormal guide now shows both fitted layouts in R and a keyed Julia reshape from long values. The pinned R bounds agree across layouts to 2.50e-9. Julia also verified the bound on the original scale by fitting a Gaussian model to the log responses. See after-task `2026-12-29-lognormal-va-reader-long.md`.
+
+2026-12-29: The rank-two Gamma and NB2 variational guides now pair the R long formulas and Julia keyed reshape with the original wide fits. The fixtures keep 1,181 and 1,391 measured cells and seven response-specific dispersions. See after-task `2026-12-29-va-dispersions-reader-long.md`.
+
+2026-12-29: Paired Beta and beta-binomial variational examples now preserve all measured cells in both layouts. The grouped native R long example marks the zero-trial count pair missing, retaining its position. The fitted success counts and trial totals agree for all 1,320 measured groups. See after-task `2026-12-29-va-beta-reader-long.md`.
+
+2026-12-29: The zero-truncated Poisson and NB2 variational guides now pair both layouts. The measured sets contain 1,321 and 1,601 counts, with 465 and 320 ones. The native R fits preserve the measured masks and the keyed Julia reshapes recover the original tables. See after-task `2026-12-29-va-truncated-count-layouts.md`.
+
+2026-12-29: The paired Student-t and Tweedie variational guides now show the fixed and estimated shapes in both layouts. The retained masks, seven dispersion coordinates and fixed-shape omissions were checked separately. See after-task `2026-12-29-va-shape-layouts.md`.
+
+2026-12-29: The paired rank-two NB1, Delta Lognormal, Delta Gamma and ordinal probit variational examples preserve measured cells and family report parameters in both layouts. All 44 Julia assertions passed. See after-task `2026-12-29-va-mixed-layouts.md`.
+
+2026-12-29: The grouped, rank-two binary and three-link variational guides now show both input layouts. Rank-one grouped, zero-trial and three-link cases preserve each fitted count pair. All 40 Julia assertions passed. See after-task `2026-12-29-va-binomial-layouts.md`.
+
+2026-12-29: The variational summary and Wald examples now cover both input layouts. The R interval row order matches after mapping the formula prefixes to response identity. All 14 Julia assertions passed. See after-task `2026-12-29-va-report-layouts.md`.
+
+2026-12-29: The main zero-inflated guide now shows both data layouts with the existing Poisson, NB2 and grouped binomial fixtures. Keyed R fitted predictions agree within 9.52e-10 and all 18 Julia assertions pass. See after-task `2026-12-29-zero-inflated-reader-layouts.md`.
+
+2026-12-29: Ordinary wide and long zero-inflated formula fits retain labelled grids for prediction. The focused grouped example now covers training and fresh predictions, conditional quantile residuals, exact seeded simulation and simulation ranks in long input order. See after-task `2026-12-29-zero-inflated-long-postfit.md`.
+
+2026-12-29: The Gaussian fitted design and frame guide now shows both layouts. The 180 keyed measurement rows and three design columns agree, with 173 residual degrees of freedom. All 11 focused Julia assertions passed. See after-task `2026-12-29-gaussian-frame-reader-layouts.md`.
+
+2026-12-29: Gaussian total covariance, rotation and loading-constraint examples now start from both layouts. The direct Julia long covariance agrees with wide after matching axis names. Both R builds reproduce the same rotation and Wald mask comparisons. All 11 Julia checks and the standalone render audit passed. See after-task `2026-12-29-gaussian-loadings-reader-layouts.md`.
+
+2026-12-29: Gaussian coefficient profiles and standard errors now show both wide and retained-long fit calls. The second intercept, residual SD, response-mean contrast and three fixed-effect standard errors agree with pinned R within 2.77e-7. All 10 Julia assertions, both R executions and the standalone render check passed. See after-task `2026-12-29-gaussian-profile-reader-layouts.md`.
+
+2026-12-29: The final parity runbook now compares code displayed on six Julia and 13 R pages with the frozen sources. The verifier passed 652 retained blocks and detected all five controls, including the old Julia render against the current guide. See after-task `2026-12-29-parity-rendered-code-audit.md`.

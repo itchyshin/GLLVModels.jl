@@ -946,13 +946,14 @@ function profile_phylo_signal(fit::GllvmFit, t::Integer; kwargs...)
 end
 
 """
-    profile_targets(args...; kwargs...)
+    profile_targets(fit, selectors; kwargs...)
 
-Deprecated forwarding shim: renamed to [`profile_curve_targets`](@ref). The
-name `profile_targets` is reserved for a future R-style readiness registry,
-which would be a different function.
+Deprecated forwarding call for computing curves. Use
+[`profile_curve_targets`](@ref) with the same fit and selectors. The separate
+one-argument `profile_targets(fit; ready_only)` reports target readiness
+on supported fitted models.
 """
 function profile_targets(args...; kwargs...)
-    Base.depwarn("profile_targets is deprecated: renamed to profile_curve_targets; the name profile_targets is reserved for a future R-mirroring readiness-registry surface", :profile_targets)
+    Base.depwarn("profile_targets(fit, selectors) is deprecated. Use profile_curve_targets(fit, selectors) to compute profile curves.", :profile_targets)
     return profile_curve_targets(args...; kwargs...)
 end

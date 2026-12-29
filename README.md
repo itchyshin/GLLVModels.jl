@@ -111,6 +111,9 @@ loglikelihood(fit_long)
 Use `responses(a, b, c) ~ 1` for an intercept-only Gaussian model.
 For the corresponding long formula, pass `K = 0`.
 
+For a complete Gaussian model with the fixed means set to zero,
+see the [wide and long zero-mean formulas](docs/src/working-with-a-fit.md#fit-a-zero-mean-model-from-tables).
+
 If a continuous predictor has missing values, the [paired imputation
 example](docs/src/gllvmtmb-parity.md#impute-a-missing-gaussian-predictor)
 fits the same shared slope from wide and long data and reports the fitted
@@ -147,11 +150,24 @@ If you used R's deprecated `gllvmTMB_wide()`, follow the
 Existing formulas with `traits(...)` and calls with `species` and `site`
 still work.
 
+Use the [Gaussian prediction example](docs/src/postfit-tables.md#predict-gaussian-responses-at-new-rows)
+to predict fresh rows from either training layout.
+
 For wide Poisson counts, use `family = Poisson()` and `unique = false`.
 Supply `weights` as a vector with one value per row of the wide table.
 See the [paired Poisson diagnostics](docs/src/gllvmtmb-parity.md#check-poisson-diagnostics)
 for conditional residual rows and count rootograms.
+Use the [Poisson Laplace summary](docs/src/postfit-tables.md#poisson-laplace-summary)
+for fixed effects and unit covariance on a retained fit.
 For grouped binomial counts, use `responses(a = cbind(a_success, a_failure), ...)`.
+The [grouped-binomial Laplace summary](docs/src/postfit-tables.md#grouped-binomial-laplace-summary)
+uses the fitted trial counts for Wald standard errors.
+The [NB2 Laplace summary](docs/src/postfit-tables.md#nb2-laplace-summary)
+uses the fitted dispersion for communality.
+The [NB1 Laplace summary](docs/src/postfit-tables.md#nb1-laplace-summary)
+uses fitted dispersion and conditional means.
+For proportions and positive amounts, see the
+[Beta and Gamma Laplace summaries](docs/src/postfit-tables.md#beta-and-gamma-laplace-summaries).
 
 The [paired score consistency example](docs/src/gllvmtmb-parity.md#paired-gaussian-consistency)
 shows the native Gaussian diagnostic and pinned R's template behavior.
@@ -192,14 +208,22 @@ and the [variance and score covariance example](docs/src/gllvmtmb-parity.md#repl
 For a single Gaussian kernel in wide or long data, use the
 [paired kernel formula](docs/src/gllvmtmb-parity.md#fit-single-kernel).
 The measurement unit and kernel grouping column can differ.
+The [named kernel SD prior](docs/src/gllvmtmb-parity.md#named-kernel-sd-prior)
+shows the same penalized Gaussian model in wide and long data.
 For dense phylogenetic or animal covariance across response coefficients, see
 the [paired related-response examples](docs/src/gllvmtmb-parity.md#fit-related-response-coefficients).
 The [tree and pedigree examples](docs/src/gllvmtmb-parity.md#fit-response-coefficients-from-precision)
-cover labelled inverse relationship inputs in the same workflow.
+cover labelled inverse relationship inputs in the same workflow. They also show
+how to report fixed-coefficient covariance with `vcov`.
 For coefficients over response locations, see the
 [spatial coefficient example](docs/src/gllvmtmb-parity.md#fit-spatial-response-coefficients).
 The [paired slope-only examples](docs/src/gllvmtmb-parity.md#fit-response-column-slopes)
 show response-specific slopes with fixed intercepts.
+The [paired coefficient prediction example](docs/src/gllvmtmb-parity.md#predict-response-coefficients)
+shows training standard errors and fresh point predictions. Fit with `se = true`
+for [fixed-effect Wald intervals](docs/src/gllvmtmb-parity.md#wald-response-coefficients). See the
+[model criteria example](docs/src/gllvmtmb-parity.md#model-criteria-response-coefficients)
+for the observed-cell convention.
 The [fit display example](docs/src/gllvmtmb-parity.md#display-fits-and-variational-objectives)
 shows how Julia reports ordinary likelihood and an explicitly selected variational objective.
 The [Julia-engine coefficient and likelihood example](docs/src/gllvmtmb-parity.md#bridge-coefficients-and-likelihood)
@@ -260,7 +284,7 @@ uses the same explicit link names and wide response formulas. The
 [paired prediction example](docs/src/gllvmtmb-parity.md#predict-zi-training)
 shows how to request grouped-binomial probabilities. The
 [new-data example](docs/src/gllvmtmb-parity.md#predict-zi-newdata) shows
-how to predict for fitted and unseen units. The
+how to predict for fitted and unseen units from a wide or long formula. The
 [seeded residual example](docs/src/gllvmtmb-parity.md#zi-quantile-residuals)
 checks the fit with conditional quantile residuals. The
 [paired simulation example](docs/src/gllvmtmb-parity.md#zi-simulate-ranks)
@@ -316,12 +340,25 @@ show how to request the same fixed-effect interval in R and Julia.
 Use `predict(fit, newdata)` for stacked prediction rows. The
 [paired prediction example](docs/src/gllvmtmb-parity.md#predict-poisson-counts-on-new-rows)
 shows how to request predictions for known and new units.
+For Poisson counts with varying observation effort, the
+[paired exposure example](docs/src/gllvmtmb-parity.md#predict-poisson-counts-at-a-new-exposure)
+shows how to fit and predict with a known log-exposure offset.
+The [paired row-weight example](docs/src/gllvmtmb-parity.md#retained-poisson-row-weights)
+shows likelihood weights that vary across responses within a unit.
+The [paired Gaussian simulation example](docs/src/gllvmtmb-parity.md#ordinary-gaussian-seeded-simulation)
+shows conditional draws and simulation-rank residuals in both layouts.
 The [paired simulation example](docs/src/gllvmtmb-parity.md#simulate-responses-on-the-fitted-rows)
 shows seeded draws on the retained fitting rows. The
 [paired rank check](docs/src/gllvmtmb-parity.md#check-ranks-from-simulated-responses)
 compares observed responses with their fitted-model draws. The
+[paired grouped binomial residual example](docs/src/gllvmtmb-parity.md#check-grouped-binomial-residuals)
+uses each row's trial count for the conditional Q–Q plot.
+The [grouped-family example](docs/src/gllvmtmb-parity.md#check-retained-grouped-exact-residuals)
+shows the same workflow for NB1, NB2, Gamma and Beta. The
 [paired new-row example](docs/src/gllvmtmb-parity.md#simulate-counts-on-new-rows)
 shows seeded Poisson draws on a prediction table.
+The [grouped-family simulation example](docs/src/gllvmtmb-parity.md#simulate-retained-grouped-fresh-rows)
+shows the same workflow with fitted response-specific dispersion.
 
 
 
@@ -560,6 +597,10 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   "Choosing the number of latent dimensions" section — the chosen `K` is
   an estimate, not ground truth, and downstream intervals are conditional
   on it.
+- Ordinary Gaussian rank selection also accepts
+  `select_lv(@formula(value ~ 1), long; response = :response, unit = :unit, d_max = 2)`.
+  The [paired example](docs/src/gllvmtmb-parity.md#diagnostic-rank-display)
+  uses the same data in both layouts.
 - Structured latent-rank selection: use `select_lv(Y, sources; ranks, criterion)`
   to compare named covariance-source ranks and inspect candidate fits and scores.
   For replicated hurdle counts, the [paired formula example](docs/src/gllvmtmb-parity.md#compare-hurdle-ranks)
@@ -650,12 +691,19 @@ See the [paired wide and long workflow](docs/src/gllvmtmb-parity.md#gaussian-sou
 Use `modelmatrix(fit)`, `modelframe(fit)`, and `dof_residual(fit)` to
 [inspect the fitted design](docs/src/gllvmtmb-parity.md#gaussian-source-design).
 See the [training-design example](docs/src/gllvmtmb-parity.md#bridge-training-design)
-for the R Julia-engine refusal. For a nonordinal Gaussian or ordinary Poisson
+for the R Julia-engine refusal.
+
+Fixed `ordinal_probit()` and `ordinal_logit()` models support both
+`responses(...) ~ 1` in wide data and the ordinary long formula.
+See the [paired ordinal cutpoint example](docs/src/gllvmtmb-parity.md#fit-ordinal-probit-and-report-cutpoints). The
+[paired latent ordinal example](docs/src/gllvmtmb-parity.md#ordinal-laplace-layouts)
+shows the loadings-only Laplace fit in both shapes.
+For a nonordinal Gaussian or ordinary Poisson
 fit, the [explicit R cutpoint format](docs/src/postfit-extractors.md#ordinal-cutpoint-tables)
 gives an empty table for the checked unweighted, unpenalized routes.
 The same report gives fitted point cutpoints for the checked ordinal
 quadrature workflow, with standard errors marked missing. For complete
-rank-one Gamma variational fits, see the [fixed-effect Wald report](docs/src/gllvmtmb-parity.md#fit-va-wald).
+rank-one Gamma and supported NB2 variational fits, see the [fixed-effect Wald report](docs/src/gllvmtmb-parity.md#fit-va-wald).
 For independent relationship effects, use `common = true` to
 [share one variance across responses](docs/src/gllvmtmb-parity.md#relationship-intercept-aliases).
 The [unified phylogenetic formula](docs/src/gllvmtmb-parity.md#unified-phylogenetic-formula)

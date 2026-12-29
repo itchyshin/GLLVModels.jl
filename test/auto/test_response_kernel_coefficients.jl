@@ -13,7 +13,18 @@ using GLLVModels, LinearAlgebra, Random, Test
     slope = :(value ~ 1 + kernel_slope(x | response, K = K))
     equivalent = :(value ~ 1 + kernel_coef(0 + x | response, K, rho = 1))
     options = (; kernel_env = (; K), kernel_labels = labels)
-    slope_fit = gllvm(slope, data; options...)
+    slope_fit = gllvm(slope, data; options..., se = true)
+    errors = predict(slope_fit; se_fit = true)
+    fixed_errors = predict(slope_fit; re_form = :zero, var"se.fit" = true)
+    @test all(isfinite, errors.se_fit)
+    @test all(>(0), errors.se_fit)
+    @test errors.se_fit == fixed_errors.var"se.fit"
+    @test errors.est == fitted(slope_fit)
+    covariance = vcov(slope_fit)
+    @test covariance["(Intercept)", "(Intercept)"] ≈ first(errors.se_fit)^2
+    @test stderror(slope_fit) ≈ [first(errors.se_fit)]
+    @test Matrix(vcov(slope_fit; corr = true)) ≈ ones(1, 1)
+    @test_throws ArgumentError predict(slope_fit, data; se_fit = true)
     coefficient_fit = gllvm(equivalent, data; options...)
     @test loglikelihood(slope_fit) ≈ loglikelihood(coefficient_fit) atol = 1e-10
     @test extract_Sigma(slope_fit).Sigma ≈ extract_Sigma(coefficient_fit).Sigma atol = 1e-10
@@ -141,4 +152,24 @@ end
     @test_throws ArgumentError gllvm(formula, data; kernel_labels = labels)
     @test_throws ArgumentError gllvm(:(value ~ 1 + column_coef(0 + x | response, rho = 1)), data)
     @test_throws ArgumentError gllvm(:(value ~ 0 + response + column_coef(1 + x | response)), data)
+end
+
+@testset "Unavailable response coefficient prediction uncertainty" begin
+    n = 12
+    x = repeat(range(-1.5, 1.5; length = n), 4)
+    rng = MersenneTwister(9)
+    group_means = repeat([4.0, -4.0, 2.0, -2.0]; inner = n)
+    value = 1 .+ 0.4x .+ randn(rng, length(x)) .+ group_means
+    data = (; unit = repeat(1:n, 4), response = repeat(["a", "b", "c", "d"]; inner = n), x, value)
+    fit = gllvm(:(value ~ 1 + x + column_coef(1 + x | response)), data; iterations = 0, se = true)
+    result = @test_logs (:warn, r"fitted information is not positive definite") predict(fit; se_fit = true)
+    @test length(result.se_fit) == nobs(fit)
+    @test all(ismissing, result.se_fit)
+    @test result.est == predict(fit).est
+    covariance = @test_logs (:warn, r"fitted information is not positive definite") vcov(fit)
+    @test all(ismissing, covariance)
+    @test size(covariance) == (length(coef(fit)), length(coef(fit)))
+    @test ismissing(covariance["(Intercept)", "x"])
+    se = @test_logs (:warn, r"fitted information is not positive definite") stderror(fit)
+    @test all(ismissing, se)
 end

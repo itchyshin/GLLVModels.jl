@@ -138,9 +138,81 @@ Extract its rows with `diagnostic_table(report)`. Wide Gaussian fits also accept
 this explicit type and continue to return a matrix by default.
 """
 function residuals(fit::GllvmFit; type = :randomized_quantile, kwargs...)
+    Symbol(type) === :simulation_rank && return _ordinary_gaussian_rank(fit; kwargs...)
     Symbol(type) === :randomized_quantile ||
         throw(ArgumentError("supply the response matrix for native residual types"))
     return _gaussian_diagnostic_residuals(fit; kwargs...)
+end
+
+"""
+    residuals(fit::GaussianSourcesFit; type=:randomized_quantile,
+              scale=:normal, response=nothing, trait=nothing, seed=nothing)
+
+Report exact Gaussian CDF residuals on the training rows of a quoted
+relationship or kernel fit. The residuals use the conditional training
+mean and observation SD. Use `diagnostic_table(report)` for the fitted
+row numbers and response labels, or `scale = :uniform` for the CDF
+values. Select responses with `response` or `trait`.
+
+The Gaussian CDF has no randomized interval. For simulation ranks use
+`type = :simulation_rank` with `nsim` or `ndraws`. The default holds
+the source effects fixed. With a seed, rank randomization uses a separate
+stream beginning at `seed + 1`. Simulation arguments have no effect on
+exact residuals.
+"""
+function residuals(fit::GaussianSourcesFit; type=:randomized_quantile, scale=:normal,
+                   response=nothing, trait=nothing, seed=nothing, nsim=nothing,
+                   ndraws=nothing, condition_on_RE::Bool=true)
+    mode = _twolevel_residual_option(type, ("randomized_quantile", "simulation_rank"), "type")
+    scale = _twolevel_residual_option(scale, ("normal", "uniform"), "scale")
+    r_seed = _coefficient_seed(seed)
+    scale, selector = _gaussian_rq_options(scale, r_seed, response, trait)
+    frame, y = fit.prediction_frame, fit.observed_response
+    frame !== nothing && y !== nothing ||
+        throw(ArgumentError("Gaussian source residuals require a quoted fit with retained responses."))
+
+    labels = frame.responses
+    ids = mod1.(frame.order, length(labels))
+    rows = eachindex(frame.order)
+    if selector !== nothing
+        keys = selector isa Union{AbstractString,Symbol,Real,Missing} ? (selector,) : selector
+        selected = Set(string(key) for key in keys if !ismissing(key))
+        rows = findall(i -> labels[i] in selected, ids)
+        isempty(rows) && throw(ArgumentError("No fitted rows matched the requested response names."))
+    end
+    cells = frame.order[rows]
+    observed = y[cells]
+    if mode == "simulation_rank"
+        draws = _diagnostic_draw_count(nsim, ndraws)
+        rank_seed = r_seed === nothing ? nothing : _coefficient_seed(r_seed + 1)
+        samples = simulate(fit; nsim=draws, seed=r_seed, condition_on_RE)
+        measured = ifelse.(isfinite.(observed), observed, missing)
+        return _gaussian_rank_report(fit, rows, labels, ids[rows], measured, samples;
+                                     scale, seed, rank_seed, condition_on_RE)
+    end
+    fit.sigma_eps > 0 || throw(ArgumentError("Gaussian source residuals require a positive observation SD."))
+    mean = _source_conditional_mean(fit, fit.mean_design * fit.beta)
+    z = (observed - mean[cells]) / fit.sigma_eps
+    return _gaussian_rq_report(fit, rows, labels, ids[rows], observed, isfinite.(observed), z;
+                               scale, seed)
+end
+
+_diagnostic_health(fit::GaussianSourcesFit) = _point_diagnostic_health(fit)
+
+"""
+    predictive_check(fit::GaussianSourcesFit; type=:rq_qq, response=nothing, seed=nothing)
+
+Draw a normal Q–Q panel for each selected Gaussian response. The fitted
+conditional residuals are available through `diagnostic_table(plot)`.
+"""
+function predictive_check(fit::GaussianSourcesFit; type=:rq_qq,
+                          residual_type=:randomized_quantile, response=nothing,
+                          trait=nothing, seed=nothing, nsim=nothing, ndraws=nothing,
+                          condition_on_RE::Bool=true)
+    _twolevel_residual_option(type, ("rq_qq",), "type")
+    report = residuals(fit; type=residual_type, response, trait, seed,
+                       nsim, ndraws, condition_on_RE)
+    return _diagnostic_qq(report)
 end
 
 function _diagnostic_status_table(status)
@@ -179,11 +251,9 @@ long fit is required. A wide Gaussian fit already retains the response matrix.
 """
 function predictive_check(fit::_GaussianDiagnosticFit; type = :rq_qq,
                           residual_type = :randomized_quantile,
-                          response = nothing, trait = nothing, seed = nothing)
+                          response = nothing, trait = nothing, seed = nothing, kwargs...)
     Symbol(type) === :rq_qq || throw(ArgumentError("the retained Gaussian plot supports type = :rq_qq"))
-    Symbol(residual_type) === :randomized_quantile ||
-        throw(ArgumentError("the retained Gaussian plot requires randomized-quantile residuals"))
-    return _diagnostic_qq(_gaussian_diagnostic_residuals(fit; response, trait, seed))
+    return _diagnostic_qq(residuals(fit; type=residual_type, response, trait, seed, kwargs...))
 end
 
 function _diagnostic_qq(report::_DiagnosticResidualReport; by_family::Bool = false)
@@ -403,8 +473,10 @@ numbers, response labels and values with [`diagnostic_table`](@ref).
 A signed integer `seed` reproduces the pinned R uniform stream, with response
 selection applied before drawing. Without a seed, use Julia's default RNG.
 
-Quoted wide fits retain their training matrix and response labels.
+Wide and long formula fits retain their training matrix and response labels.
 For a matrix fit supply the original response-by-unit matrix as `y`.
+With an explicit `y` on a long fit, pass `response_names` to use fitted labels
+instead of the default positional names.
 For a matrix made from long data, pass `row_order` as the permutation from
 input rows to column-major grid indices before response filtering. Zero-trial
 grouped binomial cells are omitted before row numbering and consume no draws.
@@ -430,9 +502,11 @@ function residuals(fit::ZiFit; rule=:gllvmtmb, y=nothing, type=:randomized_quant
     scale isa Union{Symbol,AbstractString} || throw(ArgumentError("Use scale = :normal or :uniform."))
     scale, selector = _gaussian_rq_options(scale, seed, response, trait)
     rseed = _zi_seed(seed)
+    use_fitted_labels = response_names === nothing && fit.training !== nothing &&
+                        (y === nothing || fit.training.is_wide)
     y = _zi_training_counts(fit, y)
     p = size(y, 1)
-    labels = if response_names === nothing && fit.training !== nothing
+    labels = if use_fitted_labels
         fit.training.responses
     else
         _bridge_prediction_names(response_names, p, "trait")
@@ -571,6 +645,10 @@ function residuals(fit::PoissonFit; y::AbstractMatrix, type = nothing, rule = :n
     rng = _diagnostic_rng(seed)
     data = _poisson_diagnostic_cells(fit, y, response_names, response, trait, mask)
     μ = predict(fit, data.counts; type = :response, mask = data.observed, offset, X_lv)
+    return _poisson_cdf_report(fit, data, μ, () -> rand(rng); scale, seed)
+end
+
+function _poisson_cdf_report(fit, data, μ, uniform; scale, seed, row_ids=data.indices)
     n = length(data.indices)
     lower = Vector{Union{Missing,Float64}}(missing, n)
     upper = copy(lower)
@@ -590,13 +668,13 @@ function residuals(fit::PoissonFit; y::AbstractMatrix, type = nothing, rule = :n
         law = Poisson(μ[i])
         lo, hi = cdf(law, k - 1), cdf(law, k)
         lower[j], upper[j] = lo, hi
-        prob = clamp(lo == hi ? lo : lo + (hi - lo) * rand(rng), eps(Float64), 1 - eps(Float64))
+        prob = clamp(lo == hi ? lo : lo + (hi - lo) * uniform(), eps(Float64), 1 - eps(Float64))
         u[j] = prob
         values[j] = scale === :uniform ? prob : quantile(normal, prob)
         status[j] = "ok"
     end
     ids = mod1.(data.indices, data.p)
-    rows = (; var".row" = data.indices, trait = data.labels[ids], trait_id = ids,
+    rows = (; var".row" = row_ids, trait = data.labels[ids], trait_id = ids,
             family_id = fill(2, n), family = fill("poisson", n), link_id = zeros(Int, n),
             observed, cdf_lower = lower, cdf_upper = upper, u, residual = values, status,
             scale = fill(string(scale), n), method = fill("exact_family_cdf", n),

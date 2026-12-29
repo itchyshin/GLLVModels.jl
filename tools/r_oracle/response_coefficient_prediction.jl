@@ -55,6 +55,27 @@ fresh = (; unit = Int.(newrows[:, 1]), response = String.(newrows[:, 2]),
             @test same_estimates(actual.est, values(expected[:, 4]))
             @test_throws ArgumentError predict(fit; se_fit = true)
             @test_throws ArgumentError predict(fit, fresh; var"se.fit" = true)
+            fit_se = gllvm(formula, training; options..., missing = miss_control(response = policy), se = true)
+            fixed_se = predict(fit_se; re_form = :zero, se_fit = true)
+            conditional_se = predict(fit_se; type = :response, var"se.fit" = true)
+            @test propertynames(fixed_se) == (:unit, :response, :est, :se_fit)
+            @test propertynames(conditional_se) == (:unit, :response, :est, Symbol("se.fit"))
+            @test fixed_se.se_fit == conditional_se.var"se.fit"
+            @test conditional_se.est == conditional.est
+            @test fixed_se.est == fixed.est
+            @test loglikelihood(fit_se) == loglikelihood(fit)
+            @test_throws ArgumentError predict(fit_se, fresh; se_fit = true)
+            @test_throws ArgumentError predict(fit_se; se_fit = true, var"se.fit" = true)
+            for (view, actual, errors) in (("training-fixed-se", fixed_se, fixed_se.se_fit),
+                                           ("training-se", conditional_se, conditional_se.var"se.fit"))
+                expected_training, _ = read_table("coef-predict-$key-$view")
+                @test actual.unit == Int.(expected_training[:, 1])
+                @test actual.response == String.(expected_training[:, 2])
+                @test same_estimates(actual.est, values(expected_training[:, 3]))
+                delta = maximum(abs, errors - Float64.(expected_training[:, 4]))
+                println(key, " ", view, " SE delta=", delta)
+                @test delta < 5e-6
+            end
             @test_throws ArgumentError predict(fit; re_form = :zero, var"re.form" = :all)
             @test_throws ArgumentError predict(fit, fresh; newdata = fresh)
             @test_throws ArgumentError predict(fit, (; x_var = [0.2], response = ["new"]); re_form = :zero)

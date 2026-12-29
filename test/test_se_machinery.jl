@@ -415,8 +415,12 @@ using Distributions: Poisson
         y = Λtrue * z' .+ σ_eps .* randn(rng, p, n)
         fit = fit_gaussian_gllvm(y; K = K)
 
-        @test_deprecated GLLVModels.profile_targets(fit, ["sigma_eps"]; y = y, max_expand = 10)
+        old = @test_deprecated(r"Use profile_curve_targets",
+            GLLVModels.profile_targets(fit, ["sigma_eps"]; y = y, max_expand = 10))
         out = profile_curve_targets(fit, ["sigma_eps"]; y = y, max_expand = 10)
+        if Base.JLOptions().depwarn != 2
+            @test isequal(old, out)
+        end
         @test haskey(out, "sigma_eps")
         direct = tmbprofile_wrapper(fit, "sigma_eps"; y = y, max_expand = 10)
         @test out["sigma_eps"].lower === direct.lower ||

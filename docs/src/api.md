@@ -26,6 +26,36 @@ interval refits are also refused for fits made with an explicit optimizer,
 because those internal refits do not yet forward the selected method; use the
 historical default fit for those interval methods.
 
+### Migrate selected matrix fits to formulas
+
+If a Gaussian matrix design contains one intercept per response followed
+by a site-level slope shared by all responses, `y ~ 1 + x` builds that
+same design. Supply one `x` per column of `Y`. A fixed-coefficient mask
+uses the same intercept-then-slope order. Keep the direct matrix fitter
+for a design with response-specific slopes or other columns outside
+this formula.
+
+```julia
+fit = gllvm(@formula(y ~ 1 + x), Y, (; x);
+            K = 1, offset = O, optimizer = :bfgs, iterations = 250)
+```
+
+For an intercept-only NB2 model, the matrix fitter defaults to one
+shared dispersion. Set `disp_group = nothing` in the formula to select
+the shared-dispersion fitter explicitly:
+
+```julia
+using Distributions: NegativeBinomial
+
+fit = gllvm(@formula(y ~ 1), Y, (;);
+            family = NegativeBinomial(), K = 1, disp_group = nothing,
+            mask = measured, offset = O)
+```
+
+Omit the `mask` for complete data. Here `measured` is a Boolean matrix
+with the shape of `Y`, and `O` is the same known offset used with the
+matrix fit. The formula default estimates one dispersion per response.
+
 ### Unified & General Fitters
 
 On supported Gaussian wide tables, select the measurement columns with
@@ -50,8 +80,8 @@ With `keep_data = true`, an ordinary long Gaussian fit also retains its
 measured rows and fitted terms. Use `modelframe(fit)` for those rows and
 `terms(fit)` for the fixed-effect formula, including the response
 indicators for separate intercepts. A wide Gaussian fit already has
-the information for both calls. For a retained Poisson or binomial
-fit, the default accessors use the measured cells. Use
+the information for both calls. Retained Poisson, binomial, NB1, NB2,
+Beta and Gamma fits return their measured cells through these accessors. Use
 `rule = :gllvmtmb_julia` to reproduce the training-data refusal
 of the checked R Julia-engine fit.
 `dof_residual(fit)` subtracts the fitted parameter count from
@@ -61,28 +91,70 @@ For Poisson and binomial, this requires a retained likelihood-fitting
 record. Some older count fits share their type with variational fits
 and carry no such record.
 
+On complete Gaussian data, a quoted `0 + latent(..., unique = false)`
+formula fits free loadings and fixes all response means to zero. Use
+`latent(1 | unit)` in wide data or `latent(0 + response | unit)` in long
+data. See the [paired table example](working-with-a-fit.md#Fit-a-zero-mean-model-from-tables).
+
 A quoted complete Gaussian relationship fit supplies `modelmatrix(fit)`,
 `modelframe(fit)`, and `dof_residual(fit)`. For long data, the design and
 frame follow the submitted order. See the
 [paired structured design example](@ref gaussian-source-design).
 
+For fixed ordinal probit and logit, use `responses(...) ~ 1` in the
+wide formula or `@formula(value ~ 1)` with response and unit labels in
+long data. The [paired ordinal example](gllvmtmb-parity.md#fit-ordinal-probit-and-report-cutpoints)
+uses the same outcomes and reports the free cutpoints. For a shared
+latent axis, see the [paired ordinal Laplace formulas](@ref ordinal-laplace-layouts).
+
+A retained Poisson fit supplies randomized-quantile and simulation-rank
+Q–Q plots, rootograms, grouped statistics and density overlays through
+`predictive_check`. See the [paired examples](gllvmtmb-parity.md#check-retained-poisson-predictions).
+A retained grouped binomial fit also supplies exact conditional
+randomized-quantile residuals through
+`residuals(fit; type = :randomized_quantile)` and Q–Q plots through
+`predictive_check`. See the
+[paired grouped binomial example](@ref check-grouped-binomial-residuals).
+Retained NB1, NB2, Gamma and Beta fits support the same exact
+conditional diagnostics. See the
+[paired grouped-family example](@ref check-retained-grouped-exact-residuals).
+Use `simulate(fit; newdata, seed)` to draw fresh rows from the
+selected responses' fitted distributions. See the
+[paired fresh grouped simulation example](@ref simulate-retained-grouped-fresh-rows).
+
+Use `simulate(fit; rule = :gllvmtmb, seed = 173)` for seeded ordinary
+Gaussian draws in fitted row order. See the
+[paired Gaussian simulation example](@ref ordinary-gaussian-seeded-simulation)
+for conditional draws and simulation-rank residuals.
+
 On the same wide Gaussian fit, use `extract_latent_scores(fit; format = :matrix)`
 for scores with unit and axis labels. Use `select_lv(formula, data; unit = :unit,
-d_max = 2, criterion = :bic)` to compare ranks by R's cell-count BIC. Julia's
-rank-selection default counts units.
+d_max = 2, criterion = :bic)` to compare ranks by R's cell-count BIC. Supply
+`@formula(value ~ 1)` with `response` and `unit` for the same comparison
+from complete long Gaussian data. Julia's formula rank-selection default
+counts units. See the [paired rank example](@ref diagnostic-rank-display).
 
 For a result from `simulate_site_trait`, read the generating scores with
 `extract_latent_scores(sim; level = :unit_obs, format = :matrix)`. The
 [paired simulator example](gllvmtmb-parity.md#read-simulated-scores)
 shows the site and observation tiers and their row order.
 
-For a quoted wide Poisson fit with exposure, pass log exposure as `offset`
-on the same response-by-unit grid. Use `modes = :training` when changing
-the exposure at the fitted units and keeping their original fitted scores.
-Supply `weights` as a vector with one value per row of the wide table.
-The weight multiplies each response's conditional log density at that unit.
-Use the original response matrix with `nobs(fit, Y)`. Ordinary likelihood
-criteria require unit weights.
+On retained Poisson wide and long fits, `offset = :log_exposure`
+names a column of finite log exposures. Use `keep_data = true` and
+supply that column again on stacked prediction tables, or pass
+`offset` as a scalar or row-aligned vector. See the
+[paired exposure example](gllvmtmb-parity.md#predict-poisson-counts-at-a-new-exposure).
+A numeric training offset uses a response-by-unit matrix or another
+supported broadcast shape. If you use numeric training offsets, pass
+fresh offsets explicitly.
+
+For matrix prediction at fitted units, use `modes = :training` when
+changing exposure and holding the fitted scores fixed. Wide Poisson
+weights take one value per unit and multiply each response's conditional
+log density at that unit. Ordinary likelihood criteria require unit weights.
+For retained long Poisson data, use a column such as
+`weights = :case_weight` or one weight per submitted row.
+See the [paired weighted example](@ref retained-poisson-row-weights).
 
 For wide binomial logit data, select each grouped response with
 `cbind(successes, failures)` inside `responses(...)`. A plain column
@@ -434,6 +506,7 @@ anova
 gllvm_anova
 Base.summary(::GLLVModels.WideGaussianFit{GLLVModels.GllvmFit})
 Base.summary(::GLLVModels.PoissonFit, ::AbstractMatrix)
+Base.summary(::GLLVModels._RetainedResponseFit{<:GLLVModels._RetainedSummaryFit})
 tidy(::GLLVModels.PoissonFit)
 dof
 dof_residual
@@ -564,11 +637,17 @@ Use `residuals(fit; rule = :gllvmtmb_julia)` to request response
 residuals on the checked Gaussian fit. The analogous Poisson
 calls take `y`, and the residual rule also accepts `type = :pearson`.
 
+The [Gaussian fresh prediction example](postfit-tables.md#predict-gaussian-responses-at-new-rows)
+uses `predict(fit; newdata = grid)` for stacked points from a wide
+intercept-only fit or a retained long fit with its fitted predictors.
+Use `re_form = :zero` to report population predictions for every unit.
+
 The [training-design example](gllvmtmb-parity.md#bridge-training-design)
 shows `modelframe`, `modelmatrix`, and `terms` on a native Gaussian fit.
-On the checked Gaussian and Poisson fits, `rule = :gllvmtmb_julia`
-reproduces the pinned R Julia-engine refusal. R's bridge result omits the
-formula and data those accessors require.
+Use `rule = :gllvmtmb_julia` to reproduce the pinned R Julia-engine
+training-design refusal on the checked Gaussian, Poisson, binomial, NB1,
+NB2, Beta, Gamma, ordinal and complete mixed-family fits. R's bridge
+result omits the formula and data those accessors require.
 
 For the checked wide Gaussian fit,
 [conditional simulation and rank residuals](gllvmtmb-parity.md#bridge-gaussian-simulation)
@@ -668,8 +747,9 @@ Use `va_eval_method = :jj` for the explicit binomial logit bound and
 For fixed-effect covariance and intervals on supported fits, use
 `vcov(fit)` and `confint(fit)`. The [paired VA-Wald example](gllvmtmb-parity.md#fit-va-wald)
 shows how to select coefficients and read the inference report.
-The checked complete rank-one Gamma route accounts for fitted response
-shapes in the fixed-effect covariance.
+The checked complete rank-one Gamma route accounts for fitted response shapes.
+The checked rank-one and rank-two NB2 routes account for fitted response sizes,
+including when missing responses are retained.
 
 ```@docs
 Base.summary(::GLLVModels._VariationalFit)
@@ -701,16 +781,29 @@ The [missing measurements example](gllvmtmb-parity.md#fit-response-coefficients-
 uses `miss_control` and shows which rows are returned by `fitted`.
 The [coefficient prediction example](gllvmtmb-parity.md#predict-response-coefficients)
 uses ordinary `predict` on training and fresh data, with the fitted
-contrasts and explicit fixed-effect prediction.
+contrasts and explicit fixed-effect prediction. Fit with `se = true` and
+use `predict(fit; se_fit = true)` for training-row fixed-effect uncertainty. The same
+fit supports [fixed-effect Wald intervals](gllvmtmb-parity.md#wald-response-coefficients)
+through `confint(fit; method = :wald)`. The [model criteria example](gllvmtmb-parity.md#model-criteria-response-coefficients)
+uses the ordinary `aic`, `bic` and `dof_residual` calls on the same Gaussian fits.
 The [coefficient residual example](gllvmtmb-parity.md#check-response-coefficient-residuals)
 shows ordinary `residuals` and a Q–Q plot by response.
+The [named kernel SD prior](gllvmtmb-parity.md#named-kernel-sd-prior)
+fits a rank-one Gaussian kernel with an explicit Gamma prior on selected
+response-specific unique SDs. The example also combines those priors
+with fixed-effect Normal and Student-t priors using the same table.
+The observation SD is fixed. The missing-response example uses
+measured cells in the likelihood and controls reported prediction rows
+with `miss_control`.
 The [coefficient simulation example](gllvmtmb-parity.md#simulate-response-coefficients)
 shows seeded replicates and simulation-rank residuals.
 For related responses, the
 [paired phylogenetic and animal examples](gllvmtmb-parity.md#fit-related-response-coefficients)
 use dense `vcv` or `A` and show the default for `rho` in each model.
 The [tree and pedigree examples](gllvmtmb-parity.md#fit-response-coefficients-from-precision)
-use the same fitter and explain when a matrix represents precision.
+use the same fitter and explain when a matrix represents precision. Fit with
+`se = true` to use `vcov(fit)` for fixed-coefficient covariance or
+`vcov(fit; corr = true)` for the corresponding correlation.
 The [paired spatial coefficient example](gllvmtmb-parity.md#fit-spatial-response-coefficients)
 labels the mesh rows by response and reads the estimated spatial range.
 The [paired slope-only examples](gllvmtmb-parity.md#fit-response-column-slopes)
@@ -1184,6 +1277,11 @@ gengamma
 GenGamma
 ```
 
+For zero-truncated Poisson and NB2, pass `rule = :gllvmtmb` to the
+constructor to inspect an R descriptor with a non-log link. Use
+`family(descriptor)` to read the stored link. Ordinary fitting requires
+the log link.
+
 The [paired zero-inflated guide](gllvmtmb-parity.md#fit-wide-zero-inflated)
 uses `zi_poisson(link = "log")`, `zi_nbinom2(link = "log")`, and
 `zi_binomial(link = "logit")` through ordinary `gllvm`. The family
@@ -1191,7 +1289,7 @@ constructors also accept the corresponding Julia symbols and link objects.
 The [paired prediction example](gllvmtmb-parity.md#predict-zi-training) uses
 `rule = :gllvmtmb` for R's training scale and `format = :r_table` for keyed
 results. The default Julia `predict(fit, Y)` gives expected counts.
-On a quoted wide fit, the [new-data example](gllvmtmb-parity.md#predict-zi-newdata)
+For wide and long formula fits, the [new-data example](gllvmtmb-parity.md#predict-zi-newdata)
 matches unit modes by label and uses fixed effects for unseen units.
 The [seeded residual example](gllvmtmb-parity.md#zi-quantile-residuals)
 uses ordinary `residuals` with `rule = :gllvmtmb` and reads the CDF bounds

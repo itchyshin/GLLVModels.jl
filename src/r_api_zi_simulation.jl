@@ -86,7 +86,7 @@ zero-inflated Poisson, NB2, or grouped binomial fit. A signed integer
 `seed` uses the pinned R stream. By default each draw starts with new
 unit scores. Set `condition_on_RE = true` to hold the fitted scores fixed.
 
-Quoted wide fits retain the original grid. For a matrix fit supply it
+Wide and long formula fits retain the training grid. For a matrix fit supply it
 as `y`. Use `row_order` to restore the original long row order, and
 `unit_order` to draw scores in the R fitted factor-level order when
 it differs from the columns of `y`. Both are permutations of the

@@ -74,6 +74,7 @@ let build = joinpath(@__DIR__, "build"), source_assets = joinpath(@__DIR__, "src
     local_build && isempty(sites) && error("No rendered local documentation site found")
     tutorial_fixtures = filter(readdir(source_assets)) do name
         name in ("gaussian-unit-effect-sd.csv", "exact-kernel-pair.csv", "replicated-gaussian.csv",
+                 "gaussian-model-comparison.csv", "ordinal-latent-measurements.csv",
                  "gaussian-latent-predictor.csv", "poisson-latent-predictor.csv", "nb2-latent-predictor.csv",
                  "va-summary-gaussian.csv", "beta-proportions.csv", "grouped-gaussian.csv",
                  "phylo-indep-responses.csv", "phylo-indep-covariance.csv", "phylo-intercept-tree.newick",

@@ -324,6 +324,72 @@ function _quoted_kernel_groups(cols, unit, group)
     return [by_unit[u] for u in sort!(collect(keys(by_unit)))]
 end
 
+struct _QuotedKernelPriorTable{T}
+    table::T
+    response_names::Vector{String}
+end
+
+function _source_prior_table(priors::_QuotedKernelPriorTable, coefficient_names)
+    table = priors.table
+    Tables.istable(typeof(table)) || return table
+    rows = table isa AbstractVector && all(row -> row isa NamedTuple, table) ?
+           table : Tables.rowtable(table)
+    isempty(rows) && return table
+    # Resolve response intercept aliases after the fitted design has its
+    # final column order. Exact native coefficient names take precedence.
+    aliases = Dict(prefix * name => "trait_$index"
+                   for (index, name) in enumerate(priors.response_names)
+                   for prefix in ("trait", "response"))
+    return map(rows) do row
+        kind = _prior_table_value(row, :class)
+        target = _prior_table_value(row, :coef)
+        kind isa Union{AbstractString,Symbol} && lowercase(String(kind)) == "fixef" &&
+            target isa AbstractString || return row
+        name = strip(target)
+        name in coefficient_names && return row
+        native = get(aliases, name, nothing)
+        native in coefficient_names || return row
+        return merge(row, (; coef = native))
+    end
+end
+
+function _quoted_source_prior_options(kwargs, response_names)
+    options = NamedTuple(kwargs)
+    if haskey(options, :control)
+        control = options.control
+        control isa GllvmTMBControl ||
+            throw(ArgumentError("control must be returned by gllvmTMBcontrol"))
+        control.fixed_effect_priors === nothing ||
+            throw(ArgumentError("Use the shared priors table in gllvmTMBcontrol for a Gaussian kernel formula."))
+        options = Base.structdiff(options, NamedTuple{(:control,)})
+        if control.priors !== nothing
+            get(options, :priors, nothing) === nothing ||
+                throw(ArgumentError("Supply priors either directly or in gllvmTMBcontrol, not both."))
+            table = control.priors
+            # R's named unique-SD table can omit the fixed-coefficient selector.
+            if table isa AbstractVector && all(row -> row isa NamedTuple, table)
+                isempty(table) || (table = [merge((; coef = ""), row) for row in table])
+            elseif Tables.istable(typeof(table))
+                columns = Tables.columntable(table)
+                if haskey(columns, :prior) && !haskey(columns, :coef)
+                    table = merge(columns, (; coef = fill("", length(columns.prior))))
+                end
+            end
+            options = merge(options, (; priors = _QuotedKernelPriorTable(table, string.(collect(response_names)))))
+            labels = get(options, :trait_names, nothing)
+            (labels === nothing || (labels isa Union{AbstractVector,Tuple} &&
+             string.(collect(labels)) == string.(response_names))) ||
+                throw(ArgumentError("trait_names must follow the response order in the fitted formula."))
+        end
+    end
+    uses_prior = get(options, :priors, nothing) !== nothing ||
+                 get(options, :psi_sd_priors, nothing) !== nothing
+    if uses_prior && get(options, :trait_names, nothing) === nothing
+        options = merge(options, (; trait_names = string.(response_names)))
+    end
+    return options
+end
+
 function _fit_quoted_single_kernel(lhs, parts, data, independent_cluster=nothing; unit, response, kernel_env, kernel_labels,
                                   contrasts::AbstractDict = Dict{Symbol,Any}(), kwargs...)
     for argument in (:sources, :K, :X, :coefficient_names)
@@ -367,6 +433,11 @@ function _fit_quoted_single_kernel(lhs, parts, data, independent_cluster=nothing
     spec, rho, provider = _quoted_kernel_fit_spec(term, response_key, kernel_env)
     source_kind = provider === nothing ? :kernel : (provider.animal ? :animal : :phylo)
     source_metadata = (; kind=source_kind, rho)
+    haskey(kwargs, :mask) && throw(ArgumentError(
+        "Use missing response values and miss_control rather than a separate mask on a quoted kernel formula."))
+    allow_missing = haskey(kwargs, :missing)
+    include_missing = allow_missing && _gaussian_missing_response_policy(kwargs[:missing])
+    kwargs = Base.structdiff((; kwargs...), NamedTuple{(:missing,)})
     if independent_cluster !== nothing && haskey(kwargs, :cluster)
         cluster = kwargs[:cluster]
         cluster isa Union{Symbol,AbstractString} && Symbol(cluster) === spec.group ||
@@ -379,24 +450,33 @@ function _fit_quoted_single_kernel(lhs, parts, data, independent_cluster=nothing
         formula = _quoted_kernel_mean(lhs, fixed, response_key)
         haskey(cols, lhs) || throw(ArgumentError("measured response column `$lhs` is absent"))
         measured = cols[lhs]
-        all(y -> y isa Real && isfinite(y), measured) ||
-            throw(ArgumentError("quoted Gaussian kernel fits require complete finite responses"))
+        all(y -> (allow_missing && ismissing(y)) || (y isa Real && isfinite(y)), measured) ||
+            throw(ArgumentError("Use finite responses and supply miss_control to allow missing Gaussian kernel measurements."))
         groups = _quoted_kernel_groups(cols, unit_key, spec.group)
         source = _quoted_kernel_source(spec, rho, groups, kernel_env, kernel_labels; provider)
-        complete = merge(cols, NamedTuple{(lhs,)}((Float64.(measured),)))
+        complete = merge(cols, NamedTuple{(lhs,)}((Float64.(coalesce.(measured, 0.0)),)))
         sources = _quoted_phylo_cluster_sources(source, independent_cluster, response_key, spec.group, groups)
+        response_levels = sort(unique(cols[response_key]))
+        unit_levels = sort(unique(cols[unit_key]))
+        units = Dict(label => i for (i,label) in enumerate(unit_levels))
+        responses = Dict(label => i for (i,label) in enumerate(response_levels))
+        order = [length(response_levels) * (units[u] - 1) + responses[v]
+                 for (u,v) in zip(cols[unit_key], cols[response_key])]
+        options = _quoted_source_prior_options(kwargs, response_levels)
+        observed = .!ismissing.(measured)
+        if !all(observed)
+            mask = falses(length(response_levels), length(unit_levels))
+            mask[order] = observed
+            options = merge(options, (; mask))
+        end
         fit = gllvm(formula, complete; response = response_key, unit = unit_key,
-                    sources, contrasts, kwargs...)
-        if fit isa GaussianSourcesFit
-            response_levels = sort(unique(cols[response_key]))
-            unit_levels = sort(unique(cols[unit_key]))
-            units = Dict(label => i for (i,label) in enumerate(unit_levels))
-            responses = Dict(label => i for (i,label) in enumerate(response_levels))
-            order = [length(response_levels) * (units[u] - 1) + responses[v]
-                     for (u,v) in zip(cols[unit_key], cols[response_key])]
+                    sources, contrasts, options...)
+        if fit isa Union{GaussianSourcesFit,PenalizedGaussianSourcesFit}
             shared = Symbol[t for t in fixed if t isa Symbol && t !== response_key]
+            reported = include_missing || all(observed) ? nothing : observed
             frame = _source_formula_prediction_frame(cols, unit_key, response_key, spec.group,
-                        unit_levels, response_levels, groups, order, shared, Symbol[], contrasts; outcome=lhs)
+                        unit_levels, response_levels, groups, order, shared, Symbol[], contrasts;
+                        outcome=lhs, reported)
             return _with_source_prediction_frame(fit, (; frame..., source_metadata))
         end
         return fit
@@ -405,21 +485,26 @@ function _fit_quoted_single_kernel(lhs, parts, data, independent_cluster=nothing
     responses, _, _, _ = _wide_latent_terms(Expr(:call, :~, lhs, 1), Normal())
     response_names = [column.label for column in responses]
     unit_key = unit === nothing && haskey(cols, :unit) ? :unit : unit
-    values, units = _wide_response_columns(cols, response_names, nothing, unit_key)
+    values, units = _wide_response_columns(cols, response_names, nothing, unit_key; allow_missing)
     haskey(cols, spec.group) || throw(ArgumentError("kernel grouping column `$(spec.group)` is absent"))
     length(cols[spec.group]) == length(first(values)) ||
         throw(DimensionMismatch("kernel grouping column must have one entry per unit"))
     source = _quoted_kernel_source(spec, rho, cols[spec.group], kernel_env, kernel_labels; provider)
-    Y = Float64.(permutedims(hcat(values...)))
+    observations = _wide_gaussian_responses(values)
+    Y = coalesce.(observations, 0.0)
     X, coefficient_names = _quoted_wide_kernel_design(fixed, cols, response_names, size(Y, 2), contrasts)
     sources = _quoted_phylo_cluster_sources(source, independent_cluster, nothing, spec.group, cols[spec.group])
-    fit = fit_gaussian_sources(Y; sources, X, coefficient_names, kwargs...)
-    if fit isa GaussianSourcesFit
+    options = _quoted_source_prior_options(kwargs, response_names)
+    mask = .!ismissing.(observations)
+    all(mask) || (options = merge(options, (; mask)))
+    fit = fit_gaussian_sources(Y; sources, X, coefficient_names, options...)
+    if fit isa Union{GaussianSourcesFit,PenalizedGaussianSourcesFit}
         shared, separate = _quoted_wide_kernel_predictors(fixed)
         resolved_unit = unit_key === nothing ? :site : Symbol(unit_key)
         frame = _source_formula_prediction_frame(cols, resolved_unit, :response, spec.group,
                     units, response_names, cols[spec.group], collect(1:length(Y)),
-                    shared, separate, contrasts; wide=true)
+                    shared, separate, contrasts; wide=true,
+                    reported = include_missing || all(mask) ? nothing : vec(mask))
         return _with_source_prediction_frame(fit, (; frame..., source_metadata))
     end
     return fit

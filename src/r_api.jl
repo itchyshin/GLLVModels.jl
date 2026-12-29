@@ -208,23 +208,23 @@ The constructor uses the same family marker as `Exponential()`.
 exponential() = Exponential()
 
 """
-    truncated_poisson(; link = "log")
-    truncated_poisson(link)
+    truncated_poisson(; link = "log", rule = :native)
+    truncated_poisson(link; rule = :native)
 
 Select the zero-truncated Poisson family for [`gllvm`](@ref), with
 support on positive counts. The log link refers to the underlying
 Poisson rate. Use `predict(fit, Y; type = :mean)` for the mean of
 positive counts.
+Use `rule = :gllvmtmb` to inspect a non-log link accepted by the R
+constructor. Fitting still requires the log link.
 """
-truncated_poisson(; link = "log") = truncated_poisson(link)
-function truncated_poisson(link)
-    _check_family_alias_link(link, "log", LogLink, "truncated_poisson")
-    return TruncatedPoisson()
-end
+truncated_poisson(; link = "log", rule = :native) = truncated_poisson(link; rule)
+truncated_poisson(link; rule = :native) =
+    _truncated_family_link(TruncatedPoisson(), :truncated_poisson, link, rule)
 
 """
-    truncated_nbinom2(; link = "log")
-    truncated_nbinom2(link)
+    truncated_nbinom2(; link = "log", rule = :native)
+    truncated_nbinom2(link; rule = :native)
 
 Select the zero-truncated NB2 family for [`gllvm`](@ref), with
 support on positive counts. The log link applies to the underlying
@@ -232,12 +232,12 @@ NB2 mean. The quoted wide formula estimates one dispersion per
 response, as gllvmTMB does. The existing `@formula` and matrix
 fitters keep their shared dispersion default. Use
 `predict(fit, Y; type = :mean)` for the positive-count mean.
+Use `rule = :gllvmtmb` to inspect a non-log link accepted by the R
+constructor. Fitting still requires the log link.
 """
-truncated_nbinom2(; link = "log") = truncated_nbinom2(link)
-function truncated_nbinom2(link)
-    _check_family_alias_link(link, "log", LogLink, "truncated_nbinom2")
-    return TruncatedNegBin2()
-end
+truncated_nbinom2(; link = "log", rule = :native) = truncated_nbinom2(link; rule)
+truncated_nbinom2(link; rule = :native) =
+    _truncated_family_link(TruncatedNegBin2(), :truncated_nbinom2, link, rule)
 
 """
     censored_poisson(; link = "log")
@@ -411,7 +411,8 @@ function _wide_latent_terms(formula::Expr, family; allow_retained_intercept::Boo
     with_unique isa Bool || throw(ArgumentError("latent(..., unique=...) must be true or false."))
     p = length(responses)
     d = Int(rank)
-    if family isa Union{Poisson,Binomial,BetaBinom,NB1,NegativeBinomial,Beta,Gamma,_WidePositiveResponse,Lognormal,_ZiTwinFamily}
+    if family isa Union{Poisson,Binomial,BetaBinom,NB1,NegativeBinomial,Beta,Gamma,
+                        OrdinalProbit,OrdinalLogit,_WidePositiveResponse,Lognormal,_ZiTwinFamily}
         family_name = nameof(typeof(family))
         with_unique && throw(ArgumentError("The quoted wide $family_name fit requires latent(..., unique = false)."))
     elseif with_unique
@@ -557,6 +558,15 @@ unmeasured cells to retain their rows and exclude their values from the
 likelihood. The Gaussian result retains the response labels and training
 data for post-fit calls.
 
+For an intercept-only ordinal fit, use
+`gllvm(:(responses(a, b, c) ~ 1), data; unit = :unit, family = ordinal_probit())`
+or select `ordinal_logit()`. Add `latent(1 | unit, d = 1, unique = false)`
+for a loadings-only latent fit. The ordinary route uses Laplace
+integration. Set `integration = :va` for the variational probit model.
+Columns contain one-based category codes, and missing cells contribute no
+likelihood. Use the original response matrix and formula column names
+when requesting cutpoint standard errors.
+
 Use `family = Poisson()` and `unique = false` for counts with a log link. This returns the same Poisson fit as the long formula route.
 For conditional predictions and residuals, pass the original
 response-by-unit matrix, in the order of the selected columns and rows.
@@ -663,10 +673,10 @@ observation SD as `known_sigma_eps` to identify the two covariance
 components. `extract_Sigma(fit)` returns the unit covariance, and
 `GLLVModels.VP(fit)` reports unit and observation variance shares.
 
-For a confirmatory zero-mean Gaussian fit, use
+For a zero-mean Gaussian fit on complete data, use
 `responses(a, b, c) ~ 0 + latent(1 | unit, d = 1, unique = false)`
 or the corresponding long formula with `latent(0 + response | unit)`.
-Supply a response-by-axis matrix as `lambda_constraint` or
+To pin loadings, supply a response-by-axis matrix as `lambda_constraint` or
 `lambda_constraint = (unit = M,)`. Finite values pin loadings and
 `missing` or `NaN` leaves them free. Call `loading_profile(fit)` on
 the formula fit to use its retained responses and fitted labels.
@@ -872,11 +882,12 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
             throw(ArgumentError("The known_V formula takes only known_V, response and unit selectors, contrasts, and explicit ML controls."))
         return _fit_known_sampling_formula(formula, data; family, unit, response, kwargs...)
     end
-    if family isa Normal && get(kwargs, :lambda_constraint, nothing) !== nothing
+    if family isa Normal && (get(kwargs, :lambda_constraint, nothing) !== nothing ||
+                             _zero_mean_loading_term(formula) !== nothing)
         ismissing(disp_group) && offset === nothing && weights === nothing &&
             isempty(kernel_env) && kernel_labels === nothing ||
-            throw(ArgumentError("The confirmatory Gaussian formula requires complete unweighted data without offsets or kernels."))
-        return _fit_confirmatory_loading_formula(formula, data; unit, response, kwargs...)
+            throw(ArgumentError("The zero-mean Gaussian formula requires complete unweighted data without offsets or kernels."))
+        return _fit_zero_mean_loading_formula(formula, data; unit, response, kwargs...)
     end
     phylo_pair = family isa Normal ? _quoted_phylo_indep_pair(formula) : nothing
     if phylo_pair !== nothing
@@ -982,8 +993,20 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
         throw(ArgumentError("For a quoted wide Tweedie fit, specify integration = :va."))
     family isa _WideDeltaMarker &&
         throw(ArgumentError("For a quoted wide Delta fit, specify integration = :va."))
-    family isa OrdinalProbit &&
-        throw(ArgumentError("For a quoted wide ordinal probit fit, specify integration = :va."))
+    if family isa Union{OrdinalProbit,OrdinalLogit}
+        (integration === nothing || integration === :laplace || isequal(integration, "laplace")) &&
+            response === nothing && ismissing(disp_group) && offset === nothing && weights === nothing &&
+            isempty(kernel_env) && kernel_labels === nothing &&
+            all(==(:integration), keys(kwargs)) ||
+            throw(ArgumentError("The wide ordinal Laplace formula accepts unit, family and integration = :laplace."))
+        specs, group, rank, _ = _wide_latent_terms(formula, family; allow_retained_intercept = true)
+        labels = Symbol[spec.success for spec in specs]
+        columns, _ = _wide_response_columns(data, labels, group, unit; allow_missing = true)
+        counts = map(zip(labels, columns)) do (label, column)
+            map(value -> ismissing(value) ? missing : _wide_whole_count(value, label), column)
+        end
+        return fit_gllvm(stack(counts; dims = 1); family, K = rank)
+    end
     if Meta.isexpr(formula, :call, 3) && first(formula.args) === :~
         parts = _quoted_kernel_parts(formula.args[3])
         if parts !== nothing
@@ -1048,8 +1071,8 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
             throw(ArgumentError("Supply weights as a vector with one entry per row of the wide table."))
     end
     if poisson_missing_policy || retain_response
-        weights === nothing && offset === nothing || throw(ArgumentError(
-            "Retained response reports do not support weights or offsets."))
+        (offset === nothing || family isa Poisson) || throw(ArgumentError(
+            "Only retained Poisson response reports support offsets."))
         policy = get(kwargs, :missing, miss_control(response = "include"))
         report_missing = _retained_response_policy(policy)
         specs, group, rank, _ = _wide_latent_terms(formula, family; allow_retained_intercept = true)
@@ -1066,14 +1089,23 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
         end
         columns, units = _wide_response_columns(data, labels, group, unit; allow_missing = true)
         Y = stack(columns; dims = 1)
+        offset_column = nothing
         fit = if family isa Poisson
-            fit_poisson_gllvm(Y; K = rank)
+            O, offset_column = _retained_poisson_offset(offset, Tables.columntable(data), Y)
+            offset_column in (unit_key, :response, :trait, :value, Symbol(".y_wide_"), labels...) &&
+                throw(ArgumentError("The offset column must be distinct from the unit and response columns."))
+            if weights !== nothing
+                length(weights) == length(units) || throw(ArgumentError(
+                    "Supply one weight per row of the wide table."))
+                all(weight -> weight isa Real && isone(weight), weights) && (weights = nothing)
+            end
+            fit_poisson_gllvm(Y; K = rank, weights, offset=O)
         else
             groups = _retained_dispersion_groups(family, disp_group, length(labels))
             fit_gllvm(Y; family, K = rank, disp_group = groups)
         end
         return _RetainedResponseFit(fit, Y, collect(units), labels, unit_key,
-                                    :response, nothing, report_missing, nothing)
+                                    :response, nothing, report_missing, nothing, :value, offset_column)
     end
     specs, group, rank, with_unique = _wide_latent_terms(formula, family)
     if family isa ZiBinomial
@@ -1081,7 +1113,7 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
             "Use cbind(successes, failures) for each response in a wide zi_binomial() fit."))
         Y, trials, _, units = _wide_binomial_data(specs, data, group, unit; allow_missing=false)
         fit = fit_zi_gllvm(Y; family, K=rank, trials)
-        return _zi_with_training_grid(fit, Y, specs, units, group)
+        return _zi_with_training_grid(fit, Y, [spec.label for spec in specs], units, group)
     end
     if any(t -> t.other !== nothing, specs)
         Y, N, mask, _ = _wide_binomial_data(specs, data, group, unit)
@@ -1112,7 +1144,7 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
     elseif family isa Union{ZiPoisson,ZiNbinom2}
         Y = stack(responses; dims = 1)
         fit = fit_zi_gllvm(Y; family, K=rank)
-        return _zi_with_training_grid(fit, Y, specs, units, group)
+        return _zi_with_training_grid(fit, Y, [spec.label for spec in specs], units, group)
     end
     report_missing = !gaussian_missing_policy || _gaussian_missing_response_policy(policy)
     unit_key = unit === nothing ? :site : Symbol(unit)
@@ -1133,9 +1165,9 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
 end
 
 
-function _zi_with_training_grid(fit::ZiFit, Y, specs, units, group)
-    grid = _ZiTrainingGrid(Matrix{Float64}(Y), [string(spec.label) for spec in specs],
-                           string.(collect(units)), group)
+function _zi_with_training_grid(fit::ZiFit, Y, responses, units, unit_column; is_wide = true)
+    grid = _ZiTrainingGrid(Matrix{Float64}(Y), string.(collect(responses)),
+                           string.(collect(units)), unit_column, is_wide)
     return ZiFit(fit.family, fit.β, fit.Λ, fit.logit_zi, fit.zi, fit.phi, fit.trials, fit.loglik,
                  fit.converged, fit.iterations, fit.min_site_eigen, fit.eigmin_floor, grid)
 end
@@ -1182,7 +1214,6 @@ function select_lv(formula::Expr, data; d_max=nothing, unit=nothing, criterion=n
     family isa Normal && isempty(kwargs) ||
         throw(ArgumentError("the one-source formula selector uses a Gaussian family and d_max"))
     d_max isa Integer || throw(ArgumentError("supply an integer d_max for Gaussian formula rank selection"))
-    criterion = something(criterion, :bic_sites)
     specs, group, rank, with_unique = _wide_latent_terms(formula, Normal())
     rank > 0 || throw(ArgumentError("select_lv requires a latent term in the wide formula."))
     traits = Symbol[t.success for t in specs]
@@ -1191,9 +1222,47 @@ function select_lv(formula::Expr, data; d_max=nothing, unit=nothing, criterion=n
         throw(ArgumentError("d_max must be a positive integer smaller than the number of responses."))
     responses, units = _wide_response_columns(data, traits, group, unit)
     Y = _wide_gaussian_responses(responses)
+    return _select_gaussian_formula_ranks(Y, traits, units, :unit;
+                                          d_max, criterion, pd_hessian, exclude_nonpd,
+                                          require_converged)
+end
+
+"""
+    select_lv(formula::FormulaTerm, data; d_max, response=:response, unit=:unit,
+              criterion=:bic_sites, pd_hessian=false, exclude_nonpd=false,
+              require_converged=false)
+
+Compare the same Gaussian ranks from long data. Use `@formula(value ~ 1)`
+for a separate intercept per response, with a shared observation residual
+SD and a loadings-only latent covariance. Supply one finite measurement
+per response and unit pair. The rank table and BIC conventions are the same
+as for the quoted wide formula. The selected fit in `.best` retains the
+sorted response and unit labels for post-fit calls.
+"""
+function select_lv(formula::FormulaTerm, data; d_max, response::Union{Symbol,AbstractString}=:response,
+                   unit::Union{Symbol,AbstractString}=:unit, criterion=:bic_sites,
+                   pd_hessian::Bool=false, exclude_nonpd::Bool=false,
+                   require_converged::Bool=false, family=Normal())
+    family isa Normal || throw(ArgumentError("The ordinary long formula selector requires a Gaussian family."))
+    formula.lhs isa Term && formula.rhs == ConstantTerm(1) ||
+        throw(ArgumentError("Use @formula(value ~ 1) for separate response intercepts in long rank selection."))
+    unit_key = Symbol(unit)
+    Y, labels, units, _ = _gaussian_unit_covariance_long(
+        Tables.columntable(data), formula.lhs.sym, Symbol(response), unit_key, :rank_selection)
+    d_max isa Integer && !(d_max isa Bool) && 1 <= d_max < length(labels) ||
+        throw(ArgumentError("d_max must be a positive integer smaller than the number of responses."))
+    return _select_gaussian_formula_ranks(Y, labels, units, unit_key;
+                                          d_max, criterion, pd_hessian, exclude_nonpd,
+                                          require_converged)
+end
+
+function _select_gaussian_formula_ranks(Y, labels, units, unit_key;
+                                        d_max, criterion, pd_hessian, exclude_nonpd,
+                                        require_converged)
     X = _trait_intercept_design(size(Y)...)
-    result = select_lv(Y; Kmax = Int(d_max), criterion = Symbol(criterion), X, pd_hessian, exclude_nonpd, require_converged)
-    best = WideGaussianFit(result.best, Y, X, string.(traits), collect(units))
+    result = select_lv(Y; Kmax = Int(d_max), criterion = Symbol(something(criterion, :bic_sites)),
+                       X, pd_hessian, exclude_nonpd, require_converged)
+    best = WideGaussianFit(result.best, Y, X, string.(labels), collect(units), unit_key, true)
     return LVSelection(result.K, result.nparams, result.loglik, result.aic, result.bic,
                        result.bic_sites, result.aicc, result.converged, result.pd_hessian,
                        result.best_k, best, result.attempts, result.criterion)
@@ -1415,7 +1484,7 @@ end
 
 """
     predict(object::WideGaussianFit{GllvmFit}; type = :response, re_form = :all,
-            format = :native, newdata = nothing)
+            format = :native, newdata = nothing, se_fit = false)
 
 Predict the retained training responses from a wide Gaussian fit with
 `latent(..., unique = false)`. Rows follow the response order in
@@ -1426,11 +1495,25 @@ fixed effects only, as with `re_form = ~0` in R.
 For the R Julia-engine training table, use `format = :r_table` and
 `re_form = :all`. The table has the pinned columns `trait`, `unit`
 and `est`, with response varying fastest within each unit.
-Supplying any `newdata` other than `nothing` throws an `ArgumentError`.
+For fresh points, supply a long `newdata` table with a `response` column
+(`trait` is accepted) and the fitted unit column. Known units use their
+training modes. Unseen units receive population predictions. Use
+`re_form = :zero` to omit the random effects and allow an absent unit
+column. Fresh points support intercept-only means and a single latent tier.
+
+Use `se_fit = true` to get training estimates and fixed-predictor
+standard errors as two response-by-unit matrices. With standard errors,
+`format = :r_table` uses the fitted unit column, `trait`, `est` and
+`se.fit`, following the fitted response-row policy. The R spelling
+`var"se.fit"` is also accepted. Fresh rows support point predictions.
 """
 function predict(object::WideGaussianFit{GllvmFit}; type::Union{Symbol,AbstractString} = :response,
-                 re_form::Symbol = :all, format = :native, newdata = nothing)
-    scale = _bridge_prediction_scale(type, newdata)
+                 re_form::Symbol = :all, format = :native, newdata = nothing,
+                 se_fit = nothing, var"se.fit" = nothing)
+    scale = _bridge_prediction_scale(type, nothing)
+    se, se_key = _gaussian_prediction_se_option(se_fit, var"se.fit", newdata, format)
+    se && return _wide_gaussian_training_with_se(object, scale, re_form, format, se_key)
+    newdata === nothing || return _wide_gaussian_fresh(object, newdata, re_form, format)
     if re_form === :zero
         format === :native || throw(ArgumentError(
             "The R Julia-engine training views require re_form = :all."))
@@ -1831,14 +1914,17 @@ function _gaussian_missing_mean_variances(fit, data, cells, covariance, route)
 end
 
 """
-    fitted(object::WideGaussianFit{GllvmFit}; type = :response, re_form = :all, format = :native)
+    fitted(object::WideGaussianFit{GllvmFit}; type = :response, re_form = :all,
+           format = :native, se_fit = false)
 
 Return the response-by-unit matrix of training means from a wide
 Gaussian fit with `latent(..., unique = false)`. Use
-`format = :r_matrix` to include response and unit labels.
+`format = :r_matrix` to include response and unit labels. Set
+`se_fit = true` to include fixed-predictor standard errors.
 """
-fitted(object::WideGaussianFit{GllvmFit}; type = :response, re_form::Symbol = :all, format = :native) =
-    predict(object; type, re_form, format)
+fitted(object::WideGaussianFit{GllvmFit}; type = :response, re_form::Symbol = :all,
+       format = :native, se_fit = nothing, var"se.fit" = nothing) =
+    predict(object; type, re_form, format, se_fit, var"se.fit" = var"se.fit")
 
 """
     predict(fit::PoissonFit; y, type = :response, format = :native,
@@ -1889,7 +1975,8 @@ long table. The format `:r_vector` gives just the ordered estimates.
 With the R rule, the table and vector formats omit zero-trial binomial
 cells, as from an R wide fit. Matrix formats retain the full grid.
 
-For a quoted wide fit, `predict(fit; newdata, rule = :gllvmtmb)` uses the
+For a labelled wide or long formula fit,
+`predict(fit; newdata, rule = :gllvmtmb)` uses the
 original unit column and a `response` (or `trait`) column. Predictions follow
 the input row order. Seen units use their fitted latent modes, unseen units
 use fixed effects, and unseen responses raise an error. The default result is
@@ -1934,7 +2021,7 @@ end
 function _zi_predict_newdata(fit::ZiFit, newdata; type, re_form, format)
     grid = fit.training
     grid === nothing && throw(ArgumentError(
-        "New-data prediction needs a quoted wide fit with fitted response and unit labels."))
+        "New-data prediction needs a wide or long formula fit with fitted response and unit labels."))
     format isa Symbol && format in (:native, :table, :r_table, :r_vector) || throw(ArgumentError(
         "Use format = :table, :r_table, or :r_vector for newdata."))
     columns = Tables.columntable(newdata)
@@ -2014,6 +2101,7 @@ function residuals(object::WideGaussianFit{GllvmFit};
     if rule === :native
         kind = type === nothing ? :dunnsmyth : Symbol(type)
         kind === :randomized_quantile && return _gaussian_diagnostic_residuals(object; kwargs...)
+        kind === :simulation_rank && return _ordinary_gaussian_rank(object; kwargs...)
         return residuals(object.fit, object.responses; type = kind, X = object.design, kwargs...)
     end
     if rule === :gllvmtmb_julia && type !== nothing && Symbol(type) === :simulation_rank
@@ -2058,6 +2146,11 @@ The default native array is indexed by response, unit and draw. Use
 within each unit. Unmeasured training cells remain `missing` in every
 draw. Pass a Julia random number generator with `rng` for repeatable draws.
 
+Set `rule = :gllvmtmb` for a matrix in the fitted row order, including
+seeded native R simulation and the fitted response policy. For marginal
+replay, `level_order` and `loading_signs` align factor levels and latent axes.
+Fresh long rows draw around their conditional predictions in input order.
+
 Set `rule = :gllvmtmb_julia` for the R Julia-engine conditional
 simulation and its labeled response-by-unit matrix. A supplied
 `seed` uses the R Gaussian stream. This rule accepts a training
@@ -2067,15 +2160,28 @@ function simulate(object::WideGaussianFit{GllvmFit}; nsim = 1,
                   condition_on_RE::Union{Nothing,Bool} = nothing,
                   format::Union{Nothing,Symbol} = nothing,
                   rng::Union{Nothing,AbstractRNG} = nothing,
-                  rule = :native, seed = nothing, newdata = nothing, mask = nothing)
+                  rule = :native, seed = nothing, newdata = nothing, mask = nothing,
+                  level_order=nothing, loading_signs=nothing)
     nsim isa Integer && !(nsim isa Bool) && 1 <= nsim <= typemax(Int) ||
         throw(ArgumentError("nsim must be a positive integer"))
+    if rule === :gllvmtmb
+        mask === nothing ||
+            throw(ArgumentError("Use the fitted response mask for rule = :gllvmtmb."))
+        format in (nothing, :matrix) || throw(ArgumentError("Use format = :matrix for rule = :gllvmtmb."))
+        newdata === nothing || return _ordinary_gaussian_fresh_draws(object, object.fit,
+                                                newdata, nsim, seed, rng, level_order, loading_signs)
+        data = _ordinary_gaussian_draw_data(object)
+        return _ordinary_gaussian_simulations(data, nsim, seed, rng,
+            something(condition_on_RE, false), level_order, loading_signs)
+    end
+    level_order === nothing && loading_signs === nothing ||
+        throw(ArgumentError("Level order and loading signs require rule = :gllvmtmb."))
     if rule === :gllvmtmb_julia
         return _bridge_gaussian_simulate(object; nsim = Int(nsim), seed, rng,
             condition_on_RE = something(condition_on_RE, true),
             format = something(format, :r_matrix), newdata, mask)
     end
-    rule === :native || throw(ArgumentError("Use rule = :native or :gllvmtmb_julia."))
+    rule === :native || throw(ArgumentError("Use rule = :native, :gllvmtmb, or :gllvmtmb_julia."))
     all(isnothing, (seed, newdata, mask)) || throw(ArgumentError(
         "The native simulation accepts rng for repeatable draws and uses the retained training mask."))
     condition_on_RE = something(condition_on_RE, false)
@@ -2281,8 +2387,8 @@ A wide fit follows the input order. A long formula fit follows the
 sorted unit and response labels used to build the model grid. A quoted
 Gaussian source fit follows the submitted row order.
 
-On checked Gaussian and Poisson bridge routes, `rule=:gllvmtmb_julia`
-reproduces the training-design error from the pinned R Julia engine.
+On the checked bridge routes, `rule=:gllvmtmb_julia` reproduces the
+training-design error from the pinned R Julia engine.
 """
 function modelmatrix(object::WideGaussianFit; rule=:native)
     _check_training_design_rule(rule)
@@ -2328,8 +2434,9 @@ function _retain_gaussian_frame(fit::GllvmFit, formula, cols, row_order, respons
         X = _pervar_formula_design(formula.rhs, site_data, p, n; contrasts)
         _measured_design_matrix(X, observed)
     end
+    prediction = (; intercept, rhs = _gaussian_fresh_rhs(formula.rhs, site_data, contrasts))
     training_frame = (; frame, formula = deepcopy(fixed_formula), design, replay, comparison,
-                      row_order = copy(row_order))
+                      prediction, row_order = copy(row_order))
     return GllvmFit(fit.model, (; fit.pars..., training_frame), fit.logLik, fit.n_iter,
                     fit.converged, fit.optim_result, fit.cputime, fit.integration,
                     fit.optimizer_info, fit.convergence)
@@ -2686,9 +2793,9 @@ fits return `value` and `response` in the same row order as `modelmatrix(fit)`.
 For a long Gaussian fit made with `keep_data = true`, the columns use the
 fitted measurement, response label, and predictor names.
 
-Pass `rule=:gllvmtmb_julia` on a checked Gaussian or Poisson fit to
-request the pinned R Julia-engine contract. Its fit object lacks the
-formula and training data needed to build a frame.
+Pass `rule=:gllvmtmb_julia` on a checked bridge route to request the
+pinned R Julia-engine contract. Its fit object lacks the formula and
+training data needed to build a frame.
 """
 function modelframe(fit::WideGaussianFit; rule=:native)
     _check_training_design_rule(rule)
@@ -2732,8 +2839,8 @@ Return the fitted fixed-effect formula as a Julia `FormulaTerm`.
 The formula lists the response indicator for the separate response
 intercepts and the covariate terms used at fitting. Use
 `keep_data = true` on a long Gaussian formula fit to preserve its terms.
-With `rule=:gllvmtmb_julia`, the checked Gaussian and Poisson routes
-raise the pinned R Julia-engine training-design error.
+With `rule=:gllvmtmb_julia`, the checked bridge routes raise the
+pinned R Julia-engine training-design error.
 """
 function terms(::WideGaussianFit; rule=:native)
     _check_training_design_rule(rule)
@@ -2753,23 +2860,27 @@ function _check_training_design_rule(rule)
                         "The pinned R Julia-engine fit stores no formula or training data."))
 end
 
-function _bare_count_training_design(accessor, fit, rule)
+const _BridgeBareTrainingFit = Union{PoissonFit,BinomialFit,NB1GroupedFit,NBGroupedFit,
+                                     GammaGroupedFit,BetaGroupedFit,OrdinalPerTraitFit,MixedFamilyFit}
+
+function _bare_training_design(accessor, fit, rule)
     _check_training_design_rule(rule)
     throw(MethodError(accessor, (fit,)))
 end
 
-modelmatrix(fit::Union{PoissonFit,BinomialFit}; rule=:native) =
-    _bare_count_training_design(modelmatrix, fit, rule)
-modelframe(fit::Union{PoissonFit,BinomialFit}; rule=:native) =
-    _bare_count_training_design(modelframe, fit, rule)
-terms(fit::Union{PoissonFit,BinomialFit}; rule=:native) =
-    _bare_count_training_design(terms, fit, rule)
+modelmatrix(fit::_BridgeBareTrainingFit; rule=:native) =
+    _bare_training_design(modelmatrix, fit, rule)
+modelframe(fit::_BridgeBareTrainingFit; rule=:native) =
+    _bare_training_design(modelframe, fit, rule)
+terms(fit::_BridgeBareTrainingFit; rule=:native) =
+    _bare_training_design(terms, fit, rule)
 
 include("r_api_kernel_formula.jl")
 include("r_api_extractors.jl")
 include("r_api_rotated_plot.jl")
 include("r_api_independent_gaussian.jl")
 include("r_api_dependent_gaussian.jl")
+include("r_api_gaussian_fresh.jl")
 include("r_api_confirmatory_loading.jl")
 include("r_api_loading_eye.jl")
 include("r_api_family_descriptors.jl")

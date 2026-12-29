@@ -9,12 +9,14 @@ end
 
 function _source_formula_prediction_frame(cols, unit, response, group, units, responses,
                                            groups, order, shared, separate, contrasts;
-                                           outcome=:value, wide=false)
+                                           outcome=:value, wide=false, reported=nothing)
     predictors = Tuple([shared; separate])
     columns = map(predictors) do predictor
         column = collect(cols[predictor])
-        return wide ? repeat(column; inner=length(responses)) : column
+        values = wide ? repeat(column; inner=length(responses)) : column
+        return reported === nothing ? values : values[reported]
     end
+    reported === nothing || (order = order[reported])
     return (; unit, response, group, units=collect(units), responses=string.(responses),
             groups=collect(groups), order, outcome, wide,
             predictors=NamedTuple{predictors}(columns),
@@ -29,6 +31,11 @@ function _with_source_prediction_frame(f::GaussianSourcesFit, frame)
         f.response_shape, f.coefficient_names, f.optimizer_info, f.observed_response, frame)
 end
 
+function _with_source_prediction_frame(f::PenalizedGaussianSourcesFit, frame)
+    return PenalizedGaussianSourcesFit(_with_source_prediction_frame(f.fit, frame),
+                                      f.prior_targets, f.diagnostics)
+end
+
 function _source_conditional_mean(fit::GaussianSourcesFit, fixed)
     y = fit.observed_response
     y === nothing && throw(ArgumentError("Conditional prediction requires retained Gaussian measurements."))
@@ -39,8 +46,40 @@ function _source_conditional_mean(fit::GaussianSourcesFit, fixed)
         between_units = source.projection * source.covariance * source.projection'
         covariance .+= kron(between_units, B)
     end
-    correction = cholesky(Symmetric(covariance)) \ (y - fixed)
-    return y - sigma2 * correction
+    if all(isfinite, y)
+        correction = cholesky(Symmetric(covariance)) \ (y - fixed)
+        return y - sigma2 * correction
+    end
+    measured = findall(isfinite, y)
+    correction = cholesky(Symmetric(covariance[measured, measured])) \
+                 (y[measured] - fixed[measured])
+    means = fixed + covariance[:, measured] * correction
+    means[measured] .-= sigma2 .* correction
+    return means
+end
+
+function _source_training_se(fit::GaussianSourcesFit)
+    design = fit.mean_design
+    n, q = size(design)
+    q == 0 && return zeros(n)
+    y = fit.observed_response
+    y !== nothing && all(isfinite, y) ||
+        throw(ArgumentError("Gaussian source prediction standard errors require complete retained responses."))
+    if fit.hessian_positive_definite
+        response = reshape(y, fit.response_shape)
+        sigma_eps_fixed = fit.residual_fixed ? fit.sigma_eps : nothing
+        projected = [s.projection * s.covariance * s.projection' for s in fit.sources]
+        objective = theta -> _gaussian_sources_nll(response, fit.sources, theta;
+            projected, sigma_eps_fixed, X = design)
+        information = cholesky(Symmetric(ForwardDiff.hessian(objective, fit.parameters)); check = false)
+        if isposdef(information)
+            covariance = view(inv(information), 1:q, 1:q)
+            variance = vec(sum((design * covariance) .* design; dims = 2))
+            return sqrt.(max.(variance, 0.0))
+        end
+    end
+    @warn "Gaussian source prediction standard errors are unavailable because the fitted information is not positive definite."
+    return fill(missing, n)
 end
 
 function _source_prediction_site(rhs, cols, rows)
@@ -139,17 +178,19 @@ without measurements uses its fixed mean, even if it appears in the source.
 Use `re_form=:zero` for fixed means. An ordinary quoted formula fit retains its
 predictor coding. Use `format=:table` for its labelled predictions or
 `format=:r_table` for the legacy R training column names.
-Use either `re_form` or its R spelling `var"re.form"`. Prediction standard
-errors are unavailable. Both `se_fit` and `var"se.fit"` accept only `false`
-or `nothing`, supplied one at a time.
+Use either `re_form` or its R spelling `var"re.form"`. On a complete
+unpenalized fit, set `se_fit = true` for training standard errors from the
+fixed-effect block of the fitted covariance. The calculation holds the
+source effects fixed and includes uncertainty from estimating the covariance
+parameters. The native result contains `est` and `se_fit` vectors. Use
+`var"se.fit" = true` or `format = :r_table` for the R column name
+`se.fit`. Fresh predictions provide point estimates.
 """
 function predict(fit::GaussianSourcesFit; newdata=nothing, type=:link, re_form=nothing,
                  var"re.form"=nothing, format=:native, se_fit=nothing, var"se.fit"=nothing)
     type in (:link,:response,"link","response") || throw(ArgumentError("Use type=:link or :response."))
     format in (:native,:table,:r_table) || throw(ArgumentError("Use format=:native, :table or :r_table."))
-    se_fit !== nothing && var"se.fit" !== nothing && throw(ArgumentError("Specify se_fit only once."))
-    something(se_fit, var"se.fit", false) === false ||
-        throw(ArgumentError("Standard errors are unavailable for Gaussian source predictions."))
+    se, se_key = _gaussian_prediction_se_option(se_fit, var"se.fit", newdata, format)
     re_form !== nothing && var"re.form" !== nothing && throw(ArgumentError("Specify re_form only once."))
     fixed_only = _response_predict_fixed_only(re_form === nothing ? var"re.form" : re_form)
     fixed = fit.mean_design * fit.beta
@@ -158,10 +199,18 @@ function predict(fit::GaussianSourcesFit; newdata=nothing, type=:link, re_form=n
     end
     values = fixed_only ? fixed : _source_conditional_mean(fit, fixed)
     frame = fit.prediction_frame
-    if format === :native
-        return frame === nothing ? values : values[frame.order]
+    points = if format === :native
+        estimates = frame === nothing ? values : values[frame.order]
+        se || return estimates
+        (; est = estimates)
+    else
+        _source_training_prediction(frame, values; r_labels = format === :r_table)
     end
-    return _source_training_prediction(frame, values; r_labels=(format === :r_table))
+    se || return points
+    haskey(points, se_key) &&
+        throw(ArgumentError("Prediction standard error column conflicts with a fitted label."))
+    errors = _source_training_se(fit)
+    return merge(points, NamedTuple{(se_key,)}((frame === nothing ? errors : errors[frame.order],)))
 end
 
 predict(fit::GaussianSourcesFit, newdata; kwargs...) = predict(fit; newdata, kwargs...)
@@ -173,3 +222,94 @@ fixed means. Quoted wide fits use response-within-unit order, and quoted long
 fits follow the input row order.
 """
 fitted(fit::GaussianSourcesFit; type=:response, kwargs...) = predict(fit; type, kwargs...)
+
+
+function _source_marginal_factors(fit::GaussianSourcesFit)
+    return map(fit.sources, fit.trait_covariances) do source, covariance
+        units = source.projection * cholesky(Symmetric(source.covariance)).L
+        responses = _psd_sqrt_factor(covariance)
+        (; units, responses)
+    end
+end
+
+"""
+    simulate(fit::GaussianSourcesFit, count=nothing; nsim=nothing, seed=nothing,
+             newdata=nothing, condition_on_RE=false, rng=nothing)
+
+Draw one column per replicate. Training draws redraw the fitted Gaussian
+sources by default. Use `condition_on_RE = true` to hold the fitted source
+effects fixed. Fresh long rows draw around their conditional predictions.
+Use `seed` for the R Gaussian stream or `rng` for a Julia RNG.
+
+Rows follow the prediction order. Unmeasured training positions that were
+retained in the fit return `missing`. Julia's marginal covariance factors
+can assign the seeded innovations differently from R's split source draws.
+"""
+function simulate(fit::GaussianSourcesFit, count=nothing; nsim=nothing, seed=nothing,
+                  newdata=nothing, condition_on_RE::Bool=false, rng=nothing)
+    count !== nothing && nsim !== nothing &&
+        throw(ArgumentError("Supply the simulation count once, positionally or as nsim."))
+    draws = something(nsim, count, 1)
+    draws isa Real && !(draws isa Bool) && isinteger(draws) && 1 <= draws <= typemax(Int) ||
+        throw(ArgumentError("nsim must be a positive integer."))
+    seed !== nothing && rng !== nothing && throw(ArgumentError("Supply either seed or rng."))
+    rng === nothing || rng isa AbstractRNG ||
+        throw(ArgumentError("rng must be a Julia random number generator."))
+    generator = something(rng, default_rng())
+    r_seed = _coefficient_seed(seed)
+    stream = r_seed === nothing ? nothing : _RUniformStream(r_seed)
+    normal(n) = stream === nothing ? randn(generator, n) : [_r_normal!(stream) for _ in 1:n]
+
+    if newdata !== nothing
+        means = predict(fit, newdata)
+        noise = reshape(normal(Base.checked_mul(length(means), Int(draws))), length(means), Int(draws))
+        return means .+ fit.sigma_eps .* noise
+    end
+
+    frame = fit.prediction_frame
+    order = frame === nothing ? axes(fit.mean_design, 1) : frame.order
+    values = if condition_on_RE
+        means = fitted(fit)
+        noise = reshape(normal(Base.checked_mul(length(means), Int(draws))), length(means), Int(draws))
+        means .+ fit.sigma_eps .* noise
+    else
+        factors = _source_marginal_factors(fit)
+        fixed = reshape(fit.mean_design * fit.beta, fit.response_shape)
+        means = similar(fixed)
+        result = Matrix{Float64}(undef, length(order), Int(draws))
+        for j in axes(result, 2)
+            means .= fixed
+            for (; units, responses) in factors
+                p, m = size(responses, 2), size(units, 2)
+                innovations = reshape(normal(Base.checked_mul(p, m)), p, m)
+                means .+= responses * innovations * units'
+            end
+            result[:, j] .= view(vec(means), order) .+ fit.sigma_eps .* normal(length(order))
+        end
+        result
+    end
+    fit.observed_response === nothing && return values
+    observed = isfinite.(fit.observed_response[order])
+    return all(observed) ? values : ifelse.(observed, values, missing)
+end
+
+"""
+    predict(fit::PenalizedGaussianSourcesFit, [newdata]; kwargs...)
+
+Return the Gaussian source point predictions at the prior-penalized
+estimate. Use `format = :table` for labelled predictions on a quoted
+formula fit, or `re_form = :zero` for fixed means.
+"""
+function predict(fit::PenalizedGaussianSourcesFit, args...;
+                 se_fit=nothing, var"se.fit"=nothing, kwargs...)
+    se, _ = _gaussian_prediction_se_option(se_fit, var"se.fit", nothing, :native)
+    se && throw(ArgumentError("Prediction standard errors are unavailable for prior-penalized Gaussian source fits."))
+    return predict(fit.fit, args...; kwargs...)
+end
+
+"""
+    fitted(fit::PenalizedGaussianSourcesFit; kwargs...)
+
+Return the conditional training means at the prior-penalized estimate.
+"""
+fitted(fit::PenalizedGaussianSourcesFit; type=:response, kwargs...) = predict(fit; type, kwargs...)

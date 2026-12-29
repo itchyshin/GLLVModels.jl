@@ -678,6 +678,7 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    phylo=nothing, phylo_rank=nothing, phylo_mode=nothing,
                    species_id=nothing, Kmax=nothing, weights=nothing,
                    priors=nothing, response_names=nothing, kwargs...)
+    _reject_constructor_only_family(family)
     _reject_zi_link_descriptor(family)
     _check_nonempty_Y(Y, "fit_gllvm")
     priors, response_names, kwargs = _apply_gllvm_tmb_control(

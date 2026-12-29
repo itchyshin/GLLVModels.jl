@@ -150,13 +150,18 @@ if "--public" in ARGS
         data = joinpath(RUNTIME, "poisson-training-frame-1229", "pin", "wide.csv")
         fit = retained_fit("poisson", "wide", "include", data)
         @test string.(fit.response_labels) == ["c", "b", "a"]
-        @test_throws ArgumentError predictive_check(fit)
-        @test_throws ArgumentError predictive_check(fit; type = :rootogram, residual_type = :simulation_rank)
+        report = diagnostic_table(predictive_check(fit; seed=4371))
+        @test length(report.trait) == 360
+        @test all(==("exact_family_cdf"), report.method)
+        root = predictive_check(fit; type=:rootogram, seed=4371, nsim=3)
+        root_rank = predictive_check(fit; type=:rootogram, residual_type=:simulation_rank,
+                                     seed=4371, nsim=3)
+        @test isequal(diagnostic_table(root), diagnostic_table(root_rank))
         for response in (nothing, "b")
             selector = response === nothing ? "full" : "selected"
             case = "poisson-wide-include-conditional-$selector"
             opts = (; response, seed = 4371)
-            plot = predictive_check(fit; residual_type = :simulation_rank, ndraws = 3, opts...)
+            plot = predictive_check(fit; residual_type = :simulation_rank, ndraws = 3.0, opts...)
             report = residuals(fit; type = :simulation_rank, nsim = 3, opts...)
             @test isequal(diagnostic_table(plot), diagnostic_table(report))
             @test diagnostic_table(plot; table = :row_status) == diagnostic_table(report; table = :row_status)

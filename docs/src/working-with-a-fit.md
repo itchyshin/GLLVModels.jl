@@ -14,6 +14,35 @@ Y = Λ * randn(K, n) .+ 0.5 .* randn(p, n)
 fit = gllvm(@formula(y ~ 0), Y, NamedTuple(); K)
 ```
 
+## Fit a zero-mean model from tables
+
+The same model can be fitted directly from tables. A wide table has one row
+per sampling unit and six response columns. A long table has one row per
+unit and response. Both formulas below use a zero fixed mean, two latent
+axes and one shared observation variance.
+
+```julia
+ids = 1:n
+wide = (; unit = ids, a = Y[1, :], b = Y[2, :], c = Y[3, :],
+        d = Y[4, :], e = Y[5, :], f = Y[6, :])
+long = (; unit = repeat(ids; inner = p),
+        response = repeat(["a", "b", "c", "d", "e", "f"]; outer = n),
+        value = vec(Y))
+
+fit_wide = gllvm(
+    :(responses(a, b, c, d, e, f) ~ 0 + latent(1 | unit, d = 2, unique = false)),
+    wide; unit = :unit,
+)
+fit_long = gllvm(
+    :(value ~ 0 + latent(0 + response | unit, d = 2, unique = false)),
+    long; response = :response, unit = :unit,
+)
+```
+
+Choose the call that fits your table. The remaining examples use the original
+fit and its response matrix so they can also illustrate methods that take an
+explicit matrix.
+
 ## Ordination: latent scores and loadings
 
 [`ordination`](@ref) rotates centred site scores and loadings together for biplots.
@@ -146,18 +175,43 @@ fit        # rich summary in the REPL
 
 ## Binary fits
 
-Everything above works for a binary fit — pass the integer response matrix:
-
-The family markers come from Distributions.jl, not GLLVModels.jl, and `Yb`
-here is the 0/1 matrix obtained by thresholding the `Y` simulated above:
+Fit the same six binary responses as a wide or long table. Each response
+has its own intercept and shares two latent axes with the other
+responses. Here each cell is a single Bernoulli trial simulated from its
+logistic probability.
 
 ```julia
-using Distributions                # Binomial() comes from Distributions
-Yb = Int.(Y .> 0)                  # p×n 0/1 response
-fitb = fit_gllvm(Yb; family = Binomial(), K = 2)
-getLV(fitb, Yb)                 # Laplace-mode scores
-predict(fitb, Yb)               # fitted probabilities
-residuals(fitb, Yb)             # Dunn–Smyth (set rng to reproduce)
+using Distributions, GLLVModels, Random
+rng = MersenneTwister(723)
+n, p, K = 400, 6, 2
+loadings = [0.8 0.0; 1.0 0.15; 0.9 -0.15; 0.1 0.9; -0.1 0.8; 0.2 1.0]
+intercepts = [-0.6, 0.3, 0.0, 0.4, -0.4, 0.2]
+η = intercepts .+ loadings * randn(rng, K, n)
+Yb = Int.(rand(rng, p, n) .< inv.(1 .+ exp.(-η)))
+ids = 1:n
+labels = ["a", "b", "c", "d", "e", "f"]
+binary_wide = (; unit = ids, a = Yb[1, :], b = Yb[2, :], c = Yb[3, :],
+                 d = Yb[4, :], e = Yb[5, :], f = Yb[6, :])
+binary_long = (; unit = repeat(ids; inner = p),
+                 response = repeat(labels; outer = n), value = vec(Yb))
+fitb_wide = gllvm(
+    :(responses(a, b, c, d, e, f) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    binary_wide; unit = :unit, family = Binomial(),
+)
+fitb_long = gllvm(
+    @formula(value ~ 1),
+    binary_long; response = :response, unit = :unit, family = Binomial(), K = 2,
+)
+```
+
+Both complete-data fits take the original response matrix for these
+post-fit calls. Its rows follow the response order a through f, and
+its columns follow unit order.
+
+```julia
+getLV(fitb_wide, Yb)             # Laplace-mode scores
+predict(fitb_long, Yb)            # fitted probabilities
+residuals(fitb_long, Yb; rng = MersenneTwister(11))
 ```
 
 ## Communality and correlation denominators
@@ -178,8 +232,8 @@ the residual `σ_eps²`, and any diagonal terms the fit carries. This is the
 phylogenetic part, so on a phylogenetic fit it is not the full marginal variance of
 a trait. With `has_diag = true` and no W-tier the two denominators are the same.
 
-For a one-part non-Gaussian fit, such as `fitb` above, pass the data:
-`communality(fitb, Yb)`. Its denominator uses [`link_residual`](@ref) in place of
+For a one-part non-Gaussian fit, such as `fitb_long` above, use
+`communality(fitb_long, Yb)`. Its denominator uses [`link_residual`](@ref) in place of
 `σ_eps²`, and `extract_communality` has no method for such a fit.
 
 ## See also

@@ -170,16 +170,50 @@ plot_Sigma_comparison
 
 ## Ordinal cutpoint tables
 
+The [paired fixed ordinal formulas](gllvmtmb-parity.md#fit-ordinal-probit-and-report-cutpoints)
+show how to use the fitted response matrix and labels for a Wald table
+from either layout. For [latent ordinal models](@ref ordinal-laplace-layouts),
+use each fit's response order when passing the matrix.
+
 For a per-response ordinal fit, `extract_cutpoints(fit)` returns the
 cutpoint matrix and category counts. Use `format = :table` to report
 the free cutpoints as rows. The first cutpoint of each response is
 fixed at zero and is omitted from the table. A response with two
 categories contributes no rows. On checked unweighted, unpenalized
 Gaussian and ordinary Poisson fits, `extract_cutpoints(fit; format = :r)`
-returns the same typed empty columns as R. A per-response ordinal
-quadrature fit also supports the native cutpoints and the two table
-formats. Its tables report point estimates and leave standard errors
-missing.
+returns the same typed empty columns as R. Retained ordinary Binomial,
+NB1, NB2, Beta and Gamma fits also support this report. Use
+`keep_data = true` to retain the Julia formula fit.
+
+For example, use the same Bernoulli outcomes in a wide table (`unit`,
+`a`, `b`) or a long table (`unit`, `response`, `value`).
+
+```julia
+using GLLVModels, Distributions
+
+wide_fit = gllvm(:(responses(a, b) ~ 1), wide;
+                 unit = :unit, family = Binomial(), keep_data = true)
+long_fit = gllvm(@formula(value ~ 1), long;
+                 unit = :unit, response = :response, family = Binomial(),
+                 K = 0, keep_data = true)
+extract_cutpoints(wide_fit; format = :r)
+extract_cutpoints(long_fit; format = :r)
+```
+
+```r
+library(gllvmTMB)
+
+wide_fit <- gllvmTMB(responses(a, b) ~ 1, data = wide,
+                    unit = "unit", family = binomial())
+long_fit <- gllvmTMB(value ~ 0 + response, data = long,
+                    unit = "unit", response = "response", family = binomial())
+extract_cutpoints(wide_fit)
+extract_cutpoints(long_fit)
+```
+
+A per-response ordinal quadrature fit also supports the native cutpoints
+and the two table formats. Its tables report point estimates and leave
+standard errors missing.
 
 ```julia
 extract_cutpoints(fit, Y; response_names = ["a", "b", "c"])

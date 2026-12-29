@@ -19,6 +19,75 @@ end
 
 StatsAPI.coef(fit::_ResponseKernelFit) = copy(fit.beta)
 StatsAPI.coefnames(fit::_ResponseKernelFit) = copy(fit.fixed_names)
+
+"""
+    vcov(fit::_ResponseKernelFit; corr = false)
+
+Return the fitted fixed-effect covariance with both axes in
+`coefnames(fit)` order. Fit with `se = true` to retain the relevant block
+of the inverse joint observed information. Set `corr = true` for its
+correlation matrix. An unusable information matrix gives missing
+entries and a warning.
+"""
+function StatsAPI.vcov(fit::_ResponseKernelFit; corr::Bool = false)
+    names = coefnames(fit)
+    n = length(names)
+    if n == 0
+        return _GaussianNamedMatrix(zeros(0, 0), names, ())
+    end
+    covariance = fit.training === nothing ? nothing : get(fit.training, :fixed_covariance, nothing)
+    covariance === nothing && throw(ArgumentError("fit with se = true to compute fixed-effect covariance"))
+    values = if eltype(covariance) === Missing
+        @warn "Fixed-effect covariance is unavailable because the fitted information is not positive definite."
+        copy(covariance)
+    else
+        corr ? _cov2cor(covariance) : copy(covariance)
+    end
+    return _GaussianNamedMatrix(values, names, Tuple(names))
+end
+
+"""
+    stderror(fit::_ResponseKernelFit)
+
+Return the fixed-effect standard errors in `coefnames(fit)` order.
+Uses the same retained covariance as `vcov(fit)`.
+"""
+StatsAPI.stderror(fit::_ResponseKernelFit) = sqrt.(diag(vcov(fit)))
+
+"""
+    confint(fit::_ResponseKernelFit; parm = nothing, level = 0.95, method = :wald)
+    confint(fit::_ResponseKernelFit, parm; level = 0.95, method = :wald)
+
+Fixed-effect Wald intervals for a Gaussian response-coefficient fit
+computed with `se = true`. Select terms by name or one-based index. An
+R-style selection such as `"b_fix[2]"` reports the selected fixed-effect
+coordinates in fitted order. The same covariance supplies `vcov` and
+`stderror`. The result is a matrix with named rows and percentage columns.
+"""
+function StatsAPI.confint(fit::_ResponseKernelFit; parm = nothing, kwargs...)
+    return confint(fit, parm; kwargs...)
+end
+
+function StatsAPI.confint(fit::_ResponseKernelFit, parm; level::Real = 0.95, method = :wald)
+    0 < level < 1 || throw(ArgumentError("level must be strictly between zero and one."))
+    method isa Union{Symbol,AbstractString} && method in (:wald, "wald") ||
+        throw(ArgumentError("Gaussian response coefficients support fixed-effect Wald intervals."))
+    errors = coalesce.(stderror(fit), NaN)
+    terms = coefnames(fit)
+    selectors = parm isa AbstractVector ? parm : [parm]
+    aliases = ["b_fix[$i]" for i in eachindex(terms)]
+    if !isempty(selectors) && all(x -> x isa AbstractString && x in aliases, selectors)
+        indices = findall(in(selectors), aliases)
+        terms = aliases
+    else
+        indices = _julia_bridge_ci_indices(parm, terms)
+    end
+    center = fit.beta[indices]
+    halfwidth = -quantile(Normal(), (1 - level) / 2) .* errors[indices]
+    return _confidence_matrix((lower = center .- halfwidth, upper = center .+ halfwidth),
+                              terms[indices], level)
+end
+
 StatsAPI.loglikelihood(fit::_ResponseKernelFit) = fit.loglik
 StatsAPI.nobs(fit::_ResponseKernelFit) = fit.nobs
 function StatsAPI.fitted(fit::_ResponseKernelFit; type = :response)
@@ -32,6 +101,18 @@ function StatsAPI.dof(fit::_ResponseKernelFit)
     q = length(fit.term.basis)
     covariance_parameters = fit.term.correlated ? _chol_cov_npar(q) : q
     return length(fit.beta) + 1 + covariance_parameters + (fit.term.rho_mode === :estimated || fit.term.source === :spatial)
+end
+
+StatsAPI.dof_residual(fit::_ResponseKernelFit) = nobs(fit) - dof(fit)
+
+function StatsAPI.aic(fit::_ResponseKernelFit; k::Real = 2)
+    _warn_ic_not_converged!(fit)
+    return k * dof(fit) - 2 * loglikelihood(fit)
+end
+
+function StatsAPI.bic(fit::_ResponseKernelFit)
+    _warn_ic_not_converged!(fit)
+    return log(nobs(fit)) * dof(fit) - 2 * loglikelihood(fit)
 end
 
 function extract_Sigma(fit::_ResponseKernelFit; level = nothing, part = :total)
@@ -144,7 +225,7 @@ include("r_api_response_kernel_simulate.jl")
 
 function _fit_quoted_response_kernel(lhs, parts, data; unit, response, kernel_env, kernel_labels,
                                     column_data = nothing, contrasts = Dict{Symbol,Any}(),
-                                    missing::MissControl = miss_control(),
+                                    missing::MissControl = miss_control(), se::Bool = false,
                                     iterations::Integer = 400, g_tol::Real = 1e-7)
     term_expr, fixed = parts
     term = _response_kernel_spec(term_expr, kernel_env)
@@ -187,7 +268,7 @@ function _fit_quoted_response_kernel(lhs, parts, data; unit, response, kernel_en
     rows = findall(observed)
     order = rows[sortperm(collect(zip(ids[rows], frame[unit_key][rows])))]
     return _fit_response_kernel(Float64.(frame[measured][order]), X[order, :], names,
-                                Z[order, :], ids[order], K, labels, term; g_tol, iterations, training)
+                                Z[order, :], ids[order], K, labels, term; g_tol, iterations, training, se)
 end
 
 # Matrix helpers use a common basis and response-major stacking.
@@ -198,7 +279,7 @@ function _fit_response_kernel(Y::AbstractMatrix, X, names, Z, K, labels, term; g
 end
 
 function _fit_response_kernel(y, X, fixed_names, Z, ids, K, labels, term;
-                              g_tol, iterations, training = nothing)
+                              g_tol, iterations, training = nothing, se::Bool = false)
     p, q, k = length(labels), size(Z, 2), size(X, 2)
     projection = _response_kernel_project(y, X, Z, ids, p)
     m = size(projection.projected, 1)
@@ -217,7 +298,7 @@ function _fit_response_kernel(y, X, fixed_names, Z, ids, K, labels, term;
         rho = estimate ? inv(1 + exp(-theta[end])) : term.rho
         return sigma, L, rho
     end
-    function evaluate(theta; conditional = false)
+    function evaluate(theta; conditional = false, coefficients = nothing)
         sigma, L, rho = parameters(theta)
         s2 = sigma^2
         if !isfinite(s2) || s2 <= 0 || !all(isfinite, L)
@@ -233,9 +314,13 @@ function _fit_response_kernel(y, X, fixed_names, Z, ids, K, labels, term;
         whitening === nothing && return oftype(sigma, Inf), nothing, nothing
         whitened, logdet_v, score = whitening
         wx, wy = view(whitened, :, 1:k), view(whitened, :, k + 1)
-        fixed_factor = cholesky(Symmetric(wx' * wx + XpXp / s2); check = false)
-        issuccess(fixed_factor) || return oftype(sigma, Inf), nothing, nothing
-        beta = fixed_factor \ (wx' * wy + Xpyp / s2)
+        beta = if coefficients === nothing
+            fixed_factor = cholesky(Symmetric(wx' * wx + XpXp / s2); check = false)
+            issuccess(fixed_factor) || return oftype(sigma, Inf), nothing, nothing
+            fixed_factor \ (wx' * wy + Xpyp / s2)
+        else
+            coefficients
+        end
         remainder = wy - wx * beta
         nll = (length(y) * log(2π) + logdet_v + (length(y) - m) * log(s2) +
                sum(abs2, remainder) + sum(abs2, yp - Xp * beta) / s2) / 2
@@ -272,9 +357,35 @@ function _fit_response_kernel(y, X, fixed_names, Z, ids, K, labels, term;
         fitted_kernel === nothing || (effects = effects * fitted_kernel)
         fixed = training.X * fitted_beta
         means = fixed + vec(sum(training.Z .* effects[:, training.ids]'; dims = 2))
+        prediction_se, fixed_covariance = if se
+            # The fixed block of the inverse joint information accounts for
+            # fitted covariance parameters. The profiled Hessian alone drops it.
+            joint_nll(pars) = first(evaluate(view(pars, (k + 1):length(pars));
+                                             coefficients = view(pars, 1:k)))
+            joint_pars = vcat(fitted_beta, best)
+            information = if spatial
+                # The sparse mesh supplies first derivatives through CHOLMOD.
+                _fit_fd_hessian_from_gradient(x -> ForwardDiff.gradient(joint_nll, x), joint_pars)
+            else
+                ForwardDiff.hessian(joint_nll, joint_pars)
+            end
+            factor = all(isfinite, information) ?
+                     cholesky(Symmetric(information); check = false) : nothing
+            if factor === nothing || !issuccess(factor)
+                fill(missing, length(fixed)), fill(missing, k, k)
+            else
+                # Select the fixed-effect columns of the inverse factor.
+                basis = Matrix{Float64}(I, length(joint_pars), k)
+                solved = factor.L \ basis
+                errors = vec(sqrt.(sum(abs2, solved * training.X'; dims = 1)))
+                errors, solved' * solved
+            end
+        else
+            nothing, nothing
+        end
         (; columns = training.columns, frame = training.frame, matrix = training.matrix,
            fitted = means, fixed, rhs = training.rhs, unit_key = training.unit_key,
-           wide = training.wide, measured = training.measured)
+           wide = training.wide, measured = training.measured, prediction_se, fixed_covariance)
     end
     return _ResponseKernelFit(fitted_beta, fixed_names, fitted_sigma, fitted_covariance,
                               term, labels, fitted_kernel, fitted_rho, kappa, length(y), -minimum_nll,

@@ -1,15 +1,19 @@
-function _fit_confirmatory_loading_formula(formula, data; unit, response, trait=nothing,
-                                           lambda_constraint, se::Bool=true, kwargs...)
-    Meta.isexpr(formula, :call, 3) && first(formula.args) === :~ ||
-        throw(ArgumentError("Supply a quoted confirmatory model formula."))
+function _zero_mean_loading_term(formula)
+    Meta.isexpr(formula, :call, 3) && first(formula.args) === :~ || return nothing
+    terms = _flatten_plus(formula.args[3])
+    length(terms) == 2 || return nothing
+    term = terms[1] === 0 ? terms[2] : terms[2] === 0 ? terms[1] : nothing
+    return _is_gaussian_unit_covariance_term(term, :latent) ? term : nothing
+end
+
+function _fit_zero_mean_loading_formula(formula, data; unit, response, trait=nothing,
+                                        lambda_constraint=nothing, se::Bool=true, kwargs...)
+    term = _zero_mean_loading_term(formula)
+    term === nothing &&
+        throw(ArgumentError("Use zero fixed means and one latent(...) term for this Gaussian formula."))
     all(key -> key in (:iterations, :x_tol, :f_tol, :g_tol), keys(kwargs)) ||
-        throw(ArgumentError("Use confirmatory fitting controls iterations, x_tol, f_tol, or g_tol."))
-    _, lhs, rhs = formula.args
-    terms = _flatten_plus(rhs)
-    latent = filter(term -> _is_gaussian_unit_covariance_term(term, :latent), terms)
-    length(terms) == 2 && 0 in terms && length(latent) == 1 ||
-        throw(ArgumentError("Use zero fixed means and one latent(...) term for this confirmatory route."))
-    term = only(latent)
+        throw(ArgumentError("Use fitting controls iterations, x_tol, f_tol, or g_tol."))
+    lhs = formula.args[2]
     wide = Meta.isexpr(lhs, :call) && first(lhs.args) in (:responses, :traits)
     if wide
         response === nothing && trait === nothing ||
@@ -37,7 +41,7 @@ function _fit_confirmatory_loading_formula(formula, data; unit, response, trait=
             throw(ArgumentError("Use distinct value, response, and unit columns."))
         unit === nothing || Symbol(unit) === group ||
             throw(ArgumentError("unit must name the grouping column in latent(...)."))
-        Y, labels, units, _ = _gaussian_unit_covariance_long(columns, lhs, label, group, :confirmatory)
+        Y, labels, units, _ = _gaussian_unit_covariance_long(columns, lhs, label, group, "zero-mean")
         # Validate the same rank and latent options as the wide route.
         args[position] = Expr(:call, :|, 1, group)
         names = [gensym(:response) for _ in labels]
@@ -45,8 +49,13 @@ function _fit_confirmatory_loading_formula(formula, data; unit, response, trait=
                           Expr(:call, :+, 1, Expr(:call, args...)))
         _, _, rank, unique = _wide_latent_terms(normalized, Normal())
     end
-    unique && throw(ArgumentError("Set unique = false for the confirmatory loading fit."))
-    length(units) >= 2 || throw(ArgumentError("The confirmatory loading fit requires at least two units."))
+    unique && throw(ArgumentError("Set unique = false for the zero-mean Gaussian loading fit."))
+    length(units) >= 2 || throw(ArgumentError("The zero-mean Gaussian loading fit requires at least two units."))
+    if lambda_constraint === nothing
+        se || throw(ArgumentError("The se option here requires explicit loading constraints."))
+        fit = fit_gaussian_gllvm(Y; K=rank, kwargs...)
+        return WideGaussianFit(fit, Y, nothing, labels, collect(units), group, false)
+    end
     matrix = if lambda_constraint isa NamedTuple && keys(lambda_constraint) == (:unit,)
         lambda_constraint.unit
     else
@@ -76,7 +85,7 @@ _is_confirmatory_loading_formula(object::WideGaussianFit{GllvmFit}) =
     object.design === nothing && haskey(object.fit.pars, :lambda_constraint)
 
 function modelmatrix(object::WideGaussianFit{GllvmFit}; rule=:native)
-    if _is_confirmatory_loading_formula(object)
+    if object.design === nothing
         _check_training_design_rule(rule)
         return zeros(length(object.responses), 0)
     end
@@ -84,7 +93,7 @@ function modelmatrix(object::WideGaussianFit{GllvmFit}; rule=:native)
 end
 
 function terms(object::WideGaussianFit{GllvmFit}; rule=:native)
-    if _is_confirmatory_loading_formula(object)
+    if object.design === nothing
         _check_training_design_rule(rule)
         return @formula(value ~ 0)
     end

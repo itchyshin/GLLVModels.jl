@@ -328,6 +328,39 @@ selection = select_lv(
 show(stdout, MIME"text/plain"(), selection; rule = :gllvmtmb)
 ```
 
+To run the same comparison from long data, keep one value per unit
+and response. Here the four columns become one measured column.
+
+```r
+long <- data.frame(
+  unit = rep(wide$id, 4),
+  response = rep(c("a", "b", "c", "d"), each = nrow(wide)),
+  value = c(wide$a, wide$b, wide$c, wide$d)
+)
+selection_long <- select_lv(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  long, response = "response", unit = "unit", d_max = 2, criterion = "bic_sites"
+)
+print(selection_long)
+```
+
+```julia
+long = (
+    unit = repeat(wide.id, 4),
+    response = repeat(["a", "b", "c", "d"]; inner = length(wide.id)),
+    value = vcat(wide.a, wide.b, wide.c, wide.d),
+)
+selection_long = select_lv(
+    @formula(value ~ 1), long; response = :response, unit = :unit,
+    d_max = 2, criterion = :bic_sites, pd_hessian = true,
+)
+show(stdout, MIME"text/plain"(), selection_long; rule = :gllvmtmb)
+```
+
+The Julia long formula fits one intercept per response. This selector
+requires a complete, finite grid. The two input layouts give the same
+candidate scores and selected rank on this table.
+
 The explicit Julia report flags an accepted rank as saturated when its
 likelihood ties the best smaller rank within the R tolerance. A failed
 fit keeps its row and message. Use `display(selection)` for the native
@@ -336,33 +369,136 @@ A missing `pdHess` field means available curvature was not determined.
 
 ### Fit the same wide Gaussian model in R and Julia
 
-The table has one row per unit, a grouping column called `id` and three
-measured response columns called `a`, `b` and `c`. Both formulas fit
-three intercepts, one latent axis and a shared observation residual SD.
+Download the [Gaussian example data](assets/gaussian-model-comparison.csv).
+The table has one row per sampling unit and three measured response
+columns, `a`, `b` and `c`. Both formulas fit a separate intercept per
+response, one latent axis and a shared observation residual SD.
 
 ```r
+library(gllvmTMB)
+
+data <- read.csv("gaussian-model-comparison.csv")
+wide <- transform(data, unit = id)
 fit <- gllvmTMB(
-  responses(a, b, c) ~ 1 + latent(1 | id, d = 1, unique = FALSE),
-  data = data, unit = "id"
+  responses(a, b, c) ~ 1 + latent(1 | unit, d = 1, unique = FALSE),
+  data = wide, unit = "unit"
 )
-confint(fit, parm = "b_fix[1]")
+profile_wide <- confint(fit, parm = "b_fix[1]")
 ```
 
 ```julia
-using GLLVModels
+using DelimitedFiles, GLLVModels
 
+rows = readdlm("gaussian-model-comparison.csv", ',', Float64; skipstart = 1)
+data = (; id = Int.(rows[:, 1]), a = rows[:, 2], b = rows[:, 3], c = rows[:, 4])
+wide = (; unit = data.id, a = data.a, b = data.b, c = data.c)
 fit = gllvm(
-    :(responses(a, b, c) ~ 1 + latent(1 | id, d = 1, unique = false)),
-    data; unit = :id,
+    :(responses(a, b, c) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+    wide; unit = :unit,
 )
-confint(fit; parm = "b_fix[1]", method = :profile, format = :matrix)
+profile_wide = confint(fit; parm = "b_fix[1]", method = :profile, format = :matrix)
 ```
 
-The fit retains its training data. R defaults to profile intervals for this
-fixed effect. Julia defaults to Wald and returns its standard interval result.
-The explicit Julia options above select the profile method and a two-column
-matrix with `rownames` and `colnames`. For Julia's standard result, use
-`confint(fit; parm = "beta[1]")`.
+To use one row per measurement, continue with [the same model from long
+data](@ref "Fit the same model from long data").
+
+R defaults to a profile interval for this fixed effect. Julia defaults
+to Wald. The explicit Julia options select the profile method and
+a two-column result with row and column names. For Julia's default
+interval use `confint(fit; parm = "beta[1]")`.
+
+### Fit the same model from long data
+
+Use [the wide fit and table](@ref "Fit the same wide Gaussian model in R and Julia")
+to make one row per unit and response.
+`unit` identifies the sampling unit, `response` names the response,
+and `value` stores the measurement.
+
+```r
+stacked <- stack(wide[c("a", "b", "c")])
+long_data <- data.frame(
+  unit = rep(wide$unit, times = 3L),
+  response = stacked$ind,
+  value = stacked$values
+)
+fit_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  data = long_data, response = "response", unit = "unit"
+)
+profile_long <- confint(fit_long, parm = "b_fix[1]")
+```
+
+```julia
+long_data = (
+    unit = repeat(wide.unit, 3),
+    response = repeat(["a", "b", "c"]; inner = length(wide.unit)),
+    value = vcat(wide.a, wide.b, wide.c),
+)
+fit_long = gllvm(@formula(value ~ 1), long_data;
+                 K = 1, response = :response, unit = :unit, keep_data = true)
+Y = permutedims(hcat(wide.a, wide.b, wide.c))
+profile_long = confint(fit_long; y = Y, parm = "beta[1]", method = :profile)
+```
+
+Julia adds a separate intercept for each response. In R, `0 + response`
+supplies those intercepts explicitly. For the Julia long fit, pass the
+measurements as a response-by-unit matrix for the profile refit. The long
+result provides `lower` and `upper` vectors. The profile bounds agree
+across the two layouts on this table.
+
+### [Simulate an ordinary Gaussian fit](@id ordinary-gaussian-seeded-simulation)
+
+Reuse the wide `fit` and long `fit_long` above. Condition on the
+fitted modes to draw observation errors around each fitted mean.
+
+```r
+wide_draws <- simulate(fit, nsim = 5, seed = 173, condition_on_RE = TRUE)
+long_draws <- simulate(fit_long, nsim = 5, seed = 173, condition_on_RE = TRUE)
+wide_rank <- residuals(fit, type = "simulation_rank", nsim = 5, seed = 173, trait = "a")
+long_rank <- residuals(fit_long, type = "simulation_rank", nsim = 5, seed = 173, trait = "a")
+diagnostic_table(wide_rank)
+diagnostic_table(long_rank)
+```
+
+```julia
+wide_draws = simulate(fit; rule = :gllvmtmb, nsim = 5, seed = 173, condition_on_RE = true)
+long_draws = simulate(fit_long; rule = :gllvmtmb, nsim = 5, seed = 173, condition_on_RE = true)
+wide_rank = residuals(fit; type = :simulation_rank, nsim = 5, seed = 173, response = "a")
+long_rank = residuals(fit_long; type = :simulation_rank, nsim = 5, seed = 173, response = "a")
+diagnostic_table(wide_rank)
+diagnostic_table(long_rank)
+```
+
+Each matrix has one column per draw in the fitted row order. The same
+seed assigns draws to different unit-response keys if the two layouts
+order their rows differently. With `response = "include"`,
+unmeasured cells consume observation draws and then return missing
+values. Rank residuals use a separate seed and omit unmeasured outcomes
+from the ranks.
+
+Set `condition_on_RE` to false for new latent modes. In a seeded
+comparison against an R fit, give Julia the R factor order as
+`level_order` and align the signs of the fitted axes with
+`loading_signs` when needed. These settings affect the seeded mapping
+and preserve the model covariance.
+
+For draws on fresh rows, pass the same table you would use with
+`predict`. The repeated key below gets a separate observation draw.
+The unseen unit uses its population prediction. The R wide fit uses
+its fitted synthetic `trait` column for this prediction table.
+
+```r
+grid <- data.frame(unit = c(7L, 999L, 7L), response = c("b", "a", "b"))
+wide_grid <- setNames(grid, c("unit", "trait"))
+wide_fresh <- simulate(fit, newdata = wide_grid, nsim = 5, seed = 173)
+long_fresh <- simulate(fit_long, newdata = grid, nsim = 5, seed = 173)
+```
+
+```julia
+grid = (; unit = [7, 999, 7], response = ["b", "a", "b"])
+wide_fresh = simulate(fit; rule = :gllvmtmb, newdata = grid, nsim = 5, seed = 173)
+long_fresh = simulate(fit_long; rule = :gllvmtmb, newdata = grid, nsim = 5, seed = 173)
+```
 
 ### [Replace the deprecated R wide helper](@id replace-r-wide-helper)
 
@@ -1588,13 +1724,41 @@ scale = tmbprofile_wrapper(fit; name = "log_sigma_eps", transform = exp, level =
 contrast = tmbprofile_wrapper(fit; lincomb = [1, -1, 0, 0, 0, 0, 0], level = 0.90)
 ```
 
+For the same model in long form, retain the fitted response grid
+and design in Julia so the profile can reuse them.
+
+```r
+stacked <- stack(wide[c("a", "b", "c")])
+long_data <- data.frame(
+  unit = rep(wide$unit, times = 3L), response = stacked$ind, value = stacked$values
+)
+fit_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  long_data, response = "response", unit = "unit"
+)
+second_long <- tmbprofile_wrapper(fit_long, name = "b_fix", which = 2L, level = 0.90)
+scale_long <- tmbprofile_wrapper(fit_long, name = "log_sigma_eps", transform = exp, level = 0.90)
+contrast_long <- tmbprofile_wrapper(fit_long, lincomb = c(1, -1, 0, 0, 0, 0, 0), level = 0.90)
+```
+
+```julia
+long_data = (
+    unit = repeat(wide.unit, 3),
+    response = repeat(["a", "b", "c"]; inner = length(wide.unit)),
+    value = vcat(wide.a, wide.b, wide.c),
+)
+fit_long = gllvm(@formula(value ~ 1), long_data;
+                 K = 1, response = :response, unit = :unit, keep_data = true)
+second_long = tmbprofile_wrapper(fit_long; name = "b_fix", which = 2, level = 0.90)
+scale_long = tmbprofile_wrapper(fit_long; name = "log_sigma_eps", transform = exp, level = 0.90)
+contrast_long = tmbprofile_wrapper(fit_long; lincomb = [1, -1, 0, 0, 0, 0, 0], level = 0.90)
+```
+
 The contrast weights the first two response means by 1 and −1 and
 gives all other fitted coordinates weight zero. The estimate and
 endpoints for `scale` use SD units. Use `parm.range` in R or
 `parm_range` in Julia to bound the search on the working scale.
-A side without a cutoff crossing has a missing endpoint. For Julia
-long data, fit with `keep_data = true` to retain the response grid
-and design.
+A side without a cutoff crossing has a missing endpoint.
 
 ### Report standard errors from the fitted Gaussian model
 
@@ -1611,6 +1775,19 @@ Gaussian fit above, read the fixed-effect standard errors with
 Gaussian formula fit, set `keep_data = true` to retain the inputs.
 The masked Gaussian route reuses the retained response grid and mask.
 
+Using the two matched fits above, the same standard-error call
+extracts the fixed-effect standard errors in each layout.
+
+```r
+fixed_se <- sqrt(diag(vcov(standard_errors(fit))))
+fixed_se_long <- sqrt(diag(vcov(standard_errors(fit_long))))
+```
+
+```julia
+fixed_se = standard_errors(fit).se[1:length(coef(fit))]
+fixed_se_long = standard_errors(fit_long).se[1:length(coef(fit_long))]
+```
+
 For a retained Gaussian intercept-only prior-table fit, the table
 reports local uncertainty from the curvature of the fitted likelihood
 and prior together. The Gaussian residual-SD estimate is on its natural
@@ -1618,11 +1795,13 @@ scale and its standard error is on the log scale.
 
 ### Summarize and compare fitted Gaussian models
 
-Use the same wide table and response order for both fits. Only the latent
-rank changes in this comparison.
+Download the [three simulated Gaussian responses](assets/gaussian-model-comparison.csv).
+The two candidate fits use the same measurements and separate response
+intercepts. Only the latent rank changes.
 
 ```r
 library(gllvmTMB)
+data <- read.csv("gaussian-model-comparison.csv")
 one <- gllvmTMB(
   responses(a, b, c) ~ 1 + latent(1 | id, d = 1, unique = FALSE),
   data = data, unit = "id"
@@ -1637,7 +1816,9 @@ comparison <- anova(one, two)
 ```
 
 ```julia
-using GLLVModels
+using GLLVModels, DelimitedFiles
+rows = readdlm("gaussian-model-comparison.csv", ',', Float64; skipstart = 1)
+data = (; id = Int.(rows[:, 1]), a = rows[:, 2], b = rows[:, 3], c = rows[:, 4])
 one = gllvm(:(responses(a, b, c) ~ 1 + latent(1 | id, d = 1, unique = false)),
             data; unit = :id)
 two = gllvm(:(responses(a, b, c) ~ 1 + latent(1 | id, d = 2, unique = false)),
@@ -1647,53 +1828,62 @@ fixed = tidy(one; effects = :fixed, conf_int = true, conf_level = 0.90)
 comparison = anova(one, two)
 ```
 
-Julia returns its own report and table types. Both calls use the default
-chi-bar-square approximation for a single added latent axis. Use
-`test = "none"` in R or `test = :none` in Julia to report the likelihood
-comparison without p-values. R withholds a p-value when an
-intercept-only model is compared with a model that has a latent term.
-The ordinary Julia comparison also reports the likelihood ratio
-and withholds a p-value for this step. With long Julia Gaussian fits, use
-`keep_data = true` at fitting and `summary(fit; report = true)` for
-the detailed summary.
-
-### Fit the same model from long data
-
-With these responses in a long table, use one row per combination of unit
-and response. In the calls below, `unit` holds the sampling-unit ID,
-`response` holds the label (`a`, `b` or `c`) and `value` holds the
-measurement. Julia's formula route requires a complete grid with one
-row per combination. In both calls, fit three intercepts, one latent axis
-and a shared observation residual SD.
+Use the same responses in long data to run the same comparison. In
+Julia, retain the training data so the report can use the original
+measurements and verify that the models were fitted on the same rows.
 
 ```r
-fit_long <- gllvmTMB(
-  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
-  data = long_data, response = "response", unit = "unit"
+long <- data.frame(
+  unit = rep(data$id, 3),
+  response = rep(c("a", "b", "c"), each = nrow(data)),
+  value = c(data$a, data$b, data$c)
 )
+one_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  data = long, response = "response", unit = "unit"
+)
+two_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = long, response = "response", unit = "unit"
+)
+report_long <- summary(one_long)
+fixed_long <- tidy(one_long, effects = "fixed", conf.int = TRUE, conf.level = 0.90)
+comparison_long <- anova(one_long, two_long)
 ```
 
 ```julia
-fit_long = gllvm(@formula(value ~ 1), long_data;
-                 K = 1, response = :response, unit = :unit)
+long = (
+    unit = repeat(data.id, 3),
+    response = repeat(["a", "b", "c"]; inner = length(data.id)),
+    value = vcat(data.a, data.b, data.c),
+)
+one_long = gllvm(@formula(value ~ 1), long;
+                 K = 1, response = :response, unit = :unit, keep_data = true)
+two_long = gllvm(@formula(value ~ 1), long;
+                 K = 2, response = :response, unit = :unit, keep_data = true)
+report_long = summary(one_long; report = true)
+fixed_long = tidy(one_long; effects = :fixed, conf_int = true, conf_level = 0.90)
+comparison_long = anova(one_long, two_long)
 ```
 
-The Julia formula supplies a separate intercept for each response by
-default. In R, the fixed term `0 + response` supplies those intercepts
-explicitly. The formula left-hand side names the measured column in
-both calls.
-
-The `response` argument of the fit selects the label column. In
-`miss_control(...)`, `response` and `predictor` choose missing-data
-policies for measurements and covariates.
+Julia returns its own report and table types. Both layouts use the default
+chi-bar-square approximation for a single added latent axis. Here the
+second axis adds two loading coordinates. The approximation treats
+their boundary contributions as independent. Use `test = "none"` in R
+or `test = :none` in Julia to report the likelihood
+comparison without p-values. R withholds a p-value when an
+intercept-only model is compared with a model that has a latent term.
+The ordinary Julia comparison also reports the likelihood ratio
+and withholds a p-value for this step.
 
 ### Fit a Gaussian model with no latent term
 
-For an intercept-only model, use a wide formula with `responses(...) ~ 1`.
-Here a measured covariate enters through the long formula. Both fits use
-one intercept per response, a common slope, and a shared residual standard
-deviation. A missing measurement in one response leaves the unit's other
-measurements in the fit.
+The long formulas below fit one intercept per response, a common slope
+and a shared residual standard deviation in both languages. A missing
+measurement in one response leaves the unit's other measurements in the fit.
+R also supports the same model in wide data with `shared(x)`. Julia's
+wide intercept-only example is in [Predict missing Gaussian response
+cells](@ref predict-missing-gaussian-response-cells).
 
 ```r
 library(gllvmTMB)
@@ -1729,6 +1919,19 @@ fixed = tidy(fit)
 Julia adds separate response intercepts for the formula intercept. The
 explicit R term `0 + response` selects the same intercepts. Both
 likelihoods count only measured cells.
+
+For the wide R fit, keep one row per unit and mask the same response cells.
+`shared(x)` gives the three responses one fitted slope.
+
+```r
+wide <- transform(data, unit = id, x = sin(id / 5))
+wide[wide$unit %% 6L == 0L, c("a", "c")] <- NA_real_
+fit_wide <- gllvmTMB(
+  responses(a, b, c) ~ 1 + shared(x), wide, unit = "unit",
+  missing = miss_control(response = "include")
+)
+fixed_wide <- tidy(fit_wide, effects = "fixed")
+```
 
 ### [Check Gaussian residuals by response](@id check-gaussian-residuals-by-response)
 
@@ -2144,6 +2347,8 @@ cluster uses the fixed mean, including the tree tip named `unmeasured`.
 grid <- data.frame(unit = c(101, 102), cluster = c(as.character(long$cluster[1]), "unmeasured"),
                    response = c("a", "a"), x = rep(long$x[1], 2))
 training <- fitted(long_fit)
+wide_uncertainty <- predict(wide_fit, se.fit = TRUE)
+long_uncertainty <- predict(long_fit, se.fit = TRUE)
 known_and_new <- predict(wide_fit, newdata = grid)
 fixed_only <- predict(long_fit, newdata = grid, re_form = ~0)
 known_and_new
@@ -2153,6 +2358,8 @@ known_and_new
 grid = (unit = [101, 102], cluster = [string(long.cluster[1]), "unmeasured"],
         response = ["a", "a"], x = fill(long.x[1], 2))
 training = fitted(long_fit)
+wide_uncertainty = predict(wide_fit; format = :table, se_fit = true)
+long_uncertainty = predict(long_fit; format = :table, se_fit = true)
 known_and_new = predict(wide_fit, grid; format = :table)
 fixed_only = predict(long_fit, grid; re_form = :zero, format = :table)
 known_and_new
@@ -2162,7 +2369,63 @@ R returns the input columns and an `est` column for fresh predictions.
 Julia returns an estimate vector by default. Request `format = :table` for
 labelled output. Use `re_form = ~0` in R or `re_form = :zero` in Julia to read
 fixed means. The link and response means are identical for these fits.
-The Julia route returns point predictions and refuses standard-error requests.
+On training rows, the standard error propagates the fitted fixed-effect
+covariance with the estimated cluster effects held fixed. R names the
+column `se.fit` and Julia names it `se_fit`. In Julia, `fitted(fit; se_fit = true)`
+also returns the conditional training predictions and these standard errors.
+For fresh rows, use point predictions.
+
+### [Check residuals from a structured Gaussian fit](@id gaussian-source-residuals)
+
+Use the wide and long fits from the [tree example](#phylo-intercept-tree).
+The residuals use the fitted conditional mean and the observation SD.
+In a Q–Q plot, systematic departures from the line can help identify
+responses that the Gaussian observation model fits poorly.
+
+```r
+wide_residuals <- residuals(wide_fit, trait = c("b", "d"))
+long_probabilities <- residuals(long_fit, trait = c("b", "d"), scale = "uniform")
+qq <- predictive_check(long_fit, trait = c("b", "d"))
+diagnostic_table(wide_residuals)
+qq
+```
+
+```julia
+wide_residuals = residuals(wide_fit; response = ["b", "d"])
+long_probabilities = residuals(long_fit; response = ["b", "d"], scale = :uniform)
+qq = predictive_check(long_fit; response = ["b", "d"])
+diagnostic_table(wide_residuals)
+qq
+```
+
+The `.row` column gives positions in the fitted training table, even
+after selecting responses. The Gaussian CDF is continuous, so these
+residuals draw no random numbers.
+
+### [Simulate from a structured Gaussian fit](@id gaussian-source-simulation)
+
+Continue with the wide and long fits from the [tree example](#phylo-intercept-tree).
+Use `condition_on_RE` to keep the fitted source effects and redraw observation
+noise. Each column represents one draw in training row order. The rank example
+uses five draws so it can run quickly.
+
+```r
+wide_draws <- simulate(wide_fit, nsim = 5L, seed = 719L, condition_on_RE = TRUE)
+long_ranks <- residuals(long_fit, type = "simulation_rank", nsim = 5L, seed = 719L,
+                        trait = c("b", "d"), scale = "uniform")
+diagnostic_table(long_ranks)
+```
+
+```julia
+wide_draws = simulate(wide_fit; nsim = 5, seed = 719, condition_on_RE = true)
+long_ranks = residuals(long_fit; type = :simulation_rank, nsim = 5, seed = 719,
+                       response = ["b", "d"], scale = :uniform)
+diagnostic_table(long_ranks)
+```
+
+With fresh long data, simulation uses its predicted means. Marginal training
+draws redraw the source effects. Julia and R can assign seeded marginal
+innovations to different covariance factors.
 
 ### [Inspect the fitted design of a structured Gaussian model](@id gaussian-source-design)
 
@@ -2288,27 +2551,33 @@ of the responses that occur in `long`.
 ```r
 fit_tree <- gllvmTMB(
   value ~ 1 + x + phylo_coef(1 + x | response, tree = tree, rho = 0.58),
-  data = long, unit = "unit", response = "response"
+  data = long, unit = "unit", response = "response",
+  control = gllvmTMBcontrol(se = TRUE)
 )
 fit_pedigree <- gllvmTMB(
   value ~ 1 + x + animal_coef(1 + x | response, pedigree = pedigree, rho = 0.58),
-  data = long, unit = "unit", response = "response"
+  data = long, unit = "unit", response = "response",
+  control = gllvmTMBcontrol(se = TRUE)
 )
 tree_covariance <- extract_Sigma(fit_tree, level = "column_coef")
 pedigree_covariance <- extract_Sigma(fit_pedigree, level = "column_coef")
+fixed_covariance <- vcov(fit_tree)
+fixed_correlation <- vcov(fit_tree, corr = TRUE)
 ```
 
 ```julia
 fit_tree = gllvm(
     :(value ~ 1 + x + phylo_coef(1 + x | response, tree = tree, rho = 0.58)),
-    long; unit = :unit, response = :response, kernel_env = (; tree),
+    long; unit = :unit, response = :response, kernel_env = (; tree), se = true,
 )
 fit_pedigree = gllvm(
     :(value ~ 1 + x + animal_coef(1 + x | response, pedigree = pedigree, rho = 0.58)),
-    long; unit = :unit, response = :response, kernel_env = (; pedigree),
+    long; unit = :unit, response = :response, kernel_env = (; pedigree), se = true,
 )
 tree_covariance = extract_Sigma(fit_tree; level = :column_coef)
 pedigree_covariance = extract_Sigma(fit_pedigree; level = :column_coef)
+fixed_covariance = vcov(fit_tree)
+fixed_correlation = vcov(fit_tree; corr = true)
 ```
 
 In Julia, `tree` can be a Newick string. Use a table such as a
@@ -2320,6 +2589,13 @@ matrix order through `kernel_labels`. At the slope-only endpoint
 `rho = 1`, a dense `Ainv` adds the same diagonal adjustment as
 dense `A`. Sparse precision, trees and pedigrees use the marginal
 covariance at that endpoint.
+
+`extract_Sigma` reports the covariance of the response-specific effects.
+With standard errors enabled, `vcov` reports the covariance of the fixed
+coefficients in the order given by `GLLVModels.coefnames(fit)` in Julia or
+`names(coef(fit))`
+in R. Set `corr = true` in Julia or `corr = TRUE` in R for its correlation
+matrix.
 
 ### [Fit spatial response coefficients](@id fit-spatial-response-coefficients)
 
@@ -2682,11 +2958,16 @@ print(dim(model.matrix(long_fit)))
 Ordinary Julia functions read the wide training design. For a long
 Julia formula, pass `keep_data = true` to retain it. Pass
 `rule = :gllvmtmb_julia` to reproduce the pinned bridge refusal on a
-checked wide or long Gaussian fit or wide Poisson or grouped-binomial fit.
-A retained Julia grouped-binomial fit supplies its measured counts,
-trial totals and fixed-effect design through the default accessors.
-The explicit bridge rule reproduces the R refusal even when the
-Julia object retains its training data.
+checked Gaussian, Poisson, binomial, NB1, NB2, Beta, Gamma, ordinal or
+complete mixed Gaussian, Poisson and binomial fit. The checked binomial
+links are logit, probit and complementary log-log, and the ordinal links
+are logit and probit. The checked R Gamma fits use the bridge's
+documented opt-in.
+
+Use the default Julia accessors when a fit keeps its training data.
+For example, a retained grouped-binomial fit supplies its measured
+counts, trial totals and fixed-effect design. The explicit bridge rule
+also applies when the Julia result retains those data.
 
 ```julia
 using GLLVModels, DelimitedFiles
@@ -3285,6 +3566,36 @@ fit = gllvm(:(responses(c, a, b) ~ 1 + latent(1 | id, d = 1, unique = false)),
 omega = extract_Omega(fit; rule = :gllvmtmb, tiers = "B", link_residual = "none")
 ```
 
+For data stored one row per response and unit, use the long formula.
+R follows the declared response levels. Julia's long formula
+sorts response labels. Supply those fitted labels in that order
+and use the matrix names to align the report with the wide result.
+
+```r
+stacked <- stack(data[c("c", "a", "b")])
+long_data <- data.frame(
+  unit = rep(data$id, times = 3L), response = stacked$ind, value = stacked$values
+)
+fit_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  long_data, response = "response", unit = "unit", control = gllvmTMBcontrol(se = FALSE)
+)
+omega_long <- extract_Omega(fit_long, tiers = "B", link_residual = "none")
+```
+
+```julia
+long_data = (
+    unit = repeat(data.id, 3),
+    response = repeat(["c", "a", "b"]; inner = length(data.id)),
+    value = vcat(data.c, data.a, data.b),
+)
+fit_long = gllvm(@formula(value ~ 1), long_data; K = 1, response = :response, unit = :unit)
+omega_long = extract_Omega(
+    fit_long; rule = :gllvmtmb, tiers = "B", link_residual = "none",
+    response_names = sort(unique(long_data.response)),
+)
+```
+
 The report includes `Omega`, `R_Omega`, and the tiers actually summed.
 Julia's native `extract_Omega(fit)` gives its covariance matrix.
 Use the explicit rule for the named report. Automatic tier selection
@@ -3324,6 +3635,49 @@ fit = gllvm(:(responses(d, b, a, c) ~ 1 + latent(1 | unit, d = 2, unique = false
 rotation = rotate_loadings(fit; method = "varimax", anchor_traits = ["c"])
 table = extract_rotated_loadings_table(
     fit; method = "varimax", anchor_traits = ["c"], loading_scale = "standardized",
+)
+```
+
+The same complete data can also start in long form. R fits the long
+formula directly. For Julia's named rotation and score report, group
+the measured values into columns using the response and unit keys.
+This example requires one value per response and unit.
+
+```r
+stacked <- stack(data[c("d", "b", "a", "c")])
+long_data <- data.frame(
+  unit = rep(data$unit, times = 4L), response = stacked$ind, value = stacked$values
+)
+rotation_formula <- value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE)
+fit_long <- gllvmTMB(
+  rotation_formula, long_data, response = "response", unit = "unit",
+  control = gllvmTMBcontrol(se = FALSE)
+)
+rotation_long <- rotate_loadings(fit_long, method = "varimax", anchor_traits = "c")
+table_long <- extract_rotated_loadings_table(
+  fit_long, method = "varimax", anchor_traits = "c", loading_scale = "standardized"
+)
+```
+
+```julia
+long_data = (
+    unit = repeat(data.unit, 4),
+    response = repeat(["d", "b", "a", "c"]; inner = length(data.unit)),
+    value = vcat(data.d, data.b, data.a, data.c),
+)
+units = unique(long_data.unit)
+values = Dict(zip(zip(long_data.unit, long_data.response), long_data.value))
+@assert length(values) == length(long_data.value) == 4 * length(units)
+wide_from_long = (
+    unit = units, d = [values[(u, "d")] for u in units],
+    b = [values[(u, "b")] for u in units], a = [values[(u, "a")] for u in units],
+    c = [values[(u, "c")] for u in units],
+)
+fit_long = gllvm(:(responses(d, b, a, c) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+                 wide_from_long; unit = :unit)
+rotation_long = rotate_loadings(fit_long; method = "varimax", anchor_traits = ["c"])
+table_long = extract_rotated_loadings_table(
+    fit_long; method = "varimax", anchor_traits = ["c"], loading_scale = "standardized",
 )
 ```
 
@@ -3382,6 +3736,23 @@ fit = gllvm(:(responses(d, b, a, c) ~ 1 + latent(1 | unit, d = 2, unique = false
             data; unit = :unit)
 comparison = suggest_lambda_constraints(fit)
 wald = comparison.suggestions["wald_retention"]
+```
+
+For long input, refit the R long formula with standard errors enabled.
+In Julia, pass the model fitted from the keyed reshaping in the
+[rotation example](#paired-loadings-rotation).
+
+```r
+fit_long <- gllvmTMB(
+  rotation_formula, long_data, response = "response", unit = "unit"
+)
+comparison_long <- suggest_lambda_constraints(fit_long)
+wald_long <- comparison_long$suggestions[["wald_retention"]]
+```
+
+```julia
+comparison_long = suggest_lambda_constraints(fit_long)
+wald_long = comparison_long.suggestions["wald_retention"]
 ```
 
 The default comparison includes a standardized varimax threshold and
@@ -4445,6 +4816,166 @@ fitted coefficients. The Normal adds its density constant to the minimized
 objective. The reported likelihood in each fit is the data likelihood at
 the penalized fit.
 
+### [Put a prior on a named kernel SD](@id named-kernel-sd-prior)
+
+The table `wide` has three Gaussian responses and one row per unit.
+The same measurements are stacked in `long`, with one `value` per
+unit and response. Both tables carry the kernel group label. Supply
+the kernel `K` in `kernel_labels` order. With the observation SD
+fixed at 0.18, put independent Gamma priors on the unique SDs for
+responses `a` and `c` in the named kernel `oak`.
+
+```r
+prior <- data.frame(
+  prior = c("gamma(0.2,2.6)", "gamma(0.32,3.8)"),
+  class = "unique_variance", trait = c("a", "c"),
+  kernel = "oak", scale = "natural_sd"
+)
+wide_fit <- gllvmTMB(
+  responses(a, b, c) ~ 1 + kernel_latent(group, K = K, name = "oak", d = 1, unique = TRUE),
+  data = wide, unit = "unit", cluster = "group", known_sigma_eps = 0.18,
+  control = gllvmTMBcontrol(priors = prior, se = FALSE, n_init = 1L)
+)
+long_fit <- gllvmTMB(
+  value ~ 0 + response + kernel_latent(group, K = K, name = "oak", d = 1, unique = TRUE),
+  data = long, unit = "unit", response = "response", cluster = "group",
+  known_sigma_eps = 0.18, control = gllvmTMBcontrol(priors = prior, se = FALSE, n_init = 1L)
+)
+training <- predict(long_fit)
+```
+
+```julia
+using GLLVModels
+
+prior = (; prior = ["gamma(0.2,2.6)", "gamma(0.32,3.8)"],
+           class = fill("unique_variance", 2), trait = ["a", "c"],
+           kernel = fill("oak", 2), scale = fill("natural_sd", 2))
+control = gllvmTMBcontrol(priors = prior)
+wide_fit = gllvm(
+    :(responses(a, b, c) ~ 1 + kernel_latent(group, K, name = "oak", d = 1, unique = true)),
+    wide; unit = :unit, kernel_env = (; K), kernel_labels, sigma_eps_fixed = 0.18, control,
+)
+long_fit = gllvm(
+    :(value ~ 0 + response + kernel_latent(group, K, name = "oak", d = 1, unique = true)),
+    long; unit = :unit, response = :response, kernel_env = (; K), kernel_labels,
+    sigma_eps_fixed = 0.18, control,
+)
+training = predict(long_fit; format = :table)
+```
+
+Use `trait` in the prior table to name a fitted response. The Gamma
+arguments are the mean and shape on the natural SD scale. The fit
+reports the data likelihood, log prior and their sum as separate
+quantities. In Julia this formula route uses complete data, a fixed
+positive observation SD and a rank-one kernel with response-specific
+unique variances.
+
+#### Combine fixed-effect and kernel SD priors
+
+Give both layouts the same unit-level covariate `x`. In addition
+to the Gamma priors, put a Normal prior on the intercept for response
+`a` and a Student-t prior on the shared `x` coefficient. The wide
+formula lists response `a` second to illustrate selection by name.
+
+```r
+prior <- data.frame(
+  prior = c("gamma(0.2,2.6)", "normal(-0.25,0.3)", "gamma(0.32,3.8)", "student_t(0.1,0.5,5)"),
+  class = c("unique_variance", "fixef", "unique_variance", "fixef"),
+  coef = c("", "traita", "", "x"), dpar = c("", "mu", "", "mu"),
+  trait = c("a", "", "c", ""), kernel = c("oak", "", "oak", ""),
+  scale = c("natural_sd", "link", "natural_sd", "link")
+)
+wide_fit <- gllvmTMB(
+  responses(c, a, b) ~ 1 + shared(x) + kernel_latent(group, K = K, name = "oak", d = 1, unique = TRUE),
+  data = wide, unit = "unit", cluster = "group", known_sigma_eps = 0.18,
+  control = gllvmTMBcontrol(priors = prior, se = FALSE, n_init = 1L)
+)
+long_prior <- transform(prior, coef = c("", "responsea", "", "x"))
+long_fit <- gllvmTMB(
+  value ~ 0 + response + x + kernel_latent(group, K = K, name = "oak", d = 1, unique = TRUE),
+  data = long, unit = "unit", response = "response", cluster = "group", known_sigma_eps = 0.18,
+  control = gllvmTMBcontrol(priors = long_prior, se = FALSE, n_init = 1L)
+)
+```
+
+```julia
+prior = (;
+    prior = ["gamma(0.2,2.6)", "normal(-0.25,0.3)", "gamma(0.32,3.8)", "student_t(0.1,0.5,5)"],
+    class = ["unique_variance", "fixef", "unique_variance", "fixef"],
+    coef = ["", "traita", "", "x"], dpar = ["", "mu", "", "mu"],
+    trait = ["a", "", "c", ""], kernel = ["oak", "", "oak", ""],
+    scale = ["natural_sd", "link", "natural_sd", "link"],
+)
+wide_fit = gllvm(
+    :(responses(c, a, b) ~ 1 + shared(x) + kernel_latent(group, K, name = "oak", d = 1, unique = true)),
+    wide; unit = :unit, kernel_env = (; K), kernel_labels, sigma_eps_fixed = 0.18,
+    control = gllvmTMBcontrol(priors = prior),
+)
+long_prior = merge(prior, (; coef = ["", "responsea", "", "x"]))
+long_fit = gllvm(
+    :(value ~ 0 + response + x + kernel_latent(group, K, name = "oak", d = 1, unique = true)),
+    long; unit = :unit, response = :response, kernel_env = (; K), kernel_labels,
+    sigma_eps_fixed = 0.18, control = gllvmTMBcontrol(priors = long_prior),
+)
+```
+
+For the intercept of response `a`, R's wide fit reports `traita`
+and its long fit with `response = "response"` reports `responsea`.
+Julia's control table accepts both spellings. An exact native Julia
+coefficient name takes precedence.
+
+#### Retain predictions for missing measurements
+
+Use the same rank-one Gaussian kernel with a fixed observation SD.
+Here `wide` and `long` contain the same missing response cells.
+`"include"` returns conditional predictions for those cells.
+`"drop"` returns predictions for measured cells. Both policies fit
+the likelihood on measured cells.
+
+```r
+sd_prior <- data.frame(
+  prior = c("gamma(0.2,2.6)", "gamma(0.32,3.8)"),
+  class = "unique_variance", trait = c("a", "c"),
+  kernel = "oak", scale = "natural_sd"
+)
+control <- gllvmTMBcontrol(priors = sd_prior, se = FALSE, n_init = 1L)
+wide_fit <- gllvmTMB(
+  responses(a, b, c) ~ 1 + kernel_latent(group, K = K, name = "oak", d = 1, unique = TRUE),
+  data = wide, unit = "unit", cluster = "group", known_sigma_eps = 0.18,
+  missing = miss_control(response = "include"), control = control
+)
+long_fit <- gllvmTMB(
+  value ~ 0 + response + kernel_latent(group, K = K, name = "oak", d = 1, unique = TRUE),
+  data = long, response = "response", unit = "unit", cluster = "group",
+  known_sigma_eps = 0.18, missing = miss_control(response = "include"), control = control
+)
+training <- predict(long_fit)
+```
+
+```julia
+sd_prior = (; prior = ["gamma(0.2,2.6)", "gamma(0.32,3.8)"],
+              class = fill("unique_variance", 2), trait = ["a", "c"],
+              kernel = fill("oak", 2), scale = fill("natural_sd", 2))
+control = gllvmTMBcontrol(priors = sd_prior)
+wide_fit = gllvm(
+    :(responses(a, b, c) ~ 1 + kernel_latent(group, K, name = "oak", d = 1, unique = true)),
+    wide; unit = :unit, kernel_env = (; K), kernel_labels, sigma_eps_fixed = 0.18,
+    missing = miss_control(response = "include"), control,
+)
+long_fit = gllvm(
+    :(value ~ 0 + response + kernel_latent(group, K, name = "oak", d = 1, unique = true)),
+    long; response = :response, unit = :unit, kernel_env = (; K), kernel_labels,
+    sigma_eps_fixed = 0.18, missing = miss_control(response = "include"), control,
+)
+training = predict(long_fit; format = :table)
+```
+
+The long input lists each unit and response pair, including rows with
+missing `value`. For `"include"`, `nobs(fit)` counts measured responses
+and the prediction table reports every original pair. A unit with all
+responses missing can still receive predictions through its kernel
+relationship to measured units.
+
 ### [Fit grouped binomial counts with a variational objective](@id fit-grouped-binomial-variational)
 
 Use `cbind(successes, failures)` for a column pair in a wide
@@ -4477,6 +5008,55 @@ va_counts = gllvm(
 scores = getLV(va_counts; se = true)
 ```
 
+In R, use a success and failure count on each long row. Under
+the include policy, mark both components missing for a zero-trial
+row to retain that position.
+
+```r
+counts_long <- do.call(rbind, lapply(seq_len(4L), function(j) {
+  successes <- counts[[paste0("s", j)]]
+  failures <- counts[[paste0("f", j)]]
+  data.frame(unit = counts$unit, response = paste0("r", j), successes, failures)
+}))
+zero_trials <- which(counts_long$successes + counts_long$failures == 0L)
+counts_long[zero_trials, c("successes", "failures")] <- NA_integer_
+counts_long$response <- factor(counts_long$response, levels = paste0("r", 1:4))
+va_counts_long <- gllvmTMB(
+  cbind(successes, failures) ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  data = counts_long, response = "response", unit = "unit", family = binomial(),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+scores_long <- getLV(va_counts_long, se = TRUE)
+```
+
+For Julia, reshape the two measured count components together
+from `counts_long`. This keeps the original trial total for each
+unit and response.
+
+```julia
+units = sort(unique(counts_long.unit))
+response_cols = ("r1", "r2", "r3", "r4")
+cell_keys = zip(counts_long.unit, String.(counts_long.response))
+pairs_by_cell = Dict(zip(cell_keys, zip(counts_long.successes, counts_long.failures)))
+@assert length(pairs_by_cell) == length(counts_long.unit) ==
+        length(units) * length(response_cols)
+pairs = [pairs_by_cell[(id, response)] for id in units, response in response_cols]
+counts_from_long = (;
+    unit = units,
+    (Symbol("s", j) => first.(pairs[:, j]) for j in eachindex(response_cols))...,
+    (Symbol("f", j) => last.(pairs[:, j]) for j in eachindex(response_cols))...,
+)
+va_counts_long = gllvm(
+    :(responses(r1 = cbind(s1, f1), r2 = cbind(s2, f2),
+                r3 = cbind(s3, f3), r4 = cbind(s4, f4)) ~
+      1 + latent(1 | unit, d = 1, unique = false)),
+    counts_from_long; unit = :unit, family = Binomial(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+scores_long = getLV(va_counts_long; se = true)
+```
+
 The explicit include policy keeps unmeasured positions and zero-trial
 pairs in the grid. Both engines report 480 positions through `nobs`
 for this table. Julia reports 478 measured responses through
@@ -4487,7 +5067,7 @@ incomplete grid is refused.
 ### [Fit two variational latent variables](@id fit-rank-two-binomial-variational)
 
 Use one row per unit in `binary`, with six 0/1 response columns.
-Set `d = 2` in both formulas.
+Set `d = 2` to fit two latent variables.
 
 ```r
 va_two <- gllvmTMB(
@@ -4508,6 +5088,50 @@ va_two = gllvm(
 )
 ordination = extract_ordination(va_two)
 posterior = getLV(va_two; se = true)
+```
+
+In R, the same model can use one row per unit and response. Stack the
+six columns from `binary` and use response-specific intercepts and
+loadings in the formula.
+
+```r
+response_cols <- paste0("r", 1:6)
+binary_long <- reshape(
+  binary, varying = response_cols, idvar = "unit",
+  timevar = "response", times = response_cols, v.names = "value",
+  direction = "long"
+)
+binary_long$response <- factor(binary_long$response, levels = response_cols)
+
+va_two_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = binary_long, response = "response", unit = "unit", family = binomial(),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE)
+)
+ordination_long <- extract_ordination(va_two_long)
+posterior_long <- getLV(va_two_long, se = TRUE)
+```
+
+In Julia, start from a long table `binary_long` and reshape it by
+unit and response before fitting the wide formula.
+
+```julia
+units = sort(unique(binary_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6)
+cell_keys = zip(binary_long.unit, Symbol.(binary_long.response))
+cell_values = Dict(zip(cell_keys, binary_long.value))
+@assert length(cell_values) == length(binary_long.value) ==
+        length(units) * length(response_cols)
+binary_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_two_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    binary_from_long; unit = :unit, family = Binomial(), integration = :va,
+)
+posterior_long = getLV(va_two_long; se = true)
+ordination_long = extract_ordination(va_two_long)
 ```
 
 The fit estimates covariance between the two latent scores for each
@@ -4550,6 +5174,47 @@ posterior = getLV(va_counts; se = true)
 ordination = extract_ordination(va_counts)
 ```
 
+In R, the same fit can start from one row per unit and response. Keep
+every pair in the table, including the rows with missing values.
+
+```r
+response_cols <- paste0("r", 1:7)
+counts_long <- reshape(
+  counts, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+counts_long$response <- factor(counts_long$response, levels = response_cols)
+va_counts_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = counts_long, response = "response", unit = "unit", family = poisson(),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_counts_long, se = TRUE)
+```
+
+In Julia, pivot the long table `counts_long` to one column per response
+before fitting the same variational model. Keep units in the order you
+want in the fitted output. Here they are sorted by ID.
+
+```julia
+units = sort(unique(counts_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+keys_by_cell = zip(counts_long.unit, Symbol.(counts_long.response))
+values_by_cell = Dict(zip(keys_by_cell, counts_long.value))
+@assert length(values_by_cell) == length(counts_long.value) == length(units) * length(response_cols)
+counts_from_long = (;
+    unit = units,
+    (name => [values_by_cell[(id, name)] for id in units] for name in response_cols)...,
+)
+va_counts_from_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6, r7) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    counts_from_long; unit = :unit, family = Poisson(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_from_long = getLV(va_counts_from_long; se = true)
+```
+
 The fit counts 1,050 grid positions and uses 1,041 measured values.
 A fully unmeasured unit keeps the prior latent mean and SD under the
 include policy. For an unweighted objective, omit `weights` or supply
@@ -4582,6 +5247,53 @@ va_gaussian = gllvm(
 )
 posterior = getLV(va_gaussian; se = true)
 ordination = extract_ordination(va_gaussian)
+```
+
+In R, fit the same model from long data with one row per unit and
+response. Keep rows with missing values so a wholly unmeasured
+unit can still appear in the score report.
+
+```r
+response_cols <- paste0("r", 1:6)
+measurements_long <- reshape(
+  measurements, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+measurements_long$response <- factor(measurements_long$response, levels = response_cols)
+va_gaussian_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = measurements_long, response = "response", unit = "unit", family = gaussian(),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_gaussian_long, se = TRUE)
+ordination_long <- extract_ordination(va_gaussian_long)
+```
+
+In Julia, reshape a long table named `measurements_long` using the
+unit and response columns, then call the wide variational formula.
+Include one row for each pair, with `missing` as the value for an
+unmeasured cell. The reshape groups values by both keys, so the
+original row order does not matter.
+
+```julia
+units = sort(unique(measurements_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6)
+cell_keys = zip(measurements_long.unit, Symbol.(measurements_long.response))
+cell_values = Dict(zip(cell_keys, measurements_long.value))
+@assert length(cell_values) == length(measurements_long.value) ==
+        length(units) * length(response_cols)
+measurements_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_gaussian_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    measurements_from_long; unit = :unit, integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_long = getLV(va_gaussian_long; se = true)
+ordination_long = extract_ordination(va_gaussian_long)
 ```
 
 With complete observations, posterior SD is constant across units.
@@ -4625,6 +5337,47 @@ fit = gllvm(
 println(summary(fit; format = :text, digits = 3))
 ```
 
+For an R long fit, stack the five measured columns and fit the
+same one-axis model using the unit and response labels.
+
+```r
+response_cols <- c("a", "b", "c", "d", "e")
+long <- reshape(
+  wide, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+long$response <- factor(long$response, levels = response_cols)
+fit_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  long, response = "response", unit = "unit",
+  control = gllvmTMBcontrol(integration = "va", se = FALSE),
+  silent = TRUE
+)
+report_long <- summary(fit_long)
+report_long$call <- NULL
+print(report_long, digits = 3)
+```
+
+In Julia, reshape a long table named `long` before calling the
+wide variational formula. The report uses the same precision.
+
+```julia
+units = sort(unique(long.unit))
+response_cols = (:a, :b, :c, :d, :e)
+cell_keys = zip(long.unit, Symbol.(long.response))
+cell_values = Dict(zip(cell_keys, long.value))
+@assert length(cell_values) == length(long.value) == length(units) * length(response_cols)
+wide_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+fit_long = gllvm(
+    :(responses(a, b, c, d, e) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+    wide_from_long; unit = :unit, integration = :va,
+)
+println(summary(fit_long; format = :text, digits = 3))
+```
+
 The example suppresses the saved R call so the output starts with
 the fitted report. The full estimate table, including response scales
 and unit-level variational parameters, is available as
@@ -4633,8 +5386,8 @@ and unit-level variational parameters, is available as
 
 ### [Report fixed-effect intervals from a variational fit](@id fit-va-wald)
 
-Use the Gaussian `va_gaussian` model from the preceding example. Both
-packages report fixed-effect covariance with `vcov()` and default to
+Use either rank-two fit from [the Gaussian variational example](@ref fit-gaussian-variational).
+Both packages report fixed-effect covariance with `vcov()` and default to
 95% Wald intervals. Here the interval call selects two fitted coefficients
 in the requested order at 90%.
 
@@ -4648,8 +5401,23 @@ covariance = vcov(va_gaussian)
 intervals = confint(va_gaussian; parm = [3, 1], level = 0.90)
 ```
 
-The fitted coefficient labels, including their `trait` prefix, carry
-through to the matrix. The public formula continues to use `responses(...)`.
+Use `va_gaussian_long` to report the same uncertainty from the
+long input recipe.
+
+```r
+covariance_long <- vcov(va_gaussian_long)
+intervals_long <- confint(va_gaussian_long, parm = c(3L, 1L), level = 0.90)
+```
+
+```julia
+covariance_long = vcov(va_gaussian_long)
+intervals_long = confint(va_gaussian_long; parm = [3, 1], level = 0.90)
+```
+
+The R coefficient labels follow the fitted formula. In this example
+the wide R label `traitr3` and the long R label `responser3` both
+refer to the intercept for response `r3`. Both calls select response
+`r3` before response `r1`.
 Julia's `format = :report` option returns the matrix with its inference
 metadata. The equal-tail Wald bounds use fixed-effect covariance profiled
 over the nuisance parameters and the unit posteriors. They are uncalibrated.
@@ -4661,6 +5429,9 @@ intercept-only Gaussian, Lognormal, Poisson and binomial variational
 fits on the documented routes. On a converged complete rank-one
 Gamma variational fit, the same `vcov(fit)` and `confint(fit)`
 calls also account for the fitted response-specific shapes.
+For the checked rank-one and rank-two NB2 fits, these calls account for
+each response's fitted size and use the measured cells when responses
+are retained with missing values.
 When selecting a coefficient more than once, R gives the repeated
 row label a numeric suffix. Julia preserves the literal labels
 and both interval rows. Julia reports an error if the profiled
@@ -4692,6 +5463,51 @@ va_positive = gllvm(
 )
 posterior = getLV(va_positive; se = true)
 ordination = extract_ordination(va_positive)
+```
+
+In long data, give the original measurements in `value` with one
+row per unit and response. The Lognormal family takes the logs
+during fitting.
+
+```r
+response_cols <- paste0("r", 1:6)
+positive_long <- reshape(
+  positive, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+positive_long$response <- factor(positive_long$response, levels = response_cols)
+va_positive_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = positive_long, response = "response", unit = "unit", family = lognormal(),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_positive_long, se = TRUE)
+ordination_long <- extract_ordination(va_positive_long)
+```
+
+In Julia, reshape the long table `positive_long` for the wide
+variational formula. Keep a row with `missing` for every
+unmeasured cell.
+
+```julia
+units = sort(unique(positive_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6)
+cell_keys = zip(positive_long.unit, Symbol.(positive_long.response))
+cell_values = Dict(zip(cell_keys, positive_long.value))
+@assert length(cell_values) == length(positive_long.value) ==
+        length(units) * length(response_cols)
+positive_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_positive_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    positive_from_long; unit = :unit, family = lognormal(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_long = getLV(va_positive_long; se = true)
+ordination_long = extract_ordination(va_positive_long)
 ```
 
 The `log_sigma_lognormal` entries are log residual SDs for the
@@ -4732,6 +5548,55 @@ shapes = exp.(estimates.estimate[estimates.parameter .== "log_phi_gamma"])
 posterior = getLV(va_gamma; se = true)
 ```
 
+For long Gamma data, put one measurement in `value` for each unit
+and response. Set the response levels to preserve the order of the
+reported shapes.
+
+```r
+response_cols <- paste0("r", 1:7)
+positive_long <- reshape(
+  positive, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+positive_long$response <- factor(positive_long$response, levels = response_cols)
+va_gamma_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = positive_long, response = "response", unit = "unit", family = Gamma(link = "log"),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_gamma_long, se = TRUE)
+ordination_long <- extract_ordination(va_gamma_long)
+estimates_long <- summary(va_gamma_long)$estimates
+shapes_long <- exp(estimates_long$estimate[estimates_long$parameter == "log_phi_gamma"])
+```
+
+In Julia, reshape your long table `positive_long` by its unit and
+response keys, then fit the same Gamma formula. Keep one row with
+`missing` for each unmeasured cell.
+
+```julia
+units = sort(unique(positive_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+cell_keys = zip(positive_long.unit, Symbol.(positive_long.response))
+cell_values = Dict(zip(cell_keys, positive_long.value))
+@assert length(cell_values) == length(positive_long.value) ==
+        length(units) * length(response_cols)
+positive_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_gamma_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6, r7) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    positive_from_long; unit = :unit, family = Gamma(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_long = getLV(va_gamma_long; se = true)
+ordination_long = extract_ordination(va_gamma_long)
+estimates_long = summary(va_gamma_long; format = :table).estimates
+shapes_long = exp.(estimates_long.estimate[estimates_long.parameter .== "log_phi_gamma"])
+```
+
 The shape values are in the order of the response columns in the
 formula. The Gamma log link models the conditional mean. The include
 policy keeps unmeasured positions and leaves a wholly unmeasured
@@ -4742,13 +5607,17 @@ fitting keeps its existing Gamma defaults.
 
 Use a wide table `counts` with nonnegative counts in seven response
 columns. Select the NB2 log-link family with `nbinom2()`. The
-variational fit estimates a separate size for each response.
+variational fit estimates a separate size for each response. Both R
+fits use the same explicit optimizer tolerances for the layout comparison.
 
 ```r
 va_nb2 <- gllvmTMB(
   responses(r1, r2, r3, r4, r5, r6, r7) ~ 1 + latent(1 | unit, d = 2, unique = FALSE),
   data = counts, unit = "unit", family = nbinom2(),
-  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  control = gllvmTMBcontrol(
+    integration = "va", se = FALSE, warn_runaway = FALSE, optimizer = "nlminb",
+    optArgs = list(control = list(rel.tol = 1e-14, x.tol = 1e-10))
+  ),
   missing = miss_control(response = "include")
 )
 estimates <- summary(va_nb2)$estimates
@@ -4765,6 +5634,57 @@ va_nb2 = gllvm(
 estimates = summary(va_nb2; format = :table).estimates
 sizes = exp.(estimates.estimate[estimates.parameter .== "log_phi_nbinom2"])
 posterior = getLV(va_nb2; se = true)
+```
+
+The long NB2 formula keeps the seven count series separate. Keep
+observed zeros in `value`, and use `NA` for unmeasured cells.
+
+```r
+response_cols <- paste0("r", 1:7)
+counts_long <- reshape(
+  counts, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+counts_long$response <- factor(counts_long$response, levels = response_cols)
+va_nb2_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = counts_long, response = "response", unit = "unit", family = nbinom2(),
+  control = gllvmTMBcontrol(
+    integration = "va", se = FALSE, warn_runaway = FALSE, optimizer = "nlminb",
+    optArgs = list(control = list(rel.tol = 1e-14, x.tol = 1e-10))
+  ),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_nb2_long, se = TRUE)
+ordination_long <- extract_ordination(va_nb2_long)
+estimates_long <- summary(va_nb2_long)$estimates
+sizes_long <- exp(estimates_long$estimate[estimates_long$parameter == "log_phi_nbinom2"])
+```
+
+In Julia, build the response columns from your long table
+`counts_long`. The reshape preserves the difference between measured
+zeros and missing counts.
+
+```julia
+units = sort(unique(counts_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+cell_keys = zip(counts_long.unit, Symbol.(counts_long.response))
+cell_values = Dict(zip(cell_keys, counts_long.value))
+@assert length(cell_values) == length(counts_long.value) ==
+        length(units) * length(response_cols)
+counts_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_nb2_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6, r7) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    counts_from_long; unit = :unit, family = nbinom2(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_long = getLV(va_nb2_long; se = true)
+ordination_long = extract_ordination(va_nb2_long)
+estimates_long = summary(va_nb2_long; format = :table).estimates
+sizes_long = exp.(estimates_long.estimate[estimates_long.parameter .== "log_phi_nbinom2"])
 ```
 
 The sizes follow the formula's response order. For conditional mean
@@ -4801,6 +5721,53 @@ va_beta = gllvm(
 estimates = summary(va_beta; format = :table).estimates
 precisions = exp.(estimates.estimate[estimates.parameter .== "log_phi_beta"])
 posterior = getLV(va_beta; se = true)
+```
+
+For a long Beta table, use one proportion per unit and response.
+Keep the response levels in the order you want to read the precisions.
+
+```r
+response_cols <- paste0("r", 1:7)
+proportions_long <- reshape(
+  proportions, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+proportions_long$response <- factor(proportions_long$response, levels = response_cols)
+va_beta_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = proportions_long, response = "response", unit = "unit", family = Beta(link = "logit"),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_beta_long, se = TRUE)
+ordination_long <- extract_ordination(va_beta_long)
+estimates_long <- summary(va_beta_long)$estimates
+precisions_long <- exp(estimates_long$estimate[estimates_long$parameter == "log_phi_beta"])
+```
+
+In Julia, reshape the long table `proportions_long` using the unit and
+response keys. Include an explicit `missing` value for any unmeasured cell.
+
+```julia
+units = sort(unique(proportions_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+cell_keys = zip(proportions_long.unit, Symbol.(proportions_long.response))
+cell_values = Dict(zip(cell_keys, proportions_long.value))
+@assert length(cell_values) == length(proportions_long.value) ==
+        length(units) * length(response_cols)
+proportions_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_beta_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6, r7) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    proportions_from_long; unit = :unit, family = GLLVModels.Beta(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_long = getLV(va_beta_long; se = true)
+ordination_long = extract_ordination(va_beta_long)
+estimates_long = summary(va_beta_long; format = :table).estimates
+precisions_long = exp.(estimates_long.estimate[estimates_long.parameter .== "log_phi_beta"])
 ```
 
 The precisions follow the response order in the formula. For a
@@ -4843,6 +5810,63 @@ precisions = exp.(estimates.estimate[estimates.parameter .== "log_phi_betabinom"
 posterior = getLV(va_bb; se = true)
 ```
 
+In long data, keep a success count and a failure count for every
+unit and response. Use both columns in the response formula.
+For the R long fit, mark a zero-trial row as missing in both
+columns. The include policy keeps its position.
+
+```r
+trials_long <- do.call(rbind, lapply(seq_len(7L), function(j) {
+  successes <- trials[[paste0("s", j)]]
+  failures <- if (j == 4L) trials$t4 - successes else trials[[paste0("f", j)]]
+  data.frame(unit = trials$unit, response = paste0("r", j), successes, failures)
+}))
+zero_trials <- which(trials_long$successes + trials_long$failures == 0L)
+trials_long[zero_trials, c("successes", "failures")] <- NA_integer_
+trials_long$response <- factor(trials_long$response, levels = paste0("r", 1:7))
+va_bb_long <- gllvmTMB(
+  cbind(successes, failures) ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = trials_long, response = "response", unit = "unit", family = betabinomial(),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_bb_long, se = TRUE)
+ordination_long <- extract_ordination(va_bb_long)
+estimates_long <- summary(va_bb_long)$estimates
+precisions_long <- exp(estimates_long$estimate[estimates_long$parameter == "log_phi_betabinom"])
+```
+
+In Julia, reshape the two count columns in `trials_long` together.
+The fourth response below reconstructs its trial total from those two
+counts before using the same formula as the wide example.
+
+```julia
+units = sort(unique(trials_long.unit))
+response_cols = ("r1", "r2", "r3", "r4", "r5", "r6", "r7")
+keys_by_cell = zip(trials_long.unit, String.(trials_long.response))
+counts_by_cell = Dict(zip(keys_by_cell, zip(trials_long.successes, trials_long.failures)))
+@assert length(counts_by_cell) == length(trials_long.unit) ==
+        length(units) * length(response_cols)
+grouped_counts = [counts_by_cell[(id, response)] for id in units, response in response_cols]
+success_columns = (Symbol("s", j) => first.(grouped_counts[:, j]) for j in 1:7)
+failure_columns = (Symbol("f", j) => last.(grouped_counts[:, j]) for j in 1:7 if j != 4)
+trials_from_long = (;
+    unit = units, success_columns..., failure_columns...,
+    t4 = first.(grouped_counts[:, 4]) .+ last.(grouped_counts[:, 4]),
+)
+va_bb_long = gllvm(
+    :(responses(r1 = cbind(s1, f1), r2 = cbind(s2, f2), r3 = cbind(s3, f3),
+                r4 = cbind(s4, t4 - s4), r5 = cbind(s5, f5), r6 = cbind(s6, f6),
+                r7 = cbind(s7, f7)) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    trials_from_long; unit = :unit, family = betabinomial(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_long = getLV(va_bb_long; se = true)
+ordination_long = extract_ordination(va_bb_long)
+estimates_long = summary(va_bb_long; format = :table).estimates
+precisions_long = exp.(estimates_long.estimate[estimates_long.parameter .== "log_phi_betabinom"])
+```
+
 Zero successes in a measured trial group contribute to the fit.
 Zero-trial and missing groups keep their positions under the include
 policy. The fitted precisions follow the response order. A response
@@ -4874,6 +5898,52 @@ va_tp = gllvm(
 )
 bound = summary(va_tp; format = :table).header.elbo
 posterior = getLV(va_tp; se = true)
+```
+
+In R, keep the same positive counts in a single `value` column
+with explicit unit and response labels.
+
+```r
+response_cols <- paste0("r", 1:7)
+positive_counts_long <- reshape(
+  positive_counts, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+positive_counts_long$response <- factor(positive_counts_long$response, levels = response_cols)
+va_tp_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = positive_counts_long, response = "response", unit = "unit", family = truncated_poisson(),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_tp_long, se = TRUE)
+ordination_long <- extract_ordination(va_tp_long)
+bound_long <- summary(va_tp_long)$header$elbo
+```
+
+In Julia, reshape long input named `positive_counts_long` before
+using the wide variational formula. Keep explicit missing values
+for unmeasured unit-response pairs.
+
+```julia
+units = sort(unique(positive_counts_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+cell_keys = zip(positive_counts_long.unit, Symbol.(positive_counts_long.response))
+cell_values = Dict(zip(cell_keys, positive_counts_long.value))
+@assert length(cell_values) == length(positive_counts_long.value) ==
+        length(units) * length(response_cols)
+positive_counts_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_tp_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6, r7) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    positive_counts_from_long; unit = :unit, family = truncated_poisson(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_long = getLV(va_tp_long; se = true)
+ordination_long = extract_ordination(va_tp_long)
+bound_long = summary(va_tp_long; format = :table).header.elbo
 ```
 
 The variational objective is the evidence lower bound. This family
@@ -4912,6 +5982,54 @@ va_tnb = gllvm(
 estimates = summary(va_tnb; format = :table).estimates
 sizes = exp.(estimates.estimate[estimates.parameter .== "log_phi_truncnb2"])
 posterior = getLV(va_tnb; se = true)
+```
+
+In R, keep the same positive counts in a single `value` column
+with explicit unit and response labels.
+
+```r
+response_cols <- paste0("r", 1:7)
+positive_counts_long <- reshape(
+  positive_counts, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+positive_counts_long$response <- factor(positive_counts_long$response, levels = response_cols)
+va_tnb_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = positive_counts_long, response = "response", unit = "unit", family = truncated_nbinom2(),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_tnb_long, se = TRUE)
+ordination_long <- extract_ordination(va_tnb_long)
+estimates_long <- summary(va_tnb_long)$estimates
+sizes_long <- exp(estimates_long$estimate[estimates_long$parameter == "log_phi_truncnb2"])
+```
+
+In Julia, reshape long input named `positive_counts_long` before
+using the wide variational formula. Keep explicit missing values
+for unmeasured unit-response pairs.
+
+```julia
+units = sort(unique(positive_counts_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+cell_keys = zip(positive_counts_long.unit, Symbol.(positive_counts_long.response))
+cell_values = Dict(zip(cell_keys, positive_counts_long.value))
+@assert length(cell_values) == length(positive_counts_long.value) ==
+        length(units) * length(response_cols)
+positive_counts_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_tnb_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6, r7) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    positive_counts_from_long; unit = :unit, family = truncated_nbinom2(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_long = getLV(va_tnb_long; se = true)
+ordination_long = extract_ordination(va_tnb_long)
+estimates_long = summary(va_tnb_long; format = :table).estimates
+sizes_long = exp.(estimates_long.estimate[estimates_long.parameter .== "log_phi_truncnb2"])
 ```
 
 The sizes follow the formula's response order. Counts of one enter
@@ -4955,6 +6073,50 @@ df = 1 .+ exp.(estimates.estimate[estimates.parameter .== "log_df_student"])
 fixed = summary(va_fixed; format = :table).estimates
 fixed_scales = exp.(fixed.estimate[fixed.parameter .== "log_sigma_student"])
 posterior = getLV(va_student; se = true)
+```
+
+Use the same measured values in a long R table. The two long
+fits use the same family settings as the wide fits.
+
+```r
+response_cols <- paste0("r", 1:7)
+continuous_long <- reshape(
+  continuous, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+continuous_long$response <- factor(continuous_long$response, levels = response_cols)
+formula_long <- value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE)
+va_student_long <- gllvmTMB(
+  formula_long, data = continuous_long, response = "response", unit = "unit",
+  family = student(), control = control, missing = policy
+)
+va_fixed_long <- gllvmTMB(
+  formula_long, data = continuous_long, response = "response", unit = "unit",
+  family = student(df = 4.5), control = control, missing = policy
+)
+posterior_long <- getLV(va_student_long, se = TRUE)
+```
+
+In Julia, reshape your long table `continuous_long` by
+unit and response, then use the wide formula defined above. Keep
+an explicit missing value for unmeasured cells.
+
+```julia
+units = sort(unique(continuous_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+cell_keys = zip(continuous_long.unit, Symbol.(continuous_long.response))
+cell_values = Dict(zip(cell_keys, continuous_long.value))
+@assert length(cell_values) == length(continuous_long.value) ==
+        length(units) * length(response_cols)
+continuous_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_student_long = gllvm(formula, continuous_from_long; unit = :unit, family = student(),
+                        integration = :va, missing = policy)
+va_fixed_long = gllvm(formula, continuous_from_long; unit = :unit, family = student(df = 4.5),
+                      integration = :va, missing = policy)
+posterior_long = getLV(va_student_long; se = true)
 ```
 
 The table reports the fitted log scales and, when estimated,
@@ -5002,6 +6164,50 @@ fixed_dispersion = exp.(fixed.estimate[fixed.parameter .== "log_phi_tweedie"])
 posterior = getLV(va_tweedie; se = true)
 ```
 
+Use the same measured values in a long R table. The two long
+fits use the same family settings as the wide fits.
+
+```r
+response_cols <- paste0("r", 1:7)
+amounts_long <- reshape(
+  amounts, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+amounts_long$response <- factor(amounts_long$response, levels = response_cols)
+formula_long <- value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE)
+va_tweedie_long <- gllvmTMB(
+  formula_long, data = amounts_long, response = "response", unit = "unit",
+  family = tweedie(), control = control, missing = policy
+)
+va_fixed_long <- gllvmTMB(
+  formula_long, data = amounts_long, response = "response", unit = "unit",
+  family = tweedie(p = 1.55), control = control, missing = policy
+)
+posterior_long <- getLV(va_tweedie_long, se = TRUE)
+```
+
+In Julia, reshape your long table `amounts_long` by
+unit and response, then use the wide formula defined above. Keep
+an explicit missing value for unmeasured cells.
+
+```julia
+units = sort(unique(amounts_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+cell_keys = zip(amounts_long.unit, Symbol.(amounts_long.response))
+cell_values = Dict(zip(cell_keys, amounts_long.value))
+@assert length(cell_values) == length(amounts_long.value) ==
+        length(units) * length(response_cols)
+amounts_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_tweedie_long = gllvm(formula, amounts_from_long; unit = :unit, family = tweedie(),
+                        integration = :va, missing = policy)
+va_fixed_long = gllvm(formula, amounts_from_long; unit = :unit, family = tweedie(p = 1.55),
+                      integration = :va, missing = policy)
+posterior_long = getLV(va_tweedie_long; se = true)
+```
+
 The point table stores log dispersion. Its estimated
 `logit_p_tweedie` rows use R's bounded power coordinate. For a recorded
 coordinate `a`, the natural power is `lo + (hi - lo) * (1 + a / sqrt(1 + a^2)) / 2`,
@@ -5039,6 +6245,53 @@ va_nb1 = gllvm(formula, counts; unit = :unit, family = nbinom1(),
 estimates = summary(va_nb1; format = :table).estimates
 dispersion = exp.(estimates.estimate[estimates.parameter .== "log_phi_nbinom1"])
 posterior = getLV(va_nb1; se = true)
+```
+
+In long R data, keep one count per unit and response. Keep zero
+counts as measured values.
+
+```r
+response_cols <- paste0("r", 1:7)
+counts_long <- reshape(
+  counts, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+counts_long$response <- factor(counts_long$response, levels = response_cols)
+va_nb1_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = counts_long, response = "response", unit = "unit", family = nbinom1(),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_nb1_long, se = TRUE)
+ordination_long <- extract_ordination(va_nb1_long)
+estimates_long <- summary(va_nb1_long)$estimates
+dispersion_long <- exp(estimates_long$estimate[estimates_long$parameter == "log_phi_nbinom1"])
+```
+
+For long input in Julia, reshape `counts_long` by unit and response
+and use the same wide formula. Keep missing cells explicit.
+
+```julia
+units = sort(unique(counts_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+cell_keys = zip(counts_long.unit, Symbol.(counts_long.response))
+cell_values = Dict(zip(cell_keys, counts_long.value))
+@assert length(cell_values) == length(counts_long.value) ==
+        length(units) * length(response_cols)
+counts_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_nb1_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6, r7) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    counts_from_long; unit = :unit, family = nbinom1(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_long = getLV(va_nb1_long; se = true)
+ordination_long = extract_ordination(va_nb1_long)
+estimates_long = summary(va_nb1_long; format = :table).estimates
+dispersion_long = exp.(estimates_long.estimate[estimates_long.parameter .== "log_phi_nbinom1"])
 ```
 
 The dispersion multiplies the conditional mean in the extra-Poisson
@@ -5087,6 +6340,49 @@ lognormal_scores = getLV(va_lognormal; se = true)
 gamma_scores = getLV(va_gamma; se = true)
 ```
 
+The same R model can use long input for each family. Keep
+measured absences as zero and unmeasured cells as missing.
+
+```r
+response_cols <- paste0("r", 1:7)
+to_long <- function(wide) {
+  long <- reshape(
+    wide, varying = response_cols, idvar = "unit", timevar = "response",
+    times = response_cols, v.names = "value", direction = "long"
+  )
+  long$response <- factor(long$response, levels = response_cols)
+  long
+}
+formula_long <- value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE)
+va_lognormal_long <- gllvmTMB(
+  formula_long, data = to_long(lognormal_amounts), response = "response", unit = "unit",
+  family = delta_lognormal(), control = control, missing = policy
+)
+va_gamma_long <- gllvmTMB(
+  formula_long, data = to_long(gamma_amounts), response = "response", unit = "unit",
+  family = delta_gamma(), control = control, missing = policy
+)
+```
+
+If your Julia inputs are `lognormal_long` and `gamma_long`, reshape
+each table by unit and response before fitting.
+
+```julia
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+function to_wide(long)
+    units = sort(unique(long.unit))
+    cell_keys = zip(long.unit, Symbol.(long.response))
+    cell_values = Dict(zip(cell_keys, long.value))
+    @assert length(cell_values) == length(long.value) == length(units) * length(response_cols)
+    return (; unit = units,
+            (name => [cell_values[(id, name)] for id in units] for name in response_cols)...)
+end
+va_lognormal_long = gllvm(formula, to_wide(lognormal_long); unit = :unit,
+                          family = delta_lognormal(), integration = :va, missing = policy)
+va_gamma_long = gllvm(formula, to_wide(gamma_long); unit = :unit,
+                      family = delta_gamma(), integration = :va, missing = policy)
+```
+
 `log_sd` is the standard deviation of log positive amounts.
 The Gamma table stores `log(φ)` and its shape is `1 / φ²`.
 Both scale parameters are fitted per response. The include policy
@@ -5122,6 +6418,53 @@ va_ratings = gllvm(formula, ratings; unit = :unit, family = ordinal_probit(),
 estimates = summary(va_ratings; format = :table).estimates
 log_spacings = estimates.estimate[estimates.parameter .== "ordinal_log_increments"]
 posterior = getLV(va_ratings; se = true)
+```
+
+For long R data, keep the original integer code in `value` and the
+response identity in `response`. Each response keeps its own categories.
+
+```r
+response_cols <- paste0("r", 1:7)
+ratings_long <- reshape(
+  ratings, varying = response_cols, idvar = "unit", timevar = "response",
+  times = response_cols, v.names = "value", direction = "long"
+)
+ratings_long$response <- factor(ratings_long$response, levels = response_cols)
+va_ratings_long <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 2, unique = FALSE),
+  data = ratings_long, response = "response", unit = "unit", family = ordinal_probit(),
+  control = gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE),
+  missing = miss_control(response = "include")
+)
+posterior_long <- getLV(va_ratings_long, se = TRUE)
+ordination_long <- extract_ordination(va_ratings_long)
+estimates_long <- summary(va_ratings_long)$estimates
+log_spacings_long <- estimates_long$estimate[estimates_long$parameter == "ordinal_log_increments"]
+```
+
+For Julia, reshape `ratings_long` to the wide input used by the
+variational formula. Preserve the original codes and missing ratings.
+
+```julia
+units = sort(unique(ratings_long.unit))
+response_cols = (:r1, :r2, :r3, :r4, :r5, :r6, :r7)
+cell_keys = zip(ratings_long.unit, Symbol.(ratings_long.response))
+cell_values = Dict(zip(cell_keys, ratings_long.value))
+@assert length(cell_values) == length(ratings_long.value) ==
+        length(units) * length(response_cols)
+ratings_from_long = (;
+    unit = units,
+    (name => [cell_values[(id, name)] for id in units] for name in response_cols)...,
+)
+va_ratings_long = gllvm(
+    :(responses(r1, r2, r3, r4, r5, r6, r7) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    ratings_from_long; unit = :unit, family = ordinal_probit(), integration = :va,
+    missing = miss_control(response = "include"),
+)
+posterior_long = getLV(va_ratings_long; se = true)
+ordination_long = extract_ordination(va_ratings_long)
+estimates_long = summary(va_ratings_long; format = :table).estimates
+log_spacings_long = estimates_long.estimate[estimates_long.parameter .== "ordinal_log_increments"]
 ```
 
 Each response contributes `K - 2` log spacings to the point table,
@@ -5172,12 +6515,60 @@ cloglog_scores = getLV(va_cloglog; se = true)
 jj_scores = getLV(va_jj)
 ```
 
+The same link and bound choices apply to the R long formula.
+Keep both count components on each row, and mark both missing
+for a zero-trial cell under the include policy.
+
+```r
+counts_long <- do.call(rbind, lapply(seq_len(5L), function(j) {
+  successes <- counts[[paste0("s", j)]]
+  failures <- counts[[paste0("f", j)]]
+  data.frame(unit = counts$unit, response = paste0("r", j), successes, failures)
+}))
+zero_trials <- which(counts_long$successes + counts_long$failures == 0L)
+counts_long[zero_trials, c("successes", "failures")] <- NA_integer_
+counts_long$response <- factor(counts_long$response, levels = paste0("r", 1:5))
+formula_long <- cbind(successes, failures) ~
+  0 + response + latent(0 + response | unit, d = 1, unique = FALSE)
+va_probit_long <- gllvmTMB(formula_long, counts_long, response = "response", unit = "unit",
+                          family = binomial(link = "probit"), control = gh, missing = policy)
+va_cloglog_long <- gllvmTMB(formula_long, counts_long, response = "response", unit = "unit",
+                           family = binomial(link = "cloglog"), control = gh, missing = policy)
+va_jj_long <- gllvmTMB(formula_long, counts_long, response = "response", unit = "unit",
+                      family = binomial(), control = jj, missing = policy)
+```
+
+For Julia, reshape the two measured count components together
+from `counts_long`. This keeps the original trial total for each
+unit and response.
+
+```julia
+units = sort(unique(counts_long.unit))
+response_cols = ("r1", "r2", "r3", "r4", "r5")
+cell_keys = zip(counts_long.unit, String.(counts_long.response))
+pairs_by_cell = Dict(zip(cell_keys, zip(counts_long.successes, counts_long.failures)))
+@assert length(pairs_by_cell) == length(counts_long.unit) ==
+        length(units) * length(response_cols)
+pairs = [pairs_by_cell[(id, response)] for id in units, response in response_cols]
+counts_from_long = (;
+    unit = units,
+    (Symbol("s", j) => first.(pairs[:, j]) for j in eachindex(response_cols))...,
+    (Symbol("f", j) => last.(pairs[:, j]) for j in eachindex(response_cols))...,
+)
+va_probit_long = gllvm(formula, counts_from_long; unit = :unit, family = GLLVModels.Binomial(),
+                  link = ProbitLink(), integration = :va, missing = policy)
+va_cloglog_long = gllvm(formula, counts_from_long; unit = :unit, family = GLLVModels.Binomial(),
+                   link = CLogLogLink(), integration = :va, missing = policy)
+va_jj_long = gllvm(formula, counts_from_long; unit = :unit, family = GLLVModels.Binomial(),
+              integration = :va, va_eval_method = :jj, missing = policy)
+```
+
 A cell with zero trials stays in the fitted grid under the
 include policy and contributes no likelihood. The Gauss–Hermite
 fits report `ELBO_GH` and can return conditional score SDs.
 The JJ fit reports `ELBO_JJ` and exposes point scores.
 
-### [Fit wide responses with column metadata](@id fit-wide-response-metadata)
+### [Fit responses with column metadata](@id fit-wide-response-metadata)
 
 Use one row per unit in `wide` and one row per response in the
 metadata table. The `pathway` column below assigns each response to a
@@ -5217,6 +6608,34 @@ pathway. A bare wide `x` instead fits one slope per response. Use
 table, or use the no-intercept coefficient term
 `kernel_coef(0 + x | response, K = K, rho = 1)` on a Julia wide table.
 
+Use the long layout when the measurements already have one row per
+unit and response. The separate metadata table uses `response` as its
+key in both languages for this long call.
+
+```r
+metadata_long <- metadata
+names(metadata_long)[names(metadata_long) == "trait"] <- "response"
+fit_long <- gllvmTMB(
+  value ~ 0 + pathway + x:pathway +
+    kernel_coef(1 + x | response, K = K, rho = 0.58),
+  data = long, unit = "unit", response = "response", column_data = metadata_long
+)
+covariance_long <- extract_Sigma(fit_long, level = "column_coef")
+```
+
+```julia
+fit_long = gllvm(
+    :(value ~ 0 + pathway + pathway & x +
+      kernel_coef(1 + x | response, K = K, rho = 0.58)),
+    long; unit = :unit, response = :response, column_data = metadata,
+    kernel_env = (; K), kernel_labels,
+)
+covariance_long = extract_Sigma(fit_long; level = :column_coef)
+```
+
+Both formulas use the same pathway intercepts and slopes. Keep the
+same unit values, response labels and kernel entries when reshaping
+the measurements.
 
 ### [Fit independent response coefficients](@id fit-iid-response-coefficients)
 
@@ -5317,6 +6736,70 @@ effects are omitted and returns fixed-effect predictions. Use
 `re_form = :zero` in Julia or `re_form = ~0` in R to request those
 predictions directly. Use `fitted(fit)` in Julia for a vector of
 conditional training means.
+
+To report training standard errors, fit with uncertainty enabled.
+
+```r
+fit_se <- gllvmTMB(
+  value ~ 1 + x_var + kernel_coef(1 + x_var | response, K = K, rho = 0.58),
+  data = long, unit = "unit", response = "response",
+  missing = miss_control(response = "include"),
+  control = gllvmTMBcontrol(se = TRUE)
+)
+training_se <- predict(fit_se, se.fit = TRUE)
+```
+
+```julia
+fit_se = gllvm(
+    :(value ~ 1 + x_var + kernel_coef(1 + x_var | response, K = K, rho = 0.58)),
+    long; unit = :unit, response = :response, kernel_env = (; K), kernel_labels,
+    missing = miss_control(response = "include"), se = true,
+)
+training_se = predict(fit_se; se_fit = true)
+```
+
+These errors propagate fixed-effect uncertainty while holding the fitted
+response-column effects fixed. The standard errors are identical for
+conditional and fixed-only training predictions. Fresh predictions are
+point estimates.
+
+### [Report Wald intervals for fixed coefficients](@id wald-response-coefficients)
+
+Use the Gaussian response-coefficient fit with standard errors enabled
+above. The two fitted coefficients are the common intercept and the
+fixed slope on `x_var`.
+
+```r
+confint(fit_se, parm = "(Intercept)", method = "wald", level = 0.90)
+confint(fit_se, parm = "b_fix[2]", method = "wald", level = 0.90)
+```
+
+```julia
+confint(fit_se, "(Intercept)"; method = :wald, level = 0.90)
+confint(fit_se, "b_fix[2]"; method = :wald, level = 0.90)
+```
+
+The bounds use the fixed-effect block of the joint covariance.
+Julia defaults to Wald for this fitted class. Fit with `se = true`
+to retain that covariance. These intervals describe fixed coefficients.
+
+### [Read model criteria and residual degrees of freedom](@id model-criteria-response-coefficients)
+
+The fitted likelihood uses the same observed cells whether missing
+outcomes are dropped or their positions are kept for prediction.
+Use the fit from the [missing measurements example](#fit-response-coefficients-with-missing).
+
+```r
+c(nobs = nobs(fit), residual_df = df.residual(fit), AIC = AIC(fit), BIC = BIC(fit))
+```
+
+```julia
+(; nobs = nobs(fit), residual_df = dof_residual(fit), AIC = aic(fit), BIC = bic(fit))
+```
+
+The residual degrees of freedom subtract the estimated parameter
+count from the observed-cell count. BIC uses the same observed-cell
+count. `aic(fit; k = 3.5)` corresponds to R's `AIC(fit, k = 3.5)`.
 
 ### [Check Gaussian response-coefficient residuals](@id check-response-coefficient-residuals)
 
@@ -5482,15 +6965,30 @@ returns `nothing` in Julia and `NULL` in R. Compare row keys, dimensions
 and the reconstruction from each engine's scores. A repeated seed gives
 repeatable values within each engine.
 
-### Inspect the wide Gaussian fitted design
+### [Inspect the Gaussian fitted design](@id inspect-the-wide-gaussian-fitted-design)
 
-For the wide Gaussian example above, R's `model.matrix(fit)` and
-Julia's `modelmatrix(fit)` return the fixed-effect design with one row
-per measured cell. Both designs use the supplied unit order and vary
-responses within each unit. R labels its columns with the fitted factor
-terms. Julia returns a numeric matrix in the response order used in
-the formula. For a long Gaussian fit with retained training data,
-Julia returns the fitted design in sorted unit and response order.
+Reuse the fits from the [wide Gaussian example](@ref "Fit the same wide Gaussian model in R and Julia")
+and its [long companion](@ref "Fit the same model from long data").
+The fixed-effect design has one row per measured cell. Both wide
+fits vary responses within the supplied unit order. R retains the
+fitted row order for long input. Julia sorts the fitted units and
+response labels. Match rows by unit and response when comparing
+the two layouts.
+
+```r
+wide_design <- model.matrix(fit)
+long_design <- model.matrix(fit_long)
+wide_df <- df.residual(fit)
+long_df <- df.residual(fit_long)
+```
+
+```julia
+wide_design = modelmatrix(fit)
+long_design = modelmatrix(fit_long)
+wide_df = dof_residual(fit)
+long_df = dof_residual(fit_long)
+```
+
 For example, use `contrasts = Dict(:treatment => EffectsCoding(base = "urban"))`
 when fitting a treatment factor whose R reference uses sum contrasts
 with urban as the final level. Use `modelmatrix(fit)` to retrieve that
@@ -5518,19 +7016,23 @@ unit. Julia returns a named tuple of columns. `terms(fit)` gives the
 fixed-effect formula, including the response indicators for separate
 intercepts.
 
-For an ordinary long Gaussian formula fit in Julia, request data
-retention explicitly:
+Use both fits from the Gaussian example. The Julia long call uses
+`keep_data = true` to retain its formula and frame. The frames hold
+the outcome and response fields for this example. Use the fitted
+row order to associate those fields with units.
+
+```r
+wide_frame <- model.frame(fit)
+long_frame <- model.frame(fit_long)
+wide_terms <- terms(fit)
+long_terms <- terms(fit_long)
+```
 
 ```julia
-fit_long = gllvm(
-    @formula(value ~ 1),
-    long_data;
-    response = :response, unit = :unit,
-    K = 1, keep_data = true,
-)
-modelframe(fit_long)
-terms(fit_long)
-modelmatrix(fit_long)
+wide_frame = modelframe(fit)
+long_frame = modelframe(fit_long)
+wide_terms = terms(fit)
+long_terms = terms(fit_long)
 ```
 
 The long Gaussian frame follows sorted units and responses. Rows whose
@@ -5583,6 +7085,38 @@ unit. Julia's wide frame uses `value` and `response`. Pass
 `.y_wide_` and `trait` at the R pin. The columns of `modelmatrix(fit)`
 follow `coefnames(fit)`.
 
+#### Check retained Poisson predictions
+
+Use the retained fits above. Plot randomized-quantile residuals
+with `type = "rq_qq"` in R or `type = :rq_qq` in Julia. Choose
+`residual_type = "simulation_rank"` in R or `:simulation_rank` in Julia
+for ranks based on fitted-model draws.
+
+```r
+grouped <- predictive_check(wide_fit, type = "stat_grouped",
+                            stat = "zero_fraction", nsim = 25, seed = 4371)
+density <- predictive_check(long_fit, type = "dens_overlay",
+                            trait = "b", nsim = 25, seed = 4371)
+diagnostic_table(grouped)
+```
+
+```julia
+grouped = predictive_check(wide_fit; type = :stat_grouped,
+                           stat = :zero_fraction, nsim = 25, seed = 4371)
+density = predictive_check(long_fit; type = :dens_overlay,
+                           response = "b", nsim = 25, seed = 4371)
+diagnostic_table(grouped)
+```
+
+Set `type = :rootogram` in Julia or `type = "rootogram"` in R to compare
+count frequencies. `max_count` sets the threshold of the pooled tail.
+Grouped summaries and rootograms use measured counts. A density
+table retains the missing positions under `response = "include"`.
+A weighted wide Poisson fit takes a weight per unit. Zero-weight
+measurements still appear in the diagnostics. The weighted objective
+requires a separate inference method, so ordinary likelihood and Wald
+reporting continue to refuse nonunit weights.
+
 #### Predict Poisson counts on new rows
 
 Reuse the retained Poisson `wide_fit` and `long_fit` above. Supply one
@@ -5629,6 +7163,119 @@ and can omit the
 `unit` column. The same fixed-effects request on a grouped binomial fit
 returns a point probability on the response scale using the response
 label alone, so the prediction table can omit unit labels and trial totals.
+
+#### [Predict Poisson counts at a new exposure](@id predict-poisson-counts-at-a-new-exposure)
+
+Download the [count and exposure table](assets/poisson-retained-exposure.csv).
+Both fits use the log of exposure as a known offset with coefficient one.
+A larger exposure increases the expected count at the same underlying rate.
+
+```r
+library(gllvmTMB)
+
+long <- read.csv("poisson-retained-exposure.csv")
+wide <- reshape(long, idvar = "unit", timevar = "response",
+                v.names = "value", direction = "wide")
+names(wide) <- sub("^value\\.", "", names(wide))
+wide_fit <- gllvmTMB(
+  responses(a, b, c, d) ~ 1 + offset(log_exposure) +
+    latent(1 | unit, d = 1, unique = FALSE),
+  wide, unit = "unit", family = poisson()
+)
+long_fit <- gllvmTMB(
+  value ~ 0 + response + offset(log_exposure) +
+    latent(0 + response | unit, d = 1, unique = FALSE),
+  long, unit = "unit", response = "response", family = poisson()
+)
+fresh <- data.frame(unit = c(5L, 5L, 104L), response = c("a", "a", "d"),
+                    log_exposure = c(0.1, 0.8, 0.3))
+wide_fresh <- fresh
+names(wide_fresh)[2] <- "trait"
+wide_link <- predict(wide_fit, newdata = wide_fresh, type = "link")$est
+long_link <- predict(long_fit, newdata = fresh, type = "link")$est
+```
+
+```julia
+using DelimitedFiles, GLLVModels
+using Distributions: Poisson
+
+rows = readdlm("poisson-retained-exposure.csv", ',', Any; skipstart = 1)
+long = (; unit = Int.(rows[:, 1]), response = String.(rows[:, 2]),
+        value = Int.(rows[:, 3]), log_exposure = Float64.(rows[:, 4]))
+labels = ["a", "b", "c", "d"]
+a, b, c, d = (long.value[long.response .== label] for label in labels)
+wide = (; unit = unique(long.unit), a, b, c, d,
+        log_exposure = long.log_exposure[long.response .== "a"])
+wide_fit = gllvm(
+    :(responses(a, b, c, d) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+    wide; unit = :unit, family = Poisson(), keep_data = true, offset = :log_exposure,
+)
+long_fit = gllvm(@formula(value ~ 1), long; unit = :unit, response = :response,
+                 family = Poisson(), K = 1, keep_data = true, offset = :log_exposure)
+fresh = (; unit = [5, 5, 104], response = ["a", "a", "d"],
+         log_exposure = [0.1, 0.8, 0.3])
+wide_link = predict(wide_fit, fresh; type = :link, format = :r_vector)
+long_link = predict(long_fit, fresh; type = :link, format = :r_vector)
+```
+
+Both rows for unit 5 use its original latent mode. Their log means
+differ by 0.7, the change in log exposure. Unit 104 uses the response
+intercept plus its own log exposure. In Julia,
+`re_form = :zero` uses population effects on all rows. Supply a finite
+offset for each fresh row, using the fitted column name or Julia's
+explicit `offset` keyword.
+
+#### [Fit retained Poisson counts with row weights](@id retained-poisson-row-weights)
+
+Use the same [count and exposure table](assets/poisson-retained-exposure.csv).
+Each long row can carry its own likelihood weight. The wide weight
+vector has one entry per unit, so use long data when two responses at
+one unit have different weights. In the example a zero-weight measured
+count stays in the diagnostic report, and a missing outcome stays
+visible under `response = "include"` with a missing residual.
+
+```r
+data <- read.csv("poisson-retained-exposure.csv")
+data$case_weight <- c(0.5, 0.8, 1.2, 1.7)[
+  1L + (data$unit + 2L * match(data$response, letters)) %% 4L
+]
+data$case_weight[data$unit == 17L] <- 0
+data$value[17L] <- NA
+weighted <- gllvmTMB(
+  value ~ 0 + response + offset(log_exposure),
+  data = data, unit = "unit", response = "response", family = poisson(),
+  weights = case_weight, missing = miss_control(response = "include")
+)
+weights_rq <- diagnostic_table(residuals(weighted, seed = 173))
+nobs(weighted)
+head(weights_rq)
+```
+
+```julia
+using DelimitedFiles, GLLVModels
+using Distributions: Poisson
+rows = readdlm("poisson-retained-exposure.csv", ',', Any; skipstart = 1)
+unit = Int.(rows[:, 1])
+response = String.(rows[:, 2])
+value = Union{Int,Missing}[Int(x) for x in rows[:, 3]]
+case_weight = [(0.5, 0.8, 1.2, 1.7)[1 + (u + 2 * (only(r) - 'a' + 1)) % 4]
+               for (u, r) in zip(unit, response)]
+case_weight[unit .== 17] .= 0
+value[17] = missing
+data = (; unit, response, value, case_weight, log_exposure = Float64.(rows[:, 4]))
+weighted = gllvm(@formula(value ~ 1), data; K = 0, unit = :unit, response = :response,
+    family = Poisson(), keep_data = true, offset = :log_exposure, weights = :case_weight,
+    missing = miss_control(response = "include"),
+)
+weights_rq = diagnostic_table(residuals(weighted; type = :randomized_quantile, seed = 173))
+nobs(weighted)
+weights_rq
+```
+
+Nonunit likelihood weights fit a weighted objective. Ordinary log
+likelihood, information criteria and Wald covariance are unavailable
+on that fit. An unweighted or unit-weight fit supports the usual
+likelihood reports.
 
 #### Simulate responses on the fitted rows
 
@@ -5784,6 +7431,35 @@ pair is absent from the fitted training frame even under the include
 policy. A retained Bernoulli fit with a single outcome column returns
 one scalar measurement per row.
 
+#### [Check grouped binomial residuals](@id check-grouped-binomial-residuals)
+
+For the two grouped binomial fits above, compare the observed number
+of successes with its fitted binomial distribution using that row's
+trial total. Select response `a` before drawing the uniform values.
+Unmeasured cells stay in the diagnostic table when the fit retains
+them and are omitted from the Q–Q plot.
+
+```r
+wide_rq <- residuals(wide_fit, type = "randomized_quantile", trait = "a", seed = 4371)
+long_rq <- residuals(long_fit, type = "randomized_quantile", trait = "a", seed = 4371)
+head(diagnostic_table(wide_rq))
+head(diagnostic_table(long_rq))
+predictive_check(long_fit, type = "rq_qq", trait = "a", seed = 4371)
+```
+
+```julia
+wide_rq = residuals(wide_fit; type = :randomized_quantile, response = "a", seed = 4371)
+long_rq = residuals(long_fit; type = :randomized_quantile, response = "a", seed = 4371)
+diagnostic_table(wide_rq)
+diagnostic_table(long_rq)
+predictive_check(long_fit; type = :rq_qq, response = "a", seed = 4371)
+```
+
+Use `scale = "uniform"` in R or `scale = :uniform` in Julia to
+see the drawn probabilities. Each layout uses its own retained row
+order for the seed. Compare fitted probabilities by unit and response
+when the same measurements are sorted differently.
+
 #### Read fixed-effect Wald intervals
 
 Reuse `wide_fit` and `long_fit` from either the Poisson or grouped
@@ -5867,6 +7543,131 @@ both languages and omit `disp_group` in Julia. The retained NB fits
 already use a separate dispersion for each response. Measured zeros
 stay in the NB frame. Unmeasured responses stay outside the frame
 under either missing-response policy.
+
+#### Beta training data
+
+Supply proportions strictly between zero and one. Use `keep_data = true`
+in Julia to inspect the measured frame, fixed design and terms. In these
+examples, `proportions_wide` has columns `unit`, `a`, `b` and `c`.
+The matching `proportions_long` has `unit`, `response` and `value`.
+
+```r
+policy <- miss_control(response = "include")
+wide_beta <- gllvmTMB(
+  responses(a, b, c) ~ 1,
+  proportions_wide, unit = "unit", family = Beta(), missing = policy
+)
+long_beta <- gllvmTMB(
+  value ~ 0 + response, proportions_long, response = "response",
+  unit = "unit", family = Beta(), missing = policy
+)
+c(wide = nrow(model.frame(wide_beta)), long = nrow(model.matrix(long_beta)))
+```
+
+```julia
+using GLLVModels
+using Distributions: Beta
+
+policy = miss_control(response = "include")
+wide_beta = gllvm(
+    :(responses(a, b, c) ~ 1), proportions_wide;
+    unit = :unit, family = Beta(), keep_data = true, missing = policy,
+)
+long_beta = gllvm(
+    @formula(value ~ 1), proportions_long;
+    response = :response, unit = :unit, family = Beta(), K = 0,
+    keep_data = true, missing = policy,
+)
+(length(modelframe(wide_beta).value), size(modelmatrix(long_beta), 1))
+```
+
+The training design has one row per measured proportion. `response =
+"include"` keeps unmeasured positions in the fitted prediction grid.
+
+#### [Check exact residuals for retained grouped responses](@id check-retained-grouped-exact-residuals)
+
+Use the family CDF to check the fitted conditional distribution. NB1
+and NB2 draw a uniform value between the lower and upper count CDFs.
+Gamma and Beta use the CDF value at the observed response. The Q–Q
+plot omits unmeasured responses and the residual table retains their
+positions when requested.
+
+This example uses the [proportion data](assets/beta-proportions.csv),
+using responses `a`, `b` and `c` and setting one outcome to missing. Both layouts model separate Beta
+location and precision by response.
+
+```r
+library(gllvmTMB)
+long <- read.csv("beta-proportions.csv")
+long <- long[long$response %in% c("a", "b", "c"), ]
+long$value[1] <- NA
+wide <- reshape(long, idvar = "unit", timevar = "response", direction = "wide")
+names(wide) <- sub("^value[.]", "", names(wide))
+policy <- miss_control(response = "include")
+wide_fit <- gllvmTMB(responses(a, b, c) ~ 1, wide, unit = "unit",
+                     family = Beta(), missing = policy)
+long_fit <- gllvmTMB(value ~ 0 + response, long, response = "response",
+                     unit = "unit", family = Beta(), missing = policy)
+wide_rq <- diagnostic_table(residuals(wide_fit, trait = "a", scale = "uniform"))
+long_rq <- diagnostic_table(residuals(long_fit, trait = "a", scale = "uniform"))
+predictive_check(long_fit, trait = "a", type = "rq_qq")
+```
+
+```julia
+using DelimitedFiles, GLLVModels
+using Distributions: Beta
+
+rows = readdlm("beta-proportions.csv", ',', Any; skipstart = 1)
+rows = rows[in.(rows[:, 2], Ref(("a", "b", "c"))), :]
+unit = Int.(rows[:, 1])
+response = String.(rows[:, 2])
+value = Union{Missing,Float64}[Float64(x) for x in rows[:, 3]]
+value[1] = missing
+long = (; unit, response, value)
+wide = (; unit = unit[response .== "a"], a = value[response .== "a"],
+         b = value[response .== "b"], c = value[response .== "c"])
+policy = miss_control(response = "include")
+wide_fit = gllvm(:(responses(a, b, c) ~ 1), wide; unit = :unit,
+                 family = Beta(), keep_data = true, missing = policy)
+long_fit = gllvm(@formula(value ~ 1), long; K = 0, response = :response,
+                 unit = :unit, family = Beta(), keep_data = true, missing = policy)
+wide_rq = diagnostic_table(residuals(wide_fit; type = :randomized_quantile,
+                                     response = "a", scale = :uniform))
+long_rq = diagnostic_table(residuals(long_fit; type = :randomized_quantile,
+                                     response = "a", scale = :uniform))
+predictive_check(long_fit; response = "a", type = :rq_qq)
+```
+
+For the grouped Gamma or negative-binomial fits above, use the same
+`residuals` and `predictive_check` calls. Use a seed for repeatable
+randomization with NB1 or NB2. The default Q–Q scale is normal.
+
+#### [Simulate grouped responses on new rows](@id simulate-retained-grouped-fresh-rows)
+
+Reuse the paired Beta fits above. A fresh draw uses the fitted
+conditional mean and precision for the named response. Unseen or
+missing units use the fixed mean. A repeated key still receives a
+separate observation draw.
+
+```r
+fresh <- data.frame(unit = c(5L, 999L, NA_integer_, 5L), response = c("a", "b", "c", "a"))
+fresh_wide <- setNames(fresh, c("unit", "trait"))
+wide_draws <- simulate(wide_fit, newdata = fresh_wide, nsim = 5, seed = 621)
+long_draws <- simulate(long_fit, newdata = fresh, nsim = 5, seed = 621)
+```
+
+```julia
+fresh = (; unit = [5, 999, missing, 5], response = ["a", "b", "c", "a"])
+wide_draws = simulate(wide_fit; newdata = fresh, nsim = 5, seed = 621)
+long_draws = simulate(long_fit; newdata = fresh, nsim = 5, seed = 621)
+```
+
+Use the same call for retained NB1, NB2 and Gamma fits. NB1 uses its
+fitted dispersion with the fresh mean, NB2 uses the fitted size, and
+Gamma uses the fitted shape. The R wide prediction table uses the
+synthetic `trait` field. Julia accepts `response` in both layouts.
+Each matrix follows the input row order, with one column per draw.
+For a one-row table both packages put the draws in a single column.
 
 #### Latent scores on retained fits
 
@@ -6034,7 +7835,7 @@ the long fit orders both labels, so the matrix above assumes that
 
 ### [Check Poisson residuals and count frequencies](@id check-poisson-diagnostics)
 
-Continue with the wide Poisson fit above. The Q–Q plot draws conditional
+Continue with either Poisson fit above. The Q–Q plot draws conditional
 randomized residuals. A rootogram compares the square roots of observed
 and simulated bin frequencies by response.
 
@@ -6058,6 +7859,27 @@ root = predictive_check(fit; y = Y, response_names = labels, type = :rootogram,
 bins = diagnostic_table(root)
 ```
 
+For long input, use the same diagnostic calls with `long_fit`.
+
+```r
+long_qq <- predictive_check(long_fit, type = "rq_qq", seed = 92)
+long_root <- predictive_check(long_fit, type = "rootogram", nsim = 400,
+                              seed = 92, max_count = 8)
+long_bins <- diagnostic_table(long_root)
+```
+
+```julia
+long_qq = predictive_check(long_fit; y = Y, response_names = labels, type = :rq_qq, seed = 92)
+long_root = predictive_check(long_fit; y = Y, response_names = labels, type = :rootogram,
+                             nsim = 400, seed = 92, max_count = 8)
+long_bins = diagnostic_table(long_root)
+```
+
+In R, the two layouts can assign the seeded draws to cells in a different
+order. When comparing residual tables across layouts, match by unit and
+response before comparing the fitted CDF bounds. The observed rootogram
+bin counts agree for these inputs.
+
 Pass the fitted response matrix as the Julia keyword `y`. Its columns
 are in fitted unit order. The residual report numbers its cells down each
 column. Both engines estimate conditional expected frequencies with their
@@ -6067,7 +7889,7 @@ or `condition_on_RE = false` in Julia to simulate new latent scores.
 The positional Julia calls `residuals(fit, Y)` and `predictive_check(fit, Y)`
 still return the residual matrix and simulation summary.
 
-### [Fit wide zero-inflated responses](@id fit-wide-zero-inflated)
+### [Fit zero-inflated responses](@id fit-wide-zero-inflated)
 
 Use a table with one row per `unit` and complete counts. The Poisson and
 NB2 fits use count columns. The binomial example pairs each success column
@@ -6101,6 +7923,68 @@ binomial_fit = gllvm(
 )
 ```
 
+In long R data, use one row per unit and response. The long
+binomial formula keeps the two count columns together.
+
+```r
+response_cols <- c("a", "b", "c")
+to_long <- function(wide) {
+  do.call(rbind, lapply(response_cols, function(name) {
+    data.frame(unit = wide$unit,
+               response = factor(name, levels = response_cols),
+               value = wide[[name]])
+  }))
+}
+poisson_long <- to_long(poisson_data)
+nb_long <- to_long(nb_data)
+binomial_long <- to_long(binomial_data)
+binomial_long$failures <- unlist(binomial_data[paste0(response_cols, "f")], use.names = FALSE)
+
+count_form_long <- value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE)
+poisson_fit_long <- gllvmTMB(count_form_long, poisson_long, response = "response", unit = "unit",
+                            family = zi_poisson(link = "log"), control = gllvmTMBcontrol(se = FALSE))
+nb_fit_long <- gllvmTMB(count_form_long, nb_long, response = "response", unit = "unit",
+                        family = zi_nbinom2(link = "log"), control = gllvmTMBcontrol(se = FALSE))
+binomial_fit_long <- gllvmTMB(
+  cbind(value, failures) ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  binomial_long, response = "response", unit = "unit", family = zi_binomial(link = "logit"),
+  control = gllvmTMBcontrol(se = FALSE)
+)
+```
+
+In Julia, the long formula accepts the complete count grid
+with its response and unit keys. For grouped binomial data,
+pass trials as a response-by-unit matrix in fitted label order.
+Build that matrix from the same successes and failures.
+
+```julia
+function to_long(wide)
+    return (;
+        unit = repeat(wide.unit, 3),
+        response = repeat(["a", "b", "c"]; inner = length(wide.unit)),
+        value = vcat(wide.a, wide.b, wide.c),
+    )
+end
+poisson_long = to_long(poisson_data)
+nb_long = to_long(nb_data)
+binomial_long = to_long(binomial_data)
+binomial_long = (; binomial_long..., failures = vcat(binomial_data.af, binomial_data.bf, binomial_data.cf))
+
+poisson_fit_long = gllvm(@formula(value ~ 1), poisson_long;
+                        K = 1, response = :response, unit = :unit, family = zi_poisson())
+nb_fit_long = gllvm(@formula(value ~ 1), nb_long;
+                    K = 1, response = :response, unit = :unit, family = zi_nbinom2())
+
+units = sort(unique(binomial_long.unit))
+cell_keys = zip(binomial_long.response, binomial_long.unit)
+trial_counts = Dict(zip(cell_keys, binomial_long.value .+ binomial_long.failures))
+trials = [trial_counts[(name, id)] for name in ("a", "b", "c"), id in units]
+binomial_fit_long = gllvm(
+    @formula(value ~ 1), binomial_long; K = 1, response = :response, unit = :unit,
+    family = zi_binomial(), trials,
+)
+```
+
 Julia accepts the link names used by R as strings or symbols. The fitted
 count component uses a log link for Poisson and NB2 and a logit link for
 binomial. Both packages check the link against the family when fitting.
@@ -6110,7 +7994,7 @@ probability and the structural-zero probability can be identified.
 ### [Read zero-inflated binomial probabilities](@id predict-zi-training)
 
 Use the same grouped binomial data and complete training grid as in the
-wide example. Here `Y` contains the original successes with responses
+[zero-inflated fitting examples](@ref fit-wide-zero-inflated). Here `Y` contains the original successes with responses
 in rows and units in columns. The fit retains the corresponding trials.
 
 ```r
@@ -6140,6 +8024,29 @@ fixed_probability = predict(
 expected_successes = predict(fit, Y)
 ```
 
+For the long fit, use the same trial probabilities. In Julia,
+map each long row back to its response-by-unit matrix index.
+
+```r
+probability_long <- predict(binomial_fit_long, type = "response")
+fixed_probability_long <- predict(binomial_fit_long, type = "response", re_form = ~0)
+```
+
+```julia
+response_ids = Dict(name => i for (i, name) in enumerate(labels.response_names))
+unit_ids = Dict(id => i for (i, id) in enumerate(labels.unit_names))
+row_order = [LinearIndices(Y)[response_ids[name], unit_ids[id]]
+             for (name, id) in zip(binomial_long.response, binomial_long.unit)]
+probability_long = predict(
+    binomial_fit_long; y = Y, rule = :gllvmtmb, type = :response,
+    format = :table, row_order, labels...,
+)
+fixed_probability_long = predict(
+    binomial_fit_long; y = Y, rule = :gllvmtmb, type = :response, re_form = :zero,
+    format = :table, row_order, labels...,
+)
+```
+
 The explicit R rule reports success probability including structural zeros.
 The ordinary Julia call reports the corresponding expected successes and
 uses the retained trial counts. Use `format = :table` for a column named
@@ -6153,7 +8060,7 @@ the R rule omit zero-trial cells. Julia matrices keep the full grid.
 
 ### [Predict zero-inflated responses for new rows](@id predict-zi-newdata)
 
-Continue with the wide grouped-binomial fit above. The prediction data
+Continue with either grouped-binomial fit. The prediction data
 need the fitted unit column and one label per requested response.
 The R naming candidate and Julia both accept `response` here. The
 pinned R release uses `trait` for the same column. Existing tables
@@ -6170,6 +8077,20 @@ fresh = (; unit = ["4", "new-unit", "1"], response = ["a", "a", "c"])
 fresh_probability = predict(fit; newdata = fresh, rule = :gllvmtmb, type = :response)
 fresh_fixed = predict(
     fit; newdata = fresh, rule = :gllvmtmb, type = :response, re_form = :zero,
+)
+```
+
+Use the same three fresh rows with the long fit.
+
+```r
+fresh_probability_long <- predict(binomial_fit_long, newdata = fresh, type = "response")
+fresh_fixed_long <- predict(binomial_fit_long, newdata = fresh, type = "response", re_form = ~0)
+```
+
+```julia
+fresh_probability_long = predict(binomial_fit_long; newdata = fresh, rule = :gllvmtmb, type = :response)
+fresh_fixed_long = predict(
+    binomial_fit_long; newdata = fresh, rule = :gllvmtmb, type = :response, re_form = :zero,
 )
 ```
 
@@ -6194,6 +8115,22 @@ report <- residuals(fit, type = "randomized_quantile", scale = "uniform",
 report = residuals(fit; rule = :gllvmtmb, type = :randomized_quantile,
                    scale = :uniform, response = "b", seed = 928)
 rows = diagnostic_table(report)
+```
+
+On long data, retain the input row order before selecting response `b`.
+
+```r
+report_long <- residuals(binomial_fit_long, type = "randomized_quantile",
+                         scale = "uniform", trait = "b", seed = 928L)
+```
+
+```julia
+report_long = residuals(
+    binomial_fit_long; y = Y, rule = :gllvmtmb, type = :randomized_quantile,
+    scale = :uniform, response = "b", seed = 928, row_order,
+    response_names = labels.response_names,
+)
+rows_long = diagnostic_table(report_long)
 ```
 
 The table contains the fitted row number, response label, observed count,
@@ -6223,6 +8160,29 @@ rank_report = residuals(
     scale = :uniform, response = "b", condition_on_RE = true,
 )
 ranks = diagnostic_table(rank_report)
+```
+
+For the long fit, use the original row order for the seed stream.
+
+```r
+draws_long <- simulate(binomial_fit_long, nsim = 3L, seed = 928L, condition_on_RE = TRUE)
+rank_report_long <- residuals(
+  binomial_fit_long, type = "simulation_rank", nsim = 3L, seed = 928L,
+  scale = "uniform", trait = "b", condition_on_RE = TRUE
+)
+```
+
+```julia
+draws_long = simulate(
+    binomial_fit_long; y = Y, rule = :gllvmtmb, nsim = 3, seed = 928,
+    condition_on_RE = true, row_order,
+)
+rank_report_long = residuals(
+    binomial_fit_long; y = Y, rule = :gllvmtmb, type = :simulation_rank,
+    nsim = 3, seed = 928, scale = :uniform, response = "b", condition_on_RE = true,
+    row_order, response_names = labels.response_names,
+)
+ranks_long = diagnostic_table(rank_report_long)
 ```
 
 Both simulation matrices have one row per fitted measurement and one
@@ -6317,7 +8277,9 @@ requires a positive trial total on every row.
 
 ### Fit positive counts and exponential responses
 
-Use `responses(...)` for the measured columns. These formulas fit
+Select the measured columns with `responses(...)` in wide data. In
+long data, use the `response` and `unit` columns to label each measurement.
+Both layouts fit
 one intercept per response without a latent axis. The exponential
 family models positive continuous measurements. The zero-truncated
 Poisson family models positive whole counts.
@@ -6346,6 +8308,19 @@ duration_fit <- gllvmTMB(
 )
 rate <- predict(count_fit, type = "response")$est
 positive_mean <- rate / (-expm1(-rate))
+
+to_long <- function(wide) {
+  stacked <- stack(wide[c("a", "b")])
+  data.frame(unit = rep(wide$unit, 2L), response = stacked$ind, value = stacked$values)
+}
+count_long <- gllvmTMB(
+  value ~ 0 + response, to_long(counts),
+  response = "response", unit = "unit", family = truncated_poisson()
+)
+duration_long <- gllvmTMB(
+  value ~ 0 + response, to_long(duration),
+  response = "response", unit = "unit", family = exponential()
+)
 ```
 
 ```julia
@@ -6373,6 +8348,16 @@ duration_fit = gllvm(
 Y = permutedims(hcat(counts.a, counts.b))
 rate = predict(count_fit, Y; type = :response)
 positive_mean = predict(count_fit, Y; type = :mean)
+
+to_long(wide) = (
+    unit = repeat(wide.unit, 2),
+    response = repeat(["a", "b"]; inner = length(wide.unit)),
+    value = vcat(wide.a, wide.b),
+)
+count_long = gllvm(@formula(value ~ 1), to_long(counts);
+                   K = 0, response = :response, unit = :unit, family = truncated_poisson())
+duration_long = gllvm(@formula(value ~ 1), to_long(duration);
+                      K = 0, response = :response, unit = :unit, family = exponential())
 ```
 
 For the truncated fit, `type = "response"` in R and
@@ -6482,8 +8467,10 @@ the rows are `a` and `b`, and the columns follow the sorted unit labels.
 
 Use a long table for right-censored counts. A row with `flag = 1` records
 a count at least as large as the reported limit. A row with `flag = 0`
-records the exact count, including zero. The lognormal example uses wide
-data and fits an intercept for each response.
+records the exact count, including zero. The long layout preserves a
+measured zero and its censoring flag together. R reserves wide
+`cbind(...)` response pairs for binomial-type families. The lognormal
+example fits one intercept per response in either layout.
 
 ```r
 library(gllvmTMB)
@@ -6510,6 +8497,14 @@ duration_fit <- gllvmTMB(
   responses(a, b) ~ 1, duration, unit = "unit", family = lognormal()
 )
 duration_mean <- predict(duration_fit, type = "response")$est
+
+stacked <- stack(duration[c("a", "b")])
+long_duration <- data.frame(unit = rep(duration$unit, 2L),
+                            response = stacked$ind, value = stacked$values)
+duration_long <- gllvmTMB(
+  value ~ 0 + response, long_duration,
+  response = "response", unit = "unit", family = lognormal()
+)
 ```
 
 ```julia
@@ -6538,6 +8533,14 @@ duration_fit = gllvm(
 )
 Y = permutedims(hcat(duration.a, duration.b))
 duration_mean = predict(duration_fit, Y; type = :response)
+
+long_duration = (
+    unit = repeat(duration.unit, 2),
+    response = repeat(["a", "b"]; inner = n),
+    value = vcat(duration.a, duration.b),
+)
+duration_long = gllvm(@formula(value ~ 1), long_duration;
+                      K = 0, response = :response, unit = :unit, family = lognormal())
 ```
 
 Both duration predictions report the expected duration on the original
@@ -6596,7 +8599,37 @@ residual_check = check_auto_residual(fit; rule = :gllvmtmb)
 @assert residual_check == (status = "ok", messages = String[])
 ```
 
-Both tables contain three free cutpoints. The Julia table uses
+For the same model in wide data, put each response in its own column.
+The formula still fits a separate intercept and separate cutpoints for
+each response, without a latent term.
+
+```r
+ordinal_wide <- reshape(
+  ordinal_data, idvar = "unit", timevar = "response", direction = "wide"
+)
+names(ordinal_wide) <- sub("^value[.]", "", names(ordinal_wide))
+fit_wide <- gllvmTMB(
+  responses(a, b, c) ~ 1, ordinal_wide, unit = "unit",
+  family = ordinal_probit()
+)
+print(extract_cutpoints(fit_wide))
+```
+
+```julia
+ordinal_wide = (; unit = 1:200, a = Y[1, :], b = Y[2, :], c = Y[3, :])
+fit_wide = gllvm(
+    :(responses(a, b, c) ~ 1), ordinal_wide;
+    unit = :unit, family = ordinal_probit(),
+)
+println(extract_cutpoints(fit_wide, Y; response_names = responses_in_order))
+```
+
+Use `ordinal_logit()` in either layout to fit the cumulative-logit
+model. The Julia wide columns take one-based category codes. Pass the
+same response matrix in fitted column order to obtain cutpoint standard
+errors.
+
+Each table contains three free cutpoints. The Julia table uses
 `response` as the label column. Use `format = :r` if a downstream
 reader needs R's `trait` column. The one-argument Julia call
 `extract_cutpoints(fit)` still returns the native cutpoint matrix and
@@ -6617,6 +8650,65 @@ variance, which includes the ordinal liability variance once. The
 one-argument Julia diagnostic retains its existing probit advisory.
 For an integrated-source fit with different families within a response,
 the R rule identifies the affected responses and refuses the check.
+
+### [Fit a latent ordinal model from either layout](@id ordinal-laplace-layouts)
+
+Download the [simulated ordinal responses](assets/ordinal-latent-measurements.csv).
+The responses `c`, `a`, and `b` share one unit-level latent axis.
+Each response has its own intercept and cutpoints. Both formulas fit
+the loadings-only model with Laplace integration.
+
+```r
+library(gllvmTMB)
+wide <- read.csv("ordinal-latent-measurements.csv")
+labels <- c("c", "a", "b")
+long <- data.frame(
+  unit = rep(wide$unit, length(labels)),
+  response = factor(rep(labels, each = nrow(wide)), levels = labels),
+  value = unlist(wide[labels], use.names = FALSE)
+)
+wide_fit <- gllvmTMB(
+  responses(c, a, b) ~ 1 + latent(1 | unit, d = 1, unique = FALSE),
+  wide, unit = "unit", family = ordinal_probit()
+)
+long_fit <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  long, response = "response", unit = "unit", family = ordinal_probit()
+)
+c(wide = as.numeric(logLik(wide_fit)), long = as.numeric(logLik(long_fit)))
+```
+
+```julia
+using GLLVModels, DelimitedFiles
+raw, header = readdlm("ordinal-latent-measurements.csv", ',', Int; header = true)
+wide = NamedTuple{Tuple(Symbol.(vec(header)))}(Tuple(collect.(eachcol(raw))))
+labels = ["c", "a", "b"]
+Y_wide = permutedims(hcat(wide.c, wide.a, wide.b))
+long = (
+    unit = repeat(wide.unit; inner = 3),
+    response = repeat(labels, length(wide.unit)),
+    value = vec(Y_wide),
+)
+wide_fit = gllvm(
+    :(responses(c, a, b) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+    wide; unit = :unit, family = ordinal_probit(),
+)
+long_fit = gllvm(
+    @formula(value ~ 1), long; response = :response, unit = :unit,
+    family = ordinal_probit(), K = 1,
+)
+(; wide = loglikelihood(wide_fit), long = loglikelihood(long_fit))
+```
+
+Julia's wide fit follows formula column order. The long fit sorts
+response labels. For Wald cutpoints, pass the fitted response matrix
+in each model's order. Compare loading covariance after aligning the
+labels, since loading signs can change across fits.
+
+Use `ordinal_logit()` for the cumulative-logit model. For a separate
+variational probit analysis, use the
+[wide variational formula](@ref fit-ordinal-probit-variational).
+
 
 ### [Fit count and detection data together](@id fit-integrated-sources)
 
@@ -7040,7 +9132,7 @@ with `simulate_unit_trait(rng; ...)` for a reproducible native run.
 The explicit R seed follows R's draw order, including skipping a draw
 when its standard deviation is zero.
 
-### Predict missing Gaussian response cells
+### [Predict missing Gaussian response cells](@id predict-missing-gaussian-response-cells)
 
 Use `predict_missing(fit)` to get predictions for unmeasured responses.
 Both layouts below fit the same two response means. The unit identifier
@@ -7910,6 +10002,26 @@ or `delta_lognormal(link1 = "logit", type = "poisson-link")`.
 The multivariate fits for those descriptors also refuse the request.
 See [constructor-only families](response-families.md#constructor-only-families)
 for the list of available descriptors.
+
+#### Inspect links for zero-truncated counts
+
+Both R constructors record a requested non-log link for inspection.
+The ordinary fits require the log link. In Julia, use the explicit
+`rule = :gllvmtmb` constructor option to follow this distinction.
+
+```r
+descriptor <- truncated_nbinom2(link = "identity")
+descriptor$link
+```
+
+```julia
+descriptor = truncated_nbinom2(link = "identity", rule = :gllvmtmb)
+family(descriptor).link
+```
+
+For a fit, call `truncated_nbinom2()` or `truncated_poisson()` with
+their default log link. Julia's default constructor rule checks the
+fitting link when it constructs the family.
 
 ### [Compare Gaussian loading penalties](@id paired-formula-ridge-path)
 

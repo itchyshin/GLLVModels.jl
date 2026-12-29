@@ -27,6 +27,151 @@ still expose their metadata through indexing. The
 [paired table example](gllvmtmb-parity.md#paired-reportable-covariance)
 shows covariance and correlation reports in both layouts.
 
+## Poisson Laplace summary
+
+Keep the training counts to request the native R-style Poisson report.
+Both formulas below fit separate response intercepts with the same
+loadings-only unit covariance. Use either with the corresponding data layout.
+
+```julia
+wide_fit = gllvm(
+    :(responses(a, b, c, d) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+    wide; family = Poisson(), unit = :unit, keep_data = true,
+)
+long_fit = gllvm(
+    @formula(value ~ 1), long;
+    family = Poisson(), K = 1, response = :response, unit = :unit, keep_data = true,
+)
+wide_report = summary(wide_fit; rule = :gllvmtmb)
+long_report = summary(long_fit; rule = :gllvmtmb)
+```
+
+`report.fixef` reports the log-scale coefficients and Wald standard errors.
+`report.Sigma_B` gives the labelled latent covariance and correlation.
+`report.communality_B` adds the Poisson link residual to the denominator,
+using the mean conditional count for each response. Use `se = false`
+on `summary` when you only need point estimates.
+
+The Julia report counts the original grid in both layouts. On the checked
+R wide `response = "drop"` route, the data are filtered before the report
+counts total cells and units. The measured counts and likelihood agree.
+
+## Grouped-binomial Laplace summary
+
+Pass successes and failures in the formula and keep the training data.
+The binomial report uses the original trial counts to calculate Wald
+standard errors. Measured cells count once in the report, even when
+their trial totals differ.
+
+```julia
+wide_fit = gllvm(
+    :(responses(c = cbind(c, cf), b = cbind(b, bf), a = cbind(a, af)) ~
+      1 + latent(1 | unit, d = 1, unique = false)),
+    wide; family = Binomial(), unit = :unit, keep_data = true,
+)
+long_fit = gllvm(
+    :(cbind(value, failure) ~ 1), long;
+    family = Binomial(), K = 1, response = :response, unit = :unit, keep_data = true,
+)
+wide_report = summary(wide_fit; rule = :gllvmtmb)
+long_report = summary(long_fit; rule = :gllvmtmb)
+```
+
+`report.fixef` contains the logit intercepts and their standard errors.
+`report.Sigma_B` gives the latent unit covariance. `report.communality_B`
+adds the logistic residual variance `π² / 3` to its denominator.
+For a rank-zero fit, the covariance and communality are `nothing`.
+
+## NB2 Laplace summary
+
+Fit each response with its own NB2 size using the default dispersion setting.
+Keep the training data to ask for the fixed-effect table and Wald standard
+errors using the joint information for intercepts, loadings and sizes.
+
+```julia
+wide_fit = gllvm(
+    :(responses(a, b, c, d, e) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    wide; family = nbinom2(), unit = :unit, keep_data = true,
+)
+long_fit = gllvm(
+    @formula(value ~ 1), long;
+    family = nbinom2(), K = 2, response = :response, unit = :unit, keep_data = true,
+)
+wide_report = summary(wide_fit; rule = :gllvmtmb)
+long_report = summary(long_fit; rule = :gllvmtmb)
+```
+
+`report.Sigma_B` contains the covariance of the fitted latent effects.
+Communality adds the trigamma of the fitted size to its denominator.
+This is the size used in `Var(Y) = μ + μ² / size`. An explicit shared
+dispersion group uses its common fitted size for each response in the group.
+
+## Beta and Gamma Laplace summaries
+
+Fit Beta proportions with the default logit link. The wide table `beta_wide`
+has one column per response. Its long companion `beta_long` has one
+row per unit and response, with the proportion in `value`.
+
+```julia
+beta_wide_fit = gllvm(
+    :(responses(a, b, c, d, e) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+    beta_wide; family = Beta(), unit = :unit, keep_data = true,
+)
+beta_long_fit = gllvm(
+    @formula(value ~ 1), beta_long;
+    family = Beta(), K = 1, response = :response, unit = :unit, keep_data = true,
+)
+beta_wide_report = summary(beta_wide_fit; rule = :gllvmtmb)
+beta_long_report = summary(beta_long_fit; rule = :gllvmtmb)
+```
+
+For Gamma amounts, set `disp_group = :response` to fit the separate
+shapes used by native R. The long table has the same `unit`, `response`
+and `value` columns as in the Beta example.
+
+```julia
+gamma_wide_fit = gllvm(
+    :(responses(r1, r2, r3, r4) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+    gamma_wide; family = Gamma(), disp_group = :response, unit = :unit, keep_data = true,
+)
+gamma_long_fit = gllvm(
+    @formula(value ~ 1), gamma_long;
+    family = Gamma(), K = 1, disp_group = :response, response = :response,
+    unit = :unit, keep_data = true,
+)
+gamma_wide_report = summary(gamma_wide_fit; rule = :gllvmtmb)
+gamma_long_report = summary(gamma_long_fit; rule = :gllvmtmb)
+```
+
+Both reports use the latent unit covariance in `report.Sigma_B`.
+Gamma communality adds the trigamma of the fitted shape to its
+denominator. Beta uses the two shape parameters formed from each
+response's fitted precision and mean conditional probability.
+
+## NB1 Laplace summary
+
+Use `nbinom1()` for NB1 counts and keep the training data for the
+summary. This example retains the wide or stacked input with a
+loadings-only unit covariance and a separate intercept per response.
+
+```julia
+wide_fit = gllvm(
+    :(responses(c, b, a) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+    wide; family = nbinom1(), unit = :unit, keep_data = true,
+)
+long_fit = gllvm(
+    @formula(value ~ 1), long;
+    family = nbinom1(), K = 1, response = :response, unit = :unit, keep_data = true,
+)
+wide_report = summary(wide_fit; rule = :gllvmtmb)
+long_report = summary(long_fit; rule = :gllvmtmb)
+```
+
+For NB1, `φ` is the dispersion in `Var(Y) = μ(1 + φ)`.
+Communality adds `log1p((1 + φ) / μ)` to the latent variance in its
+denominator. The mean `μ` averages conditional fitted counts over
+the corresponding response's rows under the fitted missing-data policy.
+
 ## Loadings rotation
 
 `rotate_loadings(fit, Y; X = nothing)` (varimax/promax) and its tidy wrapper
@@ -55,6 +200,166 @@ example](gllvmtmb-parity.md#paired-loading-confidence-eyes) shows both input
 layouts.
 
 ## Prediction and imputation
+
+### Predict Gaussian responses at new rows
+
+A complete Gaussian model with one unit latent tier can predict in long
+format regardless of the training layout. Here `wide` has columns
+`id`, `a`, `b`, and `c`. The equivalent `long` table has one row per
+unit and response, with columns `id`, `response`, and `value`.
+Use the existing unit `4` and a new unit `997` to see the difference
+between conditional and population predictions.
+
+```julia
+using GLLVModels, StatsModels
+
+wide_fit = gllvm(:(responses(a, b, c) ~ 1 + latent(1 | id, d = 1, unique = false)),
+                 wide; unit = :id)
+long_fit = gllvm(@formula(value ~ 1), long; K = 1, keep_data = true,
+                 response = :response, unit = :id)
+
+grid = (id = [4, 997], response = ["b", "a"])
+predict(wide_fit; newdata = grid)
+predict(long_fit; newdata = grid)
+predict(long_fit; newdata = grid, re_form = :zero)
+```
+
+```r
+library(gllvmTMB)
+
+wide_fit <- gllvmTMB(
+  responses(a, b, c) ~ 1 + latent(1 | id, d = 1, unique = FALSE),
+  data = wide, unit = "id"
+)
+long_fit <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | id, d = 1, unique = FALSE),
+  data = long, response = "response", unit = "id"
+)
+
+wide_grid <- data.frame(id = c(4, 997), trait = c("b", "a"))
+long_grid <- data.frame(id = c(4, 997), response = c("b", "a"))
+predict(wide_fit, newdata = wide_grid)
+predict(long_fit, newdata = long_grid)
+predict(long_fit, newdata = long_grid, re_form = ~0)
+```
+
+For a long formula with covariates, add those columns to the fresh table.
+The model uses its fitted factor contrasts even if the new data contains
+just one level. A new unit gets the population mean. Request population
+predictions for every unit with Julia's `re_form = :zero` or R's
+`re_form = ~0`. The input order and repeated rows are preserved.
+
+### Read Gaussian fitted values on the training rows
+
+Use the `long_fit` from the preceding example. With no new data supplied,
+`predict` returns the unit and response labels with their estimates.
+`fitted` returns those means as a vector in the same order. Request
+population means by setting `re_form = :zero` in Julia or
+`re_form = ~0` in R.
+
+```julia
+training = predict(long_fit)
+population = predict(long_fit; re_form = :zero)
+means = fitted(long_fit)
+```
+
+```r
+training <- predict(long_fit)
+population <- predict(long_fit, re_form = ~0)
+means <- fitted(long_fit)
+```
+
+For a fit made with `miss_control(response = "include")`, the returned
+predictions include rows with missing responses. Choose `"drop"` before
+fitting to return only measured response rows. In either case, `nobs`
+counts measured responses.
+
+### Report standard errors on Gaussian training rows
+
+On the retained long fit, use Julia's `se_fit = true` or R's
+`se.fit = TRUE` to report standard errors for the training predictions.
+Both use the fixed-effect covariance while holding fitted unit effects
+fixed. The training-row standard errors are the same for conditional
+and population means.
+
+```julia
+training_se = predict(long_fit; se_fit = true)
+means_se = fitted(long_fit; se_fit = true)
+means_se.se_fit
+```
+
+```r
+training_se <- predict(long_fit, se.fit = TRUE)
+means_se <- fitted(long_fit, se.fit = TRUE)
+attr(means_se, "se.fit")
+```
+
+Julia computes the fixed-effect covariance on request and returns the
+fitted means and standard errors as two vectors. R uses the fit's stored
+TMB covariance and attaches the errors to the fitted means vector.
+These standard errors are available on training rows.
+
+The wide fit also supports training standard errors. Use
+`format = :r_table` in Julia to get the same columns as the native R
+report. Responses vary fastest within each unit. For data with missing
+responses, set the same `miss_control(response = "include")` or
+`miss_control(response = "drop")` when fitting in each language so the
+reports contain the same rows.
+
+```julia
+wide_se = predict(wide_fit; se_fit = true, format = :r_table)
+```
+
+```r
+wide_se <- predict(wide_fit, se.fit = TRUE)
+```
+
+### Report standard errors for grouped Binomial training predictions
+
+Here `wide` has a unit column and paired success and failure columns
+(`a`, `af`, and the corresponding pairs for `b` and `c`). The same
+trial counts in `long` use columns `unit`, `response`, `value` and
+`failure`.
+
+```julia
+using GLLVModels, Distributions
+
+policy = miss_control(response = "drop")
+wide_fit = gllvm(
+    :(responses(c = cbind(c, cf), b = cbind(b, bf), a = cbind(a, af)) ~
+      1 + latent(1 | unit, d = 1, unique = false)),
+    wide; unit = :unit, family = Binomial(), keep_data = true, missing = policy,
+)
+long_fit = gllvm(:(cbind(value, failure) ~ 1), long; unit = :unit,
+                 response = :response, family = Binomial(), K = 1,
+                 keep_data = true, missing = policy)
+wide_se = predict(wide_fit; type = :response, se_fit = true, format = :r_table)
+long_se = predict(long_fit; type = :response, se_fit = true, format = :r_table)
+```
+
+```r
+library(gllvmTMB)
+
+policy <- miss_control(response = "drop")
+wide_fit <- gllvmTMB(
+  responses(c = cbind(c, cf), b = cbind(b, bf), a = cbind(a, af)) ~
+    1 + latent(1 | unit, d = 1, unique = FALSE),
+  data = wide, unit = "unit", family = binomial(), missing = policy
+)
+long_fit <- gllvmTMB(
+  cbind(value, failure) ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  data = long, unit = "unit", response = "response", family = binomial(),
+  missing = policy
+)
+wide_se <- predict(wide_fit, type = "response", se.fit = TRUE)
+long_se <- predict(long_fit, type = "response", se.fit = TRUE)
+```
+
+The response-scale standard errors are for probabilities. The trial
+totals enter the fitted intercept covariance. Both languages hold the
+fitted unit effects fixed when propagating that covariance. Request
+`type = :link` in Julia or `type = "link"` in R for link-scale
+standard errors.
 
 For a retained Gaussian formula fit, use `predict_missing(fit)` to
 report missing response cells with their original row, fitted row, unit

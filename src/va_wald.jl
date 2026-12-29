@@ -1,5 +1,5 @@
 _va_wald_data(family, Y, N, mask) = nothing
-_va_wald_data(family::Union{Normal,Lognormal,Poisson,Binomial,_VABinomialLink,Gamma}, Y, N, mask) =
+_va_wald_data(family::Union{Normal,Lognormal,Poisson,Binomial,_VABinomialLink,Gamma,NegativeBinomial}, Y, N, mask) =
     _VAWaldData(Y, N, mask)
 
 # At the optimum of the Gaussian variational posterior, the profiled
@@ -41,6 +41,8 @@ _va_wald_cell(family, shape, y, n, μ, v, nodes, weights) =
     _va_wald_count_value(family, y, n, μ, v, nodes, weights)
 _va_wald_cell(::Gamma, logshape, y, n, μ, v, nodes, weights) =
     first(_va_gamma_cell(logshape, log(y), μ, v))
+_va_wald_cell(::NegativeBinomial, logsize, y, n, μ, v, nodes, weights) =
+    first(_va_nb2_cell(logsize, y, μ, v, nodes, weights))
 
 # Build only one unit block at a time. The posterior coordinates have
 # disjoint supports across units, so the sum of these Schur complements
@@ -50,7 +52,7 @@ function _va_posterior_wald_information(fit, data)
     p, n = size(Y)
     rank = size(fit.fit.Λ, 2)
     loading_stop = p + rr_theta_len(p, rank)
-    has_shape = fit.family isa Gamma
+    has_shape = fit.family isa Union{Gamma,NegativeBinomial}
     main = vcat(fit.fit.β, pack_lambda(fit.fit.Λ))
     has_shape && append!(main, fit.fit.logshape)
     k = length(main)
@@ -135,7 +137,7 @@ end
     vcov(fit::_VariationalFit; format = :matrix)
 
 Return the fixed-effect covariance from the profiled variational information
-for a converged wide Gaussian, Lognormal, Poisson, binomial or Gamma
+for a converged wide Gaussian, Lognormal, Poisson, binomial, Gamma or NB2
 variational fit.
 The covariance includes the effect of fitting the other global parameters
 and each unit's variational posterior. Use `format = :report` to return the

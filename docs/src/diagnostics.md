@@ -224,7 +224,7 @@ those names for a future true R-mirror:
 | Old name | New name | Why it moved |
 | --- | --- | --- |
 | `getREsd(fit, y)` | [`latent_score_sd`](@ref) | Use the new name for conditional factor-score SDs. The one-argument [`getREsd`](@ref) reports the independent unit-by-response block on supported wide and retained long Gaussian fits. |
-| `compare_Sigma_table` | [`compare_fits_Sigma_table`](@ref) | R's version compares a fit against a supplied ground-truth matrix; Julia's compares two fits. |
+| `compare_Sigma_table(fit1, fit2)` | [`compare_fits_Sigma_table`](@ref) | Use the new name to compare two fits. Use `compare_Sigma_table(fit, truth)` for a fitted covariance and a supplied reference matrix. |
 | `compare_dep_vs_two_psi(fit, alt, n)` | [`compare_fits_dep_vs_two_psi`](@ref) | The one-fit call refits the full-covariance alternative. |
 | `compare_indep_vs_two_psi(fit, alt, n)` | [`compare_fits_indep_vs_two_psi`](@ref) | The one-fit call refits the diagonal alternative. |
 | `diagnostic_table` | [`fit_diagnostic_table`](@ref) | For a raw fit, use the new name. For an attached Gaussian residual report or Q–Q plot, use `diagnostic_table(report)`. |

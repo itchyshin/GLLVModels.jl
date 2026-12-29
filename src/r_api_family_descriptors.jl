@@ -29,6 +29,17 @@ function _reference_link(link, name)
     return string(normalized)
 end
 
+function _truncated_family_link(native, name, link, rule)
+    if rule === :native
+        _check_family_alias_link(link, "log", LogLink, string(name))
+        return native
+    end
+    rule === :gllvmtmb || throw(ArgumentError("Use rule = :native or :gllvmtmb."))
+    normalized = _reference_link(link, name)
+    normalized == "log" && return native
+    return _ReferenceFamily(name, (; family=string(name), link=normalized))
+end
+
 function _reference_mixture_probability(value, name)
     value === nothing && return nothing
     value isa Real && !(value isa Bool) && isfinite(value) && 0 < Float64(value) < 1 ||
@@ -192,7 +203,9 @@ _reject_constructor_only_family(families::AbstractVector) =
 
 function _reject_constructor_only_family(descriptor::_ReferenceFamily)
     info = family(descriptor)
-    if get(info, :type, "standard") != "standard"
+    if descriptor.name in (:truncated_poisson, :truncated_nbinom2)
+        throw(ArgumentError("$(descriptor.name): only the log link is currently supported."))
+    elseif get(info, :type, "standard") != "standard"
         throw(ArgumentError("Only the standard (logit/log) Delta parameterisation is supported. The Poisson-link type is unavailable."))
     elseif get(info, :delta, false)
         throw(ArgumentError("Unsupported delta family: $(repr(join(info.family, '/')))."))
@@ -247,5 +260,9 @@ function linkinv(descriptor::_ReferenceFamily, eta::Real; component=nothing, phi
         return mean / -expm1(log_p_zero)
     end
     phi === nothing || throw(ArgumentError("phi is only used for the truncated negative binomial mean."))
+    if name == "truncated_poisson"
+        mean = exp(eta)
+        return mean / -expm1(-mean)
+    end
     return _reference_inverse(link, eta)
 end

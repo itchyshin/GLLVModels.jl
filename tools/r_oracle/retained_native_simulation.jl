@@ -65,7 +65,7 @@ function check_sim_case(object, root, stem, rank)
     gamma = fit isa GLLVModels.GammaGroupedFit
 
     # Compare training row identity before comparing the simulated values.
-    rows = GLLVModels._retained_simulation_rows(object)
+    rows = GLLVModels._retained_report_rows(object)
     response_index = mod1.(rows, size(object.responses, 1))
     unit_index = cld.(rows, size(object.responses, 1))
     response_key = string.(object.response_labels[response_index])
@@ -180,7 +180,8 @@ function check_sim_case(object, root, stem, rank)
     @test isequal(native, simulate(object; nsim = 2, rng = Xoshiro(13)))
     @test findall(ismissing, native[:, 1]) == findall(!, observed)
     if !(fit isa Union{PoissonFit,BinomialFit})
-        @test_throws ArgumentError simulate(object; newdata = (unit = [1], response = ["a"]))
+        @test size(simulate(object; newdata = (unit = [1], response = ["a"]),
+                             seed = RETAINED_SIM_SEED)) == (1, 1)
     end
     @info "Paired seeded training simulation" stem conditional=maxima[true] marginal=maxima[false]
     return object

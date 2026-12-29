@@ -175,14 +175,16 @@ to profile the diagonal phylogenetic share. The
 [paired diagonal-share guide](gllvmtmb-parity.md#paired-phylo-diagonal-profile)
 shows both formulas and draws the returned profile with `GLLVModels.plot(curve)`.
 
-### Renamed: `profile_targets` → `profile_curve_targets`
+### Profile curves and target readiness
 
-R's `profile_targets()` is a *readiness registry*. It reports which
-parameters could be profiled without running `TMB::tmbprofile()`, which uses a
-live checkpoint for faster execution. GLLVModels.jl has no comparable
-checkpoint step. Its `profile_curve_targets` function runs each target's
-curve directly. The old name, `profile_targets`, remains as a deprecated
-forwarding call and is documented here for migration.
+For the released two-positional call `profile_targets(fit, selectors; y)`,
+use `profile_curve_targets(fit, selectors; y)`. The old call forwards its
+arguments and warns. Both return a dictionary of computed curves.
+
+On Gaussian dependent-covariance formula fits with a known observation SD,
+`profile_targets(fit; ready_only = true)` lists eligible targets without
+computing profile curves. Use `ready_only = false`
+to include targets whose profile is unavailable.
 
 ```@docs
 latent_score_sd

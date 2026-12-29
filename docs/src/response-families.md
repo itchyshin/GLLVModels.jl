@@ -670,6 +670,44 @@ confint_lv_effects(fit_xlv, Yo, X_lv; method = :profile,
 Those intervals target the native Julia `B_lv = Λ * alpha_lv'` product. They do
 not promote per-trait ordinal bridge CI parity.
 
+#### Fit the same ordinal logit model from long and wide data
+
+The two formulas below fit separate intercepts and cutpoints for three
+responses, with no latent variables. Use integer category codes starting
+at one. Keep missing measurements in their original cells when reshaping.
+
+```julia
+using GLLVModels
+
+a = Union{Missing,Int}[fill(1, 110); fill(2, 90)]
+b = Union{Missing,Int}[fill(1, 40); fill(2, 65); fill(3, 95)]
+c = Union{Missing,Int}[fill(1, 24); fill(2, 41); fill(3, 81); fill(4, 54)]
+a[125] = b[5] = b[160] = c[87] = missing
+a[170] = b[170] = c[170] = missing
+
+units = 1:200
+Y = permutedims(hcat(a, b, c))
+long = (; unit = repeat(units; inner = 3),
+        response = repeat(["a", "b", "c"], length(units)),
+        value = vec(Y))
+fit_long = gllvm(@formula(value ~ 1), long; family = ordinal_logit(),
+                 K = 0, unit = :unit, response = :response)
+
+wide = (; unit = units, a, b, c)
+fit_wide = gllvm(:(responses(c, a, b) ~ 1), wide;
+                 family = ordinal_logit(), unit = :unit)
+
+cuts_long = extract_cutpoints(fit_long, Y; response_names = ["a", "b", "c"])
+cuts_wide = extract_cutpoints(fit_wide, Y[[3, 1, 2], :];
+                              response_names = ["c", "a", "b"])
+```
+
+Each fit uses 593 measured cells. The wide formula declares response
+order explicitly. Pass the response matrix in that order to obtain
+cutpoint standard errors, then match the two tables by response label
+and cutpoint index. For the corresponding probit workflow in both R and
+Julia, see [Fit ordinal probit and report cutpoints](gllvmtmb-parity.md#Fit-ordinal-probit-and-report-cutpoints).
+
 ### Multinomial — `GLLVModels.Multinomial()`
 
 For a table with one categorical response, use [`multinomial`](@ref)
@@ -853,7 +891,7 @@ Use `gllvm(:(responses(a, b) ~ 1), data; unit = :unit, family = lognormal())`
 for separate response intercepts and a shared residual standard deviation
 on the log scale. Add `latent(1 | unit, d = 1, unique = false)` for a
 one-axis fit with complete measurements. `predict(fit, Y; type = :response)`
-uses the lognormal mean correction.
+uses the lognormal mean correction. See the [wide and long duration formulas](gllvmtmb-parity.md#Fit-censored-counts-and-lognormal-durations).
 
 
 ```julia
@@ -921,7 +959,7 @@ lambda_constraint = M)` instead.
 ### Exponential — `exponential()`
 
 Use `gllvm(:(responses(a, b) ~ 1), data; unit = :unit, family = exponential())`
-for separate log means on positive continuous responses. Add
+for separate log means on positive continuous responses. See the [wide and long examples](gllvmtmb-parity.md#Fit-positive-counts-and-exponential-responses). Add
 `latent(1 | unit, d = 1, unique = false)` for a shared latent axis.
 The model has Gamma shape one. The native `Exponential()` marker
 fits the same model. Pinned R refuses a nonzero exponential offset on
@@ -1602,13 +1640,14 @@ rule = :gllvmtmb, type = :response)`. In grouped binomial this gives the
 success probability including structural zeros. Julia's native response
 is the expected success count. See the [paired prediction
 example](gllvmtmb-parity.md#predict-zi-training) for the keyed table and
-fixed-effects-only predictions. For a quoted wide fit, the
+fixed-effects-only predictions. For wide and long formula fits, the
 [new-data example](gllvmtmb-parity.md#predict-zi-newdata) uses the fitted unit
 column and a `response` column. The fit retains the named training grid
 for conditional predictions. See the [seeded residual example](gllvmtmb-parity.md#zi-quantile-residuals)
 for normal and uniform residuals with explicit response selection.
-The quoted wide fit supplies the original grid. Pass `y` to do the
-same check after fitting from a matrix. The
+Formula fits supply the original grid. Pass `y` to do the
+same check after fitting from a matrix. For a long formula, pass
+`row_order` when seeded draws should follow the original input order. The
 [paired simulation example](gllvmtmb-parity.md#zi-simulate-ranks) also checks
 the fitted-row draws and randomized simulation ranks on this route.
 

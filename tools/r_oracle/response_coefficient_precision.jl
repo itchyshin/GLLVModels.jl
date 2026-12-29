@@ -87,10 +87,30 @@ end
          (; tree), nothing)
     )
     reports = Dict{String,NamedTuple}()
+    inference_cases = ("animal_dense_inverse", "animal_sparse_inverse", "animal_pedigree",
+                       "phylo_sparse_estimated", "phylo_tree")
     for (key, formula, kernel_env, kernel_labels) in cases
         @testset "$key" begin
             fit = gllvm(formula, long; response = "response", unit = "unit", kernel_env, kernel_labels)
             reports[key] = check(fit, key)
+            if key in inference_cases
+                fit_se = gllvm(formula, long; response = :response, unit = :unit, kernel_env, kernel_labels, se = true)
+                V, colnames = read_table("precision-$key-vcov")
+                correlations, _ = read_table("precision-$key-vcov-corr")
+                fixed, _ = read_table("precision-$key-fixed", Any)
+                table = vcov(fit_se)
+                terms = GLLVModels.coefnames(fit_se)
+                @test terms == String.(vec(colnames)) == String.(fixed[:, 1])
+                @test all(table[terms[i], terms[j]] == table[i, j] for i in eachindex(terms), j in eachindex(terms))
+                @test loglikelihood(fit_se) == loglikelihood(fit)
+                @test coef(fit_se) == coef(fit)
+                delta = maximum(abs, Matrix(table) - V)
+                println(key, " fixed covariance delta=", delta)
+                @test delta < 8e-6
+                @test Matrix(vcov(fit_se; corr = true)) ≈ correlations atol=8e-6 rtol=0
+                @test stderror(fit_se) ≈ Float64.(fixed[:, 3]) atol=8e-6 rtol=0
+                @test_throws ArgumentError vcov(fit)
+            end
         end
     end
     @test reports["animal_dense_endpoint"].K_rho ≈ A + 1e-8I atol=1e-12 rtol=0

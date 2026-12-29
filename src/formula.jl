@@ -337,6 +337,7 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             _refuse_optimizer(requested, "gllvm", "this formula family")
         end
     end
+    _reject_constructor_only_family(family)
     _reject_zi_link_descriptor(family)
     p, n = size(Y)
     # Observation weights reach only the no-covariate Poisson route (through `fit_gllvm`,
@@ -637,6 +638,9 @@ fits with response intercepts, pass `keep_data = true` and
 source row order with [`predict_missing`](@ref). For grouped binomial
 observations use the quoted formula `:(cbind(successes, failures) ~ 1)`.
 Use `disp_group = :response` to match the R response-specific Gamma shapes.
+On the retained Poisson route, use a named `weights` column or one weight per
+submitted row. These are likelihood weights. A measured count with zero
+weight stays in the measured count and in point diagnostics.
 
 For complete long Gaussian data, use `pervar = true`, a positive
 `fixed_residual_sd` and `keep_data = true` to retain the fitted response
@@ -685,15 +689,17 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
                    all(key -> get(kwargs, key, nothing) === nothing,
                        (:grouping, :phylo, :sources, :Σ_phy)) &&
                    (retain_pervar || !get(kwargs, :pervar, false))
-        ordinary || throw(ArgumentError("keep_data on this route requires an ordinary Gaussian, Poisson, NB1, NB2, binomial or Gamma formula."))
+        ordinary || throw(ArgumentError("keep_data on this route requires an ordinary Gaussian, Poisson, NB1, NB2, binomial, Beta or Gamma formula."))
         if retain_response
-            default_link = family isa Binomial ? LogitLink() : LogLink()
-            isempty(_extract_formula_symbols(formula.rhs)) &&
-                all(key -> get(kwargs, key, nothing) === nothing,
-                    (:offset, :weights, :mask, :X_lv)) &&
+            default_link = family isa Union{Binomial,Beta} ? LogitLink() : LogLink()
+            poisson = family isa Poisson
+            offset_ok = poisson || get(kwargs, :offset, nothing) === nothing
+            weights_ok = poisson || get(kwargs, :weights, nothing) === nothing
+            isempty(_extract_formula_symbols(formula.rhs)) && offset_ok && weights_ok &&
+                all(key -> get(kwargs, key, nothing) === nothing, (:mask, :X_lv)) &&
                 _aghq_request(get(kwargs, :aghq, false)) === :off &&
                 get(kwargs, :link, default_link) isa typeof(default_link) ||
-                throw(ArgumentError("A retained response report requires an unweighted Laplace fit with response intercepts, the default link, and no offset or separate mask."))
+                throw(ArgumentError("A retained response report requires a Laplace fit with response intercepts, the default link, and no separate mask. Only Poisson supports weights or offsets here."))
             family isa Binomial && first(Distributions.params(family)) != 1 &&
                 throw(ArgumentError("Use Binomial() with cbind(successes, failures) for grouped trials."))
 
@@ -850,11 +856,11 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
     prior_names = haskey(kwargs, :priors) || haskey(kwargs, :fixed_effect_priors) ||
         haskey(kwargs, :control)
     original_options = (; kwargs...)
-    if prior_names && !haskey(kwargs, :response_names)
+    if prior_names && get(kwargs, :sources, nothing) === nothing && !haskey(kwargs, :response_names)
         kwargs = merge(original_options, (; response_names = String.(response_levels)))
     end
     censor_column && (kwargs = merge((; kwargs...), (; censored)))
-    if retain_response && family isa Union{NegativeBinomial,NB1,Gamma}
+    if retain_response && family isa Union{NegativeBinomial,NB1,Beta,Gamma}
         groups = _retained_dispersion_groups(family, get(kwargs, :disp_group, missing), p)
         kwargs = merge((; kwargs...), (; disp_group = groups))
     end
@@ -865,21 +871,35 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
     if retain_pervar && any(ismissing, Y)
         throw(ArgumentError("Retaining a per-variance Gaussian fit requires complete responses."))
     end
+    row_order = keep_data ? sortperm(1:nrow; by = r -> (unit_labels[r], response_labels[r])) : nothing
+    offset_column = nothing
+    if retain_response && family isa Poisson && get(kwargs, :offset, nothing) !== nothing
+        offset, offset_column = _retained_poisson_offset(kwargs[:offset], cols, Y, row_order)
+        offset_column in (value_key, response_key, unit_key) &&
+            throw(ArgumentError("The offset column must be distinct from the value, response and unit columns."))
+        kwargs = merge((; kwargs...), (; offset))
+    end
+    if retain_response && family isa Poisson && get(kwargs, :weights, nothing) !== nothing
+        weights = _retained_poisson_weights(kwargs[:weights], cols, Y, row_order)
+        kwargs = merge((; kwargs...), (; weights))
+    end
     fit = gllvm(formula, Y, site_data; family, K, contrasts, kwargs...)
+    if fit isa ZiFit
+        return _zi_with_training_grid(fit, Y, response_levels, unit_levels, unit_key; is_wide = false)
+    end
     keep_data || return fit
     if retain_pervar
         design = _pervar_formula_design(formula.rhs, site_data, p, n; contrasts)
         return _RetainedGaussianPerVarFit(fit, Matrix{Float64}(Y), design,
                                          response_levels, unit_levels, deepcopy(formula))
     end
-    row_order = sortperm(1:nrow; by = r -> (unit_labels[r], response_labels[r]))
     if retain_response
         if family isa Binomial && trials !== nothing
             Y = ifelse.(trials .> 0, Y, missing)
         end
         outcome = paired ? _RetainedBinomialOutcome(value_key, spec.other, spec.total) : value_key
         return _RetainedResponseFit(fit, Y, unit_levels, response_levels, unit_key,
-                                    response_key, row_order, report_missing, trials, outcome)
+                                    response_key, row_order, report_missing, trials, outcome, offset_column)
     end
 
     replay = nothing

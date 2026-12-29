@@ -42,6 +42,27 @@ for (kind in c("iid", "kernel", "slope")) {
     stopifnot(any(grepl("cannot re-add every active random-effect tier", fallback)))
     se_failure <- tryCatch(predict(fit, se.fit = TRUE), error = identity)
     stopifnot(inherits(se_failure, "error"), grepl("requires the fit", conditionMessage(se_failure)))
+
+    fit_se <- gllvmTMB(formula, dat, trait = "trait", unit = "unit",
+                      missing = miss_control(response = policy),
+                      control = gllvmTMBcontrol(se = TRUE), silent = TRUE)
+    fixed_se <- capture(paste0(key, "-training-fixed-se"), predict(fit_se, re_form = ~0, se.fit = TRUE))
+    conditional_se <- capture(paste0(key, "-training-se"), predict(fit_se, type = "response", se.fit = TRUE))
+    idx <- which(names(fit_se$sd_report$par.fixed) == "b_fix")
+    covariance <- fit_se$sd_report$cov.fixed[idx, idx, drop = FALSE]
+    X <- fit_se$X_fix
+    manual <- sqrt(rowSums((X %*% covariance) * X))
+    fresh_se <- tryCatch(predict(fit_se, newdata = fresh, se.fit = TRUE), error = identity)
+    stopifnot(isTRUE(fit_se$sd_report$pdHess), identical(names(fixed_se), c("unit", "trait", "est", "se.fit")),
+              identical(fixed_se[["se.fit"]], conditional_se[["se.fit"]]),
+              all(is.finite(manual)), max(abs(manual - fixed_se[["se.fit"]])) < 1e-12,
+              inherits(fresh_se, "gllvmTMB_predict_se_newdata_unsupported"))
+    if (kind == "iid" && policy == "include") {
+      fit_se$sd_report$pdHess <- FALSE
+      unavailable <- suppressWarnings(predict(fit_se, se.fit = TRUE, type = "response"))
+      stopifnot(all(is.na(unavailable[["se.fit"]])),
+                identical(unavailable$est, conditional_se$est))
+    }
   }
 }
 write.csv(fresh, file.path(out, "coef-predict-newdata.csv"), row.names = FALSE)

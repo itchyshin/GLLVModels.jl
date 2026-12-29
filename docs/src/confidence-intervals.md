@@ -8,23 +8,40 @@ or data set.
 
 ## Non-Gaussian families — one entry point
 
-For a fitted non-Gaussian model, all three methods are reached through a single
-R-style call:
+Both formulas below fit the same Poisson model with a separate intercept
+for each response and no latent variables. With `keep_data = true`,
+`confint(fit)` uses the stored counts.
 
 ```julia
-using GLLVModels, Distributions
+using GLLVModels
+using Distributions: Poisson
 
-fit = gllvm(@formula(y ~ 1), Y, NamedTuple(); family = Poisson(), K = 2)
+wide = (unit = 1:12,
+        a = [0, 2, 1, 3, 2, 1, 4, 0, 2, 3, 1, 2],
+        b = [3, 1, 5, 2, 2, 4, 3, 4, 1, 5, 2, 3])
+long = (unit = vcat(wide.unit, wide.unit),
+        response = repeat(["a", "b"]; inner = length(wide.unit)),
+        count = vcat(wide.a, wide.b))
 
-# Julia defaults to Wald; R `gllvmTMB` defaults to profile (see gllvmtmb-parity.md).
-confint(fit, Y; method = :wald)                          # observed-information Wald
-confint(fit, Y; method = :profile,  parm = "beta[1]")    # profile-likelihood (LRT)
-confint(fit, Y; method = :bootstrap, n_boot = 500)       # parametric bootstrap
+wide_fit = gllvm(:(responses(a, b) ~ 1), wide;
+                 unit = :unit, family = Poisson(), keep_data = true)
+long_fit = gllvm(@formula(count ~ 1), long;
+                 response = :response, unit = :unit, family = Poisson(),
+                 K = 0, keep_data = true)
+
+wald = confint(wide_fit; method = :wald, parm = "beta[1]")
+profile = confint(long_fit; method = :profile, parm = "beta[1]")
+boot = confint(long_fit; method = :bootstrap, parm = "beta[1]", n_boot = 40, seed = 17)
 ```
 
-`Y` is the same response matrix you fitted — it is needed to reconstruct the
-marginal likelihood. The call returns a `NamedTuple` with `term`, `estimate`,
-`lower`, `upper`, and `method` (plus method-specific extras below).
+Here `beta[1]` is the log mean of response `a`. Julia defaults to Wald
+intervals. R's `gllvmTMB` defaults to profile intervals. The bootstrap uses
+40 refits for a quick example. Use more draws for a reported interval and
+check `boot.n_converged`.
+
+Matrix fits can take the fitted response matrix explicitly in
+`confint(fit, Y)`. The result includes `term`, `estimate`, `lower`, `upper`,
+and `method`.
 
 If you fitted a `Y` with `missing` cells and the fit type takes a `mask` here, pass that
 same `Y`. The `missing` cells are treated as unobserved, as in the fitter, and the
@@ -269,6 +286,9 @@ one entry additionally pinned at each grid value — the confirmatory mirror of
 R's `loading_profile()`. It requires a confirmatory fit and refuses an
 ordinary (unpinned) one; see `loading_profile_exploratory` for the existing
 penalty-based profile CI on an unpinned fit's raw loadings.
+The released positional call `loading_profile(fit, trait, axis; y)`
+forwards with a warning. Use
+`loading_profile_exploratory(fit, trait, axis; y)` for that result.
 
 ```julia
 fit = fit_gaussian_gllvm(y; K = 2, lambda_constraint = M)   # M: p × K, NaN = free

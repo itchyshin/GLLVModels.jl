@@ -116,6 +116,21 @@ read_oracle(name) = readdlm(joinpath(out, name * ".tsv"), '\t', Any; header=true
                 @test all(isapprox.(long_table.est, Float64.(rlong[:, 4]); atol=2e-5, rtol=1e-4))
                 @test fitted(fitted_model; opts..., row_order=perm, format=:r_vector) == long_table.est
 
+                source = (; unit=Int.(rlong[:, 2]), response=String.(rlong[:, 1]),
+                          value=vec(Y)[perm])
+                from_long = gllvm(@formula(value ~ 1), source; K=1, family,
+                                  response=:response, unit=:unit, trials=N)
+                @test predict(from_long; new_opts..., type=:response) == fresh_response
+                @test predict(from_long; new_opts..., type=:response, re_form=:zero) == fresh_fixed
+                @test predict(from_long; newdata=old_newdata, rule=:gllvmtmb,
+                              type=:response, format=:r_table) == old_table
+                @test_throws ArgumentError predict(from_long; newdata=unknown, rule=:gllvmtmb)
+                by_position = diagnostic_table(residuals(from_long; y=Y, seed=928))
+                by_name = diagnostic_table(residuals(from_long; seed=928))
+                @test by_position.trait == repeat(["trait1", "trait2", "trait3"], n)
+                @test by_name.trait == repeat(response_names, n)
+                @test by_position.residual == by_name.residual
+
                 # One measured zero-trial cell: R wide tables omit it.
                 # Julia's native grid and explicit probability matrix retain it.
                 rzero, _ = read_oracle("zi_binomial-zero-row")
