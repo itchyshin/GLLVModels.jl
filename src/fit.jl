@@ -1216,9 +1216,39 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     # converged, not continued.
     R_X = β_in_params ? _gaussian_design_triangle(reshape(X_fit, p * n, q)) : nothing
     blocks = !β_in_params ? () : R_X === nothing ? nothing : ((1:q, R_X, inv(R_X)),)
+
+    # #1163: the default start can walk to Λ_phy = 0, a stationary point of the
+    # objective, far below a point with nonzero loadings. Restart from full
+    # lower-triangular loadings (0.5 on the response scale, then 0.5 on the σ_eps
+    # scale, which does not depend on the units) and keep a restart only when it
+    # is higher and finite. An explicit λ_phy_init is left as the caller set it.
+    n_iter_restart = 0
+    if K_phy > 0 && !has_phy_unique && isnothing(λ_phy_init) && iterations > 0
+        at = profile_recover(Optim.minimizer(res), y; spec = spec, X = X_fit,
+                             Σ_phy = Σ_phy, profile_beta = do_profile_beta)
+        if _gaussian_lambda_phy_at_boundary((Λ = at.Λ_B, Λ_phy = at.Λ_phy, σ_eps = at.σ_eps))
+            unit_tril = pack_lambda([Float64(i >= k) for i in 1:p, k in 1:K_phy])
+            for amplitude in (0.5 / σ_e₀, 0.5)
+                start = copy(params₀)
+                start[(end - rr_phy + 1):end] .= amplitude .* unit_tril
+                alt = _gaussian_continue(() -> Optim.optimize(nll, start, outer_optimizer,
+                                                              opts; autodiff = :forward))
+                alt === nothing && continue
+                better = Optim.minimum(alt) < Optim.minimum(res) - 1e-6 &&
+                         isfinite(nll(Optim.minimizer(alt)))
+                _optimizer_stage!(stages, :phy_boundary_restart, outer_optimizer,
+                                  :forwarddiff, controls, alt; accepted = better)
+                n_iter_restart += Optim.iterations(alt)
+                better && (res = alt)
+            end
+            params_hat = Optim.minimizer(res)
+        end
+    end
+
     res, params_hat, stop_ok, n_iter_total =
         _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
                               g_tol = g_tol, iterations = iterations)
+    n_iter_total += n_iter_restart
     t1 = time()
 
     # Recover user-facing parameters
