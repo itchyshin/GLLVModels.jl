@@ -719,6 +719,7 @@ def boundary_context(row, root):
 # Maintainer ruling 2026-10-05 (D-319), N9: the checker's convergenceParityProblem (keep in step).
 CONVERGENCE_GRADIENT_BOUND = 1e-5
 CONVERGENCE_POINTS = ("returned", "newton_polished")
+CONVERGENCE_REQUIRED_ROWS = ("family/ORDINAL-LOGIT-RSZ", "isdm/ISDM-HEADLINE-RSZ")  # issue #829: never bind without the block
 
 
 def convergence_parity_problem(cp, p):
@@ -1129,6 +1130,9 @@ def numeric_receipt_problem(row, root, waive_status=False):
         elif declares_polished_point(j):
             return ("convergence parity (maintainer ruling 2026-10-05 (D-319), N9): the receipt declares "
                     f"compared_point newton_polished but has no convergence_parity block in {p}")
+        elif row.get("source_id") in CONVERGENCE_REQUIRED_ROWS and "comparison" in j:
+            return ("convergence parity (maintainer ruling 2026-10-05 (D-319), N9): "
+                    f"{row['source_id']} needs a convergence_parity block, and there is none in {p}")
         if not_passed is None:
             for obj, pre in ((j, ""), (j.get("comparison") if isinstance(j.get("comparison"), dict) else None, "comparison.")):
                 if obj is None:

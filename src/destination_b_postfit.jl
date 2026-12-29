@@ -24,7 +24,8 @@ function _destination_b_prediction_design(fit, design)
         throw(ArgumentError("design must be finite and real"))
     Df = try
         Matrix{Float64}(D)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         throw(ArgumentError("design must be representable as Float64"))
     end
     all(isfinite, Df) || throw(ArgumentError("design exceeds the Float64 range"))
