@@ -1905,9 +1905,11 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     # #739: `_zi_warmstart` can also lead to a lower interior optimum, reported converged.
     # Start once more from the warm start of the `zi_poisson()` route (same likelihood) and
     # keep it only if it ends higher and off the breakdown guard. That warm start takes no
-    # offset, so a fit with one is left as it was.
-    if hessian === :observed && offset === nothing && K >= 1
+    # offset, so each trait's mean offset is taken out of its count intercept: a zero or
+    # constant offset is then the same start, and the same model, as no offset.
+    if hessian === :observed && K >= 1
         βw, lzw, Λw, _ = _zi_twin_warmstart(ZiPoisson(), Matrix{Float64}(Y), ones(Int, p, n), K)
+        offset === nothing || (βw .-= vec(sum(offset; dims = 2)) ./ n)
         res3 = Optim.optimize(negll, vcat(lzw, βw, pack_lambda(Λw)), ls,
                               Optim.Options(g_tol = g_tol, iterations = iterations);
                               autodiff = :finite)
