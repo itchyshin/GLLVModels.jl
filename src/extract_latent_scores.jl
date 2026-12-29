@@ -46,7 +46,7 @@
 # via `methods(getLV)`, so a newly added fit type with a `getLV` method that
 # nobody sorts into one of these three `Union`s turns that test red instead
 # of silently falling through to a wrong bucket). `AnyGllvmFit` members with
-# no `getLV` method at all (e.g. `MultinomialFit`,
+# no `getLV` method at all (e.g.
 # the phylo/spatial/temporal-only fits) are outside
 # this accounting on purpose: they already fail with Julia's plain
 # `MethodError` on `_extract_latent_scores_unit` (same failure mode as
@@ -69,6 +69,7 @@ const _PlainGllvmFit = Union{
     GammaGroupedFit, NB1GroupedFit, NBGroupedFit, BetaGroupedFit,
     OrdinalPerTraitFit, RowEffectFit, RowRandomFit,
     TruncatedPoissonFit, TruncatedNegBin2Fit, TruncatedNegBin2PerTraitFit,
+    MultinomialFit,
 }
 
 const _PositionalArgGllvmFit = Union{

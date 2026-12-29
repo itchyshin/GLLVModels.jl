@@ -2139,7 +2139,8 @@ function _multinomial_category_probs(β::AbstractVector, γ::AbstractMatrix, x::
 end
 
 function _multinomial_postfit_X(fit::MultinomialFit, n::Integer,
-        X::Union{Nothing, AbstractMatrix{<:Real}}, who::AbstractString)
+        X::Union{Nothing, AbstractMatrix{<:Real}}, who::AbstractString;
+        usage::AbstractString = "$who(fit, Y; X=X)")
     p = size(fit.γ, 2)
     if p == 0
         X !== nothing && throw(ArgumentError(
@@ -2148,13 +2149,35 @@ function _multinomial_postfit_X(fit::MultinomialFit, n::Integer,
     end
     X === nothing && throw(ArgumentError(
         "$who on a covariate MultinomialFit needs the design `X` " *
-        "(the same n×p matrix passed to fit_multinomial_gllvm): $who(fit, Y; X=X)"))
+        "(the same n×p matrix passed to fit_multinomial_gllvm): $usage"))
     size(X) == (n, p) || throw(DimensionMismatch(
         "$who: multinomial X must be n×p = ($n, $p); got $(size(X))"))
-    # `predict` / `residuals` index `X[i, j]` on `1:n`. `size` also matches an
-    # axis `0:n-1`, and `@inbounds` then skips the first row and reads past the last.
+    # `predict` / `residuals` / `simulate` index `X[i, j]` on `1:n`. `size` also
+    # matches an axis `0:n-1`, and `@inbounds` then skips the first row and reads
+    # past the last.
     Base.require_one_based_indexing(X)
+    _check_finite_covariates(X, who)
     return X
+end
+
+"""
+    getLV(fit::MultinomialFit, Y; X=nothing, rotate=true) -> n×0 matrix
+
+Latent-variable scores for a fixed-effect softmax [`MultinomialFit`](@ref).
+[`fit_multinomial_gllvm`](@ref) fits no latent variables (`K = 0`), so this
+validates `Y` (and `X` when the fit has site covariates) and returns an `n×0`
+`Matrix{Float64}` matching the `n×K` convention of other `getLV` methods.
+For a single shared site latent factor, see [`fit_multinomial_gllvm_latent`](@ref).
+"""
+function getLV(fit::MultinomialFit, Y::AbstractVecOrMat;
+               X::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+               rotate::Bool = true)
+    y, K = _multinomial_response(Y; n_categories = fit.n_categories)
+    K == fit.n_categories || throw(DimensionMismatch(
+        "getLV: Y implies K=$K but fit has n_categories=$(fit.n_categories)"))
+    n = length(y)
+    _multinomial_postfit_X(fit, n, X, "getLV")
+    return zeros(Float64, n, 0)
 end
 
 """

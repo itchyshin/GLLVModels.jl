@@ -413,24 +413,40 @@ function simulate(fit::OrdinalPerTraitFit, n::Integer; rng::AbstractRNG = defaul
 end
 
 """
-    simulate(fit::MultinomialFit, n; rng=Random.default_rng()) -> 1×n matrix
+    simulate(fit::MultinomialFit, n; X=nothing, rng=Random.default_rng()) -> 1×n matrix
 
-Simulate integer categories `1:K` i.i.d. from the fitted intercept-only FE softmax
-(`η₁≡0` at the covariate reference `x = 0`). Covariate fits are refused: new sites
-need covariate values that `simulate(fit, n)` does not accept.
+Simulate integer categories `1:K` from the fitted FE softmax (`η₁≡0`).
+For an intercept-only fit (`X = nothing`), draws are i.i.d. from the fitted
+category probabilities; passing `X` throws an `ArgumentError`. For a covariate
+fit, pass the `n×p` site-covariate matrix `X` (omitting `X` throws an
+`ArgumentError`).
 """
-function simulate(fit::MultinomialFit, n::Integer; rng::AbstractRNG = default_rng())
-    p_cov = size(fit.γ, 2)
-    p_cov > 0 && throw(ArgumentError(
-        "simulate(fit::MultinomialFit, n) applies to intercept-only fits; " *
-        "this fit used site covariates (new-unit simulation needs covariate values " *
-        "not accepted on this route)"))
-    probs = _multinomial_category_probs(fit.β, fit.γ, Float64[])
+function simulate(fit::MultinomialFit, n::Integer;
+                  X::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                  rng::AbstractRNG = default_rng())
     n >= 1 || throw(ArgumentError("simulate: n must be ≥ 1 (got $n)"))
+    p_cov = size(fit.γ, 2)
+    if p_cov == 0
+        X !== nothing && throw(ArgumentError(
+            "simulate: MultinomialFit was fit without covariates; omit X"))
+        probs = _multinomial_category_probs(fit.β, fit.γ, Float64[])
+        Y = Matrix{Int}(undef, 1, n)
+        d = Distributions.Categorical(probs)
+        @inbounds for i in 1:n
+            Y[1, i] = rand(rng, d)
+        end
+        return Y
+    end
+    Xmat = _multinomial_postfit_X(fit, n, X, "simulate";
+                                  usage = "simulate(fit, n; X=X)")
     Y = Matrix{Int}(undef, 1, n)
-    d = Distributions.Categorical(probs)
+    xbuf = Vector{Float64}(undef, p_cov)
     @inbounds for i in 1:n
-        Y[1, i] = rand(rng, d)
+        for j in 1:p_cov
+            xbuf[j] = Xmat[i, j]
+        end
+        probs = _multinomial_category_probs(fit.β, fit.γ, xbuf)
+        Y[1, i] = rand(rng, Distributions.Categorical(probs))
     end
     return Y
 end
