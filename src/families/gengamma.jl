@@ -38,7 +38,7 @@ struct GenGamma{L<:Link}
 end
 
 """
-    gengamma()
+    gengamma(; link = "log")
     gengamma(link::Link)
     gengamma(link::AbstractString)
 
@@ -54,11 +54,15 @@ mixture, and latent checks are unexported and are not a public fit.
 
 ```julia
 gengamma()
-gengamma("inverse")
+gengamma(link = "inverse")
 gengamma(IdentityLink())
 ```
 """
-gengamma() = gengamma(LogLink())
+function gengamma(; link = "log")
+    (link isa Link || (link isa AbstractString && link in ("log", "identity", "inverse"))) ||
+        throw(ArgumentError("gengamma: link must be \"log\", \"identity\", \"inverse\" or the corresponding Julia link."))
+    return gengamma(link)
+end
 
 function gengamma(link::Link)
     link isa Union{LogLink,IdentityLink,InverseLink} || throw(ArgumentError(

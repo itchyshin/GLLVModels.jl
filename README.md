@@ -20,12 +20,40 @@ packages. Read the [development status](#development-status) before you rely on
 a result, and the [docs](https://itchyshin.github.io/GLLVModels.jl/dev/) for
 guides and a list of what can be fitted today.
 
-For one-row-per-unit Gaussian models, `GLLVModels.R.gllvm` accepts
-quoted `traits(...)` and `latent(...)` formulas. Use
-`GLLVModels.R.confint` for R-style fixed-effect labels on a
-`unique = false` fit. Use `GLLVModels.R.VP` for named variance shares or
-`GLLVModels.R.extract_Sigma` for unit-level covariance.
-See the [R parity guide](docs/src/gllvmtmb-parity.md#qualified-fixed-effect-intervals).
+Fit a model with `gllvm`. For a wide Gaussian table with one row per unit,
+use a quoted formula with `responses(...)` and `latent(...)`. Then call
+`confint` for intervals, `GLLVModels.VP` for named variance shares, or
+`extract_Sigma` for unit-level covariance. With `unique = true`,
+[`getREsd(fit; block = "diag_unit")`](docs/src/gllvmtmb-parity.md#unit-effect-sd)
+reports the standard deviations of the independent unit-by-response effects.
+The same guide shows the corresponding retained long-format fit.
+See the [independent Gaussian example](docs/src/gllvmtmb-parity.md#independent-gaussian)
+for a unit diagonal with zero latent axes.
+For full unit covariance with a fixed observation scale, see the
+[known-SD Gaussian example](docs/src/gllvmtmb-parity.md#known-scale-gaussian-dep).
+See the [R and Julia workflow guide](docs/src/gllvmtmb-parity.md#fit-the-same-wide-gaussian-model-in-r-and-julia).
+To compare fitted response loadings by axis, see the [paired heatmap example](docs/src/gllvmtmb-parity.md#paired-rotated-loading-plot).
+For a model with pinned loadings, see the [paired loading interval
+example](docs/src/gllvmtmb-parity.md#paired-confirmatory-loading-intervals). The
+[confidence-eye example](docs/src/gllvmtmb-parity.md#paired-loading-confidence-eyes)
+plots those intervals for wide and long Gaussian fits.
+For measurements with known sampling covariance, see the
+[paired Gaussian example](docs/src/gllvmtmb-parity.md#paired-known-sampling-gaussian).
+
+The [family constructor guide](docs/src/gllvmtmb-parity.md#paired-constructor-only-families)
+shows how to inspect a descriptor and check whether the multivariate fitter accepts it.
+The [recorded cover example](docs/src/gllvmtmb-parity.md#paired-tab-cover)
+fits `tab` and `zi_tab` with fixed effects in R and Julia, using wide and long data.
+The [unit covariance bootstrap](docs/src/gllvmtmb-parity.md#paired-bootstrap-sigma)
+shows the Gaussian covariance, correlation and communality report.
+The [phylogenetic profile example](docs/src/gllvmtmb-parity.md#paired-phylo-diagonal-profile)
+fits both layouts and draws the likelihood-ratio curve and interval for the
+diagonal phylogenetic share.
+The [formula ridge path](docs/src/gllvmtmb-parity.md#paired-formula-ridge-path)
+compares Gaussian loadings across penalty scales.
+
+For binary data, use [`screen_gllvmTMB`](docs/src/gllvmtmb-parity.md#formula-screen)
+to check the response patterns and fixed design before fitting.
 
 > API may change before v1.0.
 
@@ -41,52 +69,266 @@ use them, also run `Pkg.add("Distributions")`.
 
 ## Quick start
 
+Fit a Gaussian model with one measurement per response and unit, three
+response-specific intercepts, one latent axis and a shared residual SD.
+The example fits the same model from wide and long data. In long data,
+`response` names the response, `unit` identifies the unit and `value` stores
+the measurement.
+
 ```julia
-using GLLVModels, Distributions, Random
+using GLLVModels, Random
 
-# `using GLLVM` cannot resolve after the package rename. After loading
-# GLLVModels, `GLLVModels.GLLVM` is a temporary deprecated source-level alias.
+rng = MersenneTwister(1226)
+n = 60
+Y = [1.0, 2.0, -1.0] .+ [0.9, 0.7, -0.65] * randn(rng, n)' .+
+    0.55 * randn(rng, 3, n)
+data = (unit = 1:n, a = Y[1, :], b = Y[2, :], c = Y[3, :])
 
-# Simulate the per-response-residual Gaussian model used for the R comparison
-Random.seed!(0)
-p, K, n = 20, 2, 200
-Λ_true = randn(p, K); for i in 1:K, k in 1:K; if i < k; Λ_true[i, k] = 0; end; end
-for k in 1:K; Λ_true[k, k] = abs(Λ_true[k, k]) + 0.5; end
-ψ_true = 0.15 .+ 0.10 .* rand(p)           # one residual variance per response
-y = Λ_true * randn(K, n) .+ sqrt.(ψ_true) .* randn(p, n)  # responses × sites
+fit = gllvm(
+    :(responses(a, b, c) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+    data; unit = :unit,
+)
 
-# Fit the matching diagonal-residual model
-fit = fit_gaussian_pervar_gllvm(y; K = K)
+loglikelihood(fit)
+GLLVModels.VP(fit)
+extract_Sigma(fit).Sigma
+modelmatrix(fit)
+dof_residual(fit)
+tidy(fit)
+summary(fit)
 
-# Inspect
-fit.Λ                                 # estimated loadings (p × K)
-fit.ψ²                                # residual variance of each response
-fit.loglik                            # log-likelihood
-fit.converged                         # necessary, not sufficient: for non-Gaussian K ≥ 2, also refit from several starts
+# Fit the same model from long data.
+long_data = (
+    unit = repeat(data.unit; inner = 3),
+    response = repeat(["a", "b", "c"], n),
+    value = vec(Y),
+)
+fit_long = gllvm(@formula(value ~ 1), long_data;
+    K = 1, response = :response, unit = :unit)
+loglikelihood(fit_long)
 ```
 
-This is the matrix-first companion to the ordinary R
-[`gllvmTMB`](https://itchyshin.github.io/gllvmTMB/) teaching route:
-`traits(...) + latent(...)` also implies
-`Sigma = Lambda * Lambda' + Psi`, with one diagonal residual variance per
-response. Julia stores responses in rows (`p x n`), whereas the R wide table
-stores units in rows. The simpler `fit_gaussian_gllvm` route uses one shared
-residual SD, so it is a restricted model and is **not** identical to this
-per-response-residual teaching fit. The two packages have partial parity, not
-a drop-in equivalence; use R for the richer formula-first documentation and
-read its current limits before making a same-model or inference claim.
+Use `responses(a, b, c) ~ 1` for an intercept-only Gaussian model.
+For the corresponding long formula, pass `K = 0`.
 
-The published Gaussian speed benchmark is deliberately separate: it compares
-the shared-residual closed-form special case against a matched R configuration.
-Its speed numbers do not establish speed for this per-response route or for
-non-Gaussian models.
+If a continuous predictor has missing values, the [paired imputation
+example](docs/src/gllvmtmb-parity.md#impute-a-missing-gaussian-predictor)
+fits the same shared slope from wide and long data and reports the fitted
+predictor values with `imputed(fit)`.
+The [categorical predictor example](docs/src/gllvmtmb-parity.md#impute-a-missing-categorical-predictor)
+shows the long and wide formula workflow for ordered and unordered
+levels, including shared and response-specific slopes.
+
+For missing Gaussian responses, the [paired prediction example](docs/src/gllvmtmb-parity.md#predict-missing-gaussian-response-cells)
+uses `predict_missing(fit)` to return keyed predictions and standard
+errors from wide or long data. For latent-factor Gaussian ML fits,
+`se_route` selects how the score and loading uncertainty is propagated.
+Choose `:sim` with `sim_seed` for a seeded empirical interval.
+Choose `:boot` with `boot_seed` for a seeded parametric bootstrap.
+
+For a single unordered categorical response, the [paired multinomial
+example](docs/src/gllvmtmb-parity.md#fit-one-unordered-categorical-response)
+shows how to choose the baseline, report category probabilities and
+coefficient covariances, weight observations, and draw predictive checks
+with simulation-rank residuals.
+
+The [unit and cluster example](docs/src/grouped-models.md#grouped-gaussian-layouts)
+fits a latent unit effect and two crossed clusters from both layouts.
+
+Use [the paired model comparison example](docs/src/gllvmtmb-parity.md#summarize-and-compare-fitted-gaussian-models)
+to compare two fits to the same observations with `anova`.
+
+Use `unique = true` with this design to estimate separate diagonal variances
+per response under gllvmTMB's fixed observation-residual convention. The
+[paired Gaussian guide](docs/src/gllvmtmb-parity.md#fit-the-same-wide-gaussian-model-in-r-and-julia)
+shows both models and explains which variance each method reports.
+If you used R's deprecated `gllvmTMB_wide()`, follow the
+[wide matrix replacement example](docs/src/gllvmtmb-parity.md#replace-r-wide-helper).
+Existing formulas with `traits(...)` and calls with `species` and `site`
+still work.
+
+For wide Poisson counts, use `family = Poisson()` and `unique = false`.
+Supply `weights` as a vector with one value per row of the wide table.
+See the [paired Poisson diagnostics](docs/src/gllvmtmb-parity.md#check-poisson-diagnostics)
+for conditional residual rows and count rootograms.
+For grouped binomial counts, use `responses(a = cbind(a_success, a_failure), ...)`.
+
+The [paired score consistency example](docs/src/gllvmtmb-parity.md#paired-gaussian-consistency)
+shows the native Gaussian diagnostic and pinned R's template behavior.
+For likelihood intervals, the [paired Gaussian profile example](docs/src/gllvmtmb-parity.md#profile-a-gaussian-coefficient-by-name-or-contrast)
+shows how to select a coefficient, transform a residual scale, or profile a contrast.
+
+For count and detection data on the same responses, use
+`gllvm(formula, data; family = isdm_sources(...), response = :response, unit = :unit)`.
+See the [paired integrated-source example](docs/src/gllvmtmb-parity.md#fit-integrated-sources)
+for the source formulas, offsets and prediction options.
+
+To read the generating scores from a simulation, use
+`extract_latent_scores(sim; level = :unit_obs, format = :matrix)`.
+See the [paired simulator example](docs/src/gllvmtmb-parity.md#read-simulated-scores).
+
+For Gaussian and Poisson unit scores with predictors, use `latent(..., lv = ~x)`.
+Both examples show wide and long layouts and the fitted effect reports.
+[Gaussian latent predictors](docs/src/gllvmtmb-parity.md#gaussian-latent-predictor) ·
+[Poisson latent predictors](docs/src/gllvmtmb-parity.md#poisson-latent-predictor) ·
+[NB2 latent predictors](docs/src/gllvmtmb-parity.md#nb2-latent-predictor)
+
+For a known phylogenetic covariance or precision, see
+[the wide and long `phylo_indep` example](docs/src/gllvmtmb-parity.md#phylo-indep-matrix)
+for separate variances or
+[the `phylo_dep` example](docs/src/gllvmtmb-parity.md#phylo-dep-matrix)
+for a full response covariance.
+The [tree example](docs/src/gllvmtmb-parity.md#phylo-intercept-tree)
+shows the same workflow with an ultrametric tree.
+The [animal example](docs/src/gllvmtmb-parity.md#animal-intercept-matrix)
+shows the same response-covariance choices for relationship matrices and pedigrees.
+The [reduced-rank example](docs/src/gllvmtmb-parity.md#relationship-latent-rank)
+shows fixed ranks and optional response-specific variances in both layouts.
+
+For fitted latent scores and loadings with separate unit and observation-record
+effects, see the [replicated Gaussian ordination example](docs/src/gllvmtmb-parity.md#replicated-gaussian-ordination)
+and the [variance and score covariance example](docs/src/gllvmtmb-parity.md#replicated-gaussian-variance).
+
+For a single Gaussian kernel in wide or long data, use the
+[paired kernel formula](docs/src/gllvmtmb-parity.md#fit-single-kernel).
+The measurement unit and kernel grouping column can differ.
+For dense phylogenetic or animal covariance across response coefficients, see
+the [paired related-response examples](docs/src/gllvmtmb-parity.md#fit-related-response-coefficients).
+The [tree and pedigree examples](docs/src/gllvmtmb-parity.md#fit-response-coefficients-from-precision)
+cover labelled inverse relationship inputs in the same workflow.
+For coefficients over response locations, see the
+[spatial coefficient example](docs/src/gllvmtmb-parity.md#fit-spatial-response-coefficients).
+The [paired slope-only examples](docs/src/gllvmtmb-parity.md#fit-response-column-slopes)
+show response-specific slopes with fixed intercepts.
+The [fit display example](docs/src/gllvmtmb-parity.md#display-fits-and-variational-objectives)
+shows how Julia reports ordinary likelihood and an explicitly selected variational objective.
+The [Julia-engine coefficient and likelihood example](docs/src/gllvmtmb-parity.md#bridge-coefficients-and-likelihood)
+shows the explicit report formats for the checked Gaussian and Poisson fits.
+The [paired Wald interval example](docs/src/gllvmtmb-parity.md#bridge-wald-intervals)
+shows the labeled report from ordinary Julia `confint`.
+The [paired fit summary example](docs/src/gllvmtmb-parity.md#bridge-summary)
+shows the Julia-engine summary and point-estimate tables.
+The [paired training prediction example](docs/src/gllvmtmb-parity.md#bridge-training-prediction)
+shows the R-style prediction table, labeled fitted means, and response residuals.
+The [training-design example](docs/src/gllvmtmb-parity.md#bridge-training-design)
+shows how to read the fitted design and when the R Julia engine cannot supply it.
+The [fitted correlation example](docs/src/gllvmtmb-parity.md#fitted-response-correlation-plot)
+draws between-unit and within-unit correlations from wide and long Gaussian fits.
+The [ordination uncertainty example](docs/src/gllvmtmb-parity.md#ordination-uncertainty-display)
+shows both fitted score covariance modes.
+The [loadings and ordination example](docs/src/gllvmtmb-parity.md#fit-loadings-ordination)
+uses the same models to draw their fitted loadings and latent scores.
+The [variational summary example](docs/src/gllvmtmb-parity.md#variational-summary-display)
+shows the ELBO and fitted model coefficients.
+The [paired Gaussian rank report](docs/src/gllvmtmb-parity.md#diagnostic-rank-display)
+shows the selected rank and compares cell and unit BIC.
+The [Gaussian score-consistency example](docs/src/gllvmtmb-parity.md#paired-gaussian-consistency)
+shows the native Julia report and the pinned R refusal for both layouts.
+The [fitted covariance table example](docs/src/gllvmtmb-parity.md#paired-reportable-covariance)
+shows the reader-facing reports in both layouts.
+The [confirmatory loading builder](docs/src/gllvmtmb-parity.md#paired-confirmatory-loading-builder)
+shows the group restrictions and automatic anchors.
+The [spatial mesh example](docs/src/structured-dependence.md#paired-spatial-mesh-plot)
+draws the shared triangulation and observed locations.
+The [fitted variance views](docs/src/gllvmtmb-parity.md#fit-variance-views)
+show repeatability, communality and the fitted variance components.
+The [paired phylogenetic covariance comparison](docs/src/gllvmtmb-parity.md#paired-two-psi-comparisons)
+refits diagonal and full response covariances from a Gaussian fit.
+The [paired Gaussian simulation example](docs/src/gllvmtmb-parity.md#bridge-gaussian-simulation)
+shows conditional seeded draws and simulation-rank residuals.
+The [paired Poisson simulation example](docs/src/gllvmtmb-parity.md#bridge-poisson-simulation)
+uses the same workflow for seeded count draws, with measured cells identified by an optional mask.
+The [paired binomial simulation example](docs/src/gllvmtmb-parity.md#bridge-binomial-simulation)
+draws successful counts at the fitted probabilities using the original trial counts.
+The masked example shows which cells retain their positions without consuming a draw.
+The [paired NB1 and NB2 training example](docs/src/gllvmtmb-parity.md#bridge-negative-binomial-simulation)
+shows conditional counts and residuals with response-specific dispersion.
+The [paired Gamma training example](docs/src/gllvmtmb-parity.md#bridge-gamma-simulation)
+shows conditional draws and residuals with a separate shape for each response.
+The [paired Beta training example](docs/src/gllvmtmb-parity.md#bridge-beta-simulation)
+uses the fitted precision of each proportion response for conditional draws.
+The [paired covariance comparison](docs/src/gllvmtmb-parity.md#bridge-covariance-table)
+matches fitted entries to a reference matrix by response name.
+The [paired fixed-prior preview](docs/src/gllvmtmb-parity.md#fixed-prior-preview)
+shows how to pass calibrated priors into a Binomial fit. The
+[paired factor example](docs/src/gllvmtmb-parity.md#fixed-prior-factor-aliases)
+reuses an R prior table for a Julia factor and its interactions. The
+[paired ridge example](docs/src/gllvmtmb-parity.md#fixed-prior-ridge) fits a
+zero-centered coefficient penalty on the same scale in both packages.
+The [paired zero-inflated example](docs/src/gllvmtmb-parity.md#fit-wide-zero-inflated)
+uses the same explicit link names and wide response formulas. The
+[paired prediction example](docs/src/gllvmtmb-parity.md#predict-zi-training)
+shows how to request grouped-binomial probabilities. The
+[new-data example](docs/src/gllvmtmb-parity.md#predict-zi-newdata) shows
+how to predict for fitted and unseen units. The
+[seeded residual example](docs/src/gllvmtmb-parity.md#zi-quantile-residuals)
+checks the fit with conditional quantile residuals. The
+[paired simulation example](docs/src/gllvmtmb-parity.md#zi-simulate-ranks)
+uses seeded count draws to check simulation ranks.
+The [paired variance-share example](docs/src/gllvmtmb-parity.md#bridge-derived-variance)
+reports point communalities and Gaussian repeatability for repeated measurements.
+The [paired total covariance example](docs/src/gllvmtmb-parity.md#paired-omega-report)
+uses named response axes in the `extract_Omega` report.
+The [paired residual variance example](docs/src/gllvmtmb-parity.md#paired-residual-split) shows the standalone report.
+The [paired NB2 variational example](docs/src/gllvmtmb-parity.md#fit-nb2-variational)
+fits a separate size for each count response. The
+[paired Beta example](docs/src/gllvmtmb-parity.md#fit-beta-variational)
+fits proportions with a separate precision for each response.
+The same workflow covers [grouped beta-binomial trials](docs/src/gllvmtmb-parity.md#fit-betabinomial-variational)
+and [zero-truncated Poisson counts](docs/src/gllvmtmb-parity.md#fit-truncated-poisson-variational).
+The [paired zero-truncated NB2 example](docs/src/gllvmtmb-parity.md#fit-truncated-nb2-variational)
+fits a separate size for each positive count response.
+The [paired Student-t example](docs/src/gllvmtmb-parity.md#fit-student-variational)
+shows both estimated and fixed degrees of freedom. The
+[paired Tweedie example](docs/src/gllvmtmb-parity.md#fit-tweedie-variational)
+uses nonnegative real responses and shows estimated and fixed power.
+The [paired NB1 example](docs/src/gllvmtmb-parity.md#fit-nb1-variational)
+fits a count variance proportional to the mean, with separate response dispersions.
+The [paired Delta example](docs/src/gllvmtmb-parity.md#fit-delta-variational)
+fits measured zeros and positive amounts with a shared latent predictor.
+The [paired ordinal variational example](docs/src/gllvmtmb-parity.md#fit-ordinal-probit-variational)
+uses a separate set of cutpoints for each response.
+The [paired binomial links example](docs/src/gllvmtmb-parity.md#fit-binomial-links-variational)
+shows probit and complementary log-log fits and the explicit logit JJ option.
+The [paired VA-Wald example](docs/src/gllvmtmb-parity.md#fit-va-wald)
+shows fixed-effect covariance and confidence intervals in both packages.
+
+For pair-level covariance from a fitted kernel, use
+`predict_cross_covariance(fit; level = :cross, ...)`. The
+[paired cross-lineage example](docs/src/gllvmtmb-parity.md#fitted-cross-covariance)
+shows labeled selectors and the kernel metadata.
+
+The Gaussian speed benchmark compares the shared-residual closed-form special
+case with a matched R configuration. Its results apply to that configuration.
 
 ## Confidence intervals
 
-Three methods, matching the surface of R's `confint()` from the
-`gllvmTMB` package. The per-response fit above does not have interval methods
-yet, so this block fits the simpler shared-residual model to the same data and
-passes the data matrix `y` to each call:
+The fitted table above keeps its responses and mean design. Use
+`confint(fit; parm = "b_fix[1]")` for a Wald interval, or add
+`method = :profile, format = :matrix` for the profile interval and named
+bounds from the paired R example. This separate matrix example shows Wald,
+profile and bootstrap calls that take the original matrix `y`.
+
+Retained Poisson and grouped-binomial fits also support ordinary
+`vcov(fit)`, `stderror(fit)`, and `confint(fit; method = :wald)`.
+The [paired wide and long examples](docs/src/gllvmtmb-parity.md#read-fixed-effect-wald-intervals)
+show how to request the same fixed-effect interval in R and Julia.
+Use `predict(fit, newdata)` for stacked prediction rows. The
+[paired prediction example](docs/src/gllvmtmb-parity.md#predict-poisson-counts-on-new-rows)
+shows how to request predictions for known and new units.
+The [paired simulation example](docs/src/gllvmtmb-parity.md#simulate-responses-on-the-fitted-rows)
+shows seeded draws on the retained fitting rows. The
+[paired rank check](docs/src/gllvmtmb-parity.md#check-ranks-from-simulated-responses)
+compares observed responses with their fitted-model draws. The
+[paired new-row example](docs/src/gllvmtmb-parity.md#simulate-counts-on-new-rows)
+shows seeded Poisson draws on a prediction table.
+
+
+
+For a quoted Gaussian mesh fit, `confint(fit; parm = "b_fix[1]")` defaults to
+a profile interval. Use `method = :wald` for the fixed-effect Wald interval.
+The [paired spatial example](docs/src/structured-dependence.md#spatial-fields-on-a-supplied-mesh)
+shows both calls and the unified `spatial(...)` formula for wide and long data.
 
 ```julia
 using GLLVModels, Random
@@ -98,7 +340,7 @@ for k in 1:K; Λ_true[k, k] = abs(Λ_true[k, k]) + 0.5; end
 ψ_true = 0.15 .+ 0.10 .* rand(p)
 y = Λ_true * randn(K, n) .+ sqrt.(ψ_true) .* randn(p, n)
 
-fit_shared = fit_gaussian_gllvm(y; K = K)
+fit_shared = gllvm(@formula(y ~ 0), y, NamedTuple(); K)
 GLLVModels.confint(fit_shared; y = y)                                 # Wald (default)
 GLLVModels.profile_ci(fit_shared, "sigma_eps"; y = y)                 # profile likelihood
 GLLVModels.bootstrap_ci(fit_shared; y = y, n_boot = 20, seed = 42)    # parametric bootstrap; use 1000 or more for real work
@@ -320,6 +562,9 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   on it.
 - Structured latent-rank selection: use `select_lv(Y, sources; ranks, criterion)`
   to compare named covariance-source ranks and inspect candidate fits and scores.
+  For replicated hurdle counts, the [paired formula example](docs/src/gllvmtmb-parity.md#compare-hurdle-ranks)
+  uses ordinary `gllvm` with named rank candidates and `hurdle_poisson()`.
+  Use `family(fit)` for the component links and `print(fit)` for the measured and positive counts.
   The [rank selection tutorial](docs/src/rank-selection.md) walks through Gaussian
   and grouped binomial examples, response masks, and blocked selection
   for Poisson, right-censored Poisson, zero-inflated Poisson, hurdle Poisson,
@@ -383,7 +628,38 @@ Gaussian `phylo_latent(species, d = K)` is `fit_phylo_latent_gllvm(Y, species;
 d, tree)` (species matched by label; paired R and Julia receipts at gllvmTMB
 P1; promotion pending).
 
+### Temporal and spatial fields
+
+See the [paired temporal formulas](docs/src/temporal.md#fitting) for standalone
+Gaussian AR1 and OU models. For Gaussian fields on a supplied mesh, see
+the [paired spatial formulas](docs/src/structured-dependence.md#spatial-fields-on-a-supplied-mesh).
+The Gaussian latent example includes `unique = true` for response-specific
+spatial fields alongside the shared fields.
+The guide also compares named spatial covariance entries and response
+correlations through `extract_Sigma_table` and `extract_correlations`.
+Both guides show `responses(...)` for wide tables and a `response` label
+column for long tables.
+See the [temporal bootstrap example](docs/src/temporal.md#bootstrap-with-matched-seeds)
+for the explicit R seed rule.
+
 ### Fixed-covariance source models
+
+For ordinary structured Gaussian formulas, use `fitted(fit)` for training
+predictions and `predict(fit, grid; format = :table)` for fresh long data.
+See the [paired wide and long workflow](docs/src/gllvmtmb-parity.md#gaussian-source-prediction).
+Use `modelmatrix(fit)`, `modelframe(fit)`, and `dof_residual(fit)` to
+[inspect the fitted design](docs/src/gllvmtmb-parity.md#gaussian-source-design).
+See the [training-design example](docs/src/gllvmtmb-parity.md#bridge-training-design)
+for the R Julia-engine refusal. For a nonordinal Gaussian or ordinary Poisson
+fit, the [explicit R cutpoint format](docs/src/postfit-extractors.md#ordinal-cutpoint-tables)
+gives an empty table for the checked unweighted, unpenalized routes.
+The same report gives fitted point cutpoints for the checked ordinal
+quadrature workflow, with standard errors marked missing. For complete
+rank-one Gamma variational fits, see the [fixed-effect Wald report](docs/src/gllvmtmb-parity.md#fit-va-wald).
+For independent relationship effects, use `common = true` to
+[share one variance across responses](docs/src/gllvmtmb-parity.md#relationship-intercept-aliases).
+The [unified phylogenetic formula](docs/src/gllvmtmb-parity.md#unified-phylogenetic-formula)
+also accepts the shared fit and explicit response covariance modes.
 
 `fit_gaussian_sources(...; sigma_eps_fixed=s)` also supports a specified positive
 residual SD; omitted means it is estimated. Fixed coordinates are excluded from

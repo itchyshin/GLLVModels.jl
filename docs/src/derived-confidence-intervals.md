@@ -12,6 +12,35 @@ the point estimate sits on or outside its natural boundary — those cases come
 back as `method = :failed` with `NaN` bounds rather than a fabricated
 interval.
 
+## [Bootstrap unit covariance](@id bootstrap-unit-covariance)
+
+The native `bootstrap_Sigma(fit)` table reports percentile intervals
+for the observation covariance. On the checked wide Gaussian formula,
+use `bootstrap_Sigma(fit; rule = :gllvmtmb, level = :unit)` to report
+the latent unit covariance. This route requires complete observations,
+numeric unit labels and one independent latent axis with
+`unique = false`.
+
+Use `what = (:Sigma, :R, :communality)` to request the three summaries
+from the same refits. The matrices follow the order in
+`responses(...)`. `keep_draws = true` retains each replicate summary.
+Check `n_failed` before reading the limits, and inspect
+`coverage_ceiling` when using a small number of draws. See the
+[paired covariance bootstrap example](gllvmtmb-parity.md#paired-bootstrap-sigma).
+
+## Profile the phylogenetic diagonal share
+
+On a Gaussian fit with both rank-one and diagonal phylogenetic variance,
+`profile_phylo_signal(fit; trait_idx, n_grid, conf_level)` profiles the
+phylogenetic diagonal as a share of the phylogenetic and cluster
+diagonals. The returned `refit_bounds` apply to that share. Use the
+[paired diagonal-share example](gllvmtmb-parity.md#paired-phylo-diagonal-profile)
+for wide and long formulas. The total signal from `extract_phylo_signal`
+includes the loading covariance and can have a different value.
+Use `GLLVModels.plot(curve)` to draw the diagonal-share curve
+with its refitted interval. The plot can show an endpoint beyond the
+sampled profile grid.
+
 ## Standardized-loading and raw-loading intervals
 
 `standardized_loading_wald_ci` is a Fisher-z Wald interval on the
@@ -23,49 +52,35 @@ the loading at 0, `raw_loading_wald_ci` returns that structural zero exactly
 (`method = :pinned`), and `standardized_loading_wald_ci` delta-methods it to an
 estimate and standard error of 0, both when the observed information is positive
 definite; otherwise they fail with `NaN` bounds as the free entries do.
-`loading_ci` is the full per-entry table wrapping both, plus
-`loading_profile_exploratory` for the profile-likelihood route on an
-exploratory (unpinned) fit.
+### Confirmatory fits
 
-**Confirmatory fits and the difference from R.** GLLVModels.jl has a
-confirmatory fit mode, `fit_gaussian_gllvm(y; K, lambda_constraint = M)`, that
-holds the numeric entries of `M` fixed, as R's `lambda_constraint` does. On such
-a fit the Wald routes (`loading_ci`, `raw_loading_wald_ci`, `confint`, `vcov`
-and the derived-quantity Wald intervals) use the covariance of the free
-parameters only: the pinned loadings are not parameters, so their rows and
-columns are removed from the observed information before it is inverted, which
-is R's `sd_report$cov.fixed`. A pinned entry has `pinned = true`, `se = 0` and
-`lower = upper = estimate`, as in R's raw-scale `loading_ci()`. On the
-standardized scale a pinned entry keeps `pinned = true` but has a delta-method
-`se`, because `Λ[t,k] / sqrt(Σ_y_site(fit)[t,t])` depends on the free
-parameters; R likewise keeps the flag without forcing that SE to 0. All of this
-holds while the information of the free parameters is positive definite. When it
-is not, every Wald route reports `NaN` se and bounds for every entry, the pinned
-and structural ones included (`vcov` is all `NaN`), as R's `loading_ci()` returns
-`NA` for every row when `pdHess` is `FALSE`; the routes that return a
-`pd_hessian` field (`confint`, `raw_loading_wald_ci`,
-`standardized_loading_wald_ci`, `flag_unreliable_loadings` and the derived
-intervals) set it to `false`, while `loading_ci` rows carry no such field.
-`loading_ci(...; method = :profile)` is refused on a pinned fit, because its
-refits do not hold the pins; `loading_profile(fit; y)` profiles the
-confirmatory model. `loading_profile_exploratory` is a different estimand from
-R's `loading_profile()`: it profiles a raw loading under the built-in
-lower-triangular constraint, whereas R (and `loading_profile`) profile a loading
-under user-specified pins. The two concern the same kind of quantity, but not
-the same estimand. Unlike R, `loading_ci` and `loading_profile_exploratory`
-also run on an exploratory fit without pins, where the lower-triangular packing
-convention (`src/packing.jl`) is the identifiability device; R's
-`loading_ci()` refuses such a fit. As in R, a constraint whose only numeric
-entry is a structural zero above the diagonal is accepted and fits the ordinary
-model.
+The [paired wide and long formula examples](gllvmtmb-parity.md#paired-confirmatory-loading-intervals)
+show how to fit a Gaussian model with explicit loading pins and report
+its intervals. `loading_ci(fit)` gives the raw Wald table.
+Use `loading_scale = :standardized` for standardized Wald intervals
+or `method = :wald_asym` for the asymmetric standardized intervals.
+The Wald calculation uses the covariance of the free parameters.
+With usable curvature, a raw pinned loading has zero standard error
+and point bounds. A standardized pin can have a nonzero standard error
+because the fitted unit variance also enters the calculation.
 
-`flag_unreliable_loadings` is the counterpart of R's `flag_unreliable_loadings()`.
-It takes a confirmatory fit, `fit_gaussian_gllvm(y; K, lambda_constraint = M)`,
-computes raw Wald intervals on the free loadings from the observed information
-with the pinned loadings removed (as R does), and flags each entry whose
-interval overlaps a band of negligible values (`null_region`, default
-`(-0.1, 0.1)`). Like R, it refuses a fit without pins. It also accepts rows that
-already carry `estimate`, `lower`, `upper` and `pinned`.
+On the formula fit, `loading_ci(fit; method = :profile)` returns bounds
+from the sampled raw loading profile. Explicitly pinned entries have
+point bounds and a missing standard error. With `se = false` at fit
+time, the profile uses the fallback grid and the Wald report leaves
+its uncertainty columns missing. Check `pd_hessian` and `ci_status`
+to see which results are available.
+
+For a matrix fit, `loading_ci(fit; y)` accepts the named Wald methods,
+and `loading_profile(fit; y)` samples the confirmatory profile.
+`loading_profile_exploratory` profiles a raw loading of an unpinned
+fit under the built-in lower-triangular constraint.
+
+`flag_unreliable_loadings` takes the fitted model or a named interval
+table and flags entries whose intervals overlap `null_region`
+(default `(-0.1, 0.1)`). Explicit pins have a missing flag. A supplied
+table must contain `estimate`, `lower`, `upper`, `pinned` and
+`loading_scale`.
 
 ## Two-level repeatability and ICC
 

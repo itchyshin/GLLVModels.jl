@@ -29,12 +29,14 @@ makedocs(;
             "What is a GLLVM?" => "index.md",
             "Fit your first model" => "quickstart.md",
             "Coming from R?" => "choose-r-julia-bridge.md",
+            "Compare the R and Julia workflows" => "gllvmtmb-parity.md",
             "Common pitfalls" => "pitfalls.md",
         ],
         "Choose a scientific question" => [
             "First phylogenetic Gaussian model" => "vignettes/phylogenetic-gllvm.md",
             "First community abundance model" => "vignettes/community-abundance.md",
             "Morphometrics" => "morphometrics.md",
+            "Unit and cluster effects" => "grouped-models.md",
         ],
         "Understand your results" => [
             "Working with a fit" => "working-with-a-fit.md",
@@ -70,10 +72,20 @@ let build = joinpath(@__DIR__, "build"), source_assets = joinpath(@__DIR__, "src
     sites = filter(path -> isdir(path) && isfile(joinpath(path, "index.html")),
                    readdir(build; join=true))
     local_build && isempty(sites) && error("No rendered local documentation site found")
-    rank_fixtures = filter(name -> occursin(r"^(structured-rank|rank-crossed|animal-fixed-a|animal-replicated)-.*\.(csv|txt)$", name), readdir(source_assets))
+    tutorial_fixtures = filter(readdir(source_assets)) do name
+        name in ("gaussian-unit-effect-sd.csv", "exact-kernel-pair.csv", "replicated-gaussian.csv",
+                 "gaussian-latent-predictor.csv", "poisson-latent-predictor.csv", "nb2-latent-predictor.csv",
+                 "va-summary-gaussian.csv", "beta-proportions.csv", "grouped-gaussian.csv",
+                 "phylo-indep-responses.csv", "phylo-indep-covariance.csv", "phylo-intercept-tree.newick",
+                 "phylo-random-slope.csv", "phylo-random-slope.newick") ||
+            name in ("temporal-ar1-latent.tsv", "temporal-ou-dependent.tsv", "tab-cover.tsv", "zitab-cover.tsv", "phylo-signal-profile.csv",
+                     "ridge-path-gaussian.csv", "two-psi-gaussian.csv") ||
+            name in ("spatial-panel.csv", "spatial-nodes.csv", "spatial-triangles.csv") ||
+            occursin(r"^(structured-rank|rank-crossed|animal-fixed-a|animal-replicated)-.*\.(csv|txt)$", name)
+    end
     for site in sites
         assets = mkpath(joinpath(site, "assets"))
-        for fixture in rank_fixtures
+        for fixture in tutorial_fixtures
             cp(joinpath(source_assets, fixture), joinpath(assets, fixture); force=true)
         end
         # A standalone preview also needs the version picker index.

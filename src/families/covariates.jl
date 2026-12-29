@@ -523,6 +523,7 @@ function Base.show(io::IO, f::GllvmCovFit)
 end
 
 function _gllv_cov_prior_nll(spec, value)
+    spec.kind === :ridge && return 0.5 * spec.precision * value^2
     z = (value - spec.location) / spec.scale
     if spec.kind === :normal
         return log(spec.scale) + 0.5 * log(2π) + 0.5 * z^2
@@ -650,7 +651,7 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         free_indices = findall(!, γ_fixed_mask)
         seen_fixed_targets = Set{Tuple{Symbol,Int}}()
         for spec in table_controls.coefficient_priors
-            targets = if spec.coef == "all"
+            targets = if spec.coef == "all" && !table_controls.literal_fixed_targets
                 vcat([(role=:response_intercept, index=i, coef=string(rnames[i], "::(Intercept)"),
                        response=rnames[i]) for i in eachindex(rnames)],
                      [(role=:covariate, index=i, coef=cnames[j], response=nothing)
@@ -794,7 +795,7 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
             θ̂, p, q, K, rr, resolved_fixed_priors, tau_loading)
         total_objective = data_nll + fixed_penalty + loading_penalty
         loglik = -data_nll
-        metadata = (; input_table = deepcopy(priors), resolved_targets,
+        metadata = (; input_table = deepcopy(_prior_input_table(priors)), resolved_targets,
            coefficient_names = copy(cnames),
            fixed_effect_penalty = Float64(fixed_penalty),
            loading_penalty = Float64(loading_penalty),

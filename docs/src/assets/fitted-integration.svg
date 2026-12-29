@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="550" height="345"
+viewBox="0 0 550 345" role="img" aria-label="Integration indices by response"><title>Integration indices by response</title>
+<rect width="550" height="345" fill="white"/>
+<g font-family="sans-serif" font-size="13" fill="#2B2B2B">
+<text x="20" y="28" font-size="19" font-weight="bold">Integration indices by response</text>
+<line x1="75.0" x2="75.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="75.0" y="215" text-anchor="middle">0.0</text>
+<line x1="157.5" x2="157.5" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="157.5" y="215" text-anchor="middle">0.25</text>
+<line x1="240.0" x2="240.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="240.0" y="215" text-anchor="middle">0.5</text>
+<line x1="322.5" x2="322.5" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="322.5" y="215" text-anchor="middle">0.75</text>
+<line x1="405.0" x2="405.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="405.0" y="215" text-anchor="middle">1.0</text>
+<text class="variance-response" x="66" y="104.0" text-anchor="end" dominant-baseline="middle">a</text>
+<text class="variance-response" x="66" y="140.0" text-anchor="end" dominant-baseline="middle">b</text>
+<text class="variance-response" x="66" y="176.0" text-anchor="end" dominant-baseline="middle">c</text>
+<g class="integration-point" transform="translate(322.3715952122252 110.0)" fill="#0072B2">
+<circle r="4.5"/>
+</g>
+<g class="integration-point" transform="translate(255.29189974462798 146.0)" fill="#0072B2">
+<circle r="4.5"/>
+</g>
+<g class="integration-point" transform="translate(248.6592810921579 182.0)" fill="#0072B2">
+<circle r="4.5"/>
+</g>
+<g class="integration-point" transform="translate(271.12954613867555 104.0)" fill="#009E73">
+<path d="M 0 -5 L 5 4 H -5 Z"/>
+</g>
+<g class="integration-point" transform="translate(404.9999999999277 140.0)" fill="#009E73">
+<path d="M 0 -5 L 5 4 H -5 Z"/>
+</g>
+<g class="integration-point" transform="translate(224.8752244881717 176.0)" fill="#009E73">
+<path d="M 0 -5 L 5 4 H -5 Z"/>
+</g>
+<g class="integration-point" transform="translate(220.84433714443122 98.0)" fill="#E69F00">
+<rect x="-4" y="-4" width="8" height="8"/>
+</g>
+<g class="integration-point" transform="translate(256.19046920147326 134.0)" fill="#E69F00">
+<rect x="-4" y="-4" width="8" height="8"/>
+</g>
+<g class="integration-point" transform="translate(291.2490475334307 170.0)" fill="#E69F00">
+<rect x="-4" y="-4" width="8" height="8"/>
+</g>
+<rect x="20" y="237" width="12" height="12" fill="#0072B2"/>
+<text x="39" y="247">Repeatability</text>
+<rect x="20" y="256" width="12" height="12" fill="#009E73"/>
+<text x="39" y="266">Communality (B)</text>
+<rect x="20" y="275" width="12" height="12" fill="#E69F00"/>
+<text x="39" y="285">Communality (W)</text>
+<text x="20" y="331">Fitted point estimates.</text></g></svg>

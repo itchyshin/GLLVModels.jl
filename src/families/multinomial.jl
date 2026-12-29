@@ -167,6 +167,10 @@ One softmax per observation; `η₁ ≡ 0`. AD-clean (no TMB `log(1e-12)` floor)
 function multinomial_loglik(Y::AbstractVecOrMat, θ::AbstractVector;
         X = nothing, n_categories = nothing)
     y, K = _multinomial_response(Y; n_categories = n_categories)
+    return _multinomial_loglik(y, θ, X, K, nothing)
+end
+
+function _multinomial_loglik(y, θ, X, K, weights)
     n = length(y)
     p = X === nothing ? 0 : size(X, 2)
     X === nothing || size(X, 1) == n || throw(DimensionMismatch(
@@ -177,6 +181,8 @@ function multinomial_loglik(Y::AbstractVecOrMat, θ::AbstractVector;
     acc = zero(eltype(θ))
     xbuf = p == 0 ? eltype(θ)[] : Vector{eltype(θ)}(undef, p)
     @inbounds for i in 1:n
+        weight = weights === nothing ? 1 : weights[i]
+        iszero(weight) && continue
         if p == 0
             η = multinomial_eta(β, γ, xbuf)
         else
@@ -185,7 +191,7 @@ function multinomial_loglik(Y::AbstractVecOrMat, θ::AbstractVector;
             end
             η = multinomial_eta(β, γ, xbuf)
         end
-        acc += η[y[i]] - _multinomial_logsumexp(η)
+        acc += weight * (η[y[i]] - _multinomial_logsumexp(η))
     end
     return acc
 end
@@ -339,9 +345,7 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
         end
         return isfinite(v) ? v : 1e12
     end
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    opts = Optim.Options(g_tol = g_tol, iterations = iterations)
-    res = Optim.optimize(negll, θ0, ls, opts; autodiff = :finite)
+    res = _optimize_multinomial(negll, θ0; g_tol, iterations)
     θ̂ = Optim.minimizer(res)
     β̂, γ̂ = unpack_multinomial(θ̂, ncat, p)
     # `_multinomial_verdict` adds the complete-separation check to `_fit_verdict`'s
@@ -352,4 +356,30 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
     return MultinomialFit(collect(Float64, β̂), Matrix{Float64}(γ̂), ncat,
                           LogitLink(), ll, conv, Optim.iterations(res),
                           collect(Float64, θ̂))
+end
+
+function _optimize_multinomial(objective, initial; g_tol, iterations)
+    linesearch = Optim.LineSearches.BackTracking(order = 3)
+    method = Optim.LBFGS(; linesearch)
+    options = Optim.Options(; g_tol, iterations)
+    return Optim.optimize(objective, initial, method, options; autodiff = :finite)
+end
+
+function _fit_weighted_multinomial(y, X, K, weights)
+    _check_finite_covariates(X, "weighted multinomial")
+    positive = findall(>(0), weights)
+    # There is no fitted categorical objective without observations of positive effective weight.
+    isempty(positive) && throw(ArgumentError("At least one measured category needs a positive first-contrast weight."))
+    p = size(X, 2)
+    initial = vcat(_multinomial_β_init(y, K), zeros((K - 1) * p))
+    function objective(theta)
+        value = -_multinomial_loglik(y, theta, X, K, weights)
+        return isfinite(value) ? value : _NLL_FAIL_THRESHOLD
+    end
+    result = _optimize_multinomial(objective, initial; g_tol = 1e-5, iterations = 500)
+    theta = Optim.minimizer(result)
+    beta, gamma = unpack_multinomial(theta, K, p)
+    worst = _multinomial_max_obs_nll(y[positive], theta, view(X, positive, :), K)
+    converged, score, _ = _multinomial_verdict(Optim.converged(result), Optim.minimum(result), worst)
+    return MultinomialFit(beta, gamma, K, LogitLink(), score, converged, Optim.iterations(result), theta)
 end

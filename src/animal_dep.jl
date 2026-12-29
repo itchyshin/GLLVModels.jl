@@ -24,8 +24,10 @@ The Julia model with that covariance is
 [`fit_kernel_dep_gllvm`](@ref)`(Y, A, groups)`, with `Y` traits × units and
 `groups` mapping each unit to its row of `A`.
 
-This is a **Gaussian matrix** fitter. `@formula` `animal_dep()` syntax is not
-currently available.
+This matrix method fits the row-relatedness model. For the model with a
+response covariance and a labelled relationship matrix, use a quoted
+`animal_dep(...)` term in [`gllvm`](@ref).
+See the [paired animal example](@ref animal-intercept-matrix).
 
 `A` must be a square p × p (precomputed) numerator-relationship or genomic-
 relationship matrix. `Y` is individuals × sites with `size(Y, 1) == size(A, 1)`.

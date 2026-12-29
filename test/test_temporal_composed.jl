@@ -71,6 +71,12 @@ fitc(d; kw...) = fit_temporal_gllvm(d; formula=@formula(value ~ 0 + trait), temp
             f = fitc(d; unit=:series, unit_obs=:within_unit, structure=[term])
             @test f isa TemporalGaussianFit
             @test extract_temporal(f).parameters.mode == "indep"   # the temporal tier stays active
+            tier = level === :series ? :unit : :unit_obs
+            ord = extract_ordination(f; level=tier)
+            @test extract_ordination(f; level=tier, component="total") == ord
+            @test extract_ordination(f; level=tier, component=:innovation) == ord
+            expected_mean = mode === :indep ? nothing : merge(ord, (scores=zero(ord.scores),))
+            @test extract_ordination(f; level=tier, component="mean") == expected_mean
         end
     end
 

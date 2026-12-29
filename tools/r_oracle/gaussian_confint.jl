@@ -38,11 +38,14 @@ end
     r_profile = [0.5885878156187141, 1.169394133862504]
     r_wald = [0.5932035080637965, 1.164793262005705]
     @test isapprox(fit.logLik, -214.9776265364866; rtol = 0, atol = 1e-6)
-    r_ci = GLLVModels.R.confint(fit, "b_fix[1]"; y = Y, X)
+    wide = gllvm(:(traits(a, b, c) ~ 1 + latent(1 | id, unique = false)),
+                 (id = 1:n, a = Y[1, :], b = Y[2, :], c = Y[3, :]); unit = :id)
+    @test confint(wide; parm = "b_fix[1]") == wald
+    r_ci = confint(wide; parm = "b_fix[1]", method = :profile, format = :matrix)
     @test r_ci.rownames == ["b_fix[1]"]
     @test r_ci.colnames == ("2.5 %", "97.5 %")
     @test isapprox(vec(Matrix(r_ci)), r_profile; rtol = 0, atol = 1e-4)
-    r_ci_wald = GLLVModels.R.confint(fit, "b_fix[1]"; y = Y, X, method = "wald")
+    r_ci_wald = confint(wide; parm = "b_fix[1]", method = :wald, format = :matrix)
     @test isapprox(vec(Matrix(r_ci_wald)), r_wald; rtol = 0, atol = 1e-4)
     println((likelihood = fit.logLik, wald, profile, retained_profile))
 end

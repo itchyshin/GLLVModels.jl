@@ -1,8 +1,9 @@
 # Working with a fitted model
 
-Once you have a fit from `fit_gaussian_gllvm` or `fit_gllvm(Y; family=…)`, GLLVModels.jl
-gives you the standard post-fit toolkit — ordination, predictions, residual
-diagnostics, and model-selection criteria — for Gaussian and non-Gaussian fits.
+GLLVModels.jl provides ordination, predictions, residual diagnostics, and
+model-selection criteria for Gaussian and non-Gaussian fits. This example
+fits a zero-mean Gaussian model with a response matrix and uses that matrix
+for the post-fit calculations.
 
 ```julia
 using GLLVModels, Random
@@ -10,7 +11,7 @@ Random.seed!(1)
 n, p, K = 120, 6, 2
 Λ = 0.8 .* randn(p, K)
 Y = Λ * randn(K, n) .+ 0.5 .* randn(p, n)
-fit = fit_gaussian_gllvm(Y; K = K)
+fit = gllvm(@formula(y ~ 0), Y, NamedTuple(); K)
 ```
 
 ## Ordination: latent scores and loadings

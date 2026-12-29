@@ -100,7 +100,9 @@ lognormal_response_mean(η::Real, σ::Real) = exp(η + σ^2 / 2)
 
 Fit a one-part lognormal GLLVM (`log(y) ~ Normal(η, σ²)`, log link only) by
 reusing the closed-form Gaussian fitter on centred log-responses. `Y` is a
-`p×n` matrix of strictly positive responses; `K` the latent dimension.
+`p×n` matrix of strictly positive responses. At `K = 0`, the log-scale
+residual variance is the mean of the squared residuals around the fitted
+response intercepts.
 
 Per-trait intercepts `β_t = mean_s (log(Y[t,s]) − offset[t,s])` are removed before
 [`fit_gaussian_gllvm`](@ref) estimates `(Λ, σ)` on the centred log scale
@@ -170,6 +172,7 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
             ", and subtract sum(log, Y) from its logLik for the y-scale value"))
     end
     p, n = size(Y)
+    isempty(Y) && throw(ArgumentError("the lognormal fit requires measured responses"))
     # `offset` is made a p×n matrix here (see `_normalize_offset`); with no mask every cell is
     # observed, so a non-finite offset anywhere is refused.
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -182,6 +185,16 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     Zo = offset === nothing ? Z : Z .- offset
     β̂ = vec(sum(Zo; dims = 2)) ./ n
     R = Zo .- β̂
+    if K == 0
+        Λ = zeros(Float64, p, 0)
+        σ = Float64(sqrt(sum(abs2, R) / length(R)))
+        isfinite(σ) && σ > 0 || throw(ArgumentError(
+            "the rank-zero lognormal model requires positive finite residual variation"))
+        ll = Float64(gaussian_marginal_loglik(R, Λ, σ) - sum(Z))
+        β = Float64.(β̂)
+        O = offset === nothing ? nothing : Matrix{Float64}(offset)
+        return LognormalFit(β, Λ, σ, LogLink(), ll, true, 0, vcat(β, log(σ)), O)
+    end
     gfit = fit_gaussian_gllvm(R; K = K, kwargs...)
     Λ̂ = Matrix{Float64}(gfit.pars.Λ)
     σ̂ = Float64(gfit.pars.σ_eps)

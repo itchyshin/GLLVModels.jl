@@ -56,6 +56,14 @@ using GLLVModels,Test,LinearAlgebra,Random,Distributions
         @test a.integration.actual===:aghq && a.integration.k==9 && a.integration.node_count==9
         @test length(a.theta_packed)==p+GLLVModels.rr_theta_len(p,1)+sum(a.C.-2)
         @test a.C==base.C && size(a.τ)==size(base.τ) && all(a.τ[:,1].==0)
+        cutpoints = extract_cutpoints(a)
+        @test cutpoints.τ == a.τ && cutpoints.C == a.C
+        @test cutpoints.τ !== a.τ && cutpoints.C !== a.C
+        named = extract_cutpoints(a; format = :r, response_names = ["a", "b", "c", "d"], quiet = true)
+        @test named.trait == repeat(["a", "b", "c", "d"]; inner = 2)
+        @test named.cutpoint_index == repeat([2, 3], 4)
+        @test named.tau_estimate == vec(permutedims(a.τ[:, 2:3]))
+        @test all(ismissing, named.tau_se)
         # Laplace and AGHQ agree to the usual small approximation error
         @test abs(a.loglik-base.loglik)<0.5
         g=fit_gllvm(Y;family=ordinal_logit(),K=1,aghq=3,aghq_control=(multistart=false,))

@@ -161,3 +161,5 @@ using GLLVModels, Test, Random, Distributions, Statistics, LinearAlgebra
               GLLVModels.nb_marginal_loglik_va(Y, zeros(p, K), fit.β, fit.r) - 1e-3
     end
 end
+
+include("variational_nb2_cell_checks.jl")

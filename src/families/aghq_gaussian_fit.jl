@@ -130,6 +130,12 @@ them to agree, even in absolute value. The Julia counterparts of those
 gllvmTMB terms are `fit_kernel_indep_gllvm` for a standalone `phylo_indep()`
 and `fit_phylo_latent_gllvm(...; unique = true)` for the paired form (the
 latter a documented extra, not yet a verified twin).
+
+For an ordinary Gaussian model, `K = 0` fits the mean defined by `X` with
+a single shared residual standard deviation and no latent term. Omit
+`X` for a zero-mean matrix fit. The fit uses a closed-form Gaussian
+regression on the measured cells, with the ML variance divisor. It
+retains the design, observation mask and offset for post-fit calls.
 """
 function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
         mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,kwargs...)
@@ -166,6 +172,9 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         return _fit_confirmatory_lambda_constraint(base,Y,lambda_constraint;controls...)
     end
     c=_aghq_controls(aghq_control)
+    if K == 0 && !(K isa Bool)
+        return _fit_gaussian_zero_rank(Y, mask, offset, request, c; kwargs...)
+    end
     if request===:off && mask===nothing && offset===nothing
         return _fit_gaussian_gllvm_exact(Y;K=K,kwargs...)
     end
@@ -331,8 +340,90 @@ function _gaussian_update(base,t,ll,it,conv,res,elapsed,fixed;optimizer_info=bas
 end
 _has_gaussian_record(f)=f isa GllvmFit && f.integration!==nothing && f.integration.data isa AGHQGaussianData
 _is_gaussian_aghq(f)=_has_gaussian_record(f) && f.integration.actual===:aghq
+# Unlike the positive-rank routes this needs no modes, quadrature, or
+# latent warm start. The masked design is an ordinary linear regression
+# with one shared observation variance and the ML divisor nobs.
+function _zero_rank_gaussian_data(Y, X, mask, offset)
+    p, n = size(Y)
+    p > 0 && n > 0 || throw(ArgumentError("rank-zero Gaussian fitting requires nonempty responses."))
+    X isa AbstractArray && ndims(X) == 3 && size(X, 1) == p && size(X, 2) == n ||
+        throw(DimensionMismatch("Gaussian X must have shape p by n by q."))
+    design = Float64.(X)
+    all(isfinite, design) || throw(ArgumentError("Gaussian X must be finite."))
+    mask === nothing || eltype(mask) <: Bool ||
+        throw(ArgumentError("Gaussian mask must contain Bool values."))
+    resolved = _resolve_obs_mask_cells(mask, Y)
+    observed = resolved === nothing ? trues(p, n) : BitMatrix(resolved)
+    _check_response_support(:finite, Y, observed; caller = "rank-zero Gaussian fit")
+    responses = zeros(p, n)
+    responses[observed] .= Float64.(Y[observed])
+    all(isfinite, responses) || throw(ArgumentError("Observed Gaussian responses must be finite as Float64."))
+    if offset !== nothing
+        size(offset) == size(Y) || throw(DimensionMismatch("Gaussian offset must match Y."))
+        all(v -> v isa Real && isfinite(Float64(v)), offset[observed]) ||
+            throw(ArgumentError("Observed Gaussian offsets must be finite."))
+    end
+    off = offset === nothing ? zeros(p, n) :
+        map(v -> v isa Real && isfinite(Float64(v)) ? Float64(v) : 0.0, offset)
+    return AGHQGaussianData(responses, observed, off, design)
+end
+
+function _fit_gaussian_zero_rank(Y, mask, offset, request, controls;
+                                X = nothing, β_fixed = nothing, g_tol = 1e-6, kwargs...)
+    isempty(kwargs) || throw(ArgumentError(
+        "The closed-form rank-zero Gaussian route does not use these options: $(join(keys(kwargs), ", "))."))
+    request === :off || throw(ArgumentError("Rank-zero Gaussian fits have no latent variables to integrate. Omit aghq."))
+    p, n = size(Y)
+    design = X === nothing ? zeros(p, n, 0) : X
+    data = _zero_rank_gaussian_data(Y, design, mask, offset)
+    fixed = _fixed_zero_mask(β_fixed, size(data.design, 3), "β_fixed")
+    observed = data.mask
+    _check_every_trait_observed(observed, Y)
+    N = count(observed)
+    q = count(!, fixed)
+    N > q || throw(ArgumentError("The rank-zero Gaussian fit requires more observations than free coefficients."))
+    design_obs = reshape(data.design, p * n, :)[vec(observed), .!fixed]
+    response = data.responses[observed] - data.offset[observed]
+    β = if q == 0
+        Float64[]
+    else
+        factor = qr(design_obs, ColumnNorm())
+        rank(factor.R) == q || throw(ArgumentError(
+            "The observed fixed-effect design is rank deficient. Remove aliased columns or fix the corresponding coefficients."))
+        factor \ response
+    end
+    residual = response - design_obs * β
+    σ = norm(residual) / sqrt(N)
+    floor = eps(Float64) * norm(response) / sqrt(N)
+    isfinite(σ) && σ > floor || throw(ArgumentError(
+        "The rank-zero Gaussian fit has no positive residual variance at the fitted mean."))
+
+    θ = vcat(β, log(σ))
+    nll = _gaussian_data_nll(data, 0, fixed)
+    loglik = -nll(θ)
+    diagnostics = _fit_convergence(optimizer_finished = true, objective = loglik, logLik = loglik,
+        gradient = _fit_objective_gradient(nll, θ), hessian = _fit_objective_hessian(nll, θ),
+        boundary_check_available = true, relative_gradient_tol = g_tol)
+    pars = (σ_eps = σ, Λ = zeros(p, 0), β = _expand_fixed_zero(β, fixed), β_fixed = fixed,
+        alpha_lv = nothing, Λ_W = nothing, σ²_B = nothing, σ²_W = nothing,
+        Λ_phy = nothing, σ_phy = nothing, Σ_phy = nothing, θ_packed = θ, n_sites = n)
+    info = AGHQFitInfo(:off, :laplace, 1, 1, 1, :no_latent_axis, false, Inf, controls,
+        (; g_tol), nothing, AGHQAdaptation[], data, _aghq_data_digest(data), NaN)
+    return GllvmFit(GllvmModel(p, 0), pars, loglik, 0, diagnostics.status === :converged,
+        nothing, 0.0, info, nothing, diagnostics)
+end
+
 function _gaussian_data_nll(data,K,fixed)
     p,n=size(data.responses);X=data.design[:,:,findall(!,fixed)];q=size(X,3)
+    if K == 0
+        measured_X = reshape(X, p * n, q)[vec(data.mask), :]
+        measured_Y = data.responses[data.mask] - data.offset[data.mask]
+        return function (t)
+            logσ = t[q + 1]
+            residual = (measured_Y - measured_X * t[1:q]) ./ exp(logσ)
+            return length(measured_Y) * (log(2π) / 2 + logσ) + sum(abs2, residual) / 2
+        end
+    end
     rows=[findall(data.mask[:,s]) for s in 1:n]
     return function(t)
         L=unpack_lambda(t[q+2:end],p,K);variance=exp(2t[q+1]);value=zero(eltype(t))
@@ -356,6 +447,16 @@ function _gaussian_record_problem(f,Y;X=nothing,mask=nothing,offset=nothing,requ
     size(xx,3)==size(d.design,3) || throw(DimensionMismatch("X coefficient count must match fit"))
     m=mask===nothing && same_shape ? d.mask : mask
     o=offset===nothing && same_shape ? d.offset : offset
+    if f.model.K == 0
+        data = _zero_rank_gaussian_data(Y, xx, m, o)
+        same = _aghq_data_digest(data) == i.input_digest
+        require_identity && !same && throw(ArgumentError("Gaussian inference requires original observed Y, X, mask and offset"))
+        !same && X === nothing && size(d.design, 3) > 0 &&
+            throw(ArgumentError("new-data Gaussian prediction requires explicit X"))
+        !same && offset === nothing && any(!iszero, d.offset) &&
+            throw(ArgumentError("new-data Gaussian prediction requires explicit offset"))
+        return (; data), same
+    end
     full=aghq_gaussian_problem(Y,f.model.K;k=1,X=xx,mask=m,offset=o)
     dd=AGHQGaussianData(full.data.responses,full.data.mask,full.data.offset,full.data.design)
     same=_aghq_data_digest(dd)==i.input_digest
@@ -370,6 +471,12 @@ function _gaussian_record_problem(f,Y;X=nothing,mask=nothing,offset=nothing,requ
 end
 function _gaussian_record_predict(f,Y;X=nothing,mask=nothing,offset=nothing,component=:total,rotate=false,scores=false)
     q,same=_gaussian_record_problem(f,Y;X=X,mask=mask,offset=offset)
+    if f.model.K == 0
+        p, n = size(Y)
+        scores && return zeros(n, 0)
+        μ = reshape(reshape(q.data.design, p * n, :) * f.pars.β, p, n)
+        return μ + _aghq_prediction_offset(f, Y, offset)
+    end
     cache=same ? f.integration.caches : q.adapt(f.pars.θ_packed)
     z=permutedims(reduce(hcat,(c.mode for c in cache)))
     component===:mean && (z.=0)
@@ -450,9 +557,9 @@ function _gaussian_record_vcov(f,Y;kwargs...)
     return F===nothing ? fill(NaN,m,m) : F\Matrix{Float64}(I,m,m)
 end
 
-function _gaussian_record_refit(f,Yb)
+function _gaussian_record_refit(f, Yb; initial = NamedTuple())
     i=f.integration
-    controls=merge(deepcopy(i.base_controls),(K=f.model.K,aghq=i.requested===:off ? false : i.requested,aghq_control=i.controls,
+    controls=merge(deepcopy(i.base_controls),initial,(K=f.model.K,aghq=i.requested===:off ? false : i.requested,aghq_control=i.controls,
         X=copy(i.data.design),β_fixed=copy(f.pars.β_fixed),mask=copy(i.data.mask),offset=copy(i.data.offset)))
     fb=try
         fit_gaussian_gllvm(Yb;controls...)

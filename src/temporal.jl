@@ -62,6 +62,55 @@ struct TemporalTerm
     replicate::Union{Nothing,Symbol}
 end
 
+function _fit_wide_temporal(formula::Expr, data, temporal; unit=nothing,
+                            start=nothing, g_tol::Real=1e-6, iterations::Integer=500)
+    temporal isa TemporalTerm ||
+        throw(ArgumentError("temporal must be a TemporalTerm from temporal_indep, temporal_dep or temporal_latent."))
+    length(formula.args) == 3 && formula.args[3] === 1 ||
+        throw(ArgumentError("Use responses(a, b, c) ~ 1 for wide temporal data."))
+    responses, _, _, _ = _wide_latent_terms(formula, Normal())
+    labels = [term.label for term in responses]
+    bar = temporal.formula
+    bar.args[2] === 1 && bar.args[3] isa Symbol ||
+        throw(ArgumentError("Use temporal_$(temporal.mode)(:(1 | series); time = :occasion) for wide data."))
+    series = bar.args[3]
+    columns = Tables.columntable(data)
+    unit = isnothing(unit) ? series : unit
+    unit isa Union{Symbol,AbstractString} || throw(ArgumentError("unit must name a column."))
+    unit = Symbol(unit)
+    keys = unique(collect((series, temporal.time, unit,
+                           isnothing(temporal.replicate) ? series : temporal.replicate)))
+    isempty(intersect(labels, keys)) ||
+        throw(ArgumentError("Response columns must differ from the unit, series, time and replicate columns."))
+    for key in [keys; labels]
+        hasproperty(columns, key) ||
+            throw(ArgumentError("data is missing wide temporal column `$key`."))
+    end
+    :response in keys &&
+        throw(ArgumentError("Rename the `response` metadata column. Wide temporal fits use `response` for the output labels."))
+    rows = length(getproperty(columns, series))
+    for key in [keys; labels]
+        length(getproperty(columns, key)) == rows ||
+            throw(ArgumentError("Wide temporal column `$key` must have $rows rows."))
+    end
+
+    response_key = :response
+    value_key = :value in keys ? gensym(:value) : :value
+    stacked = NamedTuple{Tuple(keys)}(Tuple(repeat(getproperty(columns, key); inner=length(labels))
+                                            for key in keys))
+    wide_responses = [getproperty(columns, label) for label in labels]
+    long = merge(stacked, NamedTuple{(response_key, value_key)}((
+        repeat(string.(labels); outer=rows), [value for row in zip(wide_responses...) for value in row],
+    )))
+    fixed = StatsModels.ConstantTerm(0) + StatsModels.Term(response_key)
+    long_formula = StatsModels.FormulaTerm(StatsModels.Term(value_key), fixed)
+    long_bar = Expr(:call, :|, Expr(:call, :+, 0, response_key), series)
+    long_term = TemporalTerm(long_bar, temporal.time, temporal.mode, temporal.d, temporal.unique,
+                             temporal.structure, temporal.replicate)
+    return gllvm(long_formula, long; temporal=long_term, response=response_key, unit,
+                 start, g_tol, iterations)
+end
+
 function Base.show(io::IO, t::TemporalTerm)
     print(io, "temporal_", t.mode, "(", t.formula, ", time = ", t.time,
         ", structure = :", t.structure)
@@ -96,10 +145,11 @@ end
 
 """
     temporal_indep(formula, time; structure = :ar1, replicate = nothing)
+    temporal_indep(formula; time, structure = :ar1, replicate = nothing)
 
 Temporal source with a separate AR1 or OU process for each trait:
 `Sigma_T = diag(psi_1, ..., psi_p)`. `formula` is the quoted bar
-`:(0 + trait | series)`; `time` names the occasion column (integer-valued
+`:(0 + response | series)`; `time` names the occasion column (integer-valued
 for AR1, which keeps its gaps as integer powers; elapsed numeric time for
 OU). `replicate` optionally names the column that distinguishes repeated
 measurements at a series-occasion-trait cell. Twin of gllvmTMB's
@@ -108,8 +158,12 @@ measurements at a series-occasion-trait cell. Twin of gllvmTMB's
 temporal_indep(formula, time; structure=:ar1, replicate=nothing) =
     _temporal_marker(formula, time, :indep; structure=structure, replicate=replicate)
 
+temporal_indep(formula; time, structure=:ar1, replicate=nothing) =
+    temporal_indep(formula, time; structure=structure, replicate=replicate)
+
 """
     temporal_dep(formula, time; structure = :ar1, replicate = nothing)
+    temporal_dep(formula; time, structure = :ar1, replicate = nothing)
 
 Temporal source whose AR1 or OU process has an unstructured trait covariance
 `Sigma_T = L L'` with a free lower-triangular `p × p` factor `L`. Arguments
@@ -118,8 +172,13 @@ as in [`temporal_indep`](@ref). Twin of gllvmTMB's `temporal_dep()`.
 temporal_dep(formula, time; structure=:ar1, replicate=nothing) =
     _temporal_marker(formula, time, :dep; structure=structure, replicate=replicate)
 
+temporal_dep(formula; time, structure=:ar1, replicate=nothing) =
+    temporal_dep(formula, time; structure=structure, replicate=replicate)
+
 """
     temporal_latent(formula, time; d = 1, structure = :ar1, replicate = nothing,
+                    unique = false)
+    temporal_latent(formula; time, d = 1, structure = :ar1, replicate = nothing,
                     unique = false)
 
 Temporal source with rank-one trait loadings: `Sigma_T = lambda lambda'`,
@@ -131,6 +190,9 @@ Only `d = 1` is admitted, as in gllvmTMB P1. Twin of gllvmTMB's
 temporal_latent(formula, time; d=1, structure=:ar1, replicate=nothing, unique=false) =
     _temporal_marker(formula, time, :latent; d=d, unique=unique, structure=structure,
         replicate=replicate)
+
+temporal_latent(formula; time, d=1, structure=:ar1, replicate=nothing, unique=false) =
+    temporal_latent(formula, time; d=d, structure=structure, replicate=replicate, unique=unique)
 
 # ---------------------------------------------------------------------------
 # Pre-pass (R/temporal.R:100-453)

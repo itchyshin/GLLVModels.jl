@@ -11,6 +11,23 @@
   }
 }
 
+/* Article sidebars reserve part of the header width. */
+@media (min-width: 1321px) and (max-width: 1680px) {
+  .VPNavBar.has-sidebar .VPNavBarMenu {
+    display: none !important;
+  }
+
+  .VPNavBar.has-sidebar .VPNavBarHamburger {
+    display: flex !important;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1680px) {
+  .VPNavScreen {
+    display: block !important;
+  }
+}
+
 .VPHomeHero .container {
   position: relative;
 }

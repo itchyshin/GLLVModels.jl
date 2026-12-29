@@ -122,7 +122,7 @@ end
 # included after this file, so they join the list through a method there.
 const _OFFSET_UNSUPPORTED_FAMILIES = Union{Multinomial, StudentTFamily, COMPoisson,
                                            BetaBinom, BetaHurdle, OrderedBeta,
-                                           Ordinal, OrdinalLogit}
+                                           Ordinal, OrdinalLogit, OrdinalProbit}
 _offset_unsupported(family) = family isa _OFFSET_UNSUPPORTED_FAMILIES
 
 # Families whose fitter takes neither `mask` nor `missing` responses, so every cell is
@@ -146,7 +146,7 @@ _site_covariate_advice(::Union{Poisson,Binomial,NegativeBinomial,Beta,Gamma,Expo
 _site_covariate_advice(::NB1) = "use fit_gllvm_cov or gllvm(@formula(...))"
 _site_covariate_advice(::BetaBinom) =
     "use fit_beta_binomial_gllvm_grouped_cov or gllvm(@formula(...)), with the trial counts N"
-_site_covariate_advice(::Union{Ordinal,OrdinalLogit}) =
+_site_covariate_advice(::Union{Ordinal,OrdinalLogit,OrdinalProbit}) =
     "use fit_ordinal_gllvm_pertrait_cov or gllvm(@formula(...))"
 _site_covariate_advice(::ZIPoisson) = "use fit_zip_gllvm_cov or gllvm(@formula(...))"
 _site_covariate_advice(::ZINegBin) = "use fit_zinb_gllvm_cov or gllvm(@formula(...))"
@@ -678,6 +678,7 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    phylo=nothing, phylo_rank=nothing, phylo_mode=nothing,
                    species_id=nothing, Kmax=nothing, weights=nothing,
                    priors=nothing, response_names=nothing, kwargs...)
+    _reject_zi_link_descriptor(family)
     _check_nonempty_Y(Y, "fit_gllvm")
     priors, response_names, kwargs = _apply_gllvm_tmb_control(
         priors, response_names, kwargs; p=size(Y, 1), family=family)
@@ -1012,6 +1013,8 @@ function _fit_gllvm(::OrdinalLogit, Y::AbstractMatrix; kwargs...)
     _check_ordinal_logit_link(kwargs)
     return _fit_ordinal_route(Y; kwargs...)
 end
+_fit_gllvm(::OrdinalProbit, Y::AbstractMatrix; kwargs...) =
+    _fit_ordinal_route(Y; _ordinal_probit_options(kwargs)...)
 _fit_gllvm(::Gamma,    Y::AbstractMatrix; kwargs...) = fit_gamma_gllvm(Y; kwargs...)
 _fit_gllvm(::Exponential, Y::AbstractMatrix; kwargs...) = fit_exponential_gllvm(Y; kwargs...)
 _fit_gllvm(::TweedieED, Y::AbstractMatrix; kwargs...) = fit_tweedie_gllvm(Y; kwargs...)

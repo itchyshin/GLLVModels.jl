@@ -18,7 +18,8 @@ This is a true **Kronecker** model: the covariance of `vec(Y)` carries
 `Σ_trait ⊗ K` (an unstructured trait covariance Kronecker the projected `K`). It is
 the same estimand class as twin `kernel_dep(unit, K = K, name = "…")` and as R's
 `phylo_dep(0 + trait | unit, vcv = K)` / `animal_dep(0 + trait | id, A = A)` on the
-dense supplied-kernel route (documentary keyword only on the R side). It is **not**
+dense supplied-kernel route. The quoted [`gllvm`](@ref) front end also
+accepts these terms in wide and long data. It is **not**
 equivalent to [`fit_phylo_dep_gllvm`](@ref) or [`fit_animal_dep_gllvm`](@ref), which
 are Hadamard row models `(Λ_phy Λ_phy') .* Σ`.
 

@@ -31,8 +31,21 @@ Y = Λ_true * Z .+ 0.4 .* randn(p, n)                        # p × n: traits ×
 ## Fit
 
 ```julia
-fit = fit_gaussian_gllvm(Y; K = K)
+fit = gllvm(@formula(y ~ 0), Y, NamedTuple(); K)
 ```
+
+The same zero-mean model can start from a long table. Use one row per
+unit and response and keep the intercept excluded with `~ 0`.
+
+```julia
+long = (;
+    value = vec(Y),
+    response = repeat(axes(Y, 1), size(Y, 2)),
+    unit = repeat(axes(Y, 2); inner = size(Y, 1)),
+)
+fit_long = gllvm(@formula(value ~ 0), long; response = :response, unit = :unit, K)
+```
+
 
 The PPCA warm start lands on the optimum for a model with no diagonal random
 effects or phylogeny, so L-BFGS typically reports convergence in 0–1 iterations.

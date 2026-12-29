@@ -1,13 +1,82 @@
 # Joint named grouping models
 
-This development route fits shared random effects jointly for Gaussian,
-Poisson-log, Binomial-logit, Beta-logit and NB2-log responses. Agreement with
-R and recovery of known simulated parameters have not yet been established.
-Models combining grouping and phylogeny, and access through the R bridge,
-remain under validation.
+Joint grouping models share random effects across rows with the same
+group label. The example below checks a full Gaussian fit with three
+grouping tiers in R and Julia. The matrix interface also supports other
+families and mean designs. See the family notes below for their scope.
 
-Responses have traits in rows and observations in columns. A grouping term
-selects a covariance; its labels select observations that share an effect.
+## [Fit one unit effect and two crossed groups](@id grouped-gaussian-layouts)
+
+Download [grouped-gaussian.csv](assets/grouped-gaussian.csv). It contains
+three responses measured at each of 64 units. The `unit` term has one latent
+axis across responses. The `cluster` and `cluster2` terms each have independent
+response-specific intercepts. Unit 1 belongs to level 2 of `cluster` and level 4
+of `cluster2`.
+
+In R, the long fit selects the response label explicitly. The wide fit uses
+`responses(a, b, c)` and selects the same grouping columns.
+
+```r
+library(gllvmTMB)
+
+long <- read.csv("grouped-gaussian.csv")
+wide <- reshape(long, idvar = c("unit", "cluster", "cluster2"),
+                timevar = "response", direction = "wide")
+names(wide) <- sub("^value\\.", "", names(wide))
+
+long_fit <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE) +
+    indep(0 + response | cluster) + indep(0 + response | cluster2),
+  data = long, response = "response", unit = "unit",
+  cluster = "cluster", cluster2 = "cluster2"
+)
+wide_fit <- gllvmTMB(
+  responses(a, b, c) ~ 1 + latent(1 | unit, d = 1, unique = FALSE) +
+    indep(1 | cluster) + indep(1 | cluster2),
+  data = wide, unit = "unit", cluster = "cluster", cluster2 = "cluster2"
+)
+c(long = as.numeric(logLik(long_fit)), wide = as.numeric(logLik(wide_fit)))
+```
+
+In Julia, the long call uses `GroupingTerm` to describe the three covariance
+terms. The wide formula puts all three terms on the right-hand side and
+names the same grouping columns.
+
+```julia
+using GLLVModels, DelimitedFiles
+
+raw, _ = readdlm("grouped-gaussian.csv", ',', Any; header = true)
+long = (unit = Int.(raw[:, 1]), response = String.(raw[:, 2]),
+        value = Float64.(raw[:, 4]))
+units = (unit = unique(long.unit), cluster = Int.(raw[1:3:end, 3]),
+         cluster2 = Int.(raw[1:3:end, 5]))
+Y = reshape(long.value, 3, :)
+terms = [GroupingTerm(:unit; mode = :latent, rank = 1, unique = false),
+         GroupingTerm(:cluster; mode = :indep),
+         GroupingTerm(:cluster2; mode = :indep)]
+
+long_fit = gllvm(@formula(value ~ 1), long; response = :response, unit = :unit,
+                 grouping = terms, cluster = units.cluster, cluster2 = units.cluster2)
+wide = merge(units, (a = Y[1, :], b = Y[2, :], c = Y[3, :]))
+wide_fit = gllvm(
+    :(responses(a, b, c) ~ 1 + latent(1 | unit, d = 1, unique = false) +
+      indep(1 | cluster) + indep(1 | cluster2)),
+    wide; unit = :unit, cluster = :cluster, cluster2 = :cluster2,
+)
+(long = loglikelihood(long_fit), wide = loglikelihood(wide_fit))
+```
+
+The Julia reshaping uses the file's response order `a`, `b`, `c` within
+each unit. The four fits give a log likelihood of about `-271.9940` on 192
+measured values. In R, `predict(fit, type = "response")` includes the fitted
+unit and cluster effects. In Julia, request those effects with
+`predict(fit; re_form = :all)`. To use population means, pass
+`re_form = ~0` in R or use `predict(fit)` in Julia.
+
+## Matrix inputs and grouping terms
+
+Responses occupy rows and units occupy columns in `Y`. Each named
+grouping term selects a covariance and the observations that share it.
 
 ```julia
 using GLLVModels, StatsModels
@@ -82,9 +151,10 @@ Known coordinate redundancy returns the explicit interval status
 
 Grouped Gaussian fits on this page (`GroupedGaussianFit`) retain the training
 response matrix, so in-sample `predict(fit)`, `fitted(fit)`, and `residuals(fit)`
-need no data argument. They return the fixed-effect population mean with random
-effects set to zero. `residuals(fit)` returns observations minus that mean, not
-conditional or standardized residuals. Ungrouped Laplace family routes
+need no data argument. Prediction and fitted values default to the population
+mean. Pass `re_form = :all` to either accessor to include the fitted group
+effects on the training data. `residuals(fit)` subtracts the population mean
+from the observations. Ungrouped Laplace family routes
 (for example `fit_gllvm(Y; family=Poisson(), K=k)` without `grouping=`) do not
 store `Y` on the fit object; use `predict(fit, Y)`, `fitted(fit, Y)`, and
 `residuals(fit, Y)` there. For new grouped observations, pass a complete

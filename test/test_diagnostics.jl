@@ -145,11 +145,15 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         end
         fit_logit = fit_ordinal_gllvm(Y; K = K, link = GLLVModels.LogitLink())
         r_logit = GLLVModels.check_auto_residual(fit_logit)
+        @test GLLVModels.check_auto_residual(fit_logit; rule = :gllvmtmb) ==
+              (status = "ok", messages = String[])
         @test r_logit.coherent
         @test !r_logit.ordinal_probit
 
         fit_probit = fit_ordinal_gllvm(Y; K = K, link = GLLVModels.ProbitLink())
         r_probit = GLLVModels.check_auto_residual(fit_probit)
+        @test GLLVModels.check_auto_residual(fit_probit; rule = :gllvmtmb) ==
+              (status = "ok", messages = String[])
         @test !r_probit.coherent
         @test r_probit.ordinal_probit
         @test !isempty(r_probit.messages)

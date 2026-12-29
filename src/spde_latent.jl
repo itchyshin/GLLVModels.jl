@@ -105,7 +105,7 @@ end
 function _spde_latent_phi(family, Y::AbstractMatrix, Ntr::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, link::Link,
         A::AbstractMatrix, Qs::AbstractMatrix, U::AbstractMatrix)
-    η = _clamp_eta.(β .+ Λ * (A * U)')
+    η = _clamp_eta.(Ref(link), β .+ Λ * (A * U)')
     μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     ℓ = 0.0
     @inbounds for s in axes(Y, 2), t in axes(Y, 1)
@@ -137,7 +137,7 @@ function _spde_latent_mode(family, Y::AbstractMatrix, Ntr::AbstractMatrix,
     # Fisher-scoring Newton on φ(U) = ℓ_data(U) − ½ Σ_k u_kᵀ Q u_k.
     for _ in 1:maxiter
         Z  = A * U                                   # M×K site scores
-        η  = _clamp_eta.(β .+ Λ * Z')                # p×M
+        η  = _clamp_eta.(Ref(link), β .+ Λ * Z')                # p×M
         μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         S  = _glm_score.(Ref(family), μ, Ntr, me, Y) # p×M score wrt η
@@ -226,7 +226,7 @@ function spde_latent_marginal_loglik(family, Y::AbstractMatrix, Ntr::AbstractMat
 
     # Evaluate the Laplace marginal at the mode Û.
     Z  = A * U
-    η  = _clamp_eta.(β .+ Λ * Z')
+    η  = _clamp_eta.(Ref(link), β .+ Λ * Z')
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     # Log-det curvature. This kernel builds its own Hessian and logdet, so the

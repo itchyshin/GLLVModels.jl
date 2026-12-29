@@ -17,8 +17,8 @@
 # Julia's own ZIPoisson / ZINB / ZIB fitters (src/families/twopart.jl) share the
 # mixture and the per-trait intercept-only zero part, but differ in ways that change
 # the fitted numbers, so the R names do NOT route to them:
-#   * all three use the expected (Fisher) count weight in the Laplace log-determinant
-#     (the TWOPART_KNOWN_OPEN census gap in test/test_curvature_census.jl);
+#   * these R family names fix the Laplace curvature to observed; the native
+#     two-part routes also allow an explicit Fisher-curvature option;
 #   * ZINB uses ONE shared scalar dispersion r across traits (R: one phi per trait);
 #   * ZIB uses ONE shared scalar trials count N (R: per-row trials) and admits N = 1.
 # The R-named route below reuses the two-part mode search (`_twopart_mode_search`)
@@ -70,48 +70,81 @@ default_link(::ZiPoisson) = LogLink()
 default_link(::ZiNbinom2) = LogLink()
 default_link(::ZiBinomial) = LogitLink()
 
+_zi_link_name(::Union{ZiPoisson,ZiNbinom2}) = "log"
+_zi_link_name(::ZiBinomial) = "logit"
+
+# R's family constructor can describe links that its fitter does not admit.
+struct _ZiLinkDescriptor{F<:_ZiTwinFamily}
+    family::F
+    link::String
+end
+
+function Base.show(io::IO, descriptor::_ZiLinkDescriptor)
+    print(io, _zi_rname(descriptor.family), "(link = ", repr(descriptor.link), ")")
+end
+
 function _zi_check_link(fam::_ZiTwinFamily, link)
-    want = default_link(fam)
-    link isa typeof(want) && return nothing
-    throw(ArgumentError(
-        "$(_zi_rname(fam)): only the $(nameof(typeof(want))) link is supported " *
-        "(as in gllvmTMB); got $(nameof(typeof(link)))."))
+    expected = _zi_link_name(fam)
+    if link isa typeof(default_link(fam)) ||
+       (link isa Union{AbstractString,Symbol} && String(link) == expected)
+        return nothing
+    end
+    received = link isa Union{AbstractString,Symbol} ? repr(String(link)) : nameof(typeof(link))
+    throw(ArgumentError("$(_zi_rname(fam)): only the $expected link is supported; got $received."))
+end
+
+_reject_zi_link_descriptor(::Any) = nothing
+_reject_zi_link_descriptor(descriptor::_ZiLinkDescriptor) =
+    _zi_check_link(descriptor.family, descriptor.link)
+
+function _zi_family_descriptor(family::_ZiTwinFamily, link)
+    if link isa Union{AbstractString,Symbol}
+        name = String(link)
+        name == _zi_link_name(family) && return family
+        name in ("logit", "probit", "cauchit", "cloglog", "identity", "log", "sqrt", "1/mu^2", "inverse") ||
+            throw(ArgumentError("$(_zi_rname(family)): unrecognized link $(repr(name))."))
+        return _ZiLinkDescriptor(family, name)
+    end
+    _zi_check_link(family, link)
+    return family
 end
 
 """
-    zi_poisson(; link = LogLink()) -> ZiPoisson
+    zi_poisson(; link = LogLink())
+    zi_poisson(link)
 
 Julia twin of gllvmTMB's `zi_poisson()`: a true zero-inflation mixture
 `P(y=0) = zi + (1-zi) Pois(0 | mu)`, `P(y=k>0) = (1-zi) Pois(k | mu)`, with
 `mu = exp(beta_t + Lambda_t' z)` and a per-trait, intercept-only structural-zero
 probability `zi_t = logistic(logit_zi_t)` (no covariates and no latent loadings
-on the zero part). Only the log link is admitted, as in R.
+on the zero part). Use `"log"`, `:log`, or `LogLink()` for a fit. Other link
+names recognized by R can be recorded in a family descriptor. `gllvm`
+refuses these links when fitting.
 
 ```julia
-fit = fit_gllvm(Y; family = zi_poisson(), K = 1)
+fit = gllvm(@formula(value ~ 1), Y, (;); family = zi_poisson(link = "log"), K = 1)
 fit.zi        # per-trait structural-zero probability (R: fit\$report\$zi)
 ```
 """
-function zi_poisson(; link = LogLink())
-    _zi_check_link(ZiPoisson(), link)
-    return ZiPoisson()
-end
+zi_poisson(; link = LogLink()) = zi_poisson(link)
+zi_poisson(link) = _zi_family_descriptor(ZiPoisson(), link)
 
 """
-    zi_nbinom2(; link = LogLink()) -> ZiNbinom2
+    zi_nbinom2(; link = LogLink())
+    zi_nbinom2(link)
 
 Julia twin of gllvmTMB's `zi_nbinom2()`: the [`zi_poisson`](@ref) mixture with an
 NB2 count kernel, `Var = mu + mu^2/phi_t`, one dispersion `phi_t` per trait (the
 convention of gllvmTMB's plain `nbinom2()`; R reuses the same `log_phi_nbinom2`
-vector). Only the log link is admitted.
+vector). Fitting admits `"log"`, `:log`, or `LogLink()`. Other known R
+link names can be recorded as in [`zi_poisson`](@ref).
 """
-function zi_nbinom2(; link = LogLink())
-    _zi_check_link(ZiNbinom2(), link)
-    return ZiNbinom2()
-end
+zi_nbinom2(; link = LogLink()) = zi_nbinom2(link)
+zi_nbinom2(link) = _zi_family_descriptor(ZiNbinom2(), link)
 
 """
-    zi_binomial(; link = LogitLink()) -> ZiBinomial
+    zi_binomial(; link = LogitLink())
+    zi_binomial(link)
 
 Julia twin of gllvmTMB's `zi_binomial()`: the zero-inflation mixture over a
 `Binomial(N_ti, p)` count, `p = logistic(beta_t + Lambda_t' z)`, with trials
@@ -119,12 +152,11 @@ Julia twin of gllvmTMB's `zi_binomial()`: the zero-inflation mixture over a
 the fitter). As in R, every trait needs at least one observation with
 `N_ti >= 2`: with single-trial (0/1) data `P(y=1) = (1-zi) p` does not separate
 `zi` from `p`, and the fit is refused with `Binomial()` named as the
-alternative. Only the logit link is admitted.
+alternative. Fitting admits `"logit"`, `:logit`, or `LogitLink()`.
+Other known R link names can be recorded as in [`zi_poisson`](@ref).
 """
-function zi_binomial(; link = LogitLink())
-    _zi_check_link(ZiBinomial(), link)
-    return ZiBinomial()
-end
+zi_binomial(; link = LogitLink()) = zi_binomial(link)
+zi_binomial(link) = _zi_family_descriptor(ZiBinomial(), link)
 
 # ---------------------------------------------------------------------------
 # Per-cell markers for the two-part substrate. Each carries the constants the
@@ -287,6 +319,13 @@ function zi_marginal_loglik_laplace(family::_ZiTwinFamily, Y::AbstractMatrix,
     return acc
 end
 
+struct _ZiTrainingGrid
+    values::Matrix{Float64}
+    responses::Vector{String}
+    units::Vector{String}
+    unit_column::Symbol
+end
+
 """
     ZiFit
 
@@ -324,7 +363,14 @@ struct ZiFit
     iterations::Int
     min_site_eigen::Float64
     eigmin_floor::Float64
+    training::Union{Nothing,_ZiTrainingGrid}
 end
+
+# Fits constructed from a matrix or other fitted coordinates have no named grid.
+ZiFit(family, β, Λ, logit_zi, zi, phi, trials, loglik, converged, iterations, min_site_eigen,
+      eigmin_floor) =
+    ZiFit(family, β, Λ, logit_zi, zi, phi, trials, loglik, converged, iterations, min_site_eigen,
+          eigmin_floor, nothing)
 
 # Positional compatibility constructor (11 positional args, the prior field list):
 # those fits were made before the floor was recorded, so they carry the default.

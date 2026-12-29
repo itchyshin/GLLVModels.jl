@@ -126,9 +126,9 @@ function c1b_julia_update_observation(rec)
     changed = merge(tbl, (value = Float64.(u["changed_value"]),))
     override = update(f; data = changed)
     attempt(thunk) = try
-        thunk(); (raised = false, returned = true, type = "")
+        thunk(); (raised = false, returned = true, type = "", message = "")
     catch e
-        (raised = true, returned = false, type = string(typeof(e)))
+        (raised = true, returned = false, type = string(typeof(e)), message = sprint(showerror, e))
     end
     unnamed = attempt(() -> update(f, changed))
     # An ordinary fit: the same responses as a traits x units matrix (units = series x occasion).
@@ -140,7 +140,7 @@ function c1b_julia_update_observation(rec)
            override = (returned = override isa TemporalGaussianFit, loglik = override.loglik, response = copy(override.y)),
            changed_response = Float64.(u["changed_value"]),
            unnamed = (raised = unnamed.raised, returned = unnamed.returned),
-           nocall = (raised = nocall.raised, returned = nocall.returned))
+           nocall = (raised = nocall.raised, returned = nocall.returned, message = nocall.message))
     return obs, (unnamed = unnamed.type, nocall = nocall.type)
 end
 

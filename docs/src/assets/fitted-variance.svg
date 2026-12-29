@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="550" height="383"
+viewBox="0 0 550 383" role="img" aria-label="Variance partition by response"><title>Variance partition by response</title>
+<rect width="550" height="383" fill="white"/>
+<g font-family="sans-serif" font-size="13" fill="#2B2B2B">
+<text x="20" y="28" font-size="19" font-weight="bold">Variance partition by response</text>
+<line x1="75.0" x2="75.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="75.0" y="215" text-anchor="middle">0%</text>
+<line x1="157.5" x2="157.5" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="157.5" y="215" text-anchor="middle">25%</text>
+<line x1="240.0" x2="240.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="240.0" y="215" text-anchor="middle">50%</text>
+<line x1="322.5" x2="322.5" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="322.5" y="215" text-anchor="middle">75%</text>
+<line x1="405.0" x2="405.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="405.0" y="215" text-anchor="middle">100%</text>
+<text class="variance-response" x="66" y="104.0" text-anchor="end" dominant-baseline="middle">c</text>
+<text class="variance-response" x="66" y="140.0" text-anchor="end" dominant-baseline="middle">b</text>
+<text class="variance-response" x="66" y="176.0" text-anchor="end" dominant-baseline="middle">a</text>
+<rect class="variance-segment" x="257.97925894372116" y="163.04" width="147.02074105627887" height="25.919999999999998" fill="#0072B2" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="224.7083385545816" y="127.04" width="180.2916614454184" height="25.919999999999998" fill="#0072B2" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="326.12972414275" y="91.04" width="78.87027585725" height="25.919999999999998" fill="#0072B2" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="157.62857889719663" y="163.04" width="100.35068004652456" height="25.919999999999998" fill="#56B4E9" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="224.7083385545816" y="127.04" width="0.0" height="25.919999999999998" fill="#56B4E9" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="231.34093712435717" y="91.04" width="94.78878701839285" height="25.919999999999998" fill="#56B4E9" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="121.11077149201711" y="163.04" width="36.51780740517951" height="25.919999999999998" fill="#D55E00" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="142.50941408363826" y="127.04" width="82.19892447094331" height="25.919999999999998" fill="#D55E00" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="128.89097024120693" y="91.04" width="102.44996688315022" height="25.919999999999998" fill="#D55E00" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="75.00023226639718" y="163.04" width="46.110539225619924" height="25.919999999999998" fill="#E69F00" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="75.00043617452232" y="127.04" width="67.50897790911597" height="25.919999999999998" fill="#E69F00" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="75.00041467089757" y="91.04" width="53.89055557030936" height="25.919999999999998" fill="#E69F00" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="75.0" y="163.04" width="0.0002322663971795028" height="25.919999999999998" fill="#6B6B6B" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="75.0" y="127.04" width="0.0004361745223185181" height="25.919999999999998" fill="#6B6B6B" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="75.0" y="91.04" width="0.0004146708975720088" height="25.919999999999998" fill="#6B6B6B" stroke="white" stroke-width="0.5"/>
+<rect x="20" y="237" width="12" height="12" fill="#0072B2"/>
+<text x="39" y="247">Shared between-unit</text>
+<rect x="20" y="256" width="12" height="12" fill="#56B4E9"/>
+<text x="39" y="266">Unique between-unit</text>
+<rect x="20" y="275" width="12" height="12" fill="#D55E00"/>
+<text x="39" y="285">Shared within-unit</text>
+<rect x="20" y="294" width="12" height="12" fill="#E69F00"/>
+<text x="39" y="304">Unique within-unit</text>
+<rect x="20" y="313" width="12" height="12" fill="#6B6B6B"/>
+<text x="39" y="323">Residual</text>
+<text x="20" y="369">Proportions use total fitted variance, including observation variance.</text></g></svg>

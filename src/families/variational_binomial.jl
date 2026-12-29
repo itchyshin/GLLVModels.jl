@@ -305,6 +305,10 @@ lower bound on the true log-marginal), so it is directly comparable across VA fi
 but sits slightly below the Laplace `loglik` for the same data. The ELBO is derived
 for the logit link only: any other `link` throws `ArgumentError`.
 
+`gh_nodes` sets the Gauss–Hermite quadrature order and defaults to 20.
+The ordinary wide research route `gllvm(...; integration = :va)`
+uses order 7 and labels its objective as an ELBO.
+
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
 derived from those cells (a one-time `@info`) and unobserved cells are dropped
 from the ELBO. Pass `mask` to drop additional cells.
@@ -313,8 +317,11 @@ function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
         N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, K::Integer,
         link::Link = LogitLink(),
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        maxiter::Integer = 100, tol::Real = 1e-9, mask = nothing)
+        maxiter::Integer = 100, tol::Real = 1e-9, mask = nothing,
+        gh_nodes::Integer = 20)
     _va_require_canonical_link("fit_binomial_gllvm_va", link, LogitLink())
+    gh_nodes > 0 && !(gh_nodes isa Bool) ||
+        throw(ArgumentError("gh_nodes must be a positive integer"))
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
@@ -336,7 +343,7 @@ function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
     end
 
     θ0 = vcat(β0, pack_lambda(Λ0))
-    xs, ws = _gauss_hermite(20)
+    xs, ws = _gauss_hermite(gh_nodes)
     # Combined objective/gradient: ONE inner-solve pass per evaluation. The outer
     # gradient is exact via the envelope theorem (∂ELBO/∂(m,v)=0 at the inner
     # optimum), eliminating the finite-difference factor of ~2·length(θ).

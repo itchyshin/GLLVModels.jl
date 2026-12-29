@@ -1,7 +1,6 @@
 # Usage: julia --startup-file=no --project=ENV gaussian_sigma.jl matched-gaussian.csv matched-vp.csv
 using DelimitedFiles, GLLVModels, LinearAlgebra, Test
 
-const SigmaR = GLLVModels.R
 fixtures = copy(ARGS)
 @test length(fixtures) == 2
 
@@ -10,18 +9,18 @@ function read_fixture(name)
     return NamedTuple{Tuple(Symbol.(vec(header)))}(Tuple(eachcol(values)))
 end
 
-@testset "Qualified one-tier Gaussian covariance" begin
+@testset "Wide one-tier Gaussian covariance" begin
     for with_unique in (false, true)
         file = fixtures[1 + Int(with_unique)]
         recipe = with_unique ?
             :(traits(a, b, c, d) ~ 1 + latent(1 | id, unique = true)) :
             :(traits(a, b, c) ~ 1 + latent(1 | id, unique = false))
         data = read_fixture(file)
-        fit = SigmaR.gllvm(recipe, data; unit = "id")
+        fit = gllvm(recipe, data; unit = "id")
         @test fit.fit.converged
-        total = SigmaR.extract_Sigma(fit)
-        shared = SigmaR.extract_Sigma(fit; part = "shared")
-        unique_part = SigmaR.extract_Sigma(fit; part = "unique")
+        total = extract_Sigma(fit)
+        shared = extract_Sigma(fit; part = "shared")
+        unique_part = extract_Sigma(fit; part = "unique")
         @test keys(total) == (:Sigma, :R, :level, :part, :note)
         @test keys(shared) == (:Sigma, :level, :part, :note)
         @test keys(unique_part) == (:s, :level, :part, :note)
@@ -29,12 +28,12 @@ end
         @test total.Sigma.rownames == fit.traits
         @test total.Sigma.colnames == Tuple(fit.traits)
         @test Matrix(total.Sigma) ≈ Matrix(shared.Sigma) + Diagonal(unique_part.s)
-        @test SigmaR.extract_Sigma(fit; part = "psi") == unique_part
-        @test SigmaR.extract_Sigma(fit; link_residual = "none") == total
-        @test SigmaR.extract_Sigma(fit; level = "unit_obs") === nothing
-        @test_throws ArgumentError SigmaR.extract_Sigma(fit; level = "phy")
-        @test_throws ArgumentError SigmaR.extract_Sigma(fit; part = "incorrect")
-        @test_throws ArgumentError SigmaR.extract_Sigma(fit; link_residual = "incorrect")
+        @test extract_Sigma(fit; part = "psi") == unique_part
+        @test extract_Sigma(fit; link_residual = "none") == total
+        @test extract_Sigma(fit; level = "unit_obs") === nothing
+        @test_throws ArgumentError extract_Sigma(fit; level = "phy")
+        @test_throws ArgumentError extract_Sigma(fit; part = "incorrect")
+        @test_throws ArgumentError extract_Sigma(fit; link_residual = "incorrect")
         if with_unique
             residual_variance = abs2(fit.fit.fixed_residual_sd)
             @test unique_part.s["a"] == fit.fit.ψ²[1]

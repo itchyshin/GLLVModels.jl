@@ -2,16 +2,33 @@
 
 A GLLVM links its latent factors to the responses through a **response family**
 and a **link**. GLLVModels.jl follows the Julia convention (as in GLM.jl): the family
-is a `Distributions.jl` distribution, chosen with the `family =` keyword to
-`fit_gllvm`.
+is a `Distributions.jl` distribution or a GLLVModels family marker. Select it
+with the `family` keyword to `gllvm`.
 
-## The unified entry point
+## Fit a model with `gllvm`
+
+Use `y ~ 1` to estimate a separate mean for each Gaussian response.
+Here `Y` is a response-by-unit matrix, and two latent factors share
+one observation residual variance.
 
 ```julia
 using GLLVModels, Distributions
 
-# Gaussian responses (continuous) — exact closed-form marginal
-fit_gllvm(Y;  family = Normal(),   K = 2)
+fit = gllvm(@formula(y ~ 1), Y, NamedTuple(); family = Normal(), K = 2)
+```
+
+For table inputs, see the [Gaussian quick start](quickstart.md),
+the [paired Poisson](gllvmtmb-parity.md#fit-and-predict-a-wide-poisson-model)
+and [binomial](gllvmtmb-parity.md#fit-and-predict-wide-binomial-trial-counts)
+formulas, and the [paired Beta example](#Fit-the-same-proportions-from-long-and-wide-data).
+Each shows the matching wide and long calls.
+
+## Matrix fitting by family
+
+The supported `fit_gllvm` matrix calls below use each family’s native defaults.
+
+```julia
+using GLLVModels, Distributions
 
 # Binary / binomial responses — Laplace marginal
 fit_gllvm(Yb; family = Binomial(), K = 2, link = LogitLink())
@@ -196,13 +213,36 @@ For count data (`Y` a `p × n` integer matrix). Uses a log link and a Laplace
 marginal. Poisson GLLVMs are a natural starting point for species-abundance
 matrices before considering overdispersion.
 
-### Zero-truncated Poisson — `TruncatedPoisson()`
+### Zero-truncated Poisson — `truncated_poisson()`
 
 
 ```julia
-fit = fit_gllvm(Yc; family = TruncatedPoisson(), K = 2)   # counts; y ≥ 1; log link on untruncated μ
-fit = fit_truncated_poisson_gllvm(Yc; K = 2)              # same driver, called directly
+fit = gllvm(
+    :(responses(a, b, c) ~ 1 +
+      latent(1 | unit, d = 1, unique = false)),
+    data; unit = :unit, family = truncated_poisson(),
+)
 ```
+
+For the same rank-one fit with one measurement per row, stack the
+response columns into `value` and record their names in `response`.
+Keep the same `unit` for measurements from the same unit.
+
+```julia
+Yc = permutedims(hcat(data.a, data.b, data.c))
+long = (
+    unit = repeat(data.unit, inner = 3),
+    response = repeat(["a", "b", "c"], length(data.unit)),
+    value = vec(Yc),
+)
+fit_long = gllvm(@formula(value ~ 1), long;
+                 K = 1, response = :response, unit = :unit,
+                 family = truncated_poisson())
+```
+
+For separate intercepts without a latent axis, omit the latent term in
+the wide formula or pass `K = 0` in the long call.
+`TruncatedPoisson()` is also accepted as the family.
 
 For counts with **no observable zeros** — e.g. counts recorded only where a
 species was detected at all. The log link applies to the *untruncated*
@@ -232,16 +272,23 @@ split with its own Bernoulli part, whereas `TruncatedPoisson()` has no
 occurrence part at all — it treats zeros as structurally unobservable, not
 as a competing process to be estimated.
 
-Current limits: `TruncatedPoissonFit` is not in the package's Wald
-confidence-interval union, so there is no CI route for this family, and the
-R-bridge arm (`family = "truncated_poisson"`) is no-X only — `X`, `X_lv`,
+Use `predict(fit, Yc; type = :response)` for the underlying rate
+reported by R, and `type = :mean` for the positive-count mean. The
+ordinary Julia Wald call `confint(fit, Yc; method = :wald)` uses the
+original response matrix and any fitted mask or offset. The R-bridge arm (`family = "truncated_poisson"`) is no-X only — `X`, `X_lv`,
 missing-response masks, and CI are loud rejects there rather than silent
 no-ops. The bridge requires finite positive integer responses exactly
 representable as `Int`. Fractional counts and values that would lose precision
 during conversion are rejected before fitting; the bridge never rounds this
 family’s response.
 
-### Right-censored Poisson — `CensoredPoisson()`
+### Right-censored Poisson — `censored_poisson()`
+
+For an intercept-only model on long data, use
+`gllvm(:(cbind(count, flag) ~ 1), data; response = :response, unit = :unit, family = censored_poisson())`.
+A flag of 0 means an exact count, including an exact zero. A flag of 1
+means the value is a right-censoring limit. The ordinary `@formula`
+route accepts `censored = :flag` and an explicit `K`.
 
 
 ```julia
@@ -342,8 +389,18 @@ The marker's `φ` field is a tag payload: `NB1()` and `NB1(2.5)` give the same f
 because `φ` is always estimated and never seeded from the marker. Pass `φ_init` to
 the named fitters to set a starting value.
 
-### Zero-truncated Negative Binomial (NB2) — `TruncatedNegBin2()`
+### Zero-truncated Negative Binomial (NB2) — `truncated_nbinom2()`
 
+Use `gllvm(:(responses(a, b) ~ 1), data; unit = :unit, family = truncated_nbinom2())`
+to fit separate intercepts and dispersions for the response columns, as in
+gllvmTMB. Add `latent(1 | unit, d = 1, unique = false)` for a one-axis fit.
+The checked wide formulas allow missing responses and a known `offset`.
+Use `disp_group = nothing` on the wide route for a shared dispersion.
+
+The existing `@formula` and matrix routes still use shared dispersion by
+default for this family. Set `disp_group = :species` there for one dispersion
+per response. With the original response matrix, `predict(fit, Y)` gives the
+underlying NB2 mean. Use `type = :mean` for the mean among positive counts.
 
 ```julia
 fit = fit_gllvm(Yc; family = TruncatedNegBin2(), K = 2)   # counts, y ≥ 1; shared r
@@ -482,17 +539,81 @@ for this family.
 
 ### Beta — `Beta()`
 
-```julia
-fit = fit_gllvm(Yp; family = Beta(), K = 2)   # per-species φ (default)
+For proportions strictly inside (0, 1), such as cover fractions, the
+Beta family has mean `μ` and precision `φ`. Its variance is
+`μ(1 − μ) / (1 + φ)`.
+
+#### Fit the same proportions from long and wide data
+
+Download [beta-proportions.csv](assets/beta-proportions.csv) with 60 units and
+five responses named `a` through `e`. In long form, each row contains a
+`unit`, a `response` label and its measured `value`. In wide form, each
+unit has one row and the five proportions occupy separate columns. Both
+fits use a logit mean, one latent axis and a separate Beta precision for
+each response.
+
+In R, use `gllvmTMB()` with the long response selector or the wide
+`responses(...)` formula.
+
+```r
+library(gllvmTMB)
+
+long <- read.csv("beta-proportions.csv")
+wide <- reshape(long, idvar = "unit", timevar = "response", direction = "wide")
+names(wide) <- sub("^value\\.", "", names(wide))
+
+long_fit <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+  data = long, response = "response", unit = "unit", family = Beta()
+)
+wide_fit <- gllvmTMB(
+  responses(a, b, c, d, e) ~ 1 + latent(1 | unit, d = 1, unique = FALSE),
+  data = wide, unit = "unit", family = Beta()
+)
+c(long = as.numeric(logLik(long_fit)), wide = as.numeric(logLik(wide_fit)))
 ```
 
-For proportions strictly inside (0,1) — e.g. cover fractions, frequencies.
-The per-observation law is Beta(μφ, (1−μ)φ), so Var = μ(1−μ)/(1+φ). The
-public `fit_gllvm` default estimates **per-species** precision (returns
-`BetaGroupedFit`; vector `fit.φ`), matching gllvmTMB's length-`p` `log_phi_beta`.
-With shared site covariates, the default is [`fit_beta_gllvm_grouped_cov`](@ref)
-(per-trait `φ` + shared `γ`). For a single shared precision, call
-[`fit_beta_gllvm`](@ref) (no-X) or [`fit_gllvm_cov`](@ref) (with X).
+In Julia, use `gllvm()` for either table. The long call uses `K = 1` for
+the same rank and the wide call declares it in the formula.
+
+```julia
+using GLLVModels, DelimitedFiles
+using Distributions: Beta
+
+raw, _ = readdlm("beta-proportions.csv", ',', Any; header = true)
+long = (unit = Int.(raw[:, 1]), response = String.(raw[:, 2]),
+        value = Float64.(raw[:, 3]))
+Y = reshape(long.value, 5, :)
+wide = (unit = unique(long.unit), a = Y[1, :], b = Y[2, :],
+        c = Y[3, :], d = Y[4, :], e = Y[5, :])
+
+long_fit = gllvm(
+    @formula(value ~ 1), long; response = :response, unit = :unit,
+    family = Beta(), K = 1, g_tol = 1e-7, iterations = 800,
+)
+wide_fit = gllvm(
+    :(responses(a, b, c, d, e) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+    wide; unit = :unit, family = Beta(),
+)
+(long = loglikelihood(long_fit), wide = loglikelihood(wide_fit))
+```
+
+The reshape relies on the supplied CSV listing all five responses for each
+unit in the same order. Both layouts give a log likelihood of about
+`173.0705` on these 300 measurements.
+
+#### Matrix inputs and precision
+
+```julia
+fit = fit_gllvm(Yp; family = Beta(), K = 2)
+```
+
+For a response matrix, `fit_gllvm` also estimates one precision per
+response and returns a `BetaGroupedFit` with the precision vector `fit.φ`.
+With shared unit covariates, the default is
+[`fit_beta_gllvm_grouped_cov`](@ref). For a single shared precision, call
+[`fit_beta_gllvm`](@ref) without covariates or [`fit_gllvm_cov`](@ref)
+with covariates.
 
 ### Ordinal — `Ordinal()`
 
@@ -525,12 +646,15 @@ For native `gllvmTMB` bridge parity, use `fit_ordinal_gllvm_pertrait()` (no-X)
 or `fit_ordinal_gllvm_pertrait_cov()` / `@formula`+X / bridge X (shared site-X):
 per-trait cutpoints with τ₁=0 fixed and K−2 free log-spacings, plus shared `γ`
 under X (twin API B). [`ordinal_logit()`](@ref) is the name-twin of
-gllvmTMB's `ordinal_logit()` (family_id 20, gllvmTMB ≥ 0.7.1): it fits the
+gllvmTMB's `ordinal_logit()` (`family_id 20`, gllvmTMB ≥ 0.7.1): it fits the
 identical model through this same per-trait route with `link = LogitLink()`,
 so it changes no numerics, but returns its own [`OrdinalLogit`](@ref) marker
 rather than `Ordinal()` itself, so the link stays pinned — `Ordinal()` carries
 no link of its own, so an explicit `link = ProbitLink()` at the fit call site
-is refused under the `ordinal_logit()` name rather than silently honoured.
+requires the generic `Ordinal()` family or [`ordinal_probit()`](@ref).
+The probit constructor pins the probit link and accepts the string `"probit"`
+or the Julia link object `ProbitLink()`. Both named constructors use the
+per-response cutpoint model.
 The shared-cutpoint `fit_ordinal_gllvm()` route remains a Julia-side
 comparator and is **not** the public X default.
 
@@ -547,6 +671,11 @@ Those intervals target the native Julia `B_lv = Λ * alpha_lv'` product. They do
 not promote per-trait ordinal bridge CI parity.
 
 ### Multinomial — `GLLVModels.Multinomial()`
+
+For a table with one categorical response, use [`multinomial`](@ref)
+with ordinary `gllvm`. The [paired multinomial formula guide](gllvmtmb-parity.md#Fit-one-unordered-categorical-response)
+shows a baseline category and training probabilities. The matrix
+workflow below uses the existing `GLLVModels.Multinomial()` marker.
 
 
 ```julia
@@ -718,7 +847,13 @@ gllvm(@formula(y ~ 1 + temp), Yp, (temp = temp,); family = Gamma(), K = 2)  # sa
       or `:fisher`. This selects the Laplace curvature; the mode-search policy
       stays separate. Comparisons must use the same curvature and power model.
 
-### Lognormal — `Lognormal()`
+### Lognormal — `lognormal()`
+
+Use `gllvm(:(responses(a, b) ~ 1), data; unit = :unit, family = lognormal())`
+for separate response intercepts and a shared residual standard deviation
+on the log scale. Add `latent(1 | unit, d = 1, unique = false)` for a
+one-axis fit with complete measurements. `predict(fit, Y; type = :response)`
+uses the lognormal mean correction.
 
 
 ```julia
@@ -731,7 +866,8 @@ Normal(η, σ²)` with `η = β + Λz`. On the log scale this is exactly the
 Gaussian GLLVM, so `fit_lognormal_gllvm` **reuses the closed-form Gaussian
 fitter** on `log(Y)` rather than a Laplace approximation: per-trait intercepts
 `β_t = mean_s log(Y[t,s])` are removed first, then `fit_gaussian_gllvm`
-estimates `(Λ, σ)` on the centred log scale. The reported `loglik` is on the
+estimates `(Λ, σ)` on the centred log scale if a latent axis is present.
+At rank zero, residual variance is the mean squared centred log response. The reported `loglik` is on the
 *y*-scale — the Gaussian log-scale marginal plus the change-of-variables
 Jacobian `−Σ log y`.
 
@@ -781,6 +917,30 @@ unsupported. It refuses `mask` and `lambda_constraint`: a `LognormalFit` does no
 record pins, so its intervals would treat pinned loadings as parameters. Fit a
 confirmatory model to the centred `log(Y)` with `fit_gaussian_gllvm(...;
 lambda_constraint = M)` instead.
+
+### Exponential — `exponential()`
+
+Use `gllvm(:(responses(a, b) ~ 1), data; unit = :unit, family = exponential())`
+for separate log means on positive continuous responses. Add
+`latent(1 | unit, d = 1, unique = false)` for a shared latent axis.
+The model has Gamma shape one. The native `Exponential()` marker
+fits the same model. Pinned R refuses a nonzero exponential offset on
+these fits. The new quoted Julia wide path follows that restriction.
+The Julia matrix and long-data fitters retain their existing offset support.
+
+### Generalized gamma — `gengamma()`
+
+The Julia and R constructors share the default `gengamma()` and the
+explicit calls `gengamma(link = "log")`, `gengamma(link = "identity")` and
+`gengamma(link = "inverse")`. Julia also accepts its existing positional
+link names and link objects. The pinned R constructor accepts other
+recognized R link strings, including `"logit"`, while Julia restricts
+the family to its three supported links.
+
+The constructor describes a Prentice generalized gamma family. The
+checked R and Julia formula fitters both refuse this family. Julia's
+experimental [`fit_gengamma_independent`](@ref) fits a separate model
+for each response with no latent factors.
 
 ### Tweedie — `fit_tweedie_gllvm`
 
@@ -1238,6 +1398,65 @@ probability), `:positive` / `:mean` (the value-part mean), and `:response` (the
 unconditional mean). `residuals` gives randomized-quantile (Dunn–Smyth) residuals
 under the correct two-part CDF.
 
+### [Tail-adjusted beta cover](@id tail-adjusted-beta-cover)
+
+Use [`tab`](@ref) for measured proportions whose tails are recorded as exact
+zeros and ones. Set `delta` to the known recording threshold in proportion
+units. Interior measurements must fall within `[delta, 1 - delta]`. Use
+[`zi_tab`](@ref) to estimate an additional probability of zero for each
+response. `zitab` is an alias for `zi_tab`.
+
+The ordinary `gllvm` formula supports these families with a logit link,
+fixed effects and complete predictors. Use `responses(...)` for wide data,
+or `response` and `unit` selectors for long data. See the
+[paired cover example](gllvmtmb-parity.md#paired-tab-cover) for both formats.
+
+`fitted(fit)` gives expected recorded cover. On the link scale,
+`predict(fit; type = :link)` gives the underlying beta mean predictor.
+Julia uses link scale by default for `predict`. Set `type = :response`
+for expected cover on new data. Supply the response label column on
+new data along with the predictors.
+
+Use `residuals(fit; scale = :uniform, seed = 94)` to inspect the randomized
+CDF residual and its two bounds. `simulate(fit; nsim = 2, seed = 82)` draws
+two columns on the fitted rows. To keep unmeasured response positions,
+set `missing = miss_control(response = "include")` when fitting. With
+non-unit weights, point estimates and predictions remain available.
+Likelihood-based criteria and fixed-effect Wald inference require unit
+weights.
+
+```@docs
+tab
+zi_tab
+```
+
+## Constructor-only families
+
+The following ordinary Julia constructors describe the same requests as
+their named R counterparts. On the pinned multivariate formula routes,
+both fitters refuse the model. Use `family(descriptor)` to inspect the
+recorded links and any mixture probability. The [paired wide and long
+examples](gllvmtmb-parity.md#paired-constructor-only-families) show a
+Gamma-mixture descriptor and the fit error on both layouts.
+
+`GLLVModels.linkfun` and `GLLVModels.linkinv` evaluate the descriptor's
+links. For a Delta descriptor, supply `component = 1` for occurrence
+or `component = 2` for the positive part. For a truncated negative
+binomial inverse mean, supply its dispersion with `phi`.
+
+```@docs
+gamma_mix
+lognormal_mix
+nbinom2_mix
+truncated_nbinom1
+delta_beta
+delta_gamma_mix
+delta_gengamma
+delta_lognormal_mix
+delta_truncated_nbinom1
+delta_truncated_nbinom2
+```
+
 ### ZIP / ZINB / ZIB — Julia-beyond, evidenced by recovery not parity
 
 `fit_zip_gllvm`, `fit_zinb_gllvm`, and `fit_zib_gllvm` are **Julia-beyond**
@@ -1280,41 +1499,68 @@ zero-inflation only, evaluated point-estimate bias/RMSE and the fitter's own
 convergence diagnostic — **no coverage or SE evaluation was done**, so it says
 nothing about interval calibration for any of the three families.
 
-### `zi_poisson()` / `zi_nbinom2()` / `zi_binomial()` — gllvmTMB twins (P1)
+### Zero-inflated Poisson, NB2, and binomial
 
-gllvmTMB 0.7.1 (commit `9539352f6`, the P1 pin) exports `zi_poisson()`,
-`zi_nbinom2()` and `zi_binomial()`. The same names in GLLVModels.jl fit R's
-model, not the Julia fitters above:
+The R family names `zi_poisson()`, `zi_nbinom2()`, and `zi_binomial()` are
+available in ordinary Julia `gllvm`. Use complete responses with one
+loadings-only latent term. The [paired guide](gllvmtmb-parity.md#fit-wide-zero-inflated)
+shows both packages on the same input.
 
 ```julia
-fit = fit_gllvm(Y; family = zi_poisson(), K = 1)
-fit = fit_gllvm(Y; family = zi_nbinom2(), K = 1)
-fit = fit_gllvm(Y; family = zi_binomial(), K = 1, trials = N)  # N: p×n trials
-fit.zi     # per-trait structural-zero probability (R: fit$report$zi)
-fit.phi    # zi_nbinom2 only: per-trait NB2 dispersion, Var = μ + μ²/φ
+fit = gllvm(:(responses(a, b, c) ~ 1 + latent(1 | unit, unique = false)),
+            data; unit = :unit, family = zi_poisson(link = "log"))
+fit.zi # per-response structural-zero probability
 ```
 
-R's model is a true zero-inflation mixture with a per-trait, intercept-only
-structural-zero probability (no covariates and no latent loadings on the zero
-part), the count process active at every observation, one NB2 dispersion per
-trait, and binomial trials per observation. A `zi_binomial()` trait whose rows
-all have one trial is refused, as in R: with 0/1 data the structural-zero
-probability and the success probability are not separately identified. The
-Laplace log-determinant uses the observed curvature, as TMB does.
+Fit the same Poisson model from its complete long table with these
+selectors. Each unit has one row for each of the three responses.
 
-How this differs from Julia's own routes, which stay available unchanged:
+```julia
+long = (
+    unit = repeat(data.unit, inner = 3),
+    response = repeat(["a", "b", "c"], length(data.unit)),
+    value = vec(permutedims(hcat(data.a, data.b, data.c))),
+)
+fit_long = gllvm(@formula(value ~ 1), long;
+                 K = 1, response = :response, unit = :unit,
+                 family = zi_poisson(link = "log"))
+```
 
-| | `zi_poisson()` / `zi_nbinom2()` / `zi_binomial()` | `ZIPoisson()` / `ZINegBin()` / `ZIB(N)` |
-|---|---|---|
-| Laplace log-det count weight | observed (as TMB) | expected (Fisher) |
-| NB2 dispersion | one per trait | one shared across traits |
-| binomial trials | per observation, `N = 1` traits refused | one shared integer `N`, `N = 1` admitted |
-| covariates on the count part | not offered | `_cov` fitters |
+Use `zi_nbinom2()` in both fits for the NB2 model. For binomial counts,
+stack the successes in the same way. Pass a response-by-unit trial
+matrix in the order of the sorted response and unit labels. In this
+example the wide columns `a`, `b`, and `c` hold the successes,
+`af`, `bf`, and `cf` hold the failures, and `data.unit` is sorted.
 
-On the ZIP twin fixture the Julia `ZIPoisson` marginal evaluated at R's optimum
-is 3.62 log-likelihood units away from R's logLik, while the `zi_poisson()`
-route matches to 1.4e-8 (optimum against optimum). Twin evidence:
-`test/test_zi_twin.jl` (which also carries the R-pinned NB2 breakdown datasets);
+```julia
+fit_binomial = gllvm(
+    :(responses(a = cbind(a, af), b = cbind(b, bf), c = cbind(c, cf)) ~
+      1 + latent(1 | unit, d = 1, unique = false)),
+    data; unit = :unit, family = zi_binomial(),
+)
+trials = permutedims(hcat(data.a + data.af, data.b + data.bf, data.c + data.cf))
+fit_binomial_long = gllvm(
+    @formula(value ~ 1), long;
+    K = 1, response = :response, unit = :unit, family = zi_binomial(), trials,
+)
+```
+
+The Poisson and NB2 fits admit `"log"`, `:log`, and `LogLink()`. The
+binomial fit admits `"logit"`, `:logit`, and `LogitLink()`. Like R, a
+constructor can record another recognized link name. The fit then checks
+whether the family supports that link. Link-object calls still check
+admission when constructing the family.
+
+Each response has its own intercept-only structural-zero probability and
+NB2 has one dispersion per response. For grouped binomial trials, supply
+`cbind(successes, failures)` for each response. Each response needs at
+least one observation with two or more trials to identify the structural
+zero probability separately from the success probability. The Laplace
+log-determinant uses observed curvature.
+
+The pinned cross-engine fits use
+`tools/r_oracle/zi_current_pin.R` and `.jl`. The earlier P1 checks and NB2
+breakdown cases remain in `test/test_zi_twin.jl`. The
 known-DGP recovery: `test/test_zi_recovery.jl`. Recovery has been shown only for
 loadings with `|λ| <= 0.6` (p = 4, n = 350, K = 1). With stronger loadings
 (`|λ|` from 0.8 to 1.8, Poisson, measured on three draws) the default starts of both
@@ -1350,6 +1596,21 @@ Only the no-covariate model is offered on this route. `predict`, `fitted`,
 not wired for it yet. For `zi_binomial()`, `getLV`, `residuals` and
 `predict` (except `type = :zeroinfl`) use the trials stored on the fit, so they
 need a `Y` of the training size.
+
+For the R training prediction scale, use `predict(fit; y = Y,
+rule = :gllvmtmb, type = :response)`. In grouped binomial this gives the
+success probability including structural zeros. Julia's native response
+is the expected success count. See the [paired prediction
+example](gllvmtmb-parity.md#predict-zi-training) for the keyed table and
+fixed-effects-only predictions. For a quoted wide fit, the
+[new-data example](gllvmtmb-parity.md#predict-zi-newdata) uses the fitted unit
+column and a `response` column. The fit retains the named training grid
+for conditional predictions. See the [seeded residual example](gllvmtmb-parity.md#zi-quantile-residuals)
+for normal and uniform residuals with explicit response selection.
+The quoted wide fit supplies the original grid. Pass `y` to do the
+same check after fitting from a matrix. The
+[paired simulation example](gllvmtmb-parity.md#zi-simulate-ranks) also checks
+the fitted-row draws and randomized simulation ranks on this route.
 
 ## Extractors
 

@@ -252,7 +252,10 @@ end
         @test err isa ArgumentError
         @test occursin("K must be at most the number of traits", err.msg)
     end
-    @test_throws ArgumentError fit_gaussian_mi_fiml(yk, xkm; K = 0)
+    @test_throws ArgumentError fit_gaussian_mi_fiml(yk, xkm; K = -1)
+    rank_zero = fit_gaussian_mi_fiml(yk, xkm; K = 0)
+    @test size(rank_zero.Λ) == (pk, 0)
+    @test isfinite(rank_zero.logLik)
     fk = fit_gaussian_mi_fiml(yk, xkm; K = pk)
     @test isfinite(fk.logLik) && size(fk.Λ) == (pk, pk)
 end

@@ -8,6 +8,24 @@ grouped here by what they read: the implied covariance structure (`Σ_y` at a
 tier), loadings, and the tier-scoped summaries (communality, correlation,
 proportions, Ω, ICC, repeatability).
 
+## Reports from retained Gaussian fits
+
+For a wide Gaussian fit with `latent(..., unique = false)`, call
+`tidy(fit)` for fixed effects and `summary(fit)` for a detailed report.
+Use `tidy(fit; conf_int = true, conf_level = 0.90)` for 90% Wald intervals.
+A long Gaussian fit made with `keep_data = true` also supports
+`tidy(fit)`. Use `summary(fit; report = true)` for its detailed report.
+
+Compare Gaussian fits on the same observed data using `anova(fit1, fit2)`.
+The comparison uses the retained observation mask, response and unit labels,
+and fixed-effect design. Use a one-axis rank step with the same design for
+the default chi-bar-square approximation, or compare nested fixed effects
+at the same rank for an ordinary chi-square test.
+For an intercept-only Gaussian model, fit `responses(...) ~ 1` on wide
+data or use `K = 0` on the ordinary long formula. Comparing that fit
+with a model that adds its first latent term reports an LRT without a
+rank-test p-value.
+
 ## Tiers, and what "level" means
 
 The `level` keyword selects a source of variation, also called a **tier**.
@@ -21,9 +39,20 @@ do not separate the `:unit` and `:unit_obs` tiers. With `K_W > 0` (or with
 `has_diag = true`, for the diagonal variances) only their sum is
 identified, and a tier-scoped value depends on the starting values. Use
 `level = :site`, `sigma_y_site` or `correlation` for the identified total.
-To separate the tiers, fit repeated observations of each unit with
-`fit_twolevel_gaussian`. The Identifiability section of [Model](model.md)
-gives the details.
+To separate the tiers, fit [repeated observations of each unit](gllvmtmb-parity.md#paired-replicated-gaussian)
+with ordinary `gllvm`, using `unit` and `unit_obs`. The matrix fitter
+`fit_twolevel_gaussian` also accepts repeated observations. The
+Identifiability section of [Model](model.md) gives the details.
+
+Read between- and within-unit covariance with `extract_Sigma(fit;
+level = :unit)` and `extract_Sigma(fit; level = :unit_obs)`.
+The [paired wide and long example](gllvmtmb-parity.md#paired-sigma-bw)
+shows how to read both components. Existing `extract_Sigma_B` and
+`extract_Sigma_W` calls preserve the historical fields. The native
+single-tier `GllvmFit` includes observation variance in its within-unit
+report. Use `rule = :gllvmtmb` to return `nothing` for the absent fitted
+tier. For grouped Beta, `link_residual = :none` selects the latent
+covariance used by R's legacy call.
 
 Choose the denominator to match your biological question:
 
@@ -51,6 +80,11 @@ Choose the denominator to match your biological question:
   On a phylogenetic `GllvmFit`, pass the same `Σ_phy` used to fit so the
   phylogenetic block is `(Λ_phy_aug Λ_phy_augᵀ) .* Σ_phy`. Omitting it
   leaves that block as the loading Gram.
+  The [paired total covariance report](gllvmtmb-parity.md#paired-omega-report)
+  uses `rule = :gllvmtmb` on the supported ordinary fitted unit tier.
+  It returns named covariance and correlation matrices and lists
+  the tiers used. Its `link_residual` option controls the separate
+  link-scale variance for binomial and Poisson responses.
 
 For example, with one latent source and no source-specific diagonal
 variance, `extract_communality(fit)` is `1.0` wherever that source has
@@ -75,6 +109,8 @@ report the fitted split of the diagonal, which is not identified on such a fit.
 
 ```@docs
 extract_Sigma
+extract_Sigma_B
+extract_Sigma_W
 extract_Sigma_table
 extract_loadings
 extract_rotated_loadings
@@ -94,6 +130,67 @@ extract_cutpoints
 extract_ordination
 extract_phylo_signal
 ```
+
+For the ordinary wide Gaussian fit, use `extract_proportions(fit)` for
+the long table or `extract_proportions(fit; format = :wide)` for one row
+per response. The total includes the fitted Gaussian observation variance.
+See the [paired variance plots](@ref fit-variance-views) for the plotted
+variance shares and the separate within-tier communalities.
+
+## Plot fitted covariance against a reference
+
+Use a square reference covariance with one row and column per response.
+Supply the response order when the Julia matrix has no names. The figure
+uses the covariance tier selected by `level`. For wide Gaussian data,
+reuse the fit from the paired [Gaussian workflow](gllvmtmb-parity.md).
+
+```julia
+truth = [2.0 0.23 -0.34; 0.23 1.0 0.41; -0.34 0.41 3.0]
+figure = plot_Sigma_comparison(fit, truth; truth_names = ("c", "b", "a"))
+figure
+```
+
+```r
+truth <- matrix(c(2, .23, -.34, .23, 1, .41, -.34, .41, 3), 3,
+                dimnames = list(c("c", "b", "a"), c("c", "b", "a")))
+plot_Sigma_comparison(fit, truth)
+```
+
+For the fitted field covariance in the [wide and long spatial
+examples](structured-dependence.md), select the spatial tier on either fit
+and supply response names from that model, such as `("t1", "t2", "t3")`.
+Use `style = :scatter` in Julia or `style = "scatter"` in R for an
+estimate-versus-truth plot. The difference segments describe errors
+against the supplied reference. For Julia, reuse `figure.data` to inspect
+the rows behind the drawing.
+
+```@docs
+plot_Sigma_comparison
+```
+
+## Ordinal cutpoint tables
+
+For a per-response ordinal fit, `extract_cutpoints(fit)` returns the
+cutpoint matrix and category counts. Use `format = :table` to report
+the free cutpoints as rows. The first cutpoint of each response is
+fixed at zero and is omitted from the table. A response with two
+categories contributes no rows. On checked unweighted, unpenalized
+Gaussian and ordinary Poisson fits, `extract_cutpoints(fit; format = :r)`
+returns the same typed empty columns as R. A per-response ordinal
+quadrature fit also supports the native cutpoints and the two table
+formats. Its tables report point estimates and leave standard errors
+missing.
+
+```julia
+extract_cutpoints(fit, Y; response_names = ["a", "b", "c"])
+```
+
+Use the fitted response matrix `Y` for Wald standard errors. Supply
+the fitted design `X` for a covariate model and the original mask for
+a masked model, unless missing cells are already marked in `Y`.
+Without `Y`, the point-estimate table has missing standard errors.
+Set `quiet = true` to suppress that note. Use `format = :r` for the
+R table's `trait` column.
 
 ## Multiple correlation with a nominal trait
 
@@ -120,18 +217,33 @@ block spans all `K` latent axes, the result is 1 for every partner whatever the
 data. With `K_W > 0` a `GllvmFit` does not identify the `:unit` tier, so do not
 interpret the result.
 
-## What is not here
+## Residual variance components
 
-`extract_residual_split` exists only for the Gaussian two-level fit
-(`TwoLevelFit`), where σ²_d is zero; the non-Gaussian σ²_d values and the
-`GllvmFit` method are not implemented. `extract_coevolution_modules`'s
-companion accessor is not implemented either;
+`extract_residual_split` reports the implicit distribution or link
+variance and the observation-level diagonal separately. Use
+`rule = :gllvmtmb` for the named report on ordinary wide Gaussian,
+grouped-binomial, log-link Poisson and repeated-occasion Gaussian fits.
+Supply the fitted response grid as `y` for Poisson. A Gaussian
+`TwoLevelFit` keeps its existing integer response indices without
+keywords. See the [paired residual variance example](gllvmtmb-parity.md#paired-residual-split)
+for the component definitions and the observation design.
+
+## Other accessors
+
+For `extract_coevolution_modules`,
 see [Post-fit tables and prediction](postfit-tables.md) for
-`extract_coevolution_modules` itself, and
-[Diagnostics and model comparison](diagnostics.md) for `getREsd`'s replacement
-(`latent_score_sd`, on the [SE and profile machinery](se-profile-machinery.md)
-page), which needed a rename rather than a straight port — R's `getREsd`
-reads TMB random-effect blocks that GLLVModels.jl does not expose the same way.
+`extract_coevolution_modules` itself. For a complete Gaussian fit
+with a unit diagonal, [`getREsd`](@ref) reports the SDs of the unit-by-response
+random effects. See both layouts and the shared-variance option in
+[the independent Gaussian example](gllvmtmb-parity.md#independent-gaussian).
+Use [`latent_score_sd`](@ref) for conditional factor-score SDs.
+
+For a [Gaussian `dep()` fit with a known observation SD](gllvmtmb-parity.md#known-scale-gaussian-dep),
+`extract_Sigma(fit)` reports the full unit-level covariance and
+`GLLVModels.VP(fit)` reports the unit and observation shares.
+`extract_Omega(fit; rule = :gllvmtmb)` reports the same fitted unit
+covariance for this one-tier model. Its link-residual table excludes
+the separate known Gaussian observation SD.
 
 See also: [Covariance & correlation](covariance-correlation.md) ·
 [Confidence intervals](confidence-intervals.md) ·

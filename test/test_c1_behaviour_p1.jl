@@ -15,8 +15,8 @@
 # cli::cli_abort gives rlang_error, Julia's fallback throws ArgumentError), or that the two print
 # the same numbers or the same title text. It compares the printed column labels, the section
 # headings, and the three properties of the refusal named in c1b_refusal_labels. For update() it
-# compares four behaviours (c1b_update_labels); it does not claim R's evaluate = FALSE, R's
-# formula override, or R's "does not retain a public call" refusal have Julia counterparts.
+# compares four behaviours (c1b_update_labels). Deferred evaluation, formula override
+# and a temporal fit that lost its saved call are outside this fixture.
 # For print.gllvmTMB_select_lv it compares the eight column labels and the marker convention; the
 # title line (R: "gllvmTMB latent-rank selection ... selected d"; Julia: "GLLVModels latent-dimension
 # selection ... best K") and the numbers are recorded, not compared. R drops a rank that did not
@@ -91,8 +91,12 @@ include(joinpath(@__DIR__, "fixtures", "c1_behaviour_p1", "helpers.jl"))
         @test jl.override == rl.override
         @test jl.unnamed == rl.unnamed == "signals an error and returns no model"
         @test jl.nocall == rl.nocall == "signals an error and returns no model"
-        # Recorded, not equated: the condition types are engine idioms.
-        @test j_types.unnamed == "MethodError" && j_types.nocall == "MethodError"
+        # The unnamed call has no Julia method. The ordinary fit dispatches to
+        # the prior replay method, which must explain why it cannot replay.
+        @test j_types.unnamed == "MethodError"
+        @test j_types.nocall == "ArgumentError"
+        @test occursin("update requires a temporal fit or a long Gaussian prior-table fit made with keep_data = true",
+                       j.nocall.message)
         @test rec["update"]["unnamed"]["condition_classes"][1] == "rlang_error"
         @test rec["update"]["nocall"]["condition_classes"][1] == "simpleError"
     end

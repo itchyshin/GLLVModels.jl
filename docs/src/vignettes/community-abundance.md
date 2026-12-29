@@ -19,9 +19,9 @@ facilitation, or other species interactions.
 
 !!! warning "Matrix orientation"
     `GLLVModels.jl` uses **species in rows and sites in columns**: a `p × n`
-    response matrix. If your table has sites in rows, transpose it before
-    fitting. The fitted object does not store `Y`, so retain the exact response
-    matrix for the post-fit calls below.
+    response matrix. Keep this orientation when preparing `Y` for a matrix
+    fit or for the post-fit calls below. A wide table for formula fitting
+    has one row per site.
 
 ## The question this model can answer
 
@@ -70,11 +70,59 @@ overdispersion, imperfect detection, or uneven effort.
 
 ## Fit a two-axis Poisson GLLVM
 
+Choose the formula that matches your data layout. All three calls fit
+one intercept per response and two latent axes.
+
+### Wide table
+
+Use one row per site and one count column per species. Select the count
+columns with `responses(...)` and identify sites with `unit`.
+
+```julia
+wide = (
+    unit = 1:n, a = Y[1, :], b = Y[2, :], c = Y[3, :],
+    d = Y[4, :], e = Y[5, :], f = Y[6, :],
+)
+fit_wide = gllvm(
+    :(responses(a, b, c, d, e, f) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    wide; family = Poisson(), unit = :unit,
+)
+```
+
+### Long table
+
+Use one row per site and species. The formula names the count column.
+The `response` and `unit` arguments identify the species and site columns.
+
+```julia
+long = (
+    unit = repeat(1:n; inner = p),
+    response = repeat(["a", "b", "c", "d", "e", "f"], n),
+    value = vec(Y),
+)
+fit_long = gllvm(
+    @formula(value ~ 1), long; family = Poisson(), K = 2,
+    response = :response, unit = :unit,
+)
+```
+
+### Response matrix
+
+Use the original species-by-site matrix `Y`. The empty covariate table
+`NamedTuple()` supplies no site predictors.
+
 ```julia
 fit = gllvm(@formula(y ~ 1), Y, NamedTuple(); family = Poisson(), K = 2)
 
 (converged = fit.converged, loglikelihood = fit.loglik)
 ```
+
+For either table fit, set `fit = fit_wide` or `fit = fit_long` and
+use the same `Y` in the post-fit calls below. For your own wide data,
+use the response columns in formula order and the sites in table order.
+For a long fit, sort the response and unit labels before arranging `Y`.
+For R and Julia syntax side by side, see
+[Fit and predict a Poisson model](../gllvmtmb-parity.md#fit-and-predict-a-wide-poisson-model).
 
 Check `fit.converged` before interpreting a result. If it is `false`, stop:
 do not interpret the ordination or residual associations. First recheck matrix

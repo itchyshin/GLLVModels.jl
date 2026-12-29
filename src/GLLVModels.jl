@@ -203,6 +203,7 @@ include("confint_derived_wald.jl")       # transformed-Wald CIs for bounded deri
 # adds methods to). Additive: the ::GllvmFit methods are unchanged.
 include("link_residual.jl")
 include("extractors.jl")                # extract_*/get* post-fit extractor family (core070 Cluster 1)
+include("r_api_sigma_legacy.jl")         # legacy between- and within-unit covariance names
 include("plot_data.jl")                # plot_Sigma_table / plot_Sigma_heatmap / plot_correlations: plot-ready data twins of gllvmTMB (no plotting dependency). AFTER extractors.jl (extract_Sigma, extract_correlations).
 include("families/nb_grouped_postfit.jl") # predict/fitted/residuals/getResidualCor for NBGroupedFit + NBGroupedCovFit (#555). AFTER extractors.jl (getResidualCor, _canonical_level) and link_residual.jl (_latent_correlation).
 include("families/grouped_cov_postfit.jl") # in-sample predict/fitted for Beta/Gamma/Ordinal grouped cov fits (#1529).
@@ -317,6 +318,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        transformed_wald_ci_derived, correlation_wald_ci, communality_wald_ci,
        icc_wald_ci, phylo_signal_wald_ci,
        standardized_loading_wald_ci, raw_loading_wald_ci, loading_ci, flag_unreliable_loadings,
+       plot_loadings_confidence_eye,
        loading_profile_exploratory, loading_profile,
        confirmatory_lambda, suggest_lambda_constraint, suggest_lambda_constraints,
        profile_ci_total_variance, profile_ci_phylo_signal,
@@ -325,7 +327,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        profile_phylo_signal,
        ppca_init, em_fa,
        sigma_y_site, communality, correlation, phylo_signal, link_residual,
-       extract_Sigma, extract_Sigma_table, extract_loadings, extract_rotated_loadings,
+       extract_Sigma, extract_Sigma_B, extract_Sigma_W, extract_Sigma_table, extract_loadings, extract_rotated_loadings,
        extract_communality, extract_correlations, extract_cross_correlations,
        extract_residual_cov, extract_residual_cor, getResidualCov, getResidualCor,
        extract_ordination, extract_cutpoints, extract_proportions, extract_residual_split, extract_phylo_signal,
@@ -385,7 +387,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        gengamma, GenGamma, GenGammaFit, gengamma_logpdf,
        gengamma_independent_loglik, fit_gengamma_independent,
        Multinomial, MultinomialFit, fit_multinomial_gllvm,
-       Ordinal, ordinal_logit, OrdinalLogit, fit_ordinal_gllvm, OrdinalFit,
+       Ordinal, ordinal_logit, OrdinalLogit, ordinal_probit, OrdinalProbit, fit_ordinal_gllvm, OrdinalFit,
        fit_ordinal_gllvm_pertrait, OrdinalPerTraitFit,
        fit_ordinal_gllvm_pertrait_cov, OrdinalPerTraitCovFit,
        fit_gamma_gllvm, GammaFit,
@@ -447,11 +449,12 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        extract_lv_effects, lv_effects, predict_spatial, extract_latent_scores,
        coef_table, GllvmCoefTable, select_lv, LVSelection,
        column_coef, phylo_coef, animal_coef, kernel_coef, spatial_coef,
+       slope, phylo_slope, animal_slope, spatial_slope,
        ColumnCoefTerm, ColumnCoefTable, GaussianColumnCoefFit, fit_gaussian_column_coef,
        gllvm_anova, GllvmAnovaTable,
        cv_gllvm, CVResult,
        StatsAPI, coef, vcov, nobs, dof, loglikelihood, stderror, coeftable,
-       predict, fitted, residuals, aic, bic, simulate,
+       predict, fitted, residuals, aic, bic, sigma, simulate,
        bridge_fit, bridge_capabilities,
        gllvmTMB_check_consistency, gllvmTMB_diagnose, check_gllvmTMB,
        screen_control, screen_gllvmtmb, screen_gllvmTMB, screen_table,
@@ -462,7 +465,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        predictive_check, confint_inspect,
        deviance, profile_cross_rho_ci, predict_cross_covariance, predict_missing,
        simulate_unit_trait, simulate_site_trait, profile_cross_rho, rotate_loadings,
-       extract_rotated_loadings_table, extract_coevolution_modules, imputed,
+       extract_rotated_loadings_table, plot_rotated_loadings, extract_coevolution_modules, imputed,
        tidy, GllvmSummary,
        temporal_indep, temporal_dep, temporal_latent, TemporalTerm, TemporalContractError,
        fit_temporal_gllvm, TemporalGaussianFit, extract_temporal, forecast_temporal,
@@ -475,5 +478,12 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        ridge_path, GllvmRidgePath
 
 include("r_api.jl")
+include("r_api_gaussian_source_predict.jl")
+include("r_api_fit_display.jl")
+
+export gamma_mix, lognormal_mix, nbinom2_mix, truncated_nbinom1,
+       delta_beta, delta_gamma_mix, delta_gengamma, delta_lognormal_mix,
+       delta_truncated_nbinom1, delta_truncated_nbinom2, tab, zi_tab, zitab
+
 
 end # module GLLVModels

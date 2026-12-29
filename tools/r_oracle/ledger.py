@@ -29,10 +29,11 @@ NOTES = {
     "ordinal_probit": "fit type alone does not select a link",
     "kernel_scalar": "verify common variance option",
     "kernel_unique": "verify unique variance option",
+    "extract_Sigma_B": "present on main after #2113; candidate evidence in verified-cases.csv",
+    "extract_Sigma_W": "present on main after #2113; candidate evidence in verified-cases.csv",
 }
 for pr, items in [(2080, "confint bootstrap_Sigma confint_inspect"),
-                  (2081, "getLoadings getLV extract_loadings extract_lv_effects extract_correlations extract_proportions"),
-                  (2113, "extract_Sigma_B extract_Sigma_W")]:
+                  (2081, "getLoadings getLV extract_loadings extract_lv_effects extract_correlations extract_proportions")]:
     for item in items.split():
         NOTES[item] = f"closing run #{pr}; exclude unmerged changes"
 

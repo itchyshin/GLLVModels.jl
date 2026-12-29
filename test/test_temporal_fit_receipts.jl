@@ -140,6 +140,23 @@ include(joinpath(@__DIR__, "fixtures", "temporal_p1", "fixture_helpers.jl"))
             zR = temporal_p1_vec(c["report_z_temporal_state"])
             @test vec(at_r.loadings) ≈ temporal_p1_vec(c["report_Lambda_temporal"]) atol = 1e-12
             @test length(zR) == size(lv.scores, 1)
+            ord = extract_ordination(at_r)
+            @test extract_ordination(at_r; component=:total) == ord
+            @test extract_ordination(at_r; level="B", component="total") == ord
+            @test ord.scores == lv.scores
+            @test ord.row_id == lv.pair_index.pair_id
+            for component in ("mean", :innovation)
+                err = try
+                    extract_ordination(at_r; component)
+                    nothing
+                catch e
+                    e
+                end
+                @test err isa TemporalContractError &&
+                    err.kind === :gllvmTMB_ordination_temporal_component_unsupported
+            end
+            @test extract_ordination(at_r; level=:W, component=:mean) === nothing
+            @test_throws ArgumentError extract_ordination(at_r; component=:bad)
             d = maximum(abs, lv.scores[:, 1] .- lv.sign.multiplier .* zR)
             @test d <= 1e-10
             note("getLV: |scores_J - scores_R| (R coordinates)", d)

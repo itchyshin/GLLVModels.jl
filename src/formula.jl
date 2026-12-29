@@ -300,6 +300,9 @@ NB2 formula route remains per-trait dispersion when an optimizer is selected.
 Nested formula routes reject explicit selection. `optimizer_info(fit)` records
 the solver stages; profile and bootstrap refits require `optimizer = nothing`.
 
+For supported intercept-only dispersion fits, use `disp_group = :response` for
+one dispersion per response. The legacy `:species` spelling is equivalent.
+
 `weights` (observation weights) follow [`fit_gllvm`](@ref) and are accepted on the
 no-covariate Poisson route only (`@formula(y ~ 1)`, `family = Poisson()`); every other formula
 route refuses them with an `ArgumentError`.
@@ -334,6 +337,7 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             _refuse_optimizer(requested, "gllvm", "this formula family")
         end
     end
+    _reject_zi_link_descriptor(family)
     p, n = size(Y)
     # Observation weights reach only the no-covariate Poisson route (through `fit_gllvm`,
     # which owns the shape rules); every other formula route refuses them. `nothing` never
@@ -396,7 +400,8 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
     priors_kw = get(kwargs, :priors, nothing)
     response_names_kw = get(kwargs, :response_names, nothing)
     priors_kw, response_names_kw, kwargs = _apply_gllvm_tmb_control(
-        priors_kw, response_names_kw, kwargs; p=p, family=family)
+        priors_kw, response_names_kw, kwargs; p=p, family=family,
+        prior_formula=(; rhs=formula.rhs, cols, contrasts, coefficient_names=cnames))
     if response_names_kw !== get(kwargs, :response_names, nothing)
         kwargs = merge(kwargs, (; response_names=response_names_kw))
     end
@@ -447,6 +452,9 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             X0 = zeros(Float64, p, n, 0)
             return fit_gllvm_cov(Y; family = family, X = X0, K = K,
                 coefficient_names = String[], kwargs...)
+        end
+        if get(kwargs, :disp_group, nothing) === :response
+            kwargs = merge((; kwargs...), (; disp_group = :species))
         end
         # The Gaussian and zero-inflated fitters below are called directly, not through
         # `fit_gllvm`, so they get the same offset rules here (a scalar broadcasts, a shape
@@ -512,6 +520,8 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
         # ordinal_logit()'s docstring): refuse an explicit non-logit `link`.
         _check_ordinal_logit_link(kwargs)
         return fit_ordinal_gllvm_pertrait_cov(Y; X = X, K = K, kwargs...)
+    elseif family isa OrdinalProbit
+        return fit_ordinal_gllvm_pertrait_cov(Y; X = X, K = K, _ordinal_probit_options(kwargs)...)
     elseif family isa ZIPoisson
         return fit_zip_gllvm_cov(Y; X = X, K = K, kwargs...)
     elseif family isa ZINegBin
@@ -525,6 +535,35 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
         return fit_gllvm_cov(Y; family = family, X = X, K = K,
                              coefficient_names = cnames, kwargs...)
     end
+end
+
+_r_fixed_prior_term_supported(::Any) = false
+_r_fixed_prior_term_supported(::StatsModels.ContinuousTerm) = true
+_r_fixed_prior_term_supported(t::StatsModels.CategoricalTerm) =
+    t.contrasts.contrasts isa StatsModels.DummyCoding &&
+    all(level -> level isa AbstractString, t.contrasts.levels)
+_r_fixed_prior_term_supported(t::InteractionTerm) = all(_r_fixed_prior_term_supported, t.terms)
+
+function _r_fixed_prior_aliases(formula)
+    (; rhs, cols, contrasts, coefficient_names) = formula
+    # Use the fitted formula's own data and contrast selection. Resolve only
+    # aliases that have a unique exact name in the actual design.
+    design = FormulaTerm(ConstantTerm(0), rhs)
+    schema = StatsModels.schema(design, _widen_narrow_integer_columns(cols), contrasts)
+    applied = StatsModels.apply_schema(design, schema).rhs
+    terms = applied isa StatsModels.MatrixTerm ? applied.terms : (applied,)
+    aliases = Dict{String,Vector{String}}()
+    for term in terms
+        _r_fixed_prior_term_supported(term) || continue
+        native = StatsModels.coefnames(term)
+        native = native isa AbstractString ? [native] : native
+        for (name, r_name) in zip(native, _response_kernel_coefnames(term))
+            name == r_name && continue
+            count(==(name), coefficient_names) == 1 || continue
+            push!(get!(() -> String[], aliases, r_name), name)
+        end
+    end
+    return aliases
 end
 
 # The generic covariate route (`fit_gllvm_cov`) takes a family marker with a `_cov_default_link`
@@ -552,71 +591,234 @@ function _check_cov_route_family_and_keywords(family, kwargs)
     return nothing
 end
 
-"""
-    gllvm(formula, long_data; family = Normal(), K, species = :species, site = :site,
-          contrasts = Dict(), kwargs...)
+# Resolve explicit aliases before looking at the data. Omission keeps the existing defaults.
+function _long_column_selector(preferred, legacy, fallback::Symbol, preferred_name, legacy_name)
+    preferred === nothing && return something(legacy, fallback)
+    selected = Symbol(preferred)
+    if legacy !== nothing && legacy !== selected
+        throw(ArgumentError("`$preferred_name` and `$legacy_name` must name the same column when both are supplied."))
+    end
+    return selected
+end
 
-Long-format (melted) front door: one row per `(species, site)` observation. Pivots
-`long_data` to the wide `(Y, site_data)` representation and calls the wide
-[`gllvm`](@ref) — so the two data shapes share one engine path.
+"""
+    gllvm(formula, long_data; family = Normal(), K, response = nothing, unit = nothing,
+          species = nothing, site = nothing, temporal = nothing, contrasts = Dict(),
+          keep_data = false, kwargs...)
+
+Fit a model from a long table with a response label and a unit label on each
+row. The left side of the formula names the measured value. Use `response`
+and `unit` to select the two label columns.
 
 ```julia
-# long_data has columns y, species, site, temp, habitat
-gllvm(@formula(y ~ 1 + temp + habitat), long_data; family = Poisson(), K = 2,
-      species = :species, site = :site, contrasts = Dict(:habitat => DummyCoding()))
+gllvm(@formula(value ~ 1 + temp + habitat), long_data; family = Poisson(), K = 2,
+      response = :response, unit = :unit, contrasts = Dict(:habitat => DummyCoding()))
 ```
 
-The formula LHS names the response column; `species`/`site` name the grouping
-keys (default `:species`/`:site`). `Y` is built in sorted species×site order, so
-`gllvm(f, long)` and `gllvm(f, Y, site_data)` give **identical** fits (a tested
-round-trip identity). Requires a **complete** species×site grid (no missing
-cells) and site covariates that are **constant within site** (both validated with
-a clear error), matching the wide-mode contract.
-For explicit Gaussian `sources`, source projection rows must correspond to this
-same sorted site order; the long route passes that order through to the wide
-source fitter unchanged.
+The earlier selectors `species` and `site` still work. Omitting both
+spellings for a selector uses the original column names `:species` and
+`:site`. If both spellings are supplied, they must name the same column.
+
+The function builds a response-by-unit matrix in sorted label order and
+calls the wide engine. It requires one row for every response and unit
+pair, and unit-level covariates must be constant within each unit.
+For explicit Gaussian `sources`, source projection rows follow the same
+sorted unit order.
+For `censored_poisson()`, `censored = :flag` selects a column with
+0 for exact counts or 1 for right-censoring. The measured value and
+censor indicator are reshaped together. A missing value in either column
+excludes that measurement from the likelihood.
+Set `keep_data = true` on an ordinary long Gaussian fit to retain the
+measured training rows and fixed-effect formula for `modelframe`,
+`terms`, and `modelmatrix`. On a Gaussian prior-table fit, this also saves
+the call for `update`. For ordinary Poisson, NB1, NB2, binomial and Gamma
+fits with response intercepts, pass `keep_data = true` and
+`missing = miss_control(response = "include")` to report missing responses in
+source row order with [`predict_missing`](@ref). For grouped binomial
+observations use the quoted formula `:(cbind(successes, failures) ~ 1)`.
+Use `disp_group = :response` to match the R response-specific Gamma shapes.
+
+For complete long Gaussian data, use `pervar = true`, a positive
+`fixed_residual_sd` and `keep_data = true` to retain the fitted response
+grid and design for `getREsd(fit; block = "diag_unit")`.
+
+For an explicit grouped model, pass `response` with the new column selector
+`unit`. Existing grouped calls without `response` keep the earlier meaning
+of `unit` as a grouping argument for the wide engine. A vector passed as
+`unit` remains a grouping argument.
+
+For a Gaussian temporal model, supply a [`TemporalTerm`](@ref) with
+`temporal`. This route uses one row per series, occasion and response
+(and optional replicate). The temporal term supplies its rank. Use
+`response` to name the label column when it is called something other
+than `trait`.
 """
 function gllvm(formula::FormulaTerm, long_data; family = Normal(),
                K::Union{Integer, _FormulaKUnset} = _FORMULA_K_UNSET,
-               species::Symbol = :species, site::Symbol = :site,
-               contrasts::AbstractDict = Dict{Symbol, Any}(), kwargs...)
+               response::Union{Nothing,Symbol,AbstractString} = nothing,
+               unit = nothing,
+               species::Union{Nothing,Symbol} = nothing, site::Union{Nothing,Symbol} = nothing,
+               temporal = nothing, contrasts::AbstractDict = Dict{Symbol, Any}(),
+               keep_data::Bool = false, kwargs...)
+    if family isa _FormulaMultinomial
+        temporal === nothing && !keep_data ||
+            throw(ArgumentError("The fixed-effect multinomial formula does not take temporal or keep_data."))
+        response_key = _long_column_selector(response, species, :response, :response, :species)
+        unit_key = _long_column_selector(unit, site, :unit, :unit, :site)
+        return _fit_multinomial_formula(formula, long_data; family, K, contrasts,
+                                        response = response_key, unit = unit_key, kwargs...)
+    end
     if long_data isa AbstractMatrix
         throw(ArgumentError(
-            "a wide species×sites response matrix was passed to the long-format " *
+            "a wide response-by-unit matrix was passed to the long-format " *
             "`gllvm(formula, long_data)` entry point; long data must be a table with " *
-            "response, species, and site columns. For a wide matrix `Y`, use " *
+            "a measured value column, a response label, and a unit label. For a wide matrix `Y`, use " *
             "`fit_gllvm(Y; ...)` or supply a site table as the third argument, e.g. " *
-            "`gllvm(formula, Y, (site = collect(1:size(Y, 2)),; ...)`."))
+            "`gllvm(formula, Y, (unit = collect(1:size(Y, 2)),); ...)`."))
+    end
+    saved_missing = nothing
+    report_missing = true
+    retain_response = keep_data && family isa _RetainedResponseFamily
+    retain_pervar = keep_data && family isa Normal && get(kwargs, :pervar, false)
+    if keep_data
+        ordinary = (family isa Normal || retain_response) && temporal === nothing &&
+                   all(key -> get(kwargs, key, nothing) === nothing,
+                       (:grouping, :phylo, :sources, :Σ_phy)) &&
+                   (retain_pervar || !get(kwargs, :pervar, false))
+        ordinary || throw(ArgumentError("keep_data on this route requires an ordinary Gaussian, Poisson, NB1, NB2, binomial or Gamma formula."))
+        if retain_response
+            default_link = family isa Binomial ? LogitLink() : LogLink()
+            isempty(_extract_formula_symbols(formula.rhs)) &&
+                all(key -> get(kwargs, key, nothing) === nothing,
+                    (:offset, :weights, :mask, :X_lv)) &&
+                _aghq_request(get(kwargs, :aghq, false)) === :off &&
+                get(kwargs, :link, default_link) isa typeof(default_link) ||
+                throw(ArgumentError("A retained response report requires an unweighted Laplace fit with response intercepts, the default link, and no offset or separate mask."))
+            family isa Binomial && first(Distributions.params(family)) != 1 &&
+                throw(ArgumentError("Use Binomial() with cbind(successes, failures) for grouped trials."))
+
+        end
+        if retain_pervar
+            residual_sd = get(kwargs, :fixed_residual_sd, 0)
+            residual_sd isa Real && !(residual_sd isa Bool) && isfinite(residual_sd) && residual_sd > 0 ||
+                throw(ArgumentError("Retaining a per-variance Gaussian fit requires a positive fixed_residual_sd."))
+            get(kwargs, :mask, nothing) === nothing && !haskey(kwargs, :missing) ||
+                throw(ArgumentError("Retaining a per-variance Gaussian fit requires complete responses without a separate mask or missing-data policy."))
+        end
+        if haskey(kwargs, :missing)
+            saved_missing = kwargs[:missing]
+            report_missing = retain_response ? _retained_response_policy(saved_missing) :
+                             _gaussian_missing_response_policy(saved_missing)
+            kwargs = Base.structdiff((; kwargs...), NamedTuple{(:missing,)})
+        end
+    end
+    if temporal !== nothing
+        family isa Normal || throw(ArgumentError("temporal gllvm fits require family = Normal()."))
+        K === _FORMULA_K_UNSET || throw(ArgumentError("the temporal term owns its rank; omit K."))
+        isempty(contrasts) || throw(ArgumentError("temporal gllvm fits do not accept contrast overrides."))
+        haskey(kwargs, :formula) && throw(ArgumentError("supply the temporal formula positionally."))
+        legacy_trait = get(kwargs, :trait, species)
+        if haskey(kwargs, :trait) && species !== nothing && legacy_trait !== species
+            throw(ArgumentError("`trait` and `species` must name the same column when both are supplied."))
+        end
+        legacy_trait isa Union{Nothing,Symbol} ||
+            throw(ArgumentError("`trait` must be a column symbol."))
+        trait = _long_column_selector(response, legacy_trait, :trait, :response, :trait)
+        unit_col = unit === nothing && site === nothing ? nothing :
+                   _long_column_selector(unit, site, :unit, :unit, :site)
+        options = Base.structdiff((; kwargs...), NamedTuple{(:trait,)})
+        return fit_temporal_gllvm(long_data; formula, temporal, trait, unit = unit_col, options...)
     end
     cols = Tables.columntable(long_data)
-    formula.lhs isa Term || throw(ArgumentError(
-        "long-format gllvm needs a single response column on the formula LHS; got $(formula.lhs)"))
-    rsym = formula.lhs.sym
-    for key in (rsym, species, site)
+    paired = retain_response && family isa Binomial && formula.lhs isa StatsModels.FunctionTerm
+    if paired
+        spec = _wide_response_term(formula.lhs.exorig, family)
+        haskey(kwargs, :N) && throw(ArgumentError("Supply trial counts through the formula or N, not both."))
+        value_key = spec.success
+    else
+        formula.lhs isa Term || throw(ArgumentError(
+            "long-format gllvm needs a single measured value column on the formula LHS; got $(formula.lhs)"))
+        value_key = formula.lhs.sym
+    end
+    response_key = _long_column_selector(response, species, :species, :response, :species)
+    grouping_terms = get(kwargs, :grouping, nothing)
+    grouped = grouping_terms !== nothing || get(kwargs, :phylo, nothing) !== nothing
+    legacy_unit = grouped && (response === nothing || unit isa AbstractVector)
+    unit_selector = legacy_unit ? nothing : unit
+    unit_selector isa Union{Nothing,Symbol,AbstractString} ||
+        throw(ArgumentError("`unit` must name a column or be a grouping vector on a grouped fit."))
+    unit_key = _long_column_selector(unit_selector, site, :site, :unit, :site)
+    for key in (value_key, response_key, unit_key)
         haskey(cols, key) || throw(ArgumentError("column `$key` not found in long data"))
     end
-    spcol = getproperty(cols, species)
-    stcol = getproperty(cols, site)
-    ycol  = getproperty(cols, rsym)
+    response_labels = getproperty(cols, response_key)
+    unit_labels = getproperty(cols, unit_key)
+    ycol = getproperty(cols, value_key)
+    row_trials = nothing
+    if paired
+        hasproperty(cols, spec.other) || throw(ArgumentError("column `$(spec.other)` not found in long data"))
+        length(cols[spec.other]) == length(ycol) ||
+            throw(DimensionMismatch("The two binomial columns must have equal length."))
+        y, N, mask = _wide_binomial_counts([spec], cols, length(ycol))
+        other = cols[spec.other]
+        any(i -> !ismissing(ycol[i]) && !ismissing(other[i]) && iszero(N[i]), eachindex(ycol)) &&
+            throw(ArgumentError("cbind(successes, failures) in long data requires positive trials when both counts are measured."))
+        ycol = vec(mask === nothing ? y : ifelse.(mask, y, missing))
+        row_trials = vec(N)
+    end
+    censoring = get(kwargs, :censored, nothing)
+    censor_column = censoring isa Union{Symbol,AbstractString}
+    if censor_column
+        family isa CensoredPoisson || throw(ArgumentError(
+            "a censored column selector requires family = censored_poisson()"))
+        hasproperty(cols, Symbol(censoring)) || throw(ArgumentError(
+            "censor indicator column `$censoring` not found in long data"))
+    end
+    censor_flags = censor_column ? getproperty(cols, Symbol(censoring)) : nothing
     nrow = length(ycol)
-    (length(spcol) == nrow && length(stcol) == nrow) ||
-        throw(DimensionMismatch("response, species, and site columns must have equal length"))
+    (length(response_labels) == nrow && length(unit_labels) == nrow) ||
+        throw(DimensionMismatch("measurement, response label, and unit label columns must have equal length"))
+    censor_column && length(censor_flags) != nrow && throw(DimensionMismatch(
+        "the censor indicator column must have one entry per row of long data"))
 
-    splevels = sort(unique(spcol)); stlevels = sort(unique(stcol))
-    p = length(splevels); n = length(stlevels)
-    spidx = Dict(v => i for (i, v) in enumerate(splevels))
-    stidx = Dict(v => j for (j, v) in enumerate(stlevels))
+    response_levels = sort(unique(response_labels))
+    unit_levels = sort(unique(unit_labels))
+    if legacy_unit && unit !== nothing
+        kwargs = merge((; kwargs...), (; unit))
+    elseif unit_selector !== nothing && grouping_terms isa Union{AbstractVector,Tuple} &&
+           any(term -> term isa GroupingTerm && term.name in (:unit, :unit_obs), grouping_terms)
+        # A column used for reshaping supplies model labels only for an explicit unit term.
+        kwargs = merge((; kwargs...), (; unit = unit_levels))
+    end
+    p = length(response_levels); n = length(unit_levels)
+    response_index = Dict(v => i for (i, v) in enumerate(response_levels))
+    unit_index = Dict(v => j for (j, v) in enumerate(unit_levels))
 
-    Y = Matrix{eltype(ycol)}(undef, p, n)
+    Y = Matrix{censor_column ? Union{Missing,eltype(ycol)} : eltype(ycol)}(undef, p, n)
+    trials = paired ? Matrix{Int}(undef, p, n) : get(kwargs, :N, nothing)
+    censored = censor_column ? falses(p, n) : nothing
     filled = falses(p, n)
     @inbounds for r in 1:nrow
-        i = spidx[spcol[r]]; j = stidx[stcol[r]]
+        i = response_index[response_labels[r]]
+        j = unit_index[unit_labels[r]]
         filled[i, j] && throw(ArgumentError(
-            "duplicate (species, site) = ($(spcol[r]), $(stcol[r])) in long data"))
-        Y[i, j] = ycol[r]; filled[i, j] = true
+            "duplicate (response, unit) = ($(response_labels[r]), $(unit_labels[r])) in long data"))
+        Y[i, j] = ycol[r]
+        paired && (trials[i, j] = row_trials[r])
+        if censor_column && !ismissing(ycol[r])
+            flag = censor_flags[r]
+            if ismissing(flag)
+                Y[i, j] = missing
+            else
+                flag isa Real && flag in (0, 1) || throw(ArgumentError(
+                    "column `$censoring` must contain 0 or 1 for measured counts"))
+                censored[i, j] = isone(flag)
+            end
+        end
+        filled[i, j] = true
     end
     all(filled) || throw(ArgumentError(
-        "long data is not a complete species×site grid (v1 requires every cell present; " *
+        "long data is not a complete response-by-unit grid (every pair must be present; " *
         "missing-response handling is a separate capability)"))
 
     # Repeated terms in interactions share one site-level column. `unique`
@@ -631,11 +833,11 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
             vals = Vector{eltype(col)}(undef, n)
             seen = falses(n)
             for r in 1:nrow
-                j = stidx[stcol[r]]
+                j = unit_index[unit_labels[r]]
                 if seen[j]
                     isequal(vals[j], col[r]) || throw(ArgumentError(
-                        "covariate `$cv` is not constant within site `$(stcol[r])` " *
-                        "(a site-level covariate must repeat identically down the species axis)"))
+                        "covariate `$cv` is not constant within unit `$(unit_labels[r])` " *
+                        "(a unit-level covariate must repeat identically across responses)"))
                 else
                     vals[j] = col[r]; seen[j] = true
                 end
@@ -647,17 +849,53 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
 
     prior_names = haskey(kwargs, :priors) || haskey(kwargs, :fixed_effect_priors) ||
         haskey(kwargs, :control)
-    if K === _FORMULA_K_UNSET
-        if prior_names && !haskey(kwargs, :response_names)
-            kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
-        end
-        return gllvm(formula, Y, site_data; family=family, contrasts=contrasts, kwargs...)
-    end
+    original_options = (; kwargs...)
     if prior_names && !haskey(kwargs, :response_names)
-        kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
+        kwargs = merge(original_options, (; response_names = String.(response_levels)))
     end
-    return gllvm(formula, Y, site_data; family=family, K=K,
-        contrasts=contrasts, kwargs...)
+    censor_column && (kwargs = merge((; kwargs...), (; censored)))
+    if retain_response && family isa Union{NegativeBinomial,NB1,Gamma}
+        groups = _retained_dispersion_groups(family, get(kwargs, :disp_group, missing), p)
+        kwargs = merge((; kwargs...), (; disp_group = groups))
+    end
+    if paired
+        kwargs = merge((; kwargs...), (; N = trials))
+        formula = FormulaTerm(Term(value_key), formula.rhs)
+    end
+    if retain_pervar && any(ismissing, Y)
+        throw(ArgumentError("Retaining a per-variance Gaussian fit requires complete responses."))
+    end
+    fit = gllvm(formula, Y, site_data; family, K, contrasts, kwargs...)
+    keep_data || return fit
+    if retain_pervar
+        design = _pervar_formula_design(formula.rhs, site_data, p, n; contrasts)
+        return _RetainedGaussianPerVarFit(fit, Matrix{Float64}(Y), design,
+                                         response_levels, unit_levels, deepcopy(formula))
+    end
+    row_order = sortperm(1:nrow; by = r -> (unit_labels[r], response_labels[r]))
+    if retain_response
+        if family isa Binomial && trials !== nothing
+            Y = ifelse.(trials .> 0, Y, missing)
+        end
+        outcome = paired ? _RetainedBinomialOutcome(value_key, spec.other, spec.total) : value_key
+        return _RetainedResponseFit(fit, Y, unit_levels, response_levels, unit_key,
+                                    response_key, row_order, report_missing, trials, outcome)
+    end
+
+    replay = nothing
+    if haskey(fit.pars, :prior_resolution) && get(original_options, :weights, nothing) === nothing
+        options = (; family, K, response = response_key, unit = unit_key, contrasts,
+                   keep_data, original_options...)
+        saved_missing === nothing || (options = merge(options, (; missing = saved_missing)))
+        replay = deepcopy((; formula, data = cols, options))
+    end
+    comparison = (; responses = collect(response_levels), units = collect(unit_levels),
+                  response_key, unit_key, report_missing,
+                  ordinary = !haskey(fit.pars, :prior_resolution) &&
+                             isinf(get(original_options, :loading_ridge, Inf)) &&
+                             get(original_options, :lambda_constraint, nothing) === nothing)
+    return _retain_gaussian_frame(fit, formula, cols, row_order, response_key,
+                                  site_data, contrasts, Y; replay, comparison)
 end
 
 # ===========================================================================

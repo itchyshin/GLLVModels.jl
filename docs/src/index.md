@@ -114,24 +114,40 @@ repository rather than the General registry.
 Ask: **Which continuous traits vary together across individuals, and which
 traits mostly vary on their own?**
 
-For this first model, centre each response first and fit the stable
-shared-residual Gaussian route. The shared-residual assumption is a useful
-starting point, not a claim that every trait has identical variability.
+Fit one mean per response and two shared latent axes. This first model
+uses a common observation residual SD. Start from a wide table with one
+row per individual and a column for each measured response.
 
 ```julia
-using GLLVModels, Random, Statistics
+using GLLVModels, Random
 
 Random.seed!(1)
-n, p, K = 80, 5, 2                         # sites, responses, latent axes
-Λ = 0.7 .* randn(p, K)
-Y = Λ * randn(K, n) .+ 0.5 .* randn(p, n)  # traits × individuals
-Y .-= mean(Y; dims = 2)                    # centre each trait
+n, p, K = 80, 5, 2
+labels = ["a", "b", "c", "d", "e"]
+loadings = 0.7 .* randn(p, K)
+Y = loadings * randn(K, n) .+ 0.5 .* randn(p, n)
+wide = (unit = 1:n, a = Y[1, :], b = Y[2, :], c = Y[3, :], d = Y[4, :], e = Y[5, :])
 
-fit = fit_gaussian_gllvm(Y; K = K)
+fit_wide = gllvm(
+    :(responses(a, b, c, d, e) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    wide; unit = :unit,
+)
+```
+
+For a long table, keep one measurement per unit and response, and name
+those columns in the call. Both formulas fit the same model.
+
+```julia
+long = (
+    unit = repeat(1:n; inner = p),
+    response = repeat(labels, n),
+    value = vec(Y),
+)
+fit = gllvm(@formula(value ~ 1), long; K, response = :response, unit = :unit)
 
 fit.converged
-R = correlation(fit)          # model-implied trait correlations
-shared = communality(fit; denominator = :site)  # shared fraction for each trait, from 0 to 1
+R = correlation(fit)
+shared = communality(fit; denominator = :site)
 ```
 
 ![Model-implied cross-response correlations from a simulated two-factor GLLVM fit](assets/correlation_heatmap.png)

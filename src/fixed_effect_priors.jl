@@ -48,12 +48,16 @@ end
     GllvmTMBControl
 
 EXPERIMENTAL: carrier for the prior fields of R's `gllvmTMBcontrol`.
-This slice stores `fixed_effect_priors` and `priors` only.
+Stores the two prior inputs and the rule for resolving fixed-effect targets.
 """
 struct GllvmTMBControl
     fixed_effect_priors
     priors
+    rule::Symbol
 end
+
+GllvmTMBControl(fixed_effect_priors, priors) =
+    GllvmTMBControl(fixed_effect_priors, priors, :native)
 
 function _coef_names(x)::Vector{String}
     items = x isa Union{AbstractString,Symbol} ? [x] : x
@@ -69,10 +73,28 @@ function _coef_names(x)::Vector{String}
     return out
 end
 
+struct _UnsetFixedPriorArgument end
+const _UNSET_FIXED_PRIOR_ARGUMENT = _UnsetFixedPriorArgument()
+
+function _validate_r_fixed_prior_arguments(link, fields)
+    link isa AbstractString ||
+        throw(ArgumentError("The R validation rule requires a text link name."))
+    for names in fields[1:2]
+        text = names isa AbstractString || (names isa AbstractVector &&
+            (eltype(names) <: AbstractString || (!isempty(names) && all(x -> x isa AbstractString, names))))
+        text || throw(ArgumentError("intercepts and slopes must contain coefficient names as text."))
+    end
+    for (key, value) in zip((:intercept_scale, :slope_scale, :additional_variance), fields[4:6])
+        value isa Real && !(value isa Bool) ||
+            throw(ArgumentError("$key must be a numeric scalar under the R validation rule."))
+    end
+    return nothing
+end
+
 """
     fixed_effect_priors(link, intercepts=String[], slopes=String[],
         standardized=false, intercept_scale=1, slope_scale=1,
-        additional_variance=0) -> FixedEffectPriorTable
+        additional_variance=0; rule=:native) -> FixedEffectPriorTable
 
 EXPERIMENTAL: twin of R's `fixed_effect_priors()`. Builds independent normal
 priors for coefficient names that already match the fixed-effects model
@@ -94,37 +116,50 @@ and `slope_scale` are positive multipliers of that latent reference.
 `additional_variance` is a nonnegative constant chosen before fitting, not an
 estimate. The package default remains no prior.
 
+Use `rule = :gllvmtmb` to validate the same input types as the pinned R
+constructor. Supply text link and coefficient names and numeric rather than
+Boolean scale arguments. Both rules produce the same table for those inputs.
+
 ```julia
-fixed_effect_priors("logit", ["traita", "traitb"], ["traita:x", "traitb:x"];
-    standardized=true, intercept_scale=2, slope_scale=1)
+fixed_effect_priors("logit"; intercepts="responseb", slopes="x",
+    standardized=true, intercept_scale=0.65, slope_scale=0.38,
+    additional_variance=0.5, rule=:gllvmtmb)
 ```
 """
 function fixed_effect_priors(link::Union{AbstractString,Symbol}, args...;
-        intercepts=nothing, slopes=nothing, standardized=nothing,
-        intercept_scale=nothing, slope_scale=nothing, additional_variance=nothing)
+        intercepts=_UNSET_FIXED_PRIOR_ARGUMENT, slopes=_UNSET_FIXED_PRIOR_ARGUMENT,
+        standardized=_UNSET_FIXED_PRIOR_ARGUMENT, intercept_scale=_UNSET_FIXED_PRIOR_ARGUMENT,
+        slope_scale=_UNSET_FIXED_PRIOR_ARGUMENT, additional_variance=_UNSET_FIXED_PRIOR_ARGUMENT,
+        rule=:native)
+    (rule === :native || rule === :gllvmtmb) || throw(ArgumentError("Use rule = :native or :gllvmtmb."))
     length(args) <= 6 || throw(ArgumentError(
         "fixed_effect_priors accepts link plus at most intercepts, slopes, standardized, intercept_scale, slope_scale, and additional_variance"))
-    fields = Any[nothing, nothing, nothing, nothing, nothing, nothing]
-    labels = (:intercepts, :slopes, :standardized, :intercept_scale,
-        :slope_scale, :additional_variance)
+    unset = _UNSET_FIXED_PRIOR_ARGUMENT
+    fields = Any[unset, unset, unset, unset, unset, unset]
+    labels = (:intercepts, :slopes, :standardized, :intercept_scale, :slope_scale, :additional_variance)
     supplied = (intercepts, slopes, standardized, intercept_scale, slope_scale, additional_variance)
+    omitted(x) = x === unset || (rule === :native && x === nothing)
     for (i, value) in enumerate(args)
         fields[i] = value
     end
     for (i, value) in enumerate(supplied)
-        value === nothing && continue
-        fields[i] === nothing || throw(ArgumentError(
+        omitted(value) && continue
+        omitted(fields[i]) || throw(ArgumentError(
             "fixed_effect_priors argument $(labels[i]) was passed both by position and by name"))
         fields[i] = value
     end
-    return _fixed_effect_priors(String(link),
-        fields[1] === nothing ? String[] : fields[1],
-        fields[2] === nothing ? String[] : fields[2],
-        fields[3] === nothing ? false : fields[3],
-        fields[4] === nothing ? 1 : fields[4],
-        fields[5] === nothing ? 1 : fields[5],
-        fields[6] === nothing ? 0 : fields[6])
+    defaults = (String[], String[], false, 1, 1, 0)
+    values = ntuple(i -> omitted(fields[i]) ? defaults[i] : fields[i], length(defaults))
+    rule === :gllvmtmb && _validate_r_fixed_prior_arguments(link, values)
+    table = _fixed_effect_priors(String(link), values...)
+    if rule === :gllvmtmb
+        all(sd -> _positive_scalar(inv(sd^2)), table.sd) || throw(ArgumentError(
+            "Finite prior SDs must yield finite positive precision on this machine."))
+    end
+    return table
 end
+
+fixed_effect_priors(; link, kwargs...) = fixed_effect_priors(link; kwargs...)
 
 function _fixed_effect_priors(link::AbstractString,
         intercepts,
@@ -170,7 +205,7 @@ end
 _positive_scalar(x) = x isa Real && isfinite(Float64(x)) && Float64(x) > 0
 
 """
-    gllvmTMBcontrol(; fixed_effect_priors=nothing, priors=nothing) -> GllvmTMBControl
+    gllvmTMBcontrol(; fixed_effect_priors=nothing, priors=nothing, rule=:native) -> GllvmTMBControl
 
 EXPERIMENTAL: twin of the prior fields on R's `gllvmTMBcontrol()`.
 
@@ -184,32 +219,47 @@ model. A response name and `name::(Intercept)` both select that response's
 intercept. Any other coefficient name is left for the Binomial design to
 resolve, including a shared formula slope such as `x` on
 `gllvm(@formula(y ~ 1 + x))`. The penalty is the normal or Student-t density
-already used by `fit_gllvm(priors=)`. `ridge` rows are rejected. `loglik`
+already used by `fit_gllvm(priors=)`. The native rule refuses `ridge` rows. `loglik`
 stays the unpenalised likelihood at the penalised point. `confint` on a
 penalised Binomial fit stays refused: inverse penalised curvature is not a
 calibrated sampling interval.
+
+Use `rule = :gllvmtmb` with `fixed_effect_priors` in an ordinary Binomial
+or intercept-only Gaussian formula fit to accept a zero-centered coefficient
+ridge and to validate even the targets of infinite-SD rows. The ridge
+adds only the quadratic penalty. In Binomial fits, the rule also accepts
+R's coefficient labels for treatment-coded factors and their interactions.
+Exact native labels take precedence. A target must identify a single
+fitted column, and two labels cannot place priors on the same coefficient.
 
 `priors` is the existing `fit_gllvm` prior table and is forwarded unchanged.
 The two arguments cannot both be set. Other `gllvmTMBcontrol` fields
 (`loading_ridge`, `se`, `integration`, `REML`, …) are not accepted here.
 """
-function gllvmTMBcontrol(; fixed_effect_priors=nothing, priors=nothing, kwargs...)
+function gllvmTMBcontrol(; fixed_effect_priors=nothing, priors=nothing, rule=:native, kwargs...)
     isempty(kwargs) || throw(ArgumentError(
-        "gllvmTMBcontrol in this slice accepts only fixed_effect_priors and priors; got $(join(string.(keys(kwargs)), ", "))"))
+        "gllvmTMBcontrol accepts fixed_effect_priors, priors, and rule; got $(join(string.(keys(kwargs)), ", "))"))
     fixed_effect_priors !== nothing && priors !== nothing && throw(ArgumentError(
         "prior table and fixed_effect_priors cannot both be set"))
-    return GllvmTMBControl(fixed_effect_priors, priors)
+    (rule === :native || rule === :gllvmtmb) || throw(ArgumentError(
+        "Use rule = :native or :gllvmtmb."))
+    rule === :gllvmtmb && fixed_effect_priors === nothing && throw(ArgumentError(
+        "rule = :gllvmtmb requires fixed_effect_priors."))
+    return GllvmTMBControl(fixed_effect_priors, priors, rule)
 end
 
-function _apply_gllvm_tmb_control(priors, response_names, kwargs; p::Integer, family)
+function _apply_gllvm_tmb_control(priors, response_names, kwargs; p::Integer, family,
+                                 prior_formula=nothing)
     nt = kwargs isa NamedTuple ? kwargs : NamedTuple(kwargs)
     haskey(nt, :control) || haskey(nt, :fixed_effect_priors) ||
         return priors, response_names, kwargs
     fixed = get(nt, :fixed_effect_priors, nothing)
+    rule = :native
     if haskey(nt, :control)
         control = nt.control
         control isa GllvmTMBControl || throw(ArgumentError(
             "fit_gllvm control must be the object returned by gllvmTMBcontrol"))
+        rule = control.rule
         if control.priors !== nothing
             priors !== nothing && throw(ArgumentError(
                 "pass priors either as fit_gllvm(priors=) or as gllvmTMBcontrol(priors=), not both"))
@@ -226,9 +276,24 @@ function _apply_gllvm_tmb_control(priors, response_names, kwargs; p::Integer, fa
             "prior table and fixed_effect_priors cannot both supply fixed-effect targets"))
         family isa Union{Normal, Binomial} || throw(ArgumentError(
             "fixed_effect_priors fits currently support the Gaussian intercept-only route (family = Normal(), K = 0) and Binomial Laplace fits"))
-        priors = _fixed_effect_priors_as_gaussian_table(fixed, response_names, p)
+        priors = if rule === :gllvmtmb
+            prior_formula !== nothing || throw(ArgumentError(
+                "The R fixed-effect prior rule requires an ordinary Binomial or intercept-only Gaussian formula fit."))
+            if family isa Normal
+                isempty(prior_formula.coefficient_names) && !StatsModels.omitsintercept(prior_formula.rhs) ||
+                    throw(ArgumentError("The R fixed-effect prior rule requires an intercept-only Gaussian formula."))
+            end
+            aliases = _r_fixed_prior_aliases(prior_formula)
+            _fixed_effect_priors_as_gaussian_table(fixed, response_names, p;
+                aliases, coefficient_names=prior_formula.coefficient_names)
+        else
+            _fixed_effect_priors_as_gaussian_table(fixed, response_names, p)
+        end
     end
-    keep = Tuple(key for key in keys(nt) if key !== :control && key !== :fixed_effect_priors)
+    inactive_r_table = rule === :gllvmtmb && priors === nothing
+    inactive_r_table && (response_names = nothing)
+    keep = Tuple(key for key in keys(nt) if key !== :control && key !== :fixed_effect_priors &&
+                 !(inactive_r_table && key === :response_names))
     return priors, response_names, NamedTuple{keep}(nt)
 end
 
@@ -252,12 +317,15 @@ function _fixed_prior_float(value, label)
     return number
 end
 
-function _fixed_effect_prior_records(spec::FixedEffectPriorTable)
+function _fixed_effect_prior_records(spec::FixedEffectPriorTable; strict::Bool=false)
+    if strict
+        return _fixed_effect_prior_records((; spec.coefficient, spec.mean, spec.sd); strict)
+    end
     return [(coefficient=spec.coefficient[i], mean=spec.mean[i], sd=spec.sd[i],
         distribution="normal", df=NaN) for i in eachindex(spec.coefficient)]
 end
 
-function _fixed_effect_prior_records(spec)
+function _fixed_effect_prior_records(spec; strict::Bool=false)
     Tables.istable(spec) || throw(ArgumentError(
         "fixed_effect_priors must be a table with coefficient, mean, and sd columns"))
     columns = Tables.columns(spec)
@@ -268,14 +336,16 @@ function _fixed_effect_prior_records(spec)
     records = NamedTuple[]
     for (i, row) in enumerate(Tables.rows(spec))
         coefficient = Tables.getcolumn(row, :coefficient)
-        coefficient isa Union{AbstractString,Symbol} || throw(ArgumentError(
+        (coefficient isa AbstractString || (!strict && coefficient isa Symbol)) || throw(ArgumentError(
             "Each prior coefficient must name one distinct fixed-effect column."))
         coefficient = String(coefficient)
         isempty(coefficient) && throw(ArgumentError(
             "Each prior coefficient must name one distinct fixed-effect column."))
-        mean = _fixed_prior_float(Tables.getcolumn(row, :mean), "mean")
+        mean_raw = Tables.getcolumn(row, :mean)
+        strict && mean_raw isa Bool && throw(ArgumentError("Prior mean values must be numeric, not Boolean."))
+        mean = _fixed_prior_float(mean_raw, "mean")
         sd_raw = Tables.getcolumn(row, :sd)
-        sd_raw isa Real || throw(ArgumentError(
+        (sd_raw isa Real && !(strict && sd_raw isa Bool)) || throw(ArgumentError(
             "Prior sd values must be positive numbers; Inf disables a prior."))
         sd = Float64(sd_raw)
         (isnan(sd) || sd <= 0) && throw(ArgumentError(
@@ -289,18 +359,21 @@ function _fixed_effect_prior_records(spec)
         df = NaN
         if kind === :full
             distribution = Tables.getcolumn(row, :distribution)
-            distribution isa Union{AbstractString,Symbol} || throw(ArgumentError(
+            (distribution isa AbstractString || (!strict && distribution isa Symbol)) || throw(ArgumentError(
                 "Coefficient prior distribution must be normal, student_t, or ridge."))
-            distribution = lowercase(String(distribution))
+            distribution = strict ? String(distribution) : lowercase(String(distribution))
             distribution in ("normal", "student_t", "ridge") || throw(ArgumentError(
                 "Coefficient prior distribution must be normal, student_t, or ridge."))
             df_raw = Tables.getcolumn(row, :df)
+            df_missing = strict ? ismissing(df_raw) || (df_raw isa AbstractFloat && isnan(df_raw)) :
+                                  _fixed_prior_missing(df_raw)
             if distribution == "student_t"
+                strict && df_raw isa Bool && throw(ArgumentError("Student-t df must be numeric, not Boolean."))
                 df = _fixed_prior_float(df_raw, "df")
                 df > 0 || throw(ArgumentError(
                     "Student-t rows require positive finite df; other coefficient priors require missing df."))
             else
-                _fixed_prior_missing(df_raw) || throw(ArgumentError(
+                df_missing || throw(ArgumentError(
                     "Student-t rows require positive finite df; other coefficient priors require missing df."))
             end
             if distribution == "ridge" && mean != 0
@@ -317,34 +390,58 @@ function _fixed_effect_prior_records(spec)
     return records
 end
 
-function _fixed_effect_prior_coef(coefficient::AbstractString, names::AbstractVector{<:AbstractString})
+function _fixed_effect_prior_coef(coefficient::AbstractString, names::AbstractVector{<:AbstractString},
+                                  aliases, coefficient_names)
     for name in names
         if coefficient == name || coefficient == string(name, "::(Intercept)")
+            aliases !== nothing && coefficient in coefficient_names && throw(ArgumentError(
+                "Fixed-effect prior target `$coefficient` names both a response intercept and a covariate."))
             return string(name, "::(Intercept)")
         end
     end
-    # Shared Binomial slopes keep the model-matrix name. The intercept-only
-    # resolvers reject a name that is not one of their columns.
-    return String(coefficient)
+    aliases === nothing && return String(coefficient)
+    exact = count(==(coefficient), coefficient_names)
+    exact > 1 && throw(ArgumentError(
+        "Fixed-effect prior target `$coefficient` is duplicated in the fitted Julia design. Rename one of the predictors."))
+    exact == 1 && return String(coefficient)
+    targets = get(aliases, coefficient, nothing)
+    targets === nothing && throw(ArgumentError(
+        "R fixed-effect prior target `$coefficient` is absent from the fitted design."))
+    length(targets) == 1 || throw(ArgumentError(
+        "R fixed-effect prior target `$coefficient` names more than one fitted column. Use an exact Julia coefficient name."))
+    return only(targets)
 end
 
-function _fixed_effect_priors_as_gaussian_table(spec, response_names, p::Integer)
+function _fixed_effect_priors_as_gaussian_table(spec, response_names, p::Integer;
+                                                 aliases=nothing, coefficient_names=())
     names = response_names === nothing ? ["trait_$i" for i in 1:p] : String.(response_names)
     length(names) == p || throw(ArgumentError(
         "response_names must contain one name for each response row"))
-    records = _fixed_effect_prior_records(spec)
+    strict = aliases !== nothing
+    if strict
+        allunique(names) && all(name -> !isempty(strip(name)), names) || throw(ArgumentError(
+            "response_names must be distinct and nonempty under the R fixed-effect prior rule."))
+    end
+    records = _fixed_effect_prior_records(spec; strict)
+    used = Set{String}()
     prior = String[]
     class = String[]
     coef = String[]
     for row in records
-        isfinite(row.sd) || continue
-        if row.distribution == "ridge"
-            throw(ArgumentError(
-                "fixed_effect_priors ridge rows are not fitted on this route; use normal or student_t"))
+        !strict && !isfinite(row.sd) && continue
+        target = _fixed_effect_prior_coef(row.coefficient, names, aliases, coefficient_names)
+        if strict
+            target in used && throw(ArgumentError(
+                "Prior table contains duplicate or overlapping target `$target`."))
+            push!(used, target)
         end
-        target = _fixed_effect_prior_coef(row.coefficient, names)
+        isfinite(row.sd) || continue
         expression = if row.distribution == "normal"
             "normal($(row.mean), $(row.sd))"
+        elseif row.distribution == "ridge"
+            strict || throw(ArgumentError(
+                "fixed_effect_priors ridge rows are not fitted on this route; use normal or student_t"))
+            "ridge($(inv(row.sd^2)))"
         else
             "student_t($(row.mean), $(row.sd), $(row.df))"
         end
@@ -353,5 +450,6 @@ function _fixed_effect_priors_as_gaussian_table(spec, response_names, p::Integer
         push!(coef, target)
     end
     n = length(prior)
-    return (; prior, class, coef, dpar=fill("mu", n), scale=fill("link", n))
+    table = (; prior, class, coef, dpar=fill("mu", n), scale=fill("link", n))
+    return strict ? (isempty(prior) ? nothing : _RFixedPriorTable(table)) : table
 end

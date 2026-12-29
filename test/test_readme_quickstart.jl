@@ -66,10 +66,28 @@ end
         end
     end
     fit = getfield(mod, :fit)
-    @test fit.converged
-    @test size(fit.Λ) == (20, 2)
-    @test length(fit.ψ²) == 20
-    @test isfinite(fit.loglik)
+    fit_long = getfield(mod, :fit_long)
+    responses = getfield(mod, :Y)
+    report = summary(fit)
+    long_report = summary(fit_long, responses)
+
+    @test report.converged && long_report.converged
+    @test (report.p, report.K_B) == (3, 1)
+    @test (long_report.p, long_report.K_B) == (3, 1)
+    @test nobs(fit) == nobs(fit_long, responses) == 180
+    @test dof(fit) == dof(fit_long)
+    @test isfinite(loglikelihood(fit))
+    @test loglikelihood(fit) ≈ loglikelihood(fit_long)
+    @test size(extract_latent_scores(fit)) == (60, 1)
+
+    shares = GLLVModels.VP(fit)
+    @test shares.rownames == ["a", "b", "c"]
+    @test shares.colnames == ("rr_B", "residual")
+    @test all(isfinite, shares)
+    @test vec(sum(shares; dims = 2)) ≈ ones(3)
+    covariance = extract_Sigma(fit; part = :shared).Sigma
+    @test size(covariance) == (3, 3)
+    @test Matrix(covariance) ≈ extract_Sigma(fit_long; part = :shared).Sigma
 end
 
 @testset "#1007 README julia blocks run in a fresh session" begin

@@ -90,8 +90,9 @@ end
 
 EXPERIMENTAL: covariate model for one missing predictor, the Julia twin of gllvmTMB's
 `gllvmTMB_impute_model`. `lhs` is the missing variable, `rhs` the covariate
-names in order (no intercept column), `intercept` is whether the model includes
-`μ_x`, and `family` is `:gaussian` in this slice. Construct one with
+names in formula order, and `intercept` records the formula's intercept request.
+The family is `:gaussian`, `:categorical` or `:cumulative_logit`. Ordered
+models use cutpoints for the intercept. Construct the model with
 [`impute_model`](@ref).
 """
 struct ImputeModel
@@ -142,6 +143,11 @@ end
     impute_model(formula; family=Normal()) -> ImputeModel
 
 EXPERIMENTAL: covariate model for one missing predictor, matching gllvmTMB's `impute_model()`.
+
+Use [`categorical`](@ref) or [`cumulative_logit`](@ref) for a discrete missing
+predictor in a Gaussian formula fit. These options use the fitted outcome
+and the predictor's covariates to calculate conditional category probabilities.
+The three supported families are these two tags and the Gaussian default.
 
 `formula` is a two-sided StatsModels formula. The left-hand side names the
 missing predictor (`@formula(x ~ z)`, `@formula(x ~ 1)`). A bare `+` of terms

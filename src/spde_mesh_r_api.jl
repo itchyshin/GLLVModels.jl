@@ -27,7 +27,12 @@ struct GllvmTMBMesh
     loc_centers::Union{Matrix{Float64}, Nothing}
     Cdiag::Vector{Float64}
     G::SparseMatrixCSC{Float64, Int}
+    id_col::Union{Nothing,String}
+    row_labels::Union{Nothing,Vector{String}}
 end
+
+GllvmTMBMesh(loc_xy, xy_cols, nodes, tris, n, A_st, loc_centers, Cdiag, G) =
+    GllvmTMBMesh(loc_xy, xy_cols, nodes, tris, n, A_st, loc_centers, Cdiag, G, nothing, nothing)
 
 function _mesh_validate_colnames(table, names::AbstractVector{<:AbstractString}, argument::AbstractString)
     Tables.istable(table) ||
@@ -98,6 +103,51 @@ function _utm_forward_wgs84(lon::Real, lat::Real, epsg::Integer; units::Symbol)
     return x * mult, y * mult
 end
 
+# Sixth-order WGS84 transform from merged GLLVModels.jl #1959. The R path
+# also follows the PROJ domain limit and sf's unavailable-coordinate output.
+function _utm_forward_kruger(lon::Real, lat::Real, epsg::Integer; units::Symbol)
+    zone = epsg % 100
+    northern = 32600 ≤ epsg < 32700
+    1 ≤ zone ≤ 60 || throw(ArgumentError("invalid UTM EPSG $epsg"))
+    abs(lat) <= 90 || return (NaN, NaN)
+    λ = deg2rad(float(lon))
+    φ = deg2rad(float(lat))
+    a = 6378137.0
+    f = 1 / 298.257223563
+    k0 = 0.9996
+    lon0 = deg2rad(-183.0 + 6.0 * zone)
+    n = f / (2 - f)
+    n2 = n * n; n3 = n2 * n; n4 = n3 * n; n5 = n4 * n; n6 = n5 * n
+    Â = a / (1 + n) * (1 + n2 / 4 + n4 / 64 + n6 / 256)
+    α = (n / 2 - 2n2 / 3 + 5n3 / 16 + 41n4 / 180 - 127n5 / 288 + 7891n6 / 37800,
+         13n2 / 48 - 3n3 / 5 + 557n4 / 1440 + 281n5 / 630 - 1983433n6 / 1935360,
+         61n3 / 240 - 103n4 / 140 + 15061n5 / 26880 + 167603n6 / 181440,
+         49561n4 / 161280 - 179n5 / 168 + 6601661n6 / 7257600,
+         34729n5 / 80640 - 3418889n6 / 1995840,
+         212378941n6 / 319334400)
+    Δλ = rem2pi(λ - lon0, RoundNearest)
+    c = 2 * sqrt(n) / (1 + n)
+    sinφ = sin(φ)
+    t = sinh(atanh(sinφ) - c * atanh(c * sinφ))
+    ξ = atan(t, cos(Δλ))
+    η = atanh(sin(Δλ) / hypot(1, t))
+    isfinite(η) || return (NaN, NaN)
+    sx = η
+    sy = ξ
+    for j in 1:6
+        sx += α[j] * cos(2j * ξ) * sinh(2j * η)
+        sy += α[j] * sin(2j * ξ) * cosh(2j * η)
+    end
+    abs(sx) <= 2.623395162778 || return (NaN, NaN)
+    x = k0 * Â * sx + 500000.0
+    y = k0 * Â * sy
+    if !northern
+        y += 1.0e7
+    end
+    mult = units === :km ? 1 / 1000 : 1
+    return x * mult, y * mult
+end
+
 function _predominant_int(values::AbstractVector{<:Integer})
     cnt = Dict{Int, Int}()
     for v in values
@@ -115,21 +165,30 @@ function _predominant_bool(values::AbstractVector{Bool})
 end
 
 """
-    get_crs(dat, ll_names = ("longitude", "latitude")) -> Float64
+    get_crs(dat, ll_names = ("longitude", "latitude"); rule=:native) -> Float64
 
 Infer the predominant UTM EPSG code for longitude/latitude columns (R `get_crs()`).
 Longitude must lie in ``[-180, 180]`` and latitude in ``[-90, 90]``.
+Use `rule=:gllvmtmb` for the R messages about mixed zones or hemispheres
+and the selected zone. Ties use the smaller zone and the southern
+hemisphere, respectively.
 """
-function get_crs(dat, ll_names = ("longitude", "latitude"))
-    ll_vec = collect(string.(ll_names))
-    cols, _ = _mesh_validate_colnames(dat, ll_vec, "ll_names")
-    lon = cols[Symbol(ll_vec[1])]
-    lat = cols[Symbol(ll_vec[2])]
+function get_crs(dat, ll_names = ("longitude", "latitude"); rule=:native)
+    rule in (:native, :gllvmtmb) || throw(ArgumentError("Use rule = :native or :gllvmtmb."))
+    names = collect(string.(ll_names))
+    cols, _ = _mesh_validate_colnames(dat, names, "ll_names")
+    return _infer_utm_crs(cols, names, rule === :gllvmtmb)
+end
+
+function _infer_utm_crs(cols, names, r_messages::Bool)
+    lon = cols[Symbol(names[1])]
+    lat = cols[Symbol(names[2])]
     length(lon) == length(lat) || throw(ArgumentError("ll_names columns must have equal length"))
     lonv = Float64[]
     latv = Float64[]
     for i in eachindex(lon)
-        (lon[i] isa Real && lat[i] isa Real) ||
+        (lon[i] isa Real && lat[i] isa Real &&
+         !(r_messages && (lon[i] isa Bool || lat[i] isa Bool))) ||
             throw(ArgumentError("longitude and latitude must be finite numeric values"))
         lv = float(lon[i]); φ = float(lat[i])
         isfinite(lv) && isfinite(φ) ||
@@ -145,24 +204,64 @@ function get_crs(dat, ll_names = ("longitude", "latitude"))
     pred_zone = _predominant_int(zones)
     pred_north = _predominant_bool(northern)
     epsg = pred_north ? 32600 + pred_zone : 32700 + pred_zone
+    if r_messages
+        allequal(zones) || @warn "Coordinates span multiple UTM zones; using the most frequent zone."
+        allequal(northern) || @warn "North and south latitudes detected; using the predominant hemisphere."
+        hemisphere = pred_north ? "N" : "S"
+        @info "Using UTM zone $pred_zone$hemisphere (EPSG:$epsg)."
+    end
     return float(epsg)
 end
 
-"""
-    add_utm_columns(dat, ll_names = ("longitude", "latitude"); kwargs...) -> NamedTuple
+function _utm_epsg_code(crs)
+    if crs isa AbstractString
+        matched = match(r"^EPSG:([0-9]+)$"i, crs)
+        matched === nothing && throw(ArgumentError("Supply an EPSG code such as \"EPSG:32609\"."))
+        code = tryparse(Int, only(matched.captures))
+        code === nothing && throw(ArgumentError("Invalid EPSG code $crs."))
+        return code
+    end
+    crs isa Real && !(crs isa Bool) && isinteger(crs) && typemin(Int) <= crs < typemax(Int) ||
+        throw(ArgumentError("Supply an integer EPSG code."))
+    return Int(crs)
+end
 
-Append UTM easting/northing columns (R `add_utm_columns()`). Returns a new `NamedTuple` of
-columns (original columns plus the requested UTM names).
+"""
+    add_utm_columns(dat, ll_names = ("longitude", "latitude"); ll_crs=4326,
+                    utm_names=("X", "Y"), utm_crs=nothing, units=:km, rule=:native)
+
+Append UTM easting and northing for WGS84 longitude and latitude. By
+default the target zone comes from [`get_crs`](@ref), and the units are
+kilometres. Use `units=:m` for metres.
+
+Use `rule=:gllvmtmb` for the R coordinate messages, the sixth-order
+WGS84-to-UTM transform, and output that keeps the input column order and
+appends the requested UTM columns. This rule accepts the R unit strings
+and WGS84 / UTM codes such as `"EPSG:4326"` and `"EPSG:32609"`.
+Positions outside the transform domain have `NaN` in both new columns.
+Both rules return a new `NamedTuple`.
+
+```julia
+sites = (unit=["one", "two"], longitude=[-130.0, -131.4], latitude=[52.1, 53.4])
+xy = add_utm_columns(sites; rule=:gllvmtmb, units="m", utm_names=("east", "north"))
+```
 """
 function add_utm_columns(
     dat,
     ll_names = ("longitude", "latitude");
-    ll_crs::Integer = 4326,
+    ll_crs = 4326,
     utm_names = ("X", "Y"),
     utm_crs = nothing,
-    units::Symbol = :km,
+    units = :km,
+    rule = :native,
 )
-    ll_crs == 4326 || throw(ArgumentError("only WGS84 (EPSG:4326) ll_crs is supported in this Julia port"))
+    rule in (:native, :gllvmtmb) || throw(ArgumentError("Use rule = :native or :gllvmtmb."))
+    r_rule = rule === :gllvmtmb
+    (r_rule ? _utm_epsg_code(ll_crs) == 4326 : (ll_crs isa Integer && ll_crs == 4326)) ||
+        throw(ArgumentError("only WGS84 (EPSG:4326) ll_crs is supported in this Julia port"))
+    if r_rule && units isa AbstractString
+        units = units == "k" ? :km : Symbol(units)
+    end
     units in (:km, :m) || throw(ArgumentError("units must be :km or :m"))
     ll_vec = collect(string.(ll_names))
     utm_vec = collect(string.(utm_names))
@@ -171,16 +270,34 @@ function add_utm_columns(
     cols, cnames = _mesh_validate_colnames(dat, ll_vec, "ll_names")
     any(n -> n in cnames, utm_vec) &&
         throw(ArgumentError("choose utm_names that are not already present in dat"))
-    epsg = utm_crs === nothing ? Int(get_crs(dat, ll_vec)) : Int(utm_crs)
+    if r_rule && (occursin(r"lat"i, ll_vec[1]) || occursin(r"lon"i, ll_vec[2]))
+        @warn "`ll_names` should be longitude followed by latitude."
+    end
     loc = _mesh_extract_xy(cols, ll_vec)
+    if r_rule && any(name -> any(x -> x isa Bool, getproperty(cols, Symbol(name))), ll_vec)
+        throw(ArgumentError("longitude and latitude must be finite numeric values"))
+    end
+    epsg = if utm_crs === nothing
+        Int(_infer_utm_crs(cols, ll_vec, r_rule))
+    elseif r_rule
+        _utm_epsg_code(utm_crs)
+    else
+        Int(utm_crs)
+    end
+    if r_rule && !(32601 <= epsg <= 32660 || 32701 <= epsg <= 32760)
+        throw(ArgumentError("Supply a WGS84 UTM EPSG code in 32601:32660 or 32701:32760."))
+    end
+    transform = r_rule ? _utm_forward_kruger : _utm_forward_wgs84
     X = Vector{Float64}(undef, size(loc, 1))
     Y = Vector{Float64}(undef, size(loc, 1))
     @inbounds for i in axes(loc, 1)
-        X[i], Y[i] = _utm_forward_wgs84(loc[i, 1], loc[i, 2], epsg; units)
+        X[i], Y[i] = transform(loc[i, 1], loc[i, 2], epsg; units)
     end
+    added = NamedTuple{Tuple(Symbol.(utm_vec))}((X, Y))
+    r_rule && return merge(cols, added)
     out = Dict{Symbol, Any}()
-    for n in Tables.columnnames(cols)
-        out[n] = cols[n]
+    for name in Tables.columnnames(cols)
+        out[name] = cols[name]
     end
     out[Symbol(utm_vec[1])] = X
     out[Symbol(utm_vec[2])] = Y
@@ -290,6 +407,8 @@ Build a triangular SPDE mesh over coordinate columns (R `make_mesh()`).
 Supported `type` values: `:cutoff` (regular lattice via [`spde_mesh_grid`](@ref)),
 `:kmeans` (k-means centres + a 15 x 15 lattice over the bounding box of the data and the centres, so every observation is inside the mesh), `:cutoff_search` (search lattice dimensions toward `n_knots`).
 Pass a pre-built `(nodes, tris)` pair as `mesh = (nodes, tris)` to mirror the R `mesh =` argument.
+Supply `id_col` to keep unique, nonempty row labels, for example when
+building a mesh over the responses in a `spatial_coef` formula.
 """
 function make_mesh(
     data,
@@ -305,7 +424,23 @@ function make_mesh(
 )
     xy_vec = collect(string.(xy_cols))
     cols, _ = _mesh_validate_colnames(data, xy_vec, "xy_cols")
-    id_col !== nothing && throw(ArgumentError("id_col is not yet supported in the Julia make_mesh port"))
+    if id_col !== nothing
+        id_col isa Union{AbstractString,Symbol} && !isempty(string(id_col)) ||
+            throw(ArgumentError("id_col must name one column in data"))
+        key = Symbol(id_col)
+        haskey(cols, key) || throw(ArgumentError("id_col must name a column in data"))
+        values = cols[key]
+        all(x -> !ismissing(x) && x !== nothing && !isempty(string(x)) &&
+                 (!(x isa AbstractFloat) || isfinite(x)), values) ||
+            throw(ArgumentError("id_col values must be nonmissing and nonempty"))
+        labels = string.(collect(values))
+        allunique(labels) || throw(ArgumentError("id_col values must be unique"))
+        base = make_mesh(cols, xy_vec; type, cutoff, n_knots, seed, mesh, convex, concave)
+        length(labels) == size(base.A_st, 1) ||
+            throw(DimensionMismatch("one id_col value is required per mesh projection row"))
+        return GllvmTMBMesh(base.loc_xy, base.xy_cols, base.nodes, base.tris, base.n,
+                            base.A_st, base.loc_centers, base.Cdiag, base.G, string(id_col), labels)
+    end
     loc_xy = _mesh_extract_xy(cols, xy_vec)
     if mesh !== nothing
         (cutoff !== nothing || n_knots !== nothing) &&

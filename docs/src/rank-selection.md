@@ -409,6 +409,9 @@ site_rows(site_bic)
 
 ## Compare COM-Poisson ranks across held clades
 
+For a smaller formula example with the same call in both languages,
+see [Compare named COM-Poisson ranks](gllvmtmb-parity.md#compare-compoisson-ranks).
+
 Download the [counts](assets/structured-rank-compoisson-responses.csv)
 and [clade kernel](assets/structured-rank-compoisson-kernel.csv) to
 your working directory. This optional example compares two fixed
@@ -1194,6 +1197,11 @@ score withholds the CV winner. Intervals from the selected fit
 are conditional on its chosen ranks.
 
 ## Compare ranks for hurdle Poisson counts
+
+The [paired hurdle formula guide](gllvmtmb-parity.md#compare-hurdle-ranks)
+uses `responses(...)` with explicit unit and cluster columns, then compares
+held scores. The matrix workflow below also accepts named covariance sources.
+
 
 Use `GLLVModels.HurdlePoisson()` with a named source grid when you want occurrence
 and positive counts to have separate predictors. The occurrence
@@ -2360,8 +2368,10 @@ result = gllvm(formula, Y_mixed, (; group=groups);
 result.selection.best.ranks
 ```
 
-The corresponding R model, using the same four-trait table and labelled
-kernel, is:
+The corresponding R model uses the same four-response table and labelled
+kernel. `responses(...)` selects the measurement columns and `trait`
+identifies the response inside the structured terms.
+
 
 ```r
 library(gllvmTMB)
@@ -2377,7 +2387,7 @@ family <- list(measurement = gaussian(), count_a = nbinom2(),
 control <- gllvmTMBcontrol(se = FALSE)
 missing <- miss_control(response = "include")
 set.seed(5062)
-formula <- traits(measurement, count_a, amount, binary) ~ 1 +
+formula <- responses(measurement, count_a, amount, binary) ~ 1 +
   phylo_latent(0 + trait | group, vcv = K, d = "auto", unique = TRUE) +
   latent(0 + trait | group, d = "auto")
 fit <- gllvmTMB(formula, mixed, family = family, control = control,
@@ -2409,7 +2419,7 @@ In R, run this after the four-family formula example above.
 ```r
 A <- K
 set.seed(5062)
-animal_formula <- traits(measurement, count_a, amount, binary) ~ 1 +
+animal_formula <- responses(measurement, count_a, amount, binary) ~ 1 +
   animal_latent(group, A = A, d = 1, unique = TRUE) +
   latent(0 + trait | group, d = 1)
 animal_fit <- gllvmTMB(animal_formula, mixed, family = family,
@@ -2474,7 +2484,7 @@ dimnames(A) <- list(labels, labels)
 wide <- read.csv("animal-fixed-a-Y-sites.csv", header = FALSE)
 names(wide) <- c("a", "b", "c", "d")
 wide$site <- labels
-formula <- traits(a, b, c, d) ~ 1 +
+formula <- responses(a, b, c, d) ~ 1 +
   animal_latent(0 + trait | site, A = A, d = "auto", unique = TRUE) +
   latent(0 + trait | site, d = "auto", unique = TRUE)
 control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
@@ -2550,7 +2560,7 @@ dimnames(A) <- list(labels, labels)
 wide <- read.csv("animal-replicated-Y-observations.csv", header = FALSE)
 names(wide) <- c("a", "b", "c", "d")
 wide$site <- readLines("animal-replicated-observation-groups.txt")
-formula <- traits(a, b, c, d) ~ 1 +
+formula <- responses(a, b, c, d) ~ 1 +
   animal_latent(0 + trait | site, A = A, d = "auto", unique = TRUE) +
   latent(0 + trait | site, d = "auto", unique = TRUE)
 fit <- gllvmTMB(formula, data = wide, silent = TRUE,
@@ -2601,7 +2611,7 @@ second. Both terms use the same group column in this example.
 **R**
 
 ```r
-formula <- traits(a, b, c, d) ~ 1 +
+formula <- responses(a, b, c, d) ~ 1 +
   animal_dep(0 + trait | site, A = A) +
   latent(0 + trait | site, d = "auto", unique = TRUE)
 result <- select_lv(formula, data = wide, ranks = list(0:1),
@@ -2665,7 +2675,7 @@ dimnames(A) <- list(labels, labels)
 data$group <- factor(data$group, levels = labels)
 # To use complete cases, uncomment the next line.
 # data <- data[complete.cases(data[c("measurement", "count_a", "count_b")]), ]
-formula <- traits(measurement, count_a, count_b) ~ 1 +
+formula <- responses(measurement, count_a, count_b) ~ 1 +
   animal_latent(0 + trait | group, A = A, d = "auto", unique = TRUE) +
   latent(0 + trait | group, d = "auto", unique = TRUE)
 family <- list(measurement = gaussian(), count_a = nbinom2(), count_b = nbinom2())
@@ -2763,7 +2773,7 @@ dimnames(A) <- list(labels, labels)
 data$group <- factor(data$group, levels = labels)
 # To use complete cases, uncomment the next line.
 # data <- data[complete.cases(data[c("measurement", "count_a", "amount")]), ]
-formula <- traits(measurement, count_a, amount) ~ 1 +
+formula <- responses(measurement, count_a, amount) ~ 1 +
   animal_latent(0 + trait | group, A = A, d = "auto", unique = TRUE) +
   latent(0 + trait | group, d = "auto", unique = TRUE)
 family <- list(measurement = gaussian(), count_a = nbinom2(), amount = Gamma(link = "log"))
@@ -3019,7 +3029,7 @@ cannot be fitted. Julia stops with an `ArgumentError`.
 | Beta, binomial (logit, probit, cloglog), Bernoulli, ordinal (logit, probit), Gamma, Exponential, lognormal, Student-t, censored Poisson, truncated Poisson, truncated NB2, zero-inflated Poisson, NB2 and binomial | Both / Julia | Julia / Julia | Julia / Julia | Both / Both |
 | Hurdle Poisson, NB2 and Beta; mixed Gaussian, Poisson, NB2, Gamma or binomial traits | Julia / Julia | Julia / Julia | Julia / Julia | Both / Both |
 | Delta lognormal, delta Gamma, Tweedie | Neither | Neither | Neither | Both / Both |
-| COM-Poisson | Neither | Neither / R | Neither | Neither / Julia |
+| COM-Poisson | Neither | Neither / Both | Neither | Neither / Julia |
 | Links other than the family default; Gaussian with NB1 traits; Beta with Gamma traits | Neither | Neither | Neither | Neither |
 
 Read the table with these limits.
@@ -3082,20 +3092,24 @@ Read the table with these limits.
   with an error before any fold is scored.
 - COM-Poisson takes blocked CV only. R needs exactly two fixed kernels at
   one grouping and the default fitting controls, and refuses the
-  `phylo_latent()` plus `latent()` spelling. Julia needs a kernel source
-  plus one identity (ordinary) group source, which is the last column.
-  Two ordinary kernels at one grouping therefore work in R only, and a
-  kernel plus an identity kernel works in both.
+  `phylo_latent()` plus `latent()` spelling. Both packages score the
+  checked model with two distinct fixed kernels at the same grouping.
+  For this Julia route, both source matrices must assign each unit to
+  the same single fitted group, and the projected kernels must be linearly independent.
+  Julia also accepts the kernel and ordinary group source in the last column.
 - In R, the phylogeny-plus-ordinary column is the pair
   `phylo_latent(vcv = ...)` plus `latent()` at one grouping. Julia takes
   the same pair as two `SourceCovariance` sources. The R `animal_latent`
   spelling is a further R-only route that accepts complete Gaussian
   BIC, and Gaussian with NB2 or Gaussian with Gamma and NB2 BIC or
   blocked CV; every other family is refused.
-- The sweep over unnamed ordinary latent terms (`d_max` in R, `Kmax` in
-  Julia) is outside this table. It is the only route that offers AICc.
-  Julia's sweep now refuses the R names `d_max`, `K_max` and `method`
-  with a message that names `Kmax` or `criterion`.
+- The sweep over unnamed ordinary latent terms is outside this table.
+  R uses `d_max`. Julia's matrix sweep uses `Kmax`, and its quoted wide
+  Gaussian formula accepts `d_max` with `latent(..., unique = false)`.
+  Use `criterion = :bic` for R's cell-count BIC or `criterion = :aicc`
+  for corrected AIC. Use `exclude_nonpd = true` to apply R's Hessian
+  eligibility rule. R and this option exclude ranks with a confirmed
+  non-positive-definite Hessian and keep ranks with an unavailable Hessian.
 - Fold labels work differently. Julia needs `site_groups` for blocked
   CV on dispersed, binomial, ordinal, zero-inflated, hurdle and grouped
   Poisson responses. R accepts `site_groups` only for crossed kernels

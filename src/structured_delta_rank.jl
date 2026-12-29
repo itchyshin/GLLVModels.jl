@@ -162,9 +162,14 @@ function _delta_rank_fg!(F, gradient, theta, family, log_Y, projected, sources, 
     return F === nothing ? nothing : -point.value
 end
 
-function _delta_rank_sources(sources, site_groups, n, p; label="structured Delta")
-    length(sources) == 2 && count(s -> isone(s.covariance), sources) == 1 ||
-        throw(ArgumentError("$label rank selection requires a kernel source and one identity group source"))
+function _delta_rank_sources(sources, site_groups, n, p; label="structured Delta",
+                             require_identity=true, require_replication=true)
+    if require_identity
+        length(sources) == 2 && count(s -> isone(s.covariance), sources) == 1 ||
+            throw(ArgumentError("$label rank selection requires a kernel source and one identity group source"))
+    else
+        length(sources) == 2 || throw(ArgumentError("$label rank selection requires two kernel sources"))
+    end
     all(s -> !s.common && (s.mode === :indep || (s.mode === :latent && s.unique && s.rank == 1)), sources) ||
         throw(ArgumentError("$label rank selection requires both source trait diagonals and ranks zero or one"))
     site_groups isa AbstractVector && length(site_groups) == n &&
@@ -176,7 +181,7 @@ function _delta_rank_sources(sources, site_groups, n, p; label="structured Delta
     label_index = Dict(label => i for (i, label) in enumerate(labels))
     ids = [label_index[label] for label in site_groups]
     representatives = [findfirst(==(j), ids)::Int for j in 1:sites]
-    any(j -> count(==(j), ids) > 1, 1:sites) ||
+    !require_replication || any(j -> count(==(j), ids) > 1, 1:sites) ||
         throw(ArgumentError("$label rank selection requires replicated site groups"))
     projected = map(sources) do source
         P = source.projection
@@ -222,12 +227,14 @@ end
 
 _delta_rank_measurement_lift(lift, observed) = observed === nothing ? lift : lift[observed.cells, :]
 
-function _delta_rank_validate_measured_groups(geometry, observed, sources, p, label)
+function _delta_rank_validate_measured_groups(geometry, observed, sources, p, label;
+                                             require_replication=true)
     observed === nothing && return nothing
     ids = geometry.ids[unique(observed.units)]
     groups = unique(ids)
     length(groups) >= 2 || throw(ArgumentError("$label need at least two measured groups"))
-    length(ids) > length(groups) || throw(ArgumentError("$label need replicated measured groups"))
+    !require_replication || length(ids) > length(groups) ||
+        throw(ArgumentError("$label need replicated measured groups"))
     group_observations = (; units=geometry.ids[observed.units], observed.traits)
     _check_masked_canonical_source_diagonals(geometry.projected, sources, group_observations, p, label)
     return nothing

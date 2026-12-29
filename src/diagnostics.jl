@@ -56,6 +56,12 @@ function gllvmTMB_check_consistency(fit::GllvmFit, y::AbstractMatrix;
                                      n_sim::Integer = 100,
                                      seed::Union{Nothing,Integer} = nothing,
                                      X = nothing, Σ_phy = nothing)
+    return _gaussian_check_consistency(fit, y; n_sim, seed, X, Σ_phy)
+end
+
+function _gaussian_check_consistency(fit::GllvmFit, y::AbstractMatrix;
+        n_sim::Integer, seed::Union{Nothing,Integer}, X, Σ_phy,
+        retained_intercept::Bool=false)
     n_sim >= 2 || throw(ArgumentError("n_sim must be >= 2; got $n_sim"))
     m = fit.model
     (m.K_W == 0 && !m.has_diag && m.K_phy == 0 && !m.has_phy_unique) || throw(ArgumentError(
@@ -63,7 +69,9 @@ function gllvmTMB_check_consistency(fit::GllvmFit, y::AbstractMatrix;
         "(K_W == 0, has_diag == false, K_phy == 0, has_phy_unique == false); the " *
         "fitted model has structure " *
         "GLLVModels.jl does not yet re-simulate for this check"))
-    isempty(fit.pars.β) || _has_intercept_design(fit) || throw(ArgumentError(
+    use_retained_intercept = retained_intercept && X !== nothing &&
+                             X == _trait_intercept_design(size(y)...)
+    isempty(fit.pars.β) || _has_intercept_design(fit) || use_retained_intercept || throw(ArgumentError(
         "gllvmTMB_check_consistency does not support fixed-effect design X yet"))
 
     rng = seed === nothing ? default_rng() : MersenneTwister(Int(seed))
@@ -75,11 +83,18 @@ function gllvmTMB_check_consistency(fit::GllvmFit, y::AbstractMatrix;
     n_par = length(θ̂)
     terms, _ = _confint_all_term_names(fit)
 
+    fitted_mean = if use_retained_intercept
+        _fitted_mean(fit, y, X)
+    elseif _has_intercept_design(fit)
+        _intercept_mean(fit)
+    else
+        nothing
+    end
     scores = Matrix{Float64}(undef, n_sim, n_par)
     for s in 1:n_sim
         Z = randn(rng, K, n)
         ysim = Λ * Z .+ σ_eps .* randn(rng, p, n)
-        _has_intercept_design(fit) && (ysim .+= _intercept_mean(fit))
+        fitted_mean === nothing || (ysim .+= fitted_mean)
         nll_s = _confint_reconstruct_nll(fit, ysim, X, Σ_phy)
         scores[s, :] = ForwardDiff.gradient(nll_s, θ̂)
     end
@@ -140,26 +155,25 @@ end
 # ---------------------------------------------------------------------
 
 """
-    check_auto_residual(fit) -> NamedTuple
+    check_auto_residual(fit; rule = :native) -> NamedTuple
 
-Port of R's `check_auto_residual()` (`check-auto-residual.R`). R flags
-two configurations that make `link_residual = "auto"` incoherent:
-within-trait family mixing (error) and ordinal-probit traits (warning
-— the latent residual is already standardised at 1, so `"auto"` would
-over-count).
+Check the use of automatic link-residual variance in a fitted GLLVM.
+The default Julia advisory returns `(coherent, mixed_family, ordinal_probit,
+messages)` and retains its ordinal-probit message.
 
-**Gap vs R**: GLLVModels.jl's fit types are one family per whole model (no
-native per-trait mixed-family surface yet), so the family-mixing branch
-never fires on the current family surface — `mixed_family = false`
-always, documented rather than silently verified. The ordinal-probit
-branch is fully checked against `fit.link`.
-
-Returns `(coherent::Bool, mixed_family::Bool, ordinal_probit::Bool,
-messages::Vector{String})`.
+Use `rule = :gllvmtmb` for the pinned R check. It returns
+`(status = "ok", messages = String[])` quietly for one family per response,
+including ordinal probit and logit. R adds the ordinal liability residual
+once under `link_residual = "auto"`. For an integrated-source fit with
+multiple families within a response, the R rule throws an `ArgumentError`
+identifying the affected responses and their families. The diagnostic
+does not change the covariance extractor settings.
 """
-function check_auto_residual(fit)
+function check_auto_residual(fit; rule::Symbol = :native)
+    rule === :gllvmtmb && return _check_auto_residual_r(fit)
+    rule === :native || throw(ArgumentError("rule must be :native or :gllvmtmb."))
     messages = String[]
-    mixed_family = false  # gap: no per-trait mixed-family GLLVModels.jl surface yet
+    mixed_family = false
     ordinal_probit = false
     if hasfield(typeof(fit), :link) && hasfield(typeof(fit), :C)
         link = fit.link
@@ -173,6 +187,35 @@ function check_auto_residual(fit)
     coherent = !mixed_family && !ordinal_probit
     return (coherent = coherent, mixed_family = mixed_family,
             ordinal_probit = ordinal_probit, messages = messages)
+end
+
+_auto_residual_ok() = (status = "ok", messages = String[])
+
+function _check_auto_residual_r(fit)
+    fit isa Union{AnyGllvmFit, MixedFamilyFit, WideGaussianFit, _VariationalFit} ||
+        throw(ArgumentError("The gllvmtmb rule requires a supported multivariate GLLVM fit."))
+    return _auto_residual_ok()
+end
+
+function _check_auto_residual_r(fit::IsdmFit)
+    table = fit.table
+    ids_by_response = [Int[] for _ in table.trait_levels]
+    for (response_id, family_id) in zip(table.trait_id, table.fid)
+        ids = ids_by_response[response_id]
+        family_id in ids || push!(ids, family_id)
+    end
+    details = String[]
+    for (label, ids) in zip(table.trait_levels, ids_by_response)
+        length(ids) > 1 || continue
+        # IsdmTable only admits Bernoulli cloglog and Poisson log.
+        names = [id == 1 ? "binomial" : "poisson" for id in ids]
+        push!(details, "Response `$label` has rows from families $(join(names, ", ")).")
+    end
+    isempty(details) && return _auto_residual_ok()
+    throw(ArgumentError(
+        "Within-response family mixing is incoherent for link_residual = \"auto\". " *
+        join(details, " ") * " Separate the affected responses into single-family blocks " *
+        "or use link_residual = \"none\" to skip the per-family addition."))
 end
 
 # ---------------------------------------------------------------------
@@ -1115,19 +1158,10 @@ sites (BIC's sample size — passed explicitly because
 `StatsAPI.nobs(fit)` requires the response matrix, which this
 comparison does not otherwise need).
 
-Renamed from `compare_dep_vs_two_psi` because
-R's `compare_dep_vs_two_psi(fit_two_psi, ...)` takes a SINGLE fitted
-phylogenetic "two-ψ" model and internally refits an alternative "dep"
-model itself — a phylo-specific identifiability cross-check for a named
-reparameterisation GLLVModels.jl does not implement, unlike this generic
-two-fit bridge.
-
-**Gap vs R**: R's "two-ψ" alternative is a specific named
-reparameterisation (two independent latent-variable blocks) that
-GLLVModels.jl does not implement as a distinct family; this port is the
-generic bridge — `Σ_y` comparison via [`compare_fits_Sigma_table`](@ref) plus
-an information-criterion delta — applicable to any two fits of the
-same `p`, not specifically the R "two-ψ" family.
+Use [`compare_dep_vs_two_psi`](@ref) to refit the full-covariance
+alternative from a supported Gaussian phylogenetic formula. This two-fit
+method compares the implied covariance and information criteria of
+two supplied fits.
 
 Returns `(sigma_comparison::NamedTuple, loglik_dep::Float64,
 loglik_alt::Float64, aic_delta::Float64, bic_delta::Float64)` where
@@ -1151,8 +1185,9 @@ end
     compare_fits_indep_vs_two_psi(fit_indep, fit_alt, n::Integer) -> NamedTuple
 
 Independent-vs-alternative counterpart of
-[`compare_fits_dep_vs_two_psi`](@ref); same generic Σ_y + information-
-criterion bridge and the same "two-ψ" naming gap documented there.
+[`compare_fits_dep_vs_two_psi`](@ref); same generic `Σ_y` + information-
+criterion bridge for two supplied fits. Use
+[`compare_indep_vs_two_psi`](@ref) to refit the diagonal alternative.
 """
 compare_fits_indep_vs_two_psi(fit_indep, fit_alt, n::Integer) = compare_fits_dep_vs_two_psi(fit_indep, fit_alt, n)
 
@@ -1171,18 +1206,30 @@ function _predictive_simulate(fit, n; rng, N = nothing, X_lv = nothing, offset =
     return simulate(fit, n; rng = rng, extras...)
 end
 
-# The statistic is taken on Float64 values. Simulated draws are Float64, so a statistic of a
-# Float32 (or other non-Float64, non-integer) observed row computed in its own type differed
-# from the simulated one in the last digits (mean 79.42 against 79.41999816894531): exact ties
-# with the simulations broke and the p-value moved.
+# Widen low-precision observations before comparing their statistics with
+# the simulated reference. Integer-valued families can return integer draws.
 _predictive_f64(x) = x isa Union{Float64, Integer, Missing} ? x : Float64(x)
+
+function _predictive_stat(f, row)
+    if f === Statistics.std
+        # Give the observed and simulated SD the same arithmetic and reduction
+        # order. Retain the old path when Float64 could round an integer count.
+        exact_limit = Int64(1) << 53
+        if !any(x -> ismissing(x) || (x isa Integer && !(-exact_limit <= x <= exact_limit)), row)
+            return Statistics.std(convert(Vector{Float64}, row))
+        end
+    end
+    return float(f(row))
+end
+
 function _predictive_row_stat(f, row, maskrow)
     if maskrow === nothing
-        return float(f(eltype(row) <: Union{Float64, Integer, Missing} ? row : map(_predictive_f64, row)))
+        values = eltype(row) <: Union{Float64, Integer, Missing} ? row : map(_predictive_f64, row)
+        return _predictive_stat(f, values)
     end
     kept = [_predictive_f64(row[j]) for j in eachindex(row) if maskrow[j]]
     isempty(kept) && return NaN
-    return float(f(kept))
+    return _predictive_stat(f, kept)
 end
 
 """
@@ -1353,16 +1400,14 @@ end
 
 function compare_dep_vs_two_psi(args...; kwargs...)
     Base.depwarn(
-        "compare_dep_vs_two_psi is deprecated: renamed to compare_fits_dep_vs_two_psi; " *
-        "the name compare_dep_vs_two_psi is reserved for a future " *
-        "R-mirroring surface", :compare_dep_vs_two_psi)
+        "compare_dep_vs_two_psi(fit, alt, n) is deprecated. " *
+        "Use compare_fits_dep_vs_two_psi(fit, alt, n).", :compare_dep_vs_two_psi)
     return compare_fits_dep_vs_two_psi(args...; kwargs...)
 end
 
 function compare_indep_vs_two_psi(args...; kwargs...)
     Base.depwarn(
-        "compare_indep_vs_two_psi is deprecated: renamed to compare_fits_indep_vs_two_psi; " *
-        "the name compare_indep_vs_two_psi is reserved for a future " *
-        "R-mirroring surface", :compare_indep_vs_two_psi)
+        "compare_indep_vs_two_psi(fit, alt, n) is deprecated. " *
+        "Use compare_fits_indep_vs_two_psi(fit, alt, n).", :compare_indep_vs_two_psi)
     return compare_fits_indep_vs_two_psi(args...; kwargs...)
 end

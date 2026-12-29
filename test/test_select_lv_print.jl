@@ -14,8 +14,8 @@
 # R EXCLUDES a rank that did not converge or has a confirmed non-PD Hessian from
 # the selection (the row stays in the table). Julia now also excludes a
 # non-converged or non-finite-criterion rank from best_k (#759) while keeping
-# the row. A confirmed non-PD Hessian remains selectable (the remaining twin
-# difference, GATES.md "select_lv").
+# the row. By default a confirmed non-PD Hessian remains selectable.
+# exclude_nonpd opts into the R Hessian eligibility rule.
 #
 # The expected printed lines below were produced by running R's own
 # print.data.frame on the same numbers (R 4.6.0), not typed from memory.
@@ -80,7 +80,12 @@ _selpr_show(sel) = sprint(show, MIME("text/plain"), sel)
         # n = 20: denominators 9, 0, -6.  Only K = 1 has a defined correction.
         @test sel.aicc[1] ≈ sel.aic[1] + 2 * 10 * 11 / (20 - 10 - 1)
         @test isnan(sel.aicc[2])                         # n - npar - 1 == 0
-        @test isnan(sel.aicc[3])                         # n - npar - 1 < 0
+        @test isnan(sel.aicc[3])
+        by_aicc = select_lv(Y; Kmax = 3, criterion = :aicc,
+                            _fitter = _selpr_fitter([-100.0, -90.0, -85.0], [10, 19, 25]))
+        @test by_aicc.best_k == 1
+        @test by_aicc.criterion == :aicc
+        @test isequal(by_aicc.aicc, sel.aicc)                         # n - npar - 1 < 0
         # n follows a mask exactly as BIC does (count of observed cells).
         mask = trues(4, 5); mask[1, 1] = false; mask[2, 3] = false
         selm = select_lv(Y; Kmax = 2, criterion = :aic, mask = mask,
@@ -113,11 +118,22 @@ _selpr_show(sel) = sprint(show, MIME("text/plain"), sel)
         @test on.pd_hessian == [true, false, true]
         # Julia keeps the confirmed-non-PD rank selectable (R would exclude it).
         @test on.best_k == off.best_k == 2
+        filtered = @test_logs (:warn, r"confirmed non-positive-definite Hessian") select_lv(
+            Y; Kmax = 3, criterion = :aic, exclude_nonpd = true, _fitter = mk())
+        @test filtered.best_k == 3
+        @test filtered.K == on.K
+        @test filtered.aic == on.aic
+        @test filtered.pd_hessian == [true, false, true]
         # a fit whose Hessian cannot be evaluated is NA, never FALSE
         nohess = _selpr_fitter([-300.0, -200.0], [8, 14]; pd = [true, nothing])
         sn = select_lv(Y; Kmax = 2, criterion = :aic, pd_hessian = true, _fitter = nohess)
         @test sn.pd_hessian[1] === true
         @test ismissing(sn.pd_hessian[2])
+        missing_allowed = select_lv(Y; Kmax = 2, criterion = :aic, exclude_nonpd = true, _fitter = nohess)
+        @test missing_allowed.best_k == 2
+        @test ismissing(missing_allowed.pd_hessian[2])
+        bad = _selpr_fitter([-300.0, -200.0], [8, 14]; pd = [false, false])
+        @test_throws ErrorException select_lv(Y; Kmax = 2, exclude_nonpd = true, _fitter = bad)
     end
 
     @testset "Gaussian P1 fixture: AICc, conv and pdHess equal R's recorded values" begin

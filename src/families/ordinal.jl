@@ -204,6 +204,16 @@ struct OrdinalLogit end
 
 default_link(::OrdinalLogit) = LogitLink()
 
+"""
+    OrdinalProbit
+
+Family marker for [`ordinal_probit`](@ref). It uses the native per-response
+ordinal threshold model with the probit link.
+"""
+struct OrdinalProbit end
+
+default_link(::OrdinalProbit) = ProbitLink()
+
 # Both the bare `fit_gllvm` entry point and the `@formula` front door
 # (`src/formula.jl`) reach this: reject any explicitly supplied non-logit
 # `link` up front rather than silently overriding it, since the whole point

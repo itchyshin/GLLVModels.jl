@@ -31,6 +31,8 @@ Fields:
 - `cell_converged::Vector{Bool}`: per-unit mode-search verdicts at the optimum.
 - `table::IsdmTable`, `sources::IsdmSources`, `formula::Expr`: the inputs.
 - `hessian_used::Symbol`: `:observed` (the log-determinant curvature).
+- `fixed_vcov`: marginal fixed-effect covariance when `se = true`.
+  It is `nothing` when skipped and a matrix of `NaN` when unavailable.
 
 Everything the fit reports is relative intensity: presence-only data cannot
 identify absolute abundance, occupancy or detectability.
@@ -52,6 +54,13 @@ struct IsdmFit
     sources::IsdmSources
     formula::Expr
     hessian_used::Symbol
+    fixed_vcov::Union{Nothing,Matrix{Float64}}
+end
+
+function IsdmFit(b_fix, b_names, Λ, zhat, unique, theta_diag_B, s_B, eta, loglik,
+        converged, cell_converged, iterations, table, sources, formula, hessian_used)
+    return IsdmFit(b_fix, b_names, Λ, zhat, unique, theta_diag_B, s_B, eta, loglik,
+        converged, cell_converged, iterations, table, sources, formula, hessian_used, nothing)
 end
 
 Base.show(io::IO, f::IsdmFit) = print(io, "IsdmFit(loglik = ", round(f.loglik; digits = 4),
@@ -60,7 +69,34 @@ Base.show(io::IO, f::IsdmFit) = print(io, "IsdmFit(loglik = ", round(f.loglik; d
 
 loglikelihood(f::IsdmFit) = f.loglik
 coef(f::IsdmFit) = f.b_fix
+
+"""
+    vcov(fit::IsdmFit; corr = false)
+
+Return covariance of the fitted fixed-effect coefficients, in the order of
+`fit.b_names`, from a fit made with `se = true`. Use `corr = true` for the
+corresponding correlation matrix.
+"""
+function vcov(f::IsdmFit; corr::Bool = false)
+    covariance = f.fixed_vcov
+    covariance === nothing && throw(ArgumentError(
+        "Fixed-effect covariance was not retained. Refit with se = true."))
+    return corr ? _cov2cor(covariance) : copy(covariance)
+end
 nobs(f::IsdmFit) = length(f.eta)
+
+function _isdm_fixed_vcov(score, θ, p, modes_ok)
+    p == 0 && return zeros(0, 0)
+    modes_ok || return fill(NaN, p, p)
+    H = _fit_fd_hessian_from_gradient(score, θ)
+    all(isfinite, H) || return fill(NaN, p, p)
+    factor = cholesky(Symmetric(H); check=false)
+    issuccess(factor) || return fill(NaN, p, p)
+    # Solve on the full marginal coordinates before selecting fixed coefficients.
+    columns = Matrix{Float64}(I, length(θ), p)
+    block = (factor \ columns)[1:p, :]
+    return Matrix(Symmetric(block))
+end
 
 const _ISDM_NOTICE_SHOWN = Ref(false)
 
@@ -124,7 +160,7 @@ end
                    unit = :cell_id, weights = nothing, n_trials = nothing, kwargs...) -> IsdmFit
     fit_isdm_gllvm(table::IsdmTable; K = table.K, b_init = nothing, Λ_init = nothing,
                    theta_diag_B_init = nothing, g_tol = 1e-6, iterations = 1000,
-                   newton_maxiter = 100, newton_tol = 1e-9, gradient = :analytic) -> IsdmFit
+                   newton_maxiter = 100, newton_tol = 1e-9, gradient = :analytic, se = false) -> IsdmFit
 
 Fit an integrated species-distribution model, the Julia twin of gllvmTMB's
 public door `gllvmTMB(..., family = isdm_sources(...))` at pin P1
@@ -164,6 +200,10 @@ central finite-difference fallback wherever a cell's mode search fails
 (`gradient = :finite` forces the fallback everywhere). `converged` requires the
 optimiser to converge and every cell's mode search to converge at the optimum.
 
+Set `se = true` to retain fixed-effect covariance from the observed marginal
+information. Read it with `vcov(fit)` or use `predict(fit; se_fit = true)`
+for training-row standard errors. The default point fit skips this calculation.
+
 Everything the fit reports is relative intensity: presence-only data cannot
 identify absolute abundance, occupancy or detectability.
 """
@@ -178,7 +218,7 @@ function fit_isdm_gllvm(table::IsdmTable; K::Integer = table.K, b_init = nothing
         Λ_init = nothing, theta_diag_B_init = nothing, g_tol::Real = 1e-6,
         iterations::Integer = 1000,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        gradient::Symbol = :analytic)
+        gradient::Symbol = :analytic, se::Bool = false)
     gradient in (:analytic, :finite) || throw(ArgumentError("gradient must be :analytic or :finite"))
     table.unique && K == 0 && throw(ArgumentError(
         "K = 0 on a table built from latent(..., unique = TRUE): R refuses latent(d = 0) " *
@@ -203,13 +243,13 @@ function fit_isdm_gllvm(table::IsdmTable; K::Integer = table.K, b_init = nothing
                                          maxiter = newton_maxiter, tol = newton_tol)
         return isfinite(v) ? -v : _NLL_SENTINEL
     end
-    function agrad(θ)
-        gradient === :finite && return nothing
+    function score(θ)
         g = isdm_laplace_grad(table, θ; K = K, with_unique = uniq, maxiter = newton_maxiter,
                               tol = newton_tol)
         return g === nothing ? nothing : -g
     end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+    agrad = gradient === :finite ? Returns(nothing) : score
     res = _optimize_with_analytic(negll, agrad, θ0, ls,
                                   Optim.Options(g_tol = g_tol, iterations = iterations))
     θ̂ = Optim.minimizer(res)
@@ -234,8 +274,10 @@ function fit_isdm_gllvm(table::IsdmTable; K::Integer = table.K, b_init = nothing
             end
         end
     end
-    conv = conv && all(cell_ok) && isfinite(loglik)
+    modes_ok = all(cell_ok) && isfinite(loglik)
+    conv = conv && modes_ok
+    V = se ? _isdm_fixed_vcov(score, θ̂, pX, modes_ok) : nothing
     return IsdmFit(b̂, copy(table.X_names), Matrix{Float64}(Λ̂), Ẑ, uniq,
                    uniq ? collect(Float64, θ̂d) : Float64[], S, eta, loglik, conv,
-                   collect(cell_ok), iters, table, table.sources, table.formula, :observed)
+                   collect(cell_ok), iters, table, table.sources, table.formula, :observed, V)
 end

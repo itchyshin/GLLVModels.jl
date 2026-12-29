@@ -1,0 +1,82 @@
+library(gllvmTMB)
+stopifnot(as.character(packageVersion("gllvmTMB")) == "0.9.3")
+args <- commandArgs(TRUE)
+out <- args[[1L]]
+wide_verb <- if ("--responses" %in% args) "responses" else "traits"
+control <- gllvmTMBcontrol(integration = "va", se = FALSE, warn_runaway = FALSE)
+include <- miss_control(response = "include")
+wide <- function(y) {
+  labels <- paste0("r", seq_len(nrow(y)))
+  data.frame(unit = sprintf("u%03d", seq_len(ncol(y))), setNames(as.data.frame(t(y)), labels))
+}
+fit <- function(data, rank, ...) {
+  code <- sprintf("%s(%s) ~ 1 + latent(1 | unit, d = %d, unique = FALSE)",
+                  wide_verb, paste(names(data)[-1L], collapse = ", "), rank)
+  gllvmTMB(as.formula(code), data, unit = "unit", family = nbinom2(),
+           control = control, silent = TRUE, ...)
+}
+write_fixture <- function(value, tag, key) {
+  write.csv(value, file.path(out, paste0("va-nb2-fit-", tag, "-", key, ".csv")),
+            row.names = FALSE, na = "missing")
+}
+record <- function(model, data, tag) {
+  stopifnot(inherits(model, "gllvmTMB_va"), model$status == "healthy", model$eval_method == "gh")
+  s <- summary(model)
+  ord <- extract_ordination(model)
+  posterior <- getLV(model, se = TRUE)
+  logshape <- s$estimates$estimate[s$estimates$parameter == "log_phi_nbinom2"]
+  stopifnot(s$header$family == "nbinom2", s$header$link == "log", !s$header$calibrated,
+            length(logshape) == ncol(data) - 1L, diff(range(exp(logshape))) > 2,
+            identical(ord$scores, getLV(model)), identical(ord$scores, posterior$scores),
+            identical(extract_latent_scores(model), ord$scores),
+            identical(getLoadings(model), ord$loadings), !attr(posterior$se, "calibrated"))
+  for (method in list(logLik, predict, sigma, weights)) {
+    stopifnot(inherits(tryCatch(method(model), error = identity), "error"))
+  }
+  write_fixture(data, tag, "data")
+  write_fixture(s$estimates, tag, "parameters")
+  write_fixture(data.frame(positions = nobs(model), elbo = s$header$elbo), tag, "objective")
+  write_fixture(data.frame(unit = ord$row_id, ord$scores, sd = posterior$se), tag, "scores")
+  write_fixture(data.frame(response = rownames(ord$loadings), ord$loadings), tag, "loadings")
+}
+refuses <- function(value, phrase = NULL) {
+  error <- tryCatch(force(value), error = identity)
+  stopifnot(inherits(error, "error"))
+  if (!is.null(phrase)) stopifnot(grepl(phrase, conditionMessage(error), fixed = TRUE))
+}
+
+draw_counts <- function(n, p, rank, seed) {
+  set.seed(seed)
+  size <- c(2.8, 8, 3.8, 4.5, 12, 7, 4)[seq_len(p)]
+  loading <- matrix(c(0.50, -0.43, 0.55, 0.33, 0.05, 0.08, -0.09,
+                      -0.05, 0.12, 0.16, 0.14, 0.49, -0.64, 0.48), nrow = 7)
+  loading <- loading[seq_len(p), seq_len(rank), drop = FALSE]
+  mu <- exp(loading %*% matrix(rnorm(rank * n), rank) + seq(0.9, 1.5, length.out = p))
+  matrix(rnbinom(n * p, size = rep(size, n), mu = as.vector(mu)), p)
+}
+
+Y <- draw_counts(180L, 5L, 1L, 36611L)
+complete <- wide(Y)
+record(fit(complete, 1L), complete, "one")
+Y[1L, 12L] <- Y[3L, 55L] <- NA_integer_
+masked <- wide(Y)
+record(fit(masked, 1L, missing = include), masked, "masked")
+refuses(fit(masked, 1L), "design is not complete")
+refuses(fit(complete, 1L, disp_group = NULL), "unused argument")
+refuses(fit(complete, 3L), "maximum of 2")
+for (invalid in c(-1, 0.5)) {
+  bad <- complete
+  bad$r1[1L] <- invalid
+  refuses(fit(bad, 1L))
+}
+
+Y <- draw_counts(200L, 7L, 2L, 52071L)
+Y[1L, 12L] <- Y[3L, 55L] <- NA_integer_
+Y[, 139L] <- NA_integer_
+two <- wide(Y)
+model <- fit(two, 2L, missing = include)
+record(model, two, "two")
+posterior <- getLV(model, se = TRUE)
+stopifnot(max(abs(posterior$scores[139L, ])) < 3e-5,
+          max(abs(posterior$se[139L, ] - 1)) < 3e-5)
+cat("Three NB2 variational fits with per-response sizes and the pinned refusals passed.\n")

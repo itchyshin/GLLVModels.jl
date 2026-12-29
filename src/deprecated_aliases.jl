@@ -95,9 +95,15 @@ end
 """
     phylo_indep(group::Symbol; common::Bool = false) -> GrKeyword
 
-EXPERIMENTAL: documentary formula marker for gllvmTMB's `phylo_indep(0 + trait | species,
-common = TRUE)` on the dense supplied-kernel route. `common = true` matches
-the unexported `gr`.
+EXPERIMENTAL: marker for the matrix-first `fit_gr_keyword` workflow.
+For a formula fit, write `phylo_indep(0 + response | cluster, vcv = V)`
+in a quoted [`gllvm`](@ref) formula, or `phylo_indep(1 | cluster, vcv = V)`
+with wide data. Supply the named provider through `kernel_env`, with
+`kernel_labels` in matrix order. `A` is another covariance spelling and
+`Ainv` supplies a precision. Use `common = true` for one shared variance
+and a fixed `rho` in `[0, 1]` for off-diagonal attenuation.
+For `tree = tree`, bind an ultrametric Newick string in `kernel_env`.
+See the [paired tree example](@ref phylo-intercept-tree).
 """
 phylo_indep(group::Symbol; common::Bool = false) = GrKeyword(group, common)
 

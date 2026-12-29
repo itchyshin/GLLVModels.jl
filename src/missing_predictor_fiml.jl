@@ -117,7 +117,7 @@ entries are integrated out by full-information maximum likelihood. `y` is `p × 
 nothing and the rest of each site enters the observed-data likelihood, as gllvmTMB's
 `miss_control(response = "include", predictor = "model")` (a site with no observed response
 contributes only its covariate density when `x` is observed there, and nothing otherwise). Every
-trait needs at least one observed response. The predictor enters the response mean with a single slope
+response needs at least one measured value. Use `K = 0` for no latent loadings. The predictor enters the response mean with a single slope
 `b_x` broadcast across all traits, and is modelled as `x ~ N(μ_x + Z·γ, σ_x²)`,
 where `Z` is an optional `n × q` matrix of auxiliary site-level predictors for
 the covariate (imputation) model (`Z = nothing` ⇒ intercept-only).
@@ -175,7 +175,7 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
     n_missing_y == 0 || (y = [yobs[t, s] ? Float64(y[t, s]) : 0.0 for t in 1:p, s in 1:n])
     length(x) == n ||
         throw(ArgumentError("length(x) = $(length(x)) must equal n_sites = $n."))
-    K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
+    K ≥ 0 || throw(ArgumentError("K must be ≥ 0."))
     # The warm start takes the K leading eigenvectors of a p × p matrix, and a p × K
     # loading matrix has rank at most p: K > p used to end in a raw `BoundsError`.
     K ≤ p || throw(ArgumentError(

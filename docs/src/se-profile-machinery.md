@@ -33,10 +33,20 @@ AGHQ-integrated fits use a different conditional covariance object, so this
 function raises `ArgumentError` when `aghq > 0`. Ordinal and other unsupported
 families raise `MethodError` when you call `latent_score_sd`.
 
-This function was renamed from `getREsd`. R's `getREsd(fit, block=)` reads
-auxiliary TMB random-effect blocks (`diag_unit`, `phylo`, `re_int`, ...).
-GLLVModels.jl's `latent_score_sd` returns latent factor-score SDs. The old
-Julia name still resolves through a deprecated forwarding call.
+Use `latent_score_sd(fit, y)` for conditional factor-score standard
+deviations. The former Julia call `getREsd(fit, y)` forwards to it.
+
+## Unit-by-response random-effect standard deviations
+
+```@docs
+getREsd
+```
+
+The [paired Gaussian example](gllvmtmb-parity.md#unit-effect-sd) shows the
+fitted unit diagonal and the order of the returned matrix.
+The [independent model](gllvmtmb-parity.md#independent-gaussian) can
+estimate either one variance per response or one shared variance.
+Its standard deviations use the fitted variance specification.
 
 ## `bootstrap_Sigma`: thin driver for one tier
 
@@ -127,15 +137,23 @@ configurations are untested in a real refit: more than one ordinary term, rank
 above 1, `:unit_obs` and `:cluster2` terms, covariates beyond trait intercepts,
 larger and unbalanced trees.
 
-## `standard_errors`: an eager wrapper
+## Standard errors on demand
 
-`standard_errors(fit, Y)` is a thin wrapper around `confint(fit; y=Y, ...)`,
-returning only `term`/`estimate`/`se`/`pd_hessian`. R's `standard_errors()` is
-a *deferred*-computation feature: `gllvmTMB(..., control =
-gllvmTMBcontrol(se = FALSE))` skips TMB's `sdreport()` at fit time, and
-`standard_errors(fit)` computes it later. `GllvmFit` has no `se = FALSE`
-control, and its Hessian can be computed on demand. Here, `standard_errors`
-is a convenience reader rather than a lazy cache.
+`standard_errors(fit)` returns `term`, `estimate`, `se`, and
+`pd_hessian` for supported Gaussian fits that retain their fitted
+inputs. For an ordinary complete long Gaussian fit, use
+`keep_data = true` to retain the measurements and fixed-effect
+design. The masked Gaussian route reuses its observation mask.
+For a prior-table fit, the table uses the curvature of the fitted
+likelihood and prior together.
+
+Use `standard_errors(fit, Y; X)` if you have the original response
+matrix and design. That form uses the existing Wald calculation
+through `confint`.
+
+In R, `gllvmTMBcontrol(se = FALSE)` defers the standard-error report.
+`standard_errors(fit)` calculates the report from the retained TMB
+object and returns the fitted object with the report attached.
 
 ## Profile curves
 
@@ -150,7 +168,12 @@ several named/indexed parameters into a `Dict`.
 [`profile_ci_phylo_signal`](@ref) function (see
 [Derived confidence intervals](derived-confidence-intervals.md)) profiles the
 composite ratio `phylo_signal(fit)[t]`. These are separate estimands profiled
-by different engines.
+by different engines. For a Gaussian formula fit with
+`phylo_latent(..., unique = true)` and an ordinary independent cluster
+diagonal, use `profile_phylo_signal(fit; trait_idx, n_grid, conf_level)`
+to profile the diagonal phylogenetic share. The
+[paired diagonal-share guide](gllvmtmb-parity.md#paired-phylo-diagonal-profile)
+shows both formulas and draws the returned profile with `GLLVModels.plot(curve)`.
 
 ### Renamed: `profile_targets` → `profile_curve_targets`
 
@@ -176,3 +199,18 @@ profile_targets
 See also: [Confidence intervals](confidence-intervals.md) ·
 [Derived confidence intervals](derived-confidence-intervals.md) ·
 [Diagnostics and model comparison](diagnostics.md).
+
+## [Gaussian formula ridge path](@id formula-loading-ridge)
+
+Use `ridge_path(formula, data; tau, unit)` to compare loading estimates
+across ridge scales on a complete Gaussian grid with response-specific
+intercepts and a loadings-only unit term. See the
+[paired formula example](gllvmtmb-parity.md#paired-formula-ridge-path)
+for wide and long inputs.
+
+The formula entry centers each response before running the matrix
+sweep. For this shared covariance and complete grid, the sample means
+are the Gaussian intercept estimates at every penalty scale.
+`ridge_path(Y; K, tau)` fits the supplied matrix with its established
+zero-mean convention. In both reports, `logLik_at_map` is the
+unpenalized likelihood evaluated at the fitted point.

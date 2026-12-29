@@ -95,5 +95,70 @@ const _PM_DIR = joinpath(@__DIR__, "fixtures")
         # mask = nothing means every cell observed, so no rows (R's zero-argument call instead reads
         # the mask stored in the fit; Julia's fit does not store one, see the predict_missing docstring)
         @test isempty(predict_missing(fit, Ym).est)
+
+        retained = GLLVModels.WideGaussianFit(fit, Ym, X, tn, collect(1:n))
+        quad = predict_missing(retained; se = true)
+        joint = predict_missing(retained; se = true, se_route = :joint)
+        joint_load = predict_missing(retained; se = true, se_route = :joint_load)
+        @test quad.est == joint.est == joint_load.est
+        @test quad.est ≈ out.est
+        @test quad.response == tn[out.row]
+        @test quad.unit == out.col
+        @test all(quad.se_prediction .> quad.se_confidence)
+        @test all(joint.se_prediction .> joint.se_confidence)
+        @test all(joint_load.se_prediction .> joint_load.se_confidence)
+        @test any(abs.(quad.se_confidence - joint.se_confidence) .> 1e-6)
+        @test any(abs.(joint.se_confidence - joint_load.se_confidence) .> 1e-6)
+        settings = (; se = true, se_route = :sim, n_sim = 64, sim_seed = 681)
+        sim = predict_missing(retained; settings...)
+        @test sim == predict_missing(retained; settings...)
+        @test sim.est == joint_load.est
+        @test sim.model_row == joint_load.model_row
+        @test all(sim.q_lo_conf .<= sim.q_lo_conf90 .<= sim.q_hi_conf90 .<= sim.q_hi_conf)
+        @test all(sim.q_lo_pred .<= sim.q_lo_pred90 .<= sim.q_hi_pred90 .<= sim.q_hi_pred)
+        data = fit.integration.data
+        unmeasured = GLLVModels.AGHQGaussianData(data.responses, falses(size(data.mask)),
+                                                 data.offset, data.design)
+        @test_throws ArgumentError GLLVModels._gaussian_missing_boot_reml(fit, unmeasured)
+
     end
+end
+
+@testset "Retained Gaussian missing-response rows" begin
+    data = (station = [70, 20, 60, 10, 50, 30],
+            a = [1.0, missing, 3.0, 4.0, missing, 5.0],
+            b = [3.5, 4.0, 2.5, 5.5, missing, 6.0])
+    include_policy = miss_control(response = "include")
+    include_fit = gllvm(:(responses(a, b) ~ 1), data; unit = :station, missing = include_policy)
+    report = predict_missing(include_fit; se = true)
+    @test report.original_row == [2, 5, 5]
+    @test report.model_row == [3, 9, 10]
+    @test report.station == [20, 50, 50]
+    @test report.response == ["a", "a", "b"]
+    @test report.est ≈ [3.25, 3.25, 4.3]
+    @test all(report.se_prediction .> report.se_confidence)
+    @test predict_missing(include_fit; format = :r_table).trait == report.response
+
+    drop_fit = gllvm(:(responses(a, b) ~ 1), data; unit = :station, missing = miss_control())
+    @test isempty(predict_missing(drop_fit).est)
+    @test nobs(include_fit) == nobs(drop_fit) == 9
+    @test loglikelihood(include_fit) == loglikelihood(drop_fit)
+end
+
+@testset "Gaussian missing-response bootstrap refit counts" begin
+    point = [5.0, 2.0]
+    eta_pivots = [1.0 3.0 999.0 999.0; -2.0 0.0 999.0 999.0]
+    obs_pivots = [0.0 4.0 999.0 999.0; -3.0 1.0 999.0 999.0]
+    report = @test_logs (:warn, r"Only 1 of 4 bootstrap refits converged") begin
+        GLLVModels._gaussian_missing_bootstrap_summary(point, eta_pivots, obs_pivots, 1)
+    end
+    @test report.n_boot_ok == [1, 1]
+    @test all(all(isnan, column) for (key, column) in pairs(report) if key != :n_boot_ok)
+
+    half = GLLVModels._gaussian_missing_bootstrap_summary(point, eta_pivots, obs_pivots, 2)
+    @test half.n_boot_ok == [2, 2]
+    @test half.se_confidence ≈ fill(sqrt(2), 2)
+    @test half.se_prediction ≈ fill(sqrt(8), 2)
+    @test half.q_lo_conf ≈ [2.05, 2.05]
+    @test half.q_hi_pred ≈ [4.90, 4.90]
 end

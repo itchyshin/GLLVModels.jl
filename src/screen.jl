@@ -54,17 +54,52 @@ const _SCREEN_TABLES = (
     :design, :separation, :recommendations, :settings,
 )
 
-function Base.show(io::IO, x::GllvmTMBScreen)
+function _show_screen_header(io::IO, x::GllvmTMBScreen)
     print(io, "gllvmTMB pre-fit response screen")
     sm = x.summary
     if !isempty(sm.status)
         bits = join(("$(sm.status[i]) $(sm.n[i])" for i in eachindex(sm.status)), " | ")
         print(io, "\n  ", bits)
     end
-    nact = count(s -> s == "FAIL" || s == "WARN", x.recommendations.status)
+end
+
+function _show_screen_action_count(io::IO, nact::Int)
     if nact > 0
         noun = nact == 1 ? "recommendation" : "recommendations"
         print(io, "\n  Inspect ", nact, " ", noun, ".")
+    end
+end
+
+function Base.show(io::IO, x::GllvmTMBScreen)
+    _show_screen_header(io, x)
+    return _show_screen_action_count(io, count(s -> s in ("FAIL", "WARN"), x.recommendations.status))
+end
+
+function Base.show(io::IO, ::MIME"text/plain", x::GllvmTMBScreen)
+    _show_screen_header(io, x)
+    severity = x.separation.severity
+    if !isempty(severity)
+        counts = Dict{String,Int}()
+        for value in severity
+            counts[value] = get(counts, value, 0) + 1
+        end
+        bits = join(("$v $(counts[v])" for v in sort!(collect(keys(counts)))), " | ")
+        print(io, "\n  Fixed-design separation: ", bits, ".")
+    end
+    rec = x.recommendations
+    actionable = findall(s -> s in ("FAIL", "WARN"), rec.status)
+    _show_screen_action_count(io, length(actionable))
+    rows = Iterators.take(actionable, 5)
+    if isempty(rows)
+        print(io, "\n  No pre-fit FAIL/WARN recommendations.")
+        return
+    end
+    println(io)
+    println(io, "  Status  Action                     Response  Evidence")
+    for i in rows
+        name = ismissing(rec.trait[i]) ? "NA" : rec.trait[i]
+        println(io, "  ", rpad(rec.status[i], 8), rpad(rec.action[i], 27),
+                rpad(name, max(10, textwidth(name) + 2)), rec.evidence[i])
     end
 end
 

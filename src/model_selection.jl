@@ -37,8 +37,7 @@ Fields:
   sites (columns of `Y` with at least one observed cell).
 - `aicc::Vector{Float64}` — corrected AIC, `aic + 2k(k+1)/(n − k − 1)` with
   `k = nparams[i]` and `n` the same observed-cell count the BIC penalty uses
-  (`nobs(fit, Y; mask)`, R's `p·n`); `NaN` (R's `NA`) when `n − k − 1 ≤ 0`. Reported
-  only: it is not a selection criterion here.
+  (`nobs(fit, Y; mask)`, R's `p·n`); `NaN` (R's `NA`) when `n − k − 1 ≤ 0`.
 - `converged::Vector{Bool}` — whether the optimiser reported convergence for each
   accepted fit (R's `conv`). A fit that did not converge is still accepted and
   stays in the table, but cannot win `best_k` (#759).
@@ -46,8 +45,8 @@ Fields:
   observed information at the optimum is usable (finite, factorisable, positive
   variances; the flag [`confint`](@ref) reports as `pd_hessian`), `false` when it
   is not, `missing` (R's `NA`, "not determined") when it was not computed or the
-  fit type has no Wald route. Computed only with `select_lv(...; pd_hessian = true)`.
-  A rank with `false` is still accepted and can still be chosen.
+  fit type has no Wald route. Computed with `pd_hessian = true` or `exclude_nonpd = true`.
+  A rank with `false` remains selectable by default.
 - `best_k::Int` — the accepted `K` minimising the chosen criterion.
 - `best::Any` — the chosen fitted model (the one at `best_k`).
 - `attempts::Vector` — one named tuple `(K, status, loglik, message)` per
@@ -56,19 +55,21 @@ Fields:
   `K`; under a loading ridge the penalised objective ℓ − ½Σλ²/τ² is compared,
   while `loglik` stays the unpenalised value), `:unconverged`, `:runaway` (inflated or separated loadings; `message`
   gives the statistic), or `:failed` (the fit threw; `message` says why).
-- `criterion::Symbol` — the criterion the sweep minimised (`:bic_sites`, `:bic` or `:aic`).
+- `criterion::Symbol` — the criterion the sweep minimised (`:bic_sites`, `:bic`, `:aic` or `:aicc`).
 
 Printing a result shows the table gllvmTMB's `print.gllvmTMB_select_lv` shows, with
 the same labels in the same order: a marker (`*` on the chosen row), `d` (= `K`),
 `npar` (= `nparams`), `logLik`, `AIC`, `BIC`, `AICc`, `conv`, `pdHess`. Numbers are
 rounded to three decimals and flags print as `TRUE`/`FALSE`/`NA`, as R does. `BIC` is
 the `log(p·n)` BIC (`bic`), R's BIC, whatever criterion chose the row.
+Use `show(io, MIME"text/plain"(), selection; rule = :gllvmtmb)` for the
+pinned R report columns, including the rank-saturation flag and
+`BIC_sites` when that is the selection criterion.
 
-Where Julia differs from R: R also leaves a rank whose Hessian is confirmed not
-positive definite out of the selection (the row stays in the table); `select_lv`
-still keeps such a rank selectable and only reports `pdHess`. A rank that did
-not converge, or whose criterion is non-finite, stays in the table but cannot
-win `best_k`.
+A rank with a confirmed non-positive-definite Hessian remains eligible by
+default. Use `exclude_nonpd = true` to apply R's Hessian eligibility rule.
+The rank stays in the table, and an unavailable Hessian does not disqualify
+it. A rank that did not converge or has a non-finite criterion cannot win.
 """
 struct LVSelection
     K::Vector{Int}
@@ -212,12 +213,12 @@ end
     select_lv(Y; family = Normal(), Kmax = 3, criterion = :bic_sites,
               warm_start = true, tol = 1e-3, max_latent_sd = 10.0,
               ratio_max = 25.0, binary_ridge = 2.0, pd_hessian = false,
-              kwargs...) -> LVSelection
+              exclude_nonpd = false, kwargs...) -> LVSelection
 
 Latent-dimension selection: fit `fit_gllvm(Y; family, K = k, kwargs...)` for
 `k in 1:Kmax` and pick the `K` minimising `criterion` among the fits that pass a
 guard: `:bic_sites` (default; penalty `log(n)`, sites), `:bic` (penalty
-`log(p·n)`, observed cells) or `:aic`. The default follows a recovery simulation
+`log(p·n)`, observed cells), `:aic` or `:aicc`. The default follows a recovery simulation
 (17 687 datasets with known K): `:bic_sites` recovered the true K most often for
 Gaussian and Poisson responses; `:bic` picked too few dimensions at small n.
 For negative-binomial responses, re-measured on the corrected NB2 fitting code
@@ -290,7 +291,8 @@ parameter counting matches the single-fit accessors exactly.
 Each accepted `K` also gets the extra columns gllvmTMB's `select_lv` prints: `aicc`
 (`aic + 2k(k+1)/(n − k − 1)`, `n` the same `p·n` as `bic`, `NaN` when `n − k − 1 ≤ 0`),
 `converged` (the optimiser's flag) and `pd_hessian`. `pd_hessian` is `missing`
-(printed `NA`, "not determined") unless you pass `pd_hessian = true`, which evaluates
+(printed `NA`, "not determined") unless you pass `pd_hessian = true` or
+`exclude_nonpd = true`. Either option evaluates
 the Wald observed information once per accepted `K` through
 `confint(fit, Y; method = :wald)` and records whether it is usable. A fit type without a
 Wald route gets `missing`, never `false`.
@@ -302,10 +304,11 @@ Gaussian data add 0.01 s at `p = 6`, `n = 150`, 0.9 s at `p = 20`, `n = 150` and
 about 9 to 10 times the fitting time (+3.5 s at `p = 10`, `n = 100`; +36 s at `p = 20`,
 `n = 150`).
 
-`aicc` and `pd_hessian` do not change which `K` is chosen, and `criterion` has no `:aicc`.
-A rank that did not converge, or whose criterion is non-finite, stays in the table
-but cannot win `best_k`. Unlike R, a rank whose Hessian is not positive definite
-remains eligible; read `pd_hessian` before trusting the choice.
+Use `criterion = :aicc` to select by corrected AIC. A rank with a non-finite
+criterion or a rank that did not converge cannot win `best_k`. Set
+`exclude_nonpd = true` to additionally exclude ranks with a confirmed
+non-positive-definite Hessian, as R does. Their rows remain in the result.
+An unavailable Hessian does not exclude a rank.
 
 The chosen `K` is itself an estimate: intervals and tests computed on
 `sel.best` are conditional on it and do not include uncertainty about `K`.
@@ -329,7 +332,7 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
                    tol::Real = 1e-3, max_latent_sd::Real = 10.0,
                    ratio_max::Real = 25.0, require_converged::Bool = false,
                    binary_ridge::Real = 2.0, pd_hessian::Bool = false,
-                   _fitter = fit_gllvm, kwargs...)
+                   exclude_nonpd::Bool = false, _fitter = fit_gllvm, kwargs...)
     _select_lv_check_kwargs(kwargs, family)
     if haskey(kwargs, :method) && !(kwargs[:method] in (:em, :lbfgs))
         throw(ArgumentError("select_lv: method for pervar = true, family = Normal() must be " *
@@ -351,8 +354,8 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
         family isa Poisson && get(kwargs, :disp_group, nothing) !== nothing &&
             _refuse_optimizer(requested, "select_lv", "grouped Poisson dispersion")
     end
-    criterion in (:aic, :bic, :bic_sites) ||
-        throw(ArgumentError("criterion must be :aic, :bic or :bic_sites; got :$criterion"))
+    criterion in (:aic, :aicc, :bic, :bic_sites) ||
+        throw(ArgumentError("criterion must be :aic, :aicc, :bic or :bic_sites; got :$criterion"))
     mask = get(kwargs, :mask, nothing)
     observed(i, j) = (mask === nothing || mask[i, j]) &&
                      !(Y[i, j] isa Missing) && !(Y[i, j] isa AbstractFloat && isnan(Y[i, j]))
@@ -456,7 +459,7 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
         push!(bicns, bic(fit, nsites))
         push!(aiccs, _lv_aicc(aics[end], nps[end], _lv_nobs(fit, Y, mask)))
         push!(convs, _lv_converged(fit))
-        push!(pds, pd_hessian ? _lv_pd_hessian(fit, Y, kwargs) : missing)
+        push!(pds, (pd_hessian || exclude_nonpd) ? _lv_pd_hessian(fit, Y, kwargs) : missing)
         push!(fits, fit)
     end
 
@@ -467,11 +470,21 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
     isempty(Ks) && error("select_lv: no K in 1:$Kmax was accepted; attempts: " *
                          join(("K=$(a.K) $(a.status) $(a.message)" for a in attempts), "; "))
 
-    crit = criterion === :aic ? aics : criterion === :bic ? bics : bicns
-    eligible = findall(i -> convs[i] && isfinite(crit[i]), eachindex(crit))
-    isempty(eligible) && error("select_lv: no accepted K in 1:$Kmax has a finite $criterion " *
-                               "among converged fits; attempts: " *
-                               join(("K=$(a.K) $(a.status) $(a.message)" for a in attempts), "; "))
+    crit = (; aic = aics, aicc = aiccs, bic = bics, bic_sites = bicns)[criterion]
+    eligible = findall(i -> convs[i] && isfinite(crit[i]) && (!exclude_nonpd || pds[i] !== false),
+                       eachindex(crit))
+    if isempty(eligible)
+        hessian_note = exclude_nonpd ? " after excluding confirmed non-positive-definite Hessians" : ""
+        error("select_lv: no accepted K in 1:$Kmax has a finite $criterion " *
+              "among converged fits$hessian_note; attempts: " *
+              join(("K=$(a.K) $(a.status) $(a.message)" for a in attempts), "; "))
+    end
+    if exclude_nonpd
+        excluded = Ks[findall(flag -> flag === false, pds)]
+        if !isempty(excluded)
+            @warn "Ranks with a confirmed non-positive-definite Hessian were excluded from selection." ranks = excluded
+        end
+    end
     ibest = eligible[argmin(crit[eligible])]
 
     return LVSelection(Ks, nps, lls, aics, bics, bicns, aiccs, convs, pds, Ks[ibest], fits[ibest],
@@ -500,7 +513,9 @@ _lv_format_flag(x) = ismissing(x) ? "NA" : x ? "TRUE" : "FALSE"
 # Same table as gllvmTMB's `print.gllvmTMB_select_lv`: marker, d, npar, logLik, AIC, BIC,
 # AICc, conv, pdHess; the selected row marked with '*'. Columns right-aligned, one space apart
 # (R's `print(df, row.names = FALSE)` layout).
-function Base.show(io::IO, ::MIME"text/plain", sel::LVSelection)
+function Base.show(io::IO, ::MIME"text/plain", sel::LVSelection; rule=:native)
+    rule === :gllvmtmb && return _show_lv_r(io, sel)
+    rule === :native || throw(ArgumentError("Use rule=:native or :gllvmtmb."))
     println(io, "GLLVModels latent-dimension selection (criterion = ", sel.criterion,
             ", best K = ", sel.best_k, ")")
     cols = [
@@ -514,17 +529,72 @@ function Base.show(io::IO, ::MIME"text/plain", sel::LVSelection)
         ("conv",   _lv_format_flag.(sel.converged)),
         ("pdHess", _lv_format_flag.(sel.pd_hessian)),
     ]
-    widths = [max(length(h), maximum(length, cells; init = 0)) for (h, cells) in cols]
-    println(io, join((" " * lpad(h, w) for ((h, _), w) in zip(cols, widths))))
-    for i in eachindex(sel.K)
-        println(io, join((" " * lpad(cells[i], w) for ((_, cells), w) in zip(cols, widths))))
-    end
+    _show_lv_columns(io, cols)
     for a in sel.attempts
         a.status in (:ok, :warm_start) && continue
         println(io, "  K = ", a.K, " not used: ", a.status, isempty(a.message) ? "" : " — " * a.message)
     end
     any(ismissing, sel.pd_hessian) &&
         println(io, "  pdHess = NA: not determined. Pass select_lv(...; pd_hessian = true) to compute it (one Hessian per K); it stays NA when the fit has no Wald route, uses a loading ridge, or carries an offset.")
+end
+
+function _show_lv_columns(io, cols)
+    widths = [max(length(h), maximum(length, cells; init = 0)) for (h, cells) in cols]
+    println(io, join((" " * lpad(h, w) for ((h, _), w) in zip(cols, widths))))
+    for i in eachindex(first(cols)[2])
+        println(io, join((" " * lpad(cells[i], w) for ((_, cells), w) in zip(cols, widths))))
+    end
+end
+
+function _lv_saturation(sel)
+    flags = Vector{Union{Missing,Bool}}(missing, length(sel.K))
+    for i in eachindex(sel.K)
+        isfinite(sel.loglik[i]) || continue
+        prior = maximum((sel.loglik[j] for j in eachindex(sel.K)
+                         if sel.K[j] < sel.K[i] && isfinite(sel.loglik[j])); init=-Inf)
+        flags[i] = isfinite(prior) &&
+                   abs(sel.loglik[i] - prior) <= sqrt(eps(Float64)) * (1 + abs(prior))
+    end
+    return flags
+end
+
+function _show_lv_r(io, sel)
+    println(io, "GLLVModels latent-rank selection (criterion = ", sel.criterion,
+            ", selected d = ", sel.best_k, ")")
+    ranks = sort!(unique([sel.K; getproperty.(sel.attempts, :K)]))
+    accepted = Dict(k => i for (i, k) in pairs(sel.K))
+    slots = [get(accepted, k, 0) for k in ranks]
+    gather(values, unavailable) = [i == 0 ? unavailable : values[i] for i in slots]
+    saturated = _lv_saturation(sel)
+    cols = [
+        ("", [k == sel.best_k ? "*" : " " for k in ranks]),
+        ("d", string.(ranks)),
+        ("npar", [i == 0 ? "NA" : string(sel.nparams[i]) for i in slots]),
+        ("logLik", _lv_format_column(gather(sel.loglik, NaN))),
+        ("AIC", _lv_format_column(gather(sel.aic, NaN))),
+        ("BIC", _lv_format_column(gather(sel.bic, NaN))),
+        ("AICc", _lv_format_column(gather(sel.aicc, NaN))),
+        ("conv", _lv_format_flag.(gather(sel.converged, missing))),
+        ("pdHess", _lv_format_flag.(gather(sel.pd_hessian, missing))),
+        ("saturated", _lv_format_flag.(gather(saturated, missing))),
+    ]
+    sel.criterion === :bic_sites &&
+        push!(cols, ("BIC_sites", _lv_format_column(gather(sel.bic_sites, NaN))))
+    _show_lv_columns(io, cols)
+    ties = [k for (k, flag) in zip(sel.K, saturated) if flag === true]
+    isempty(ties) || println(io, "\nRank-saturated (logLik tied to a smaller d): ", join(ties, ", "))
+    failed = [a for a in sel.attempts if a.status === :failed]
+    if !isempty(failed)
+        println(io, "\nFailed fits:")
+        for a in failed
+            println(io, "  d = ", a.K, ": ", a.message)
+        end
+    end
+    for a in sel.attempts
+        a.status in (:ok, :warm_start, :failed) && continue
+        println(io, "  d = ", a.K, " not used: ", a.status,
+                isempty(a.message) ? "" : " (" * a.message * ")")
+    end
 end
 
 Base.show(io::IO, sel::LVSelection) =

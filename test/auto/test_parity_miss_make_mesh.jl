@@ -266,6 +266,16 @@ end
     @test mp.tris == tris
     @test mp.n == size(nodes, 1)
 
+    labels = string.("point ", eachindex(xs))
+    labelled = make_mesh((; cloud..., response = labels), ["X", "Y"];
+                         mesh = (nodes, tris), id_col = "response")
+    @test labelled.id_col == "response"
+    @test labelled.row_labels == labels
+    @test labelled.A_st == mp.A_st
+    @test mp.row_labels === nothing
+    repeated = (; cloud..., response = fill("same", length(xs)))
+    @test_throws ArgumentError make_mesh(repeated, ["X", "Y"]; mesh = (nodes, tris), id_col = "response")
+
     rows = [(X = xs[i], Y = ys[i]) for i in eachindex(xs)]
     mr = make_mesh(rows, ("X", "Y"); cutoff = 0.25)
     _assert_mesh_contract(mr, length(xs))

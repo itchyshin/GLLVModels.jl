@@ -149,6 +149,12 @@ end
 # does not lower the ELBO is used unchanged, so those sites keep their iterates.
 function _va_site_poisson(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMatrix,
         β::AbstractVector; maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
+    objective, _, _ = _va_site_poisson_posterior(y, Λ, Λ2, β; maxiter, tol, obs)
+    return objective
+end
+
+function _va_site_poisson_posterior(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMatrix,
+        β::AbstractVector; maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     p, K = size(Λ)
     m = zeros(K)
     v = ones(K)
@@ -235,7 +241,7 @@ function _va_site_poisson(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMa
         ℓ += y[t] * μ[t] - λ[t] - loggamma(y[t] + 1)
     end
     kl = 0.5 * sum(v .+ m .^ 2 .- 1.0 .- log.(v))
-    return ℓ - kl
+    return ℓ - kl, m, v
 end
 
 """

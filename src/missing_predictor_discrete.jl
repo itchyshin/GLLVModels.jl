@@ -128,10 +128,27 @@ function _mi_discrete_unit_ll(Y, yobs, xi, Z, Xx, K, predictor, a, B, γ, σ, β
     return lls
 end
 
-function _mi_discrete_unpack(θ, T, q, K, p, predictor)
+# A shared response slope uses the same index in each response row.
+function _mi_discrete_slope_index(T, shared)
+    index = Matrix{Int}(undef, T, length(shared))
+    offset = 0
+    for j in eachindex(shared)
+        if shared[j]
+            offset += 1
+            index[:, j] .= offset
+        else
+            index[:, j] .= offset .+ (1:T)
+            offset += T
+        end
+    end
+    return index, offset
+end
+
+function _mi_discrete_unpack(θ, T, q, K, p, predictor, slope_index = nothing, nslopes = T * q)
     i = 0
     a = θ[i+1:i+T]; i += T
-    B = reshape(θ[i+1:i+T*q], T, q); i += T * q
+    B = slope_index === nothing ? reshape(θ[i+1:i+nslopes], T, q) : θ[i .+ slope_index]
+    i += nslopes
     γ = θ[i+1:i+K-1]; i += K - 1
     σ = exp(θ[i+1]); i += 1
     if predictor === :categorical
@@ -151,7 +168,8 @@ end
 
 """
     fit_mi_discrete_gllvm(Y, x, Z, Xx; family = Normal(), predictor = :categorical,
-                          levels = nothing, traits = nothing, latent = 0, g_tol = 1e-8, iterations = 2000)
+                          levels = nothing, traits = nothing, latent = 0, shared_slopes = nothing,
+                          g_tol = 1e-8, iterations = 2000)
 
 Maximum-likelihood fit with ONE missing discrete (`K >= 3` level) unit-level predictor `x`,
 summed out exactly over its `K` states (gllvmTMB's `mi(x)` with
@@ -160,7 +178,9 @@ summed out exactly over its `K` states (gllvmTMB's `mi(x)` with
 - `Y`: `traits x units` response matrix; `NaN`/`missing` cells are unobserved. Every trait needs
   at least one observed cell.
 - `x`: length-`units` vector of levels (any sortable labels or integers), `missing` where unobserved.
-- `Z`: `units x q` covariates with trait-specific slopes in the response (`nothing` for none).
+- `Z`: `units x q` response covariates (`nothing` for none). Each response has its
+  own slope by default. Set the corresponding entry of `shared_slopes` to `true`
+  to give a covariate one common slope across responses.
 - `Xx`: `units x p` design of the predictor model. Include an intercept column for
   `:categorical`; `:cumulative_logit` has no intercept (the cutpoints carry the location;
   `Xx = nothing` gives `p = 0`).
@@ -185,6 +205,7 @@ function fit_mi_discrete_gllvm(Y::AbstractMatrix, x::AbstractVector,
                                Xx::Union{Nothing,AbstractMatrix} = nothing;
                                family = Normal(), predictor::Symbol = :categorical,
                                levels = nothing, traits = nothing, latent::Integer = 0,
+                               shared_slopes::Union{Nothing,AbstractVector{Bool}} = nothing,
                                g_tol::Real = 1e-8, iterations::Integer = 2000)
     latent == 0 ||
         throw(ArgumentError("latent variables are not implemented for a missing discrete predictor (latent must be 0)."))
@@ -204,6 +225,10 @@ function fit_mi_discrete_gllvm(Y::AbstractMatrix, x::AbstractVector,
     (any(ismissing, Zm) || any(isnan, Zm) || any(isnan, Xm)) &&
         throw(ArgumentError("Z and Xx must be fully observed."))
     q, p = size(Zm, 2), size(Xm, 2)
+    shared_slopes === nothing || length(shared_slopes) == q ||
+        throw(ArgumentError("shared_slopes must have one entry per column of Z"))
+    slope_index, nslopes = shared_slopes === nothing || !any(shared_slopes) ?
+        (nothing, T * q) : _mi_discrete_slope_index(T, BitVector(shared_slopes))
 
     xobs_vals = [v for v in x if !_mi_discrete_ismissing(v)]
     isempty(xobs_vals) && throw(ArgumentError("x has no observed values."))
@@ -232,22 +257,20 @@ function fit_mi_discrete_gllvm(Y::AbstractMatrix, x::AbstractVector,
 
     # starting values: least squares on observed-x cells; flat predictor model
     cells = [(t, u) for u in 1:n if xi[u] != 0 for t in 1:T if yobs[t, u]]
-    ncol = T + T * q + (K - 1)
+    ncol = T + nslopes + (K - 1)
     D = zeros(length(cells), ncol); yy = zeros(length(cells))
     for (r, (t, u)) in enumerate(cells)
         D[r, t] = 1
         for j in 1:q
-            D[r, T + (j - 1) * T + t] = Zm[u, j]
+            k = slope_index === nothing ? (j - 1) * T + t : slope_index[t, j]
+            D[r, T + k] = Zm[u, j]
         end
-        xi[u] > 1 && (D[r, T + T * q + xi[u] - 1] = 1)
+        xi[u] > 1 && (D[r, T + nslopes + xi[u] - 1] = 1)
         yy[r] = Yf[t, u]
     end
     coef0 = D \ yy
     σ0 = max(sqrt(sum(abs2, yy .- D * coef0) / max(length(yy), 1)), 1e-2)
-    a0 = coef0[1:T]
-    B0 = reshape(coef0[T+1:T+T*q], T, q)
-    γ0 = coef0[T+T*q+1:end]
-    θ0 = vcat(a0, vec(B0), γ0, log(σ0))
+    θ0 = vcat(coef0, log(σ0))
     if predictor === :categorical
         θ0 = vcat(θ0, zeros(p * (K - 1)))
     else
@@ -258,11 +281,11 @@ function fit_mi_discrete_gllvm(Y::AbstractMatrix, x::AbstractVector,
     end
 
     nll(θ) = -sum(_mi_discrete_unit_ll(Yf, yobs, xi, Zm, Xm, K, predictor,
-                                       _mi_discrete_unpack(θ, T, q, K, p, predictor)...))
+                                       _mi_discrete_unpack(θ, T, q, K, p, predictor, slope_index, nslopes)...))
     res = Optim.optimize(nll, θ0, Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking()),
                          Optim.Options(g_tol = g_tol, iterations = iterations); autodiff = :forward)
     θ = Optim.minimizer(res)
-    a, B, γ, σ, βx, cuts = _mi_discrete_unpack(θ, T, q, K, p, predictor)
+    a, B, γ, σ, βx, cuts = _mi_discrete_unpack(θ, T, q, K, p, predictor, slope_index, nslopes)
     _ll, _cv, _it = _fit_verdict(res)
 
     # posterior state probabilities for the missing units

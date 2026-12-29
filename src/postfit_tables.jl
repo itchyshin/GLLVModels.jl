@@ -220,9 +220,9 @@ result (R's complete-data behaviour). `type` is forwarded to `predict`
 (`:link` or `:response`; `src/postfit.jl:174-242`). `fit` (and hence
 `predict`) must support the `mask` keyword for the masked call to succeed —
 currently the AGHQ Gaussian route and the dense-Laplace non-Gaussian
-families (e.g. Binomial). GLLVModels.jl's `GllvmFit`/`Y` do not store their own
-mask, so the caller must supply it here. The single-argument form
-`predict_missing(fit)` is not supported.
+families (e.g. Binomial). Supply the mask explicitly in this matrix form.
+Use `predict_missing(fit)` on a supported retained Gaussian formula fit
+to get a table keyed to the original input rows.
 
 Returns `(row, col, est)`: `row`/`col` are the 1-based `(trait, site)`
 indices of each masked cell (findall order — column-major, i.e. `row` varies
@@ -448,7 +448,7 @@ end
                         K_B=1, K_W=1, alpha=zeros(n_traits),
                         Lambda_B=nothing, Lambda_W=nothing,
                         psi_B=fill(0.5, n_traits), psi_W=fill(0.5, n_traits),
-                        sigma2_eps=0.5, r_compat=false)
+                        sigma2_eps=0.5, r_compat=false, seed=nothing)
         -> (Y, individual, truth)      # r_compat = false
         -> (data, truth)               # r_compat = true
 
@@ -481,7 +481,8 @@ psi_B, psi_W, sigma2_eps, Sigma_B, Sigma_W`.
   the model, so a call with none of them has only intercepts and residual noise.
 - **Shapes.** The number of latent variables is the number of columns of
   `Lambda_B` and `Lambda_W`; leave `K_B` and `K_W` at 1. `psi_B` and `psi_W` may
-  be a single number, and are recycled to length `n_traits`.
+  be a single number or a vector, and are recycled to length `n_traits`.
+  Give `sigma2_eps` as one variance or one variance per response.
 - **Output.** `data` is a long table (a `NamedTuple` of columns) with one row per
   unit, observation and trait: `unit`, `observation`, `trait` (`"trait_1"`, ...),
   `value` and `unit_observation` (`"1_1"`, ...). Traits vary fastest, so
@@ -490,16 +491,18 @@ psi_B, psi_W, sigma2_eps, Sigma_B, Sigma_W`.
   Omitted terms are `nothing`, and `psi_W` does **not** include `sigma2_eps`
   (in the default output it does).
 
-Pass a seeded `rng` for a reproducible data set. R and Julia have different random
-number generators, so the same seed does not give the same numbers in both.
+With `r_compat = true`, pass `seed` to reproduce the draws from
+`gllvmTMB::simulate_unit_trait` under R's default RNG. A term with a zero
+standard deviation consumes no random numbers on that route. Pass a Julia
+`rng` instead to reproduce Julia draws.
 
 ```julia
-sim = simulate_unit_trait(Random.MersenneTwister(1); n_units = 40, n_traits = 4,
-                          psi_W = 0.3, r_compat = true)
-sim.data.value
+sim = simulate_unit_trait(; n_units = 40, n_traits = 4, psi_W = 0.3,
+                          r_compat = true, seed = 1)
+(; sim.data.unit, response = sim.data.trait, sim.data.value)
 ```
 """
-function simulate_unit_trait(rng::Random.AbstractRNG = Random.default_rng();
+function simulate_unit_trait(rng::Union{Nothing,Random.AbstractRNG} = nothing;
                              n_units::Integer = 50, n_obs_per_unit::Integer = 3,
                              n_traits::Integer = 5, K_B::Integer = 1, K_W::Integer = 1,
                              alpha::Union{Nothing, AbstractVector{<:Real}} = nothing,
@@ -507,11 +510,23 @@ function simulate_unit_trait(rng::Random.AbstractRNG = Random.default_rng();
                              Lambda_W::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
                              psi_B::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,
                              psi_W::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,
-                             sigma2_eps::Real = 0.5, r_compat::Bool = false)
+                             sigma2_eps::Union{Real,AbstractVector{<:Real}} = 0.5,
+                             r_compat::Bool = false, seed = nothing)
     n_units >= 1 && n_obs_per_unit >= 1 ||
         throw(ArgumentError("n_units and n_obs_per_unit must be ≥ 1."))
-    r_compat && return _simulate_unit_trait_r(rng, n_units, n_obs_per_unit, n_traits, K_B, K_W,
-                                              alpha, Lambda_B, Lambda_W, psi_B, psi_W, sigma2_eps)
+    if seed !== nothing
+        r_compat || throw(ArgumentError("seed requires r_compat = true."))
+        rng === nothing || throw(ArgumentError("specify either seed or rng."))
+        n_traits >= 1 || throw(ArgumentError("n_traits must be ≥ 1."))
+    end
+    rng = something(rng, Random.default_rng())
+    if r_compat
+        rseed = _coefficient_seed(seed)
+        stream = rseed === nothing ? nothing : _RUniformStream(rseed)
+        return _simulate_unit_trait_r(rng, n_units, n_obs_per_unit, n_traits, K_B, K_W,
+                                     alpha, Lambda_B, Lambda_W, psi_B, psi_W, sigma2_eps; stream)
+    end
+    sigma2_eps isa Real || throw(ArgumentError("per-response sigma2_eps requires r_compat = true."))
     (psi_B isa Real || psi_W isa Real) &&
         throw(ArgumentError("psi_B and psi_W must be vectors of length n_traits = $n_traits; " *
                             "a single number is accepted only with r_compat = true."))
@@ -557,7 +572,8 @@ end
 
 # `r_compat = true`: gllvmTMB R/simulate-unit-trait.R, drawing the normals in the same order as R
 # (test/auto/test_simulate_unit_trait_r_compat_1649.jl replays R's own draws through it).
-function _simulate_unit_trait_r(rng, U, O, T, K_B, K_W, alpha, Lambda_B, Lambda_W, psi_B, psi_W, sigma2_eps)
+function _simulate_unit_trait_r(rng, U, O, T, K_B, K_W, alpha, Lambda_B, Lambda_W,
+                                psi_B, psi_W, sigma2_eps; stream=nothing)
     recycle(::Nothing) = nothing
     function recycle(psi)                                       # R's rep_len(psi, n_traits)
         v = collect(Float64, psi isa Real ? [psi] : psi)
@@ -573,21 +589,43 @@ function _simulate_unit_trait_r(rng, U, O, T, K_B, K_W, alpha, Lambda_B, Lambda_
             "Lambda_$nm ($k); got K_$nm = $K."))
         return L === nothing ? nothing : Matrix{Float64}(L)
     end
-    sigma2_eps >= 0 || throw(ArgumentError("sigma2_eps must be ≥ 0."))
+    if sigma2_eps isa Real
+        sigma2_eps >= 0 || throw(ArgumentError("sigma2_eps must be ≥ 0."))
+        sd_eps = sqrt(sigma2_eps)
+        residual_variance = Float64(sigma2_eps)
+    else
+        length(sigma2_eps) in (1, T) ||
+            throw(ArgumentError("sigma2_eps must have length 1 or n_traits = $T."))
+        all(>=(0), sigma2_eps) || throw(ArgumentError("sigma2_eps must be ≥ 0."))
+        sd_eps = [sqrt(sigma2_eps[mod1(t, length(sigma2_eps))]) for t in 1:T]
+        residual_variance = collect(Float64, sigma2_eps)
+    end
     alpha === nothing || length(alpha) == T || throw(ArgumentError("alpha must have length n_traits = $T."))
     ΛB, ΛW = loadings(Lambda_B, K_B, "B"), loadings(Lambda_W, K_W, "W")
     ψB, ψW = recycle(psi_B), recycle(psi_W)
 
-    α = alpha === nothing ? randn(rng, T) : collect(Float64, alpha)
+    normals(dims...) = stream === nothing ? randn(rng, dims...) :
+        reshape([_r_normal!(stream) for _ in 1:prod(dims)], dims)
+    # R's rnorm returns the mean without advancing the stream when sd is zero.
+    rnormal(sd) = iszero(sd) ? zero(sd) : sd * _r_normal!(stream)
+    noise(sd::Real) = stream === nothing ? sd .* randn(rng, T) : [rnormal(sd) for _ in 1:T]
+    noise(sd::AbstractVector) = stream === nothing ? sd .* randn(rng, T) : rnormal.(sd)
+
+    α = alpha === nothing ? normals(T) : collect(Float64, alpha)
     b = zeros(U, T)
-    ΛB === nothing || (b += randn(rng, U, size(ΛB, 2)) * ΛB')
-    ψB === nothing || (b += randn(rng, U, T) .* sqrt.(ψB'))
+    ΛB === nothing || (b += normals(U, size(ΛB, 2)) * ΛB')
+    if ψB !== nothing
+        sd_B = sqrt.(ψB)
+        b += stream === nothing ? randn(rng, U, T) .* sd_B' :
+            [rnormal(sd) for _ in 1:U, sd in sd_B]
+    end
+    sd_W = ψW === nothing ? nothing : sqrt.(ψW)
     value = Float64[]
     for u in 1:U, _ in 1:O
         w = zeros(T)
-        ΛW === nothing || (w += ΛW * randn(rng, size(ΛW, 2)))
-        ψW === nothing || (w += sqrt.(ψW) .* randn(rng, T))
-        append!(value, α .+ b[u, :] .+ w .+ sqrt(sigma2_eps) .* randn(rng, T))
+        ΛW === nothing || (w += ΛW * normals(size(ΛW, 2)))
+        sd_W === nothing || (w += noise(sd_W))
+        append!(value, α .+ b[u, :] .+ w .+ noise(sd_eps))
     end
 
     cells = [(u, o, t) for t in 1:T, o in 1:O, u in 1:U]         # trait fastest, then observation
@@ -595,7 +633,7 @@ function _simulate_unit_trait_r(rng, U, O, T, K_B, K_W, alpha, Lambda_B, Lambda_
             trait = ["trait_$(c[3])" for c in vec(cells)], value = value,
             unit_observation = ["$(c[1])_$(c[2])" for c in vec(cells)])
     truth = (alpha = α, Lambda_B = ΛB, Lambda_W = ΛW, psi_B = ψB, psi_W = ψW,
-             sigma2_eps = Float64(sigma2_eps))
+             sigma2_eps = residual_variance)
     return (data = data, truth = truth)
 end
 
@@ -884,6 +922,11 @@ function rotate_loadings(fit::_RotatableFit, Y::AbstractMatrix;
             throw(ArgumentError("anchor_traits must index 1:$p."))
     end
 
+    return _rotate_loading_axes(Λ, S; method, order_axes, sign_anchor, anchor_traits)
+end
+
+function _rotate_loading_axes(Λ, S; method, order_axes, sign_anchor, anchor_traits)
+    d = size(Λ, 2)
     if method === :none || d <= 1
         Λrot = copy(Λ)
         T = Matrix{Float64}(I, d, d)
@@ -912,7 +955,8 @@ function rotate_loadings(fit::_RotatableFit, Y::AbstractMatrix;
         for k in 1:d
             # anchor_traits[k], when supplied, names the anchor for the k-th
             # RETURNED axis (i.e. after any order_axes permutation).
-            at = anchor_traits === nothing ? argmax(abs.(view(Λrot, :, k))) : anchor_traits[k]
+            anchor = anchor_traits === nothing ? missing : anchor_traits[k]
+            at = ismissing(anchor) ? argmax(abs.(view(Λrot, :, k))) : anchor
             resolved_anchor_traits[k] = at
             if Λrot[at, k] < 0
                 axis_sign[k] = -1

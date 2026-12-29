@@ -19,10 +19,17 @@ end
     @test !occursin("my_tree.tre", sd)
 
     tp = _julia_blocks("temporal.md")
-    @test any(b -> occursin(r"^\s*data\s*="m, b), tp)
-    first_use = findfirst(b -> occursin("fit_temporal_gllvm(data", b), tp)
-    first_def = findfirst(b -> occursin(r"^\s*data\s*="m, b), tp)
-    @test first_def !== nothing && first_use !== nothing && first_def < first_use
+    example = findfirst(b -> occursin(r"^function temporal_example\("m, b), tp)
+    @test example !== nothing
+    if example !== nothing
+        snippet = tp[example]
+        long_def = findfirst(r"^[ \t]*data\s*="m, snippet)
+        long_fit = findfirst("long_fit = gllvm(@formula(value ~ 0 + response), data;", snippet)
+        @test long_def !== nothing && long_fit !== nothing && first(long_def) < first(long_fit)
+        wide_def = findfirst(r"^[ \t]*wide\s*="m, snippet)
+        wide_fit = findfirst("wide_fit = gllvm(:(responses(t1, t2, t3) ~ 1), wide;", snippet)
+        @test wide_def !== nothing && wide_fit !== nothing && first(wide_def) < first(wide_fit)
+    end
 
     pb = _julia_blocks("precision-bridge-development.md")
     j = findfirst(b -> occursin("fit_gllvm(Y;", b), pb)

@@ -225,8 +225,10 @@ f_formula = gllvm(@formula(y ~ 1), Y, site_data;
 The `1` means a separate intercept for each species; `K` gives the latent rank.
 Every supplied table column must have one entry per column of `Y`, even if the
 formula does not use it. An empty `NamedTuple()` is also valid when there are no
-covariates. The long-format call `gllvm(@formula(y ~ 1), long_data; ...)` sorts
-species and site keys and requires a complete, duplicate-free grid. The original
+covariates. With long data, the formula names the measured column. Pass
+`response = :response` and `unit = :unit` to select the label and unit columns.
+The long-format route sorts those labels and requires a complete grid with one
+row per response and unit. The original
 NB2 data qualification checks both shapes against the native model; broader formula
 models and the public R bridge still require separate qualification.
 

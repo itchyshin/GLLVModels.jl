@@ -199,7 +199,7 @@ free). `residual_fixed` records whether `sigma_eps` was held fixed.
 `gradient_norm`, `hessian_min_eigenvalue`, `hessian_positive_definite`,
 `iterations`, and `stopping_reason` expose fit diagnostics. A positive Hessian
 or converged optimizer does not establish identification or recovery to truth.
-No confidence intervals or new-data prediction method are provided by this layer.
+Complete fits retain the observed response vector for point predictions.
 """
 struct GaussianSourcesFit <: StatsAPI.StatisticalModel
     beta::Vector{Float64}
@@ -220,14 +220,18 @@ struct GaussianSourcesFit <: StatsAPI.StatisticalModel
     response_shape::Tuple{Int,Int}
     coefficient_names::Vector{Union{String,Symbol}}
     optimizer_info::Union{Nothing,OptimizerRecord}
+    observed_response::Union{Nothing,Vector{Float64}}
+    prediction_frame::Union{Nothing,NamedTuple}
 end
 
 GaussianSourcesFit(beta,sigma_eps,trait_covariances,sources,parameters,loglik,
         converged,gradient_norm,hessian_min_eigenvalue,hessian_positive_definite,iterations,
-        stopping_reason,observations,residual_fixed,mean_design,response_shape,coefficient_names) =
+        stopping_reason,observations,residual_fixed,mean_design,response_shape,coefficient_names,
+        optimizer_info=nothing) =
     GaussianSourcesFit(beta,sigma_eps,trait_covariances,sources,parameters,loglik,
         converged,gradient_norm,hessian_min_eigenvalue,hessian_positive_definite,iterations,
-        stopping_reason,observations,residual_fixed,mean_design,response_shape,coefficient_names,nothing)
+        stopping_reason,observations,residual_fixed,mean_design,response_shape,coefficient_names,
+        optimizer_info,nothing,nothing)
 
 function _legacy_source_mean_metadata(beta,observations)
     p=length(beta)
@@ -400,7 +404,7 @@ function fit_gaussian_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
         value=objective(theta)
         B=_source_trait_covariances(ss,p,Float64[])
         return GaussianSourcesFit(Float64[],fixed_sigma,B,ss,Float64[],-value,true,0.0,
-            NaN,false,0,:converged,length(data),true,D,(p,n),names)
+            NaN,false,0,:converged,length(data),true,D,(p,n),names,nothing,vec(data),nothing)
     end
     # Armijo-only backtracking can stop on objective roundoff before the
     # fresh-gradient gate on either mean parameterization; Hager-Zhang's
@@ -434,7 +438,7 @@ function fit_gaussian_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
         collect(estimate),isempty(resolved_priors) ? -value : -likelihood(estimate),converged,gradient_norm,min_eig,pd,
         Optim.iterations(result),reason,length(data),residual_fixed,D,(p,n),names,
         _optimizer_record(optimizer,stages;controls=controls,derivative=:forwarddiff,
-                          actual=selected_optimizer))
+                          actual=selected_optimizer),vec(data),nothing)
     isempty(resolved_priors) && return fit
     return _psi_sd_prior_fit(fit,data,likelihood,objective,resolved_priors,result,g_tol,resolved_traits)
 end

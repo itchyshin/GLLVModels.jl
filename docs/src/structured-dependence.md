@@ -88,6 +88,56 @@ The tree-tip ordering must match the rows of `y`. This specifies a particular
 row-structured Gaussian model; a tree covariance alone does not establish
 equivalence to a multivariate phylogenetic model with separate grouping levels.
 
+### [Gaussian phylogenetic intercept and slope](@id paired-phylo-random-slope)
+
+The [measurements](assets/phylo-random-slope.csv) contain 720 observed
+values across three responses and 30 units. The [tree](assets/phylo-random-slope.newick)
+names those units at its tips. The predictor `x` can vary within a unit and
+between responses, so this example fits the measured long rows directly.
+The intercept and slope each have their own rank-one cross-response
+covariance, with zero covariance between the two fields.
+
+**R**
+
+```r
+library(gllvmTMB)
+
+data <- read.csv("phylo-random-slope.csv")
+tree <- ape::read.tree("phylo-random-slope.newick")
+fit <- gllvmTMB(
+  value ~ 0 + response + phylo_latent(1 + x | unit, d = 1, tree = tree),
+  data = data, response = "response", unit = "unit", cluster = "unit",
+  control = gllvmTMBcontrol(se = FALSE)
+)
+stopifnot(nobs(fit) == 720L)
+sigma <- extract_Sigma(fit, level = "phy_slope")
+print(sigma)
+```
+
+**Julia**
+
+```julia
+using GLLVModels, DelimitedFiles
+
+rows, _ = readdlm("phylo-random-slope.csv", ',', Any; header = true)
+data = (; value = Float64.(rows[:, 1]), response = String.(rows[:, 2]),
+          unit = String.(rows[:, 3]), x = Float64.(rows[:, 4]))
+tree = strip(read("phylo-random-slope.newick", String))
+fit = gllvm(
+    :(value ~ 0 + response + phylo_latent(1 + x | unit, d = 1, tree = tree)), data;
+    response = :response, unit = :unit, cluster = :unit,
+    kernel_env = (; tree), se = false,
+)
+@assert nobs(fit) == 720
+sigma = extract_Sigma(fit; level = :phy_slope)
+show(stdout, MIME"text/plain"(), sigma)
+```
+
+Both fits display separate named covariance matrices for the intercept and
+slope. The Julia example uses complete, unweighted Gaussian data and ML
+with `se = false`. It requires slope predictors that vary within each
+response enough to distinguish the projected intercept and slope kernels.
+
 ---
 
 ## 2. Animal model (pedigree / genomic relatedness)
@@ -174,6 +224,292 @@ positive-definiteness when two locations are identical or very close.
 
 ---
 
+## Spatial fields on a supplied mesh
+
+This standalone Gaussian model measures three responses at each of 16
+units. A spatial field links nearby units, and one latent loading per
+response describes their shared spatial variation. The fit estimates
+the inverse range and observation variance. Both languages use the same
+[observations](assets/spatial-panel.csv), [mesh nodes](assets/spatial-nodes.csv)
+and [triangles](assets/spatial-triangles.csv).
+
+Use `spatial(1 | unit, mesh = mesh)` for independent fields that share one
+spatial variance and range. This is the scalar mode in both data layouts.
+With `0 + response` before the bar, name the mode explicitly. Use `indep`
+for separate response variances, `dep` for a full response covariance, or
+`latent` for a reduced-rank covariance. In Julia, mode can be a symbol or
+a string. The mesh supplies the coordinates for the fitted units.
+
+For the latent mode, `unique = true` adds one independent spatial field per
+response alongside the shared latent fields. All fields use the same mesh
+and range. The observation variance still describes independent noise.
+
+### Julia
+
+```julia
+using DelimitedFiles, GLLVModels
+read_asset(name, T) = first(readdlm(name, ',', T; header = true))
+panel = read_asset("spatial-panel.csv", Any)
+nodes = read_asset("spatial-nodes.csv", Float64)
+triangles = read_asset("spatial-triangles.csv", Int)
+units = String.(panel[:, 1])
+wide = (unit = units, t1 = Float64.(panel[:, 4]),
+        t2 = Float64.(panel[:, 5]), t3 = Float64.(panel[:, 6]))
+locations = (unit = units, x = Float64.(panel[:, 2]), y = Float64.(panel[:, 3]))
+mesh = make_mesh(locations, [:x, :y]; mesh = (nodes, triangles), id_col = :unit)
+long = (unit = repeat(units; inner = 3),
+        response = repeat(["t1", "t2", "t3"]; outer = length(units)),
+        value = vec(hcat(wide.t1, wide.t2, wide.t3)'))
+
+wide_fit = gllvm(:(responses(t1, t2, t3) ~ 1 +
+    spatial_latent(1 | coords, mesh = mesh, d = 1, unique = false, rho = 1)),
+    wide; unit = :unit, kernel_env = (; mesh), g_tol = 1e-7)
+long_fit = gllvm(:(value ~ 0 + response +
+    spatial(0 + response | coords, mesh = mesh, mode = :latent, d = 1)),
+    long; unit = :unit, response = :response, kernel_env = (; mesh), g_tol = 1e-7)
+@assert nobs(wide_fit) == nobs(long_fit) == 48
+@assert isapprox(loglikelihood(wide_fit), loglikelihood(long_fit); atol = 1e-6)
+unique_wide = gllvm(:(responses(t1, t2, t3) ~ 1 +
+    spatial_latent(1 | coords, mesh = mesh, unique = true)),
+    wide; unit = :unit, kernel_env = (; mesh), g_tol = 1e-7)
+unique_long = gllvm(:(value ~ 0 + response +
+    spatial(0 + response | coords, mesh = mesh, mode = :latent, unique = true)),
+    long; unit = :unit, response = :response, kernel_env = (; mesh), g_tol = 1e-7)
+scalar_wide = gllvm(:(responses(t1, t2, t3) ~ 1 + spatial(1 | unit, mesh = mesh)),
+    wide; unit = :unit, kernel_env = (; mesh), g_tol = 1e-7)
+scalar_long = gllvm(:(value ~ 0 + response + spatial(1 | unit, mesh = mesh)),
+    long; unit = :unit, response = :response, kernel_env = (; mesh), g_tol = 1e-7)
+predictions = predict(long_fit)
+unique_training = predict(unique_long)
+grid = (unit = ["s1", "interior"], response = ["t1", "t2"],
+        x = [0.0, 0.22], y = [0.0, 0.32])
+at_locations = predict(long_fit, grid)
+fixed_means = predict(long_fit, grid; re_form = :zero)
+training = predict(long_fit; se_fit = true)
+coefficient_covariance = vcov(long_fit)
+profile_ci = confint(long_fit; parm = "b_fix[1]", level = 0.90)
+wald_ci = confint(long_fit; parm = "b_fix[1]", level = 0.90, method = :wald)
+marginal_draws = simulate(unique_wide; nsim = 2, seed = 584)
+fitted_draws = simulate(unique_long; nsim = 2, seed = 584, condition_on_RE = true)
+fresh_draws = simulate(unique_long; nsim = 2, seed = 584, newdata = grid)
+rank_rows = diagnostic_table(residuals(unique_long; type = :simulation_rank,
+    nsim = 9, seed = 584, scale = :uniform, response = "t2"))
+@assert size(marginal_draws) == size(fitted_draws) == (48, 2)
+@assert size(fresh_draws) == (2, 2) && length(rank_rows.u) == 16
+
+qq = predictive_check(unique_long; type = :rq_qq, residual_type = :simulation_rank,
+    response = "t2", nsim = 19, seed = 584)
+grouped = predictive_check(unique_wide; type = :stat_grouped,
+    stat = :median, nsim = 19, seed = 584)
+density_overlay = predictive_check(unique_long; type = :dens_overlay,
+    response = "t2", nsim = 19, seed = 584)
+@assert length(diagnostic_table(qq).residual) == 16
+@assert length(diagnostic_table(grouped).group) == 3
+@assert length(diagnostic_table(density_overlay).draw) == 16 * 20
+
+spatial_shared = extract_Sigma(unique_wide; level = :spatial, part = :shared)
+spatial_total = extract_Sigma(unique_long; level = :spatial)
+spatial_diagonal = extract_Sigma(unique_long; level = :spatial, part = :unique)
+spatial_omega = extract_Omega(unique_long; tiers = :spatial)
+@assert spatial_omega.Omega == spatial_total.Sigma
+
+spatial_rows = extract_Sigma_table(unique_wide; level = :spatial, entries = :offdiag)
+spatial_pair = extract_correlations(unique_long; tier = :spatial,
+    pair = ("t3", "t1"), method = "fisher-z", level = 0.90, n_eff = 16)
+@assert length(spatial_rows) == 6 && length(spatial_pair) == 1
+@assert only(spatial_pair).interval_status == "heuristic_unvalidated"
+```
+
+### R
+
+```r
+library(gllvmTMB)
+wide <- read.csv("spatial-panel.csv")
+nodes <- as.matrix(read.csv("spatial-nodes.csv"))
+triangles <- as.matrix(read.csv("spatial-triangles.csv"))
+geometry <- fmesher::fm_rcdt_2d_inla(loc = nodes, tv = triangles,
+    extend = FALSE, refine = FALSE, delaunay = FALSE)
+long <- reshape(wide, varying = c("t1", "t2", "t3"), idvar = "unit",
+    v.names = "value", timevar = "response", times = c("t1", "t2", "t3"),
+    direction = "long")
+long <- long[order(match(long$unit, wide$unit), long$response), ]
+mesh <- make_mesh(long, c("x", "y"), mesh = geometry)
+control <- gllvmTMBcontrol(n_init = 12L, se = TRUE, optimizer = "optim",
+    optArgs = list(method = "BFGS", control = list(reltol = 1e-16, maxit = 4000)),
+    optimizer_passes = 8L)
+
+wide_fit <- gllvmTMB(responses(t1, t2, t3) ~ 1 +
+    spatial_latent(1 | coords, mesh = mesh, d = 1, unique = FALSE, rho = 1),
+    wide, unit = "unit", family = gaussian(), control = control, silent = TRUE)
+long_fit <- gllvmTMB(value ~ 0 + response +
+    spatial(0 + response | coords, mesh = mesh, mode = "latent", d = 1),
+    long, unit = "unit", response = "response", family = gaussian(),
+    control = control, silent = TRUE)
+stopifnot(nobs(wide_fit) == 48L, nobs(long_fit) == 48L,
+          abs(as.numeric(logLik(wide_fit) - logLik(long_fit))) < 1e-6)
+unique_wide <- gllvmTMB(responses(t1, t2, t3) ~ 1 +
+    spatial_latent(1 | coords, mesh = mesh, unique = TRUE),
+    wide, unit = "unit", family = gaussian(), control = control, silent = TRUE)
+unique_long <- gllvmTMB(value ~ 0 + response +
+    spatial(0 + response | coords, mesh = mesh, mode = "latent", unique = TRUE),
+    long, unit = "unit", response = "response", family = gaussian(),
+    control = control, silent = TRUE)
+scalar_wide <- gllvmTMB(responses(t1, t2, t3) ~ 1 + spatial(1 | unit, mesh = mesh),
+    wide, unit = "unit", family = gaussian(), control = control, silent = TRUE)
+scalar_long <- gllvmTMB(value ~ 0 + response + spatial(1 | unit, mesh = mesh),
+    long, unit = "unit", response = "response", family = gaussian(),
+    control = control, silent = TRUE)
+predictions <- predict(long_fit)
+unique_training <- predict(unique_long)
+grid <- data.frame(unit = c("s1", "interior"), response = c("t1", "t2"),
+                   x = c(0.0, 0.22), y = c(0.0, 0.32))
+at_locations <- predict(long_fit, newdata = grid)
+fixed_means <- predict(long_fit, newdata = grid, re_form = ~0)
+training <- predict(long_fit, se.fit = TRUE)
+coefficient_covariance <- vcov(long_fit)
+profile_ci <- confint(long_fit, parm = "b_fix[1]", level = 0.90)
+wald_ci <- confint(long_fit, parm = "b_fix[1]", level = 0.90, method = "wald")
+marginal_draws <- simulate(unique_wide, nsim = 2, seed = 584)
+fitted_draws <- simulate(unique_long, nsim = 2, seed = 584, condition_on_RE = TRUE)
+fresh_draws <- simulate(unique_long, nsim = 2, seed = 584, newdata = grid)
+rank_rows <- residuals(unique_long, type = "simulation_rank",
+    nsim = 9, seed = 584, scale = "uniform", trait = "t2")
+stopifnot(identical(dim(marginal_draws), c(48L, 2L)),
+          identical(dim(fitted_draws), c(48L, 2L)),
+          identical(dim(fresh_draws), c(2L, 2L)), nrow(rank_rows) == 16L)
+
+qq <- predictive_check(unique_long, type = "rq_qq", residual_type = "simulation_rank",
+    trait = "t2", nsim = 19, seed = 584)
+grouped <- predictive_check(unique_wide, type = "stat_grouped",
+    stat = "median", nsim = 19, seed = 584)
+density_overlay <- predictive_check(unique_long, type = "dens_overlay",
+    trait = "t2", nsim = 19, seed = 584)
+stopifnot(nrow(qq$data) == 16L, nrow(grouped$data) == 3L,
+          nrow(density_overlay$data) == 16L * 20L)
+
+spatial_shared <- extract_Sigma(unique_wide, level = "spatial", part = "shared")
+spatial_total <- extract_Sigma(unique_long, level = "spatial")
+spatial_diagonal <- extract_Sigma(unique_long, level = "spatial", part = "unique")
+spatial_omega <- extract_Omega(unique_long, tiers = "spatial")
+stopifnot(identical(spatial_omega$Omega, spatial_total$Sigma))
+
+spatial_rows <- extract_Sigma_table(unique_wide, level = "spatial", entries = "offdiag")
+spatial_pair <- extract_correlations(unique_long, tier = "spatial",
+    pair = c("t3", "t1"), method = "fisher-z", level = 0.90, n_eff = 16)
+stopifnot(nrow(spatial_rows) == 6L, nrow(spatial_pair) == 1L,
+          spatial_pair$interval_status == "heuristic_unvalidated")
+```
+
+These fits give a log likelihood of about −42.01224. The R example uses
+multiple starting points because a single start on this panel can converge
+with its loadings near zero. Both examples fix spatial source strength
+at `rho = 1`. The scalar fit is near zero spatial variance on this panel,
+which makes its range weakly identified. The augmented fit estimates some
+response-specific spatial variances near zero. Check fitted uncertainty before
+interpreting those components. The explicit spatial formula
+names continue to work in the same modelling workflow.
+The quoted Julia route covers complete Gaussian training data with one
+measurement per unit and response. Its `predict(fit)` gives conditional
+estimates with the original unit and response keys. For new locations,
+supply a long table with the fitted response-label column and the
+coordinates named when building the mesh. The output keeps the input row
+order. Coordinates outside the mesh produce a warning and a zero spatial
+contribution. Omitting the coordinates warns and returns fixed means. Ask
+for fixed means explicitly with `re_form = :zero` in Julia or
+`re_form = ~0` in R.
+
+Training-row standard errors use the fixed-effect block of the inverse
+observed information in both packages. They have the same values for
+conditional and fixed means and do not measure uncertainty in the spatial
+field or in a new observation. Julia computes this block when requested
+with `vcov(fit)` or `predict(fit; se_fit = true)`. In R the fitted model must
+include the standard-error calculation. Both interfaces require point
+predictions when you supply `newdata`.
+
+The interval calls select the first fixed coefficient from the same fit.
+On these quoted spatial models, the default profiles the likelihood while
+reoptimizing the other parameters. Julia uses the same signed-root
+interpolation as R at the profile cutoff. Request Wald limits explicitly to
+use local curvature from the fixed-effect covariance. Interval widths can
+differ for the same coefficient.
+
+Each simulation column is one replicate. At the fitted units,
+`simulate(fit)` redraws the spatial fields and observation noise.
+Set `condition_on_RE = true` in Julia or `TRUE` in R to keep the fitted
+fields fixed. Fresh-data draws add observation noise to the conditional
+predictions at the supplied locations. Gaussian quantile residuals use
+conditional means and the fitted observation standard deviation. The
+simulation-rank example selects one response and uses conditional draws.
+Set `condition_on_RE` to false for a rank check against the marginal model.
+
+Display `qq` to compare the selected response's rank residuals with normal
+quantiles. The grouped plot shows each observed median alongside the
+simulated median and central 95% simulation interval. The density overlay
+pools the draws for the selected response and compares them with the
+observed density. In Julia, `diagnostic_table(qq)` returns the residual
+rows behind the figure.
+
+![Q–Q plot of simulated-rank residuals for response t2 from the fitted Gaussian spatial model](assets/spatial-rank-qq.svg)
+
+For the dependent and latent formulas, `extract_Sigma` with the
+`spatial` level reports the response covariance of the field coefficients.
+The shared part comes from the fitted loadings. The unique part gives
+one field variance per response, and the total adds that diagonal to the
+shared matrix. The mesh then determines how this covariance projects to
+locations. Independent Gaussian observation noise is a separate model
+component.
+
+Pass the spatial tier explicitly to `extract_Omega`. Its default
+selection has no available tier on these spatial-only fits. The fixed-strength
+scalar and independent formulas have no loading covariance and refuse the
+spatial extraction in both packages.
+
+The covariance table keeps both response names and both matrix indices.
+Use the spatial level to select this field. The correlation report gives
+point estimates by default. The selected pair above uses a Fisher-z
+interval with an explicit effective sample size of 16. This example
+shows how to supply that value. Spatial proximity can reduce effective
+sample size, so the fitted unit count is a heuristic for interval
+construction. A spatial bootstrap request uses the same Fisher-z limits
+as the Wald spelling and reports the fallback in the method column.
+
+### [Draw the supplied spatial mesh](@id paired-spatial-mesh-plot)
+
+Read the [locations](assets/spatial-panel.csv), [nodes](assets/spatial-nodes.csv),
+and [triangles](assets/spatial-triangles.csv). Mesh geometry is shared
+by the wide and long models described above. Draw it before fitting
+to inspect the observed locations and triangulation.
+
+```r
+library(gllvmTMB)
+locations <- read.csv("spatial-panel.csv")
+nodes <- as.matrix(read.csv("spatial-nodes.csv"))
+triangles <- as.matrix(read.csv("spatial-triangles.csv"))
+geometry <- fmesher::fm_rcdt_2d_inla(loc = nodes, tv = triangles,
+  extend = FALSE, refine = FALSE, delaunay = FALSE)
+mesh <- make_mesh(locations, c("x", "y"), mesh = geometry)
+svg("spatial-mesh-r.svg")
+plot(mesh, axes = TRUE, xlab = "East", ylab = "North")
+dev.off()
+```
+
+```julia
+using DelimitedFiles, GLLVModels
+raw, _ = readdlm("spatial-panel.csv", ',', Any; header = true)
+locations = (; x = Float64.(raw[:, 2]), y = Float64.(raw[:, 3]))
+nodes, _ = readdlm("spatial-nodes.csv", ',', Float64; header = true)
+triangles, _ = readdlm("spatial-triangles.csv", ',', Int; header = true)
+mesh = make_mesh(locations, [:x, :y]; mesh = (nodes, triangles))
+figure = GLLVModels.plot(mesh; axes = true, xlab = "East", ylab = "North")
+open("spatial-mesh-julia.svg", "w") do io
+    show(io, MIME"image/svg+xml"(), figure)
+end
+```
+
+Both plots use equal scales for the two coordinate axes. Hollow points
+mark the observations. A k-means mesh also marks its stored centres.
+
+
 ## Function reference
 
 See [`spatial_cov`](@ref), [`relatedness_cov`](@ref), [`pedigree_to_A`](@ref),
@@ -184,13 +520,21 @@ and [`pedigree_to_Ainv_sparse`](@ref) for the full signatures.
 [`block_V`](@ref) builds the same block-diagonal sampling matrix as
 gllvmTMB's `block_V`: within a study the block is compound symmetric in
 the sampling standard deviations, and different studies are independent.
-[`meta_V`](@ref) is the marker for that matrix (`meta_known_V` is the
-deprecated alias). gllvmTMB passes the matrix as `known_V` and adds it to
-the Gaussian marginal (`equalto`). This package builds `V` and the marker.
-Unexported ML fits cover the Gaussian marginal, the Poisson log-link
-Laplace model (`V` on the linear predictor), and the paired-kernel
-Gaussian marginal with the observation SD fixed at 0. There is no
-`@formula` route.
+Use [`meta_V`](@ref) in a quoted Gaussian `gllvm` formula and pass
+the matrix with `known_V`. The [paired wide and long examples](gllvmtmb-parity.md#paired-known-sampling-gaussian)
+show how to align both covariance axes with the retained observations.
+The Gaussian fit estimates a residual variance and adds it to the
+known sampling covariance. The [Poisson fit](gllvmtmb-parity.md#paired-known-sampling-poisson)
+adds the known sampling effect on the log predictor and integrates it
+with Laplace. The older marker spellings `meta_known_V` and `meta` still work.
+
+Use the [exact Gaussian two-kernel example](gllvmtmb-parity.md#paired-exact-kernel-pair)
+when fixing the observation SD at zero. The two named components have
+separate unique diagonals and [can use different ranks and explicit unit
+weights](gllvmtmb-parity.md#paired-exact-mixed-kernel-pair). The optional known
+sampling covariance enters the marginal without a numerical ridge.
+[Retaining missing responses](gllvmtmb-parity.md#paired-exact-kernel-include)
+keeps their prediction positions and uses the full sampling covariance input.
 
 ---
 

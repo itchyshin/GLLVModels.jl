@@ -47,6 +47,7 @@ EXPERIMENTAL: confirmatory loading constraints are experimental.
 
     confirmatory_lambda(species, group, d; loads_on, anchors = missing,
                         axis_labels = nothing) -> Matrix{Float64}
+    confirmatory_lambda(species, group, d, loads_on[, anchors[, axis_labels]])
 
 Build the `length(species)` by `d` confirmatory loading-constraint matrix from
 a discrete group hypothesis, the Julia counterpart of gllvmTMB's
@@ -56,6 +57,12 @@ Each named group in `loads_on` is pinned to load only on the listed latent
 axes: every other axis is `0`. Groups that appear in `group` but not in
 `loads_on` stay free on every axis. Free cells are `NaN` (R's `NA`). Pass the
 matrix to [`fit_gaussian_gllvm`](@ref) as `lambda_constraint = M`.
+
+`loads_on`, `anchors` and `axis_labels` can also be given by position, in R's
+argument order. `species` and anchor names are strings or symbols. A species
+whose `group` is `missing` belongs to no group and stays free on every axis.
+Group codes, in `group` and in `loads_on`, are strings, symbols or numbers;
+`1`, `1.0` and `"1"` are the same group.
 
 `loads_on` is a named collection mapping a group code to an axis index, or to
 several axis indices. A `NamedTuple` or a vector of pairs keeps the group
@@ -71,25 +78,31 @@ accepted; its iteration order is not the list order.
   loads on, the first species of the first such group whose row is on or
   below the diagonal (`row >= axis`). The engine can pin only the lower
   triangle of `Λ`, so an anchor in the strict upper triangle is an error.
+  If the first mapped group for an axis is absent, this raises an error.
+- `:auto` picks anchors in the same way after skipping absent mapped groups.
 - a length-`d` vector names one anchor species per axis, pinned at `+1`.
   `missing`, `nothing` or `""` skips that axis. A length-1 `missing` means
-  no anchors, as in R.
+  no anchors, as in R. With `d = 1` the name can be given without a vector.
 
 Rows follow `species` in order. `axis_labels` is checked for length `d` and
 is not stored on the matrix (a Julia `Matrix` has no dimnames); the columns
 are axes `1:d` in order.
 
-A group named in `loads_on` with no member in `group` warns and is skipped.
-Duplicate species names, a non-positive `d`, an axis outside `1:d`, or an
-anchor that is not in `species` raise `ArgumentError`.
+A group named in `loads_on` with no member in `group` warns and is skipped
+when building the matrix. The constructor also warns if a response's only
+free loadings are in the strict upper triangle, where the fit fixes them at
+zero. Duplicate species names, a non-positive `d`, an axis outside `1:d`,
+or an anchor that is not in `species` raise `ArgumentError`.
 """
-function confirmatory_lambda(species::AbstractVector{<:AbstractString},
+function confirmatory_lambda(species::AbstractVector,
                              group::AbstractVector,
                              d::Real;
                              loads_on,
                              anchors = missing,
                              axis_labels = nothing)
-    species_s = String.(species)
+    all(s -> s isa Union{AbstractString, Symbol}, species) || throw(ArgumentError(
+        "species must be a vector of strings or symbols"))
+    species_s = String[String(s) for s in species]
     n = length(species_s)
     n == 0 && throw(ArgumentError("species must have at least one element"))
     any(isempty, species_s) && throw(ArgumentError("species must not contain empty names"))
@@ -97,7 +110,8 @@ function confirmatory_lambda(species::AbstractVector{<:AbstractString},
         throw(ArgumentError("species must not contain duplicates"))
     length(group) == n || throw(ArgumentError(
         "species and group must have the same length (got $n and $(length(group)))"))
-    group_s = String.(group)
+    # A missing entry matches no group, as R's `which(group == grp)`.
+    group_s = Union{Missing, String}[ismissing(g) ? missing : _confirmatory_code(g) for g in group]
     d_int = _confirmatory_positive_int(d, "d")
     if axis_labels !== nothing
         axis_labels isa AbstractVector || throw(ArgumentError(
@@ -111,7 +125,7 @@ function confirmatory_lambda(species::AbstractVector{<:AbstractString},
 
     M = fill(NaN, n, d_int)
     for (grp, axes) in load_pairs
-        members = findall(==(grp), group_s)
+        members = findall(isequal(grp), group_s)
         if isempty(members)
             @warn "Group \"$grp\" has no matching species in group; skipping."
             continue
@@ -138,13 +152,37 @@ function confirmatory_lambda(species::AbstractVector{<:AbstractString},
         end
         M[i, j] = 1.0
     end
+    unestimable = [species_s[i] for i in 1:min(n, d_int - 1)
+                   if all(iszero, view(M, i, 1:i)) && any(isnan, view(M, i, i+1:d_int))]
+    if !isempty(unestimable)
+        @warn "Responses $(join(unestimable, ", ")) will have no estimated loading. Their groups load only on axes in the strict upper triangle."
+    end
     return M
 end
+
+# R's argument order: loads_on, anchors and axis_labels by position.
+confirmatory_lambda(species::AbstractVector, group::AbstractVector, d::Real, loads_on;
+                    anchors = missing, axis_labels = nothing) =
+    confirmatory_lambda(species, group, d; loads_on, anchors, axis_labels)
+confirmatory_lambda(species::AbstractVector, group::AbstractVector, d::Real, loads_on, anchors;
+                    axis_labels = nothing) =
+    confirmatory_lambda(species, group, d; loads_on, anchors, axis_labels)
+confirmatory_lambda(species::AbstractVector, group::AbstractVector, d::Real, loads_on, anchors,
+                    axis_labels) =
+    confirmatory_lambda(species, group, d; loads_on, anchors, axis_labels)
 
 function _confirmatory_positive_int(d, name::AbstractString)
     (d isa Real && isfinite(d) && isinteger(d) && d >= 1) || throw(ArgumentError(
         "$name must be a single positive integer"))
     return Int(d)
+end
+
+# A group code as text, the same for `group` and `loads_on`. Whole numbers print without a decimal
+# point, so 1, 1.0 and "1" are one group, as in R (`as.character(1)` is "1").
+function _confirmatory_code(x)
+    x isa Union{Bool, Nothing} && throw(ArgumentError(
+        "group codes must be strings, symbols or numbers (got $x); use missing in group for a species without a group"))
+    return x isa Real && isinteger(x) ? string(BigInt(x)) : string(x)
 end
 
 function _confirmatory_load_pairs(loads_on, d::Int)
@@ -161,7 +199,8 @@ function _confirmatory_load_pairs(loads_on, d::Int)
     out = Pair{String, Vector{Int}}[]
     seen = Set{String}()
     for (k, v) in raw
-        name = String(k)
+        ismissing(k) && throw(ArgumentError("a group named in loads_on must not be missing"))
+        name = _confirmatory_code(k)
         isempty(name) && throw(ArgumentError(
             "loads_on must be fully named (group codes as names)"))
         name in seen && throw(ArgumentError(
@@ -207,21 +246,24 @@ function _confirmatory_resolve_anchors(anchors, species, group, d, load_pairs)
              length(anchors) == 1 && _anchor_is_blank(anchors[1]))
         return fill(nothing, d)
     end
-    if anchors isa AbstractString
+    if anchors isa AbstractString || (anchors isa Symbol && anchors !== :auto)
         anchors = [anchors]
     end
     names_out = Vector{Union{Nothing, String}}(undef, d)
-    if anchors === nothing
+    if anchors === nothing || anchors === :auto
+        present_groups = anchors === :auto ? Set(group) : nothing
         for j in 1:d
             groups_on = String[]
             for (grp, axes) in load_pairs
-                j in axes && push!(groups_on, grp)
+                if j in axes && (present_groups === nothing || grp in present_groups)
+                    push!(groups_on, grp)
+                end
             end
             if isempty(groups_on)
                 names_out[j] = nothing
                 continue
             end
-            members = findall(==(groups_on[1]), group)
+            members = findall(isequal(groups_on[1]), group)
             eligible = [i for i in members if i >= j]
             if isempty(eligible)
                 g = groups_on[1]
@@ -243,7 +285,7 @@ function _confirmatory_resolve_anchors(anchors, species, group, d, load_pairs)
         if _anchor_is_blank(sp)
             names_out[j] = nothing
         else
-            sp isa AbstractString || throw(ArgumentError(
+            sp isa Union{AbstractString, Symbol} || throw(ArgumentError(
                 "anchors must name species (got $(typeof(sp)) at axis $j)"))
             names_out[j] = String(sp)
         end
@@ -751,14 +793,14 @@ function _slc_salience_prob(rho::AbstractVecOrMat, se::AbstractVecOrMat, thresho
 end
 
 function _slc_wald_numbers(fit::GllvmFit, y::AbstractMatrix, threshold::Real;
-                           level::Symbol = :unit)
+                           level::Symbol = :unit, X = nothing)
     Λ = level === :unit ? Matrix{Float64}(fit.pars.Λ) : Matrix{Float64}(fit.pars.Λ_W)
     K = size(Λ, 2)
     T = K == 1 ? Matrix{Float64}(I, 1, 1) : _slc_ordered_varimax(Λ)[2]
     spec = _derived_spec(fit)
     θ̂ = fit.pars.θ_packed
     rho = _slc_rho_rotated(θ̂, spec, T, level)
-    Σθ, pd = _tw_sigma_from_hessian(fit, y, nothing, nothing)
+    Σθ, pd = _tw_sigma_from_hessian(fit, y, X, nothing)
     if Σθ === nothing || !pd
         return _slc_wald_blank(Λ)
     end
@@ -870,7 +912,7 @@ function _slc_free_pd(fit::GllvmFit, y::AbstractMatrix, θ::AbstractVector, free
 end
 
 function _suggest_lambda_retention(fit::GllvmFit, trait_names::Vector{String}, K::Int;
-                                  y = nothing,
+                                  y = nothing, X = nothing,
                                   convention::Symbol,
                                   level::Symbol,
                                   threshold::Real,
@@ -900,7 +942,7 @@ function _suggest_lambda_retention(fit::GllvmFit, trait_names::Vector{String}, K
         return _slc_result(M, convention, K, n_pins, note, level)
     elseif convention === :wald_retention
         y = _slc_require_y(y, fit, convention)
-        numbers = _slc_wald_numbers(fit, y, threshold; level = level)
+        numbers = _slc_wald_numbers(fit, y, threshold; level, X)
         numbers.hessian_pd || return _slc_wald_nonpd(M, K, level)
         mask = numbers.prob .< retention_prob
         M[mask] .= 0.0

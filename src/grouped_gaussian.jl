@@ -21,6 +21,12 @@ this internal kernel makes no sparse-factor AD or finite-difference claim.
 function _grouped_gaussian_factor_nll(Y::AbstractMatrix{<:Real},
         beta::AbstractVector{<:Real}, incidences::AbstractVector,
         loadings::AbstractVector, sigma_eps::Real; uniques=nothing)
+    return _grouped_gaussian_factor_result(Y, beta, incidences, loadings, sigma_eps; uniques).nll
+end
+
+function _grouped_gaussian_factor_result(Y::AbstractMatrix{<:Real},
+        beta::AbstractVector{<:Real}, incidences::AbstractVector,
+        loadings::AbstractVector, sigma_eps::Real; uniques=nothing)
     p, n = size(Y)
     p > 0 && n > 0 || throw(ArgumentError("Y must have positive trait and unit dimensions"))
     length(beta) == p || throw(DimensionMismatch("beta must have one entry per trait"))
@@ -83,8 +89,10 @@ function _grouped_gaussian_factor_nll(Y::AbstractMatrix{<:Real},
     m = p * n
     sigma2 = sigma_eps^2
     residual = vec(Y .- beta)
-    nsources == 0 && return (m * log(2pi) + m * log(sigma2) +
-                              dot(residual, residual) / sigma2) / 2
+    if nsources == 0
+        nll = (m * log(2pi) + m * log(sigma2) + dot(residual, residual) / sigma2) / 2
+        return (; nll, random_effect = nothing)
+    end
 
     W = reduce(hcat, designs)
     random_dimension = size(W, 2)
@@ -95,9 +103,11 @@ function _grouped_gaussian_factor_nll(Y::AbstractMatrix{<:Real},
     # two enormous nearly equal values when residual noise is tiny. Evaluating
     # at the posterior random-effect mode is positive and stable instead.
     mode = factor_precision \ h
-    mode_residual = residual - W * mode
+    random_effect = W * mode
+    mode_residual = residual - random_effect
     quadratic = dot(mode_residual, mode_residual) / sigma2 + dot(mode, mode)
-    return (m * log(2pi) + m * log(sigma2) + logdet(factor_precision) + quadratic) / 2
+    nll = (m * log(2pi) + m * log(sigma2) + logdet(factor_precision) + quadratic) / 2
+    return (; nll, random_effect)
 end
 
 """

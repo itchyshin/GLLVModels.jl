@@ -731,6 +731,7 @@ function bootstrap_Sigma_r(fit::Union{GllvmFit, TwoLevelFit, PrecisionMultivaria
         y = nothing, n_sites = nothing, X = nothing, Σ_phy = nothing,
         individual = nothing, center::Bool = true,
         _refit::Union{Nothing, Function} = nothing,
+        _simulate::Union{Nothing, Function} = nothing,
         _sufficient_stat::Bool = false)
 
     # 1. class-specific refusals (R: class and structural asserts come first)
@@ -831,7 +832,7 @@ function bootstrap_Sigma_r(fit::Union{GllvmFit, TwoLevelFit, PrecisionMultivaria
     # 6. one batch drawn first, then one refit per replicate
     simulate, refit = _bsig_build(fit, nb, args, _refit)
     rng = seed === nothing ? Random.default_rng() : Random.MersenneTwister(seed)
-    Ys = simulate(rng)
+    Ys = _simulate === nothing ? simulate(rng) : _simulate(rng, nb)
 
     # One replicate: refit on Ys[b] and summarise. Pure in `b` (reads only Ys, the fit and the closures; no
     # shared mutable state), so the result is the same whichever thread runs it and in whatever order.

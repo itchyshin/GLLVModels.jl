@@ -981,12 +981,12 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
     predictor === nothing ||
         throw(ArgumentError("predictor is available for structured Delta rank selection"))
     family isa AbstractVector && (family = _mixed_rank_response(family, p))
-    family isa Union{Normal,Lognormal,_LaplaceRankFamily,_ZIRankFamily,_HurdleRankFamily,Ordinal,OrdinalLogit} ||
+    family isa Union{Normal,Lognormal,_LaplaceRankFamily,_ZIRankFamily,_HurdleRankFamily,Ordinal,OrdinalLogit,OrdinalProbit} ||
         throw(ArgumentError("Named rank selection cannot score $(nameof(typeof(family))) by $criterion. " *
             "Structured rank selection supports Gaussian, Lognormal, Poisson, censored, truncated, hurdle or zero-inflated Poisson, " *
             "binomial, NB2, truncated, hurdle or zero-inflated NB2, NB1, Gamma, Exponential, Beta, " *
             "hurdle Beta, beta-binomial, Student-t, ordinal, and the documented mixed response models."))
-    ordinal = family isa Union{Ordinal,OrdinalLogit}
+    ordinal = family isa Union{Ordinal,OrdinalLogit,OrdinalProbit}
     binomial = family isa Binomial
     zero_inflated = family isa _ZIRankFamily
     zib = family isa ZiBinomial
@@ -1104,6 +1104,9 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
         N === nothing && sigma_eps_fixed === nothing ||
             throw(ArgumentError("structured ordinal responses use the fixed link scale and no trial counts"))
         ordinal_link = link === nothing ? default_link(family) : link
+        if family isa OrdinalProbit
+            ordinal_link = _ordinal_probit_options((; link = ordinal_link)).link
+        end
         ordinal_link isa Union{LogitLink,ProbitLink} ||
             throw(ArgumentError("structured ordinal rank selection supports LogitLink or ProbitLink"))
         family isa OrdinalLogit && _check_ordinal_logit_link((; link=ordinal_link))

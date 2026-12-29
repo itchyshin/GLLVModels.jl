@@ -125,3 +125,5 @@ using GLLVModels, Test, Random, Distributions, Statistics, LinearAlgebra
         @test isapprox(G, fd; atol = 1e-3)
     end
 end
+
+include("variational_beta_cell_checks.jl")

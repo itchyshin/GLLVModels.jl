@@ -41,6 +41,13 @@ const _GG_DIR = joinpath(@__DIR__, "parity", "fixtures", "gengamma")
     @test gengamma("identity").link isa IdentityLink
     @test gengamma("inverse").link isa InverseLink
     @test gengamma(IdentityLink()).link isa IdentityLink
+    @test gengamma(link = "log").link isa LogLink
+    @test gengamma(link = "identity").link isa IdentityLink
+    @test gengamma(link = "inverse").link isa InverseLink
+    @test gengamma(link = IdentityLink()).link isa IdentityLink
+    @test gengamma(" LOG ").link isa LogLink
+    @test_throws ArgumentError gengamma(link = " LOG ")
+    @test_throws ArgumentError gengamma(link = 1)
     @test sprint(show, fam) == "gengamma(link = LogLink())"
     @test_throws ArgumentError gengamma("logit")
     @test_throws ArgumentError gengamma(LogitLink())

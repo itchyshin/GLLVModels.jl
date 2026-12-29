@@ -2356,10 +2356,10 @@ function receipts_c1_behaviour()
         Pair{String,Any}["case_id" => "CORE070-C1-UPDATE-NO-CALL-REFUSED", "source_id" => update_sid, "kind" => "refusal",
             "r_observed" => r_ul.nocall, "julia_observed" => j_ul.nocall,
             "r_source" => "update(fit) on an ordinary fit (latent(0 + trait | site, d = 1), no temporal term) at P1, which keeps no call, so update.gllvmTMB_multi falls to stats::update.default (the [update.nocall] record)",
-            "julia_source" => "update(fit) on a GllvmFit from fit_gaussian_gllvm(Y; K = 1), Y the same responses as a traits x units matrix; Julia defines update for TemporalGaussianFit only, as produced by c1b_julia_update_observation in $C1B_FIXTURE_DIR/helpers.jl",
+            "julia_source" => "update(fit) on a GllvmFit from fit_gaussian_gllvm(Y; K = 1), using the same responses as a traits x units matrix in c1b_julia_update_observation ($C1B_FIXTURE_DIR/helpers.jl); the prior replay method requires a saved replay record",
             "r_condition_classes" => String.(u["nocall"]["condition_classes"]), "julia_exception_type" => j_upd_types.nocall,
-            "r_message" => String(u["nocall"]["message"]),
-            "note" => "Both engines refuse and return no model on a fit with no saved call. R's message comes from stats::update.default; Julia's is the MethodError for a type with no update method. The condition types and messages are recorded, not compared."],
+            "r_message" => String(u["nocall"]["message"]), "julia_message" => j_upd.nocall.message,
+            "note" => "Both engines refuse and return no model on a fit with no saved call. At P1, R's message comes from stats::update.default. Julia raises ArgumentError with the supported replay routes. The condition types and messages are recorded, not equated."],
     ]
     update_not = "This compares four behaviours of update() on one temporal panel and one ordinary fit. It does not claim identical condition types or messages. R's evaluate = FALSE (returns the rebuilt call), R's formula override through the saved call, R's 'does not retain a public call' refusal for a temporal fit with no call, and R's variational (gllvmTMB_va) replay have no Julia counterpart here and are not compared. Julia's update also takes keyword overrides (temporal, trait, structure, unit, unit_obs, g_tol, iterations) that R reaches through the call; only data is compared. The temporal numeric fits themselves are the temporal twins' claim."
 

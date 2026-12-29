@@ -108,15 +108,15 @@ const BT_CELLS = [
     ("betabinomial", "same2", "bic", :result, ""),
     ("betabinomial", "same2", "blocked_cv", :result, ""),
     ("compoisson", "cross2", "bic", :refused, "ArgumentError: structured COM-Poisson rank selection requires criterio"),
-    ("compoisson", "cross2", "blocked_cv", :refused, "ArgumentError: structured COM-Poisson rank selection requires a kernel"),
+    ("compoisson", "cross2", "blocked_cv", :refused, "ArgumentError: both structured COM-Poisson source projections must match site_groups"),
     ("compoisson", "cross3", "bic", :refused, "ArgumentError: structured COM-Poisson rank selection requires criterio"),
     ("compoisson", "cross3", "blocked_cv", :refused, "ArgumentError: structured COM-Poisson requires two distinctly named co"),
     ("compoisson", "one", "bic", :refused, "ArgumentError: structured COM-Poisson rank selection requires criterio"),
     ("compoisson", "one", "blocked_cv", :refused, "ArgumentError: structured COM-Poisson requires two distinctly named co"),
     ("compoisson", "phytip", "bic", :refused, "ArgumentError: structured COM-Poisson rank selection requires criterio"),
-    ("compoisson", "rep2", "blocked_cv", :refused, "ArgumentError: structured COM-Poisson rank selection requires a kernel"),
+    ("compoisson", "rep2", "blocked_cv", :result, ""),
     ("compoisson", "same2", "bic", :refused, "ArgumentError: structured COM-Poisson rank selection requires criterio"),
-    ("compoisson", "same2", "blocked_cv", :refused, "ArgumentError: structured COM-Poisson rank selection requires a kernel"),
+    ("compoisson", "same2", "blocked_cv", :result, ""),
     ("deltagamma", "cross2", "bic", :refused, "ArgumentError: structured Delta rank selection requires a kernel sourc"),
     ("deltagamma", "cross2", "blocked_cv", :refused, "ArgumentError: structured Delta rank selection requires a kernel sourc"),
     ("deltagamma", "cross3", "bic", :refused, "ArgumentError: structured Delta rank selection requires a kernel sourc"),
@@ -274,12 +274,22 @@ end
     args = (; family=G.COMPoisson(), ranks=(tip=[0], phy=[0]), criterion=:blocked_cv, site_groups, folds, iterations=0)
     message(f) = try; f(); ""; catch e; sprint(showerror, e); end
 
-    # accepted: a kernel source plus one identity group source (the last table column)
-    res = select_lv(Y, [phy, tip]; args...)
-    @test res.criterion === :blocked_cv
-    # refused: two kernels with no identity source, one source, and any information score
-    @test occursin("requires a kernel source and one identity group source",
-                   message(() -> select_lv(Y, [phy, other]; args..., ranks=(phy=[0], other=[0]))))
+    # Both covariance pairs use the same unit grouping as the blocked folds.
+    for second_source in (tip, other)
+        expected_ranks = NamedTuple{(:phy, second_source.name)}((0, 0))
+        res = select_lv(Y, [phy, second_source]; args..., ranks=map(rank -> [rank], expected_ranks))
+        @test res.criterion === :blocked_cv
+        @test !res.complete && !res.provisional && res.best === nothing
+        attempt = only(res.attempts)
+        @test attempt.ranks == expected_ranks
+        @test attempt.status === :incomplete && ismissing(attempt.blocked_cv)
+        @test getproperty.(attempt.folds, :fold) == [:one, :two]
+        @test getproperty.(attempt.folds, :n_train) == getproperty.(attempt.folds, :n_held) == [24, 24]
+        @test getproperty.(attempt.folds, :groups_train) == getproperty.(attempt.folds, :groups_held) == [4, 4]
+        @test all(row -> ismissing(row.log_score) && occursin("gradient tolerance", row.message), attempt.folds)
+    end
+
+    # One source and information scores are outside the blocked two-source fit.
     @test occursin("requires two distinctly named covariance sources",
                    message(() -> select_lv(Y, [phy]; args..., ranks=(phy=[0],))))
     @test occursin("requires criterion=:blocked_cv", message(() -> select_lv(Y, [phy, tip]; args..., criterion=:aic)))

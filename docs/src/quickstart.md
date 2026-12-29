@@ -4,7 +4,7 @@
 <div class="gllvm-route gllvm-route--start">
   <div>
     <span class="gllvm-route__eyebrow">Start here</span>
-    <p>Arrange a response matrix, fit a first Gaussian model, and find out which responses vary together.</p>
+    <p>Fit the same Gaussian model from a wide or long table and see which responses vary together.</p>
   </div>
 </div>
 ```
@@ -13,14 +13,15 @@ This page fits one small continuous-data example. It shows how to estimate the
 variation shared among traits or species, then how to check the result before
 giving it a biological interpretation.
 
-!!! note "Arrange the response matrix"
-    GLLVModels.jl expects traits or species in rows and observations in
-    columns. If your table has observations in rows, transpose it with `Y'`.
+A wide table has one row per unit and a column for each response.
+A long table has one row per measurement. The
+[paired examples](gllvmtmb-parity.md#Fit-the-same-wide-Gaussian-model-in-R-and-Julia)
+use both layouts in R and Julia.
 
 ## 1. Simulate a small teaching data set
 
 ```julia
-using GLLVModels, Random, Statistics
+using GLLVModels, Random
 
 Random.seed!(20260528)
 
@@ -37,18 +38,32 @@ eta = randn(n_sites, K)
 
 # Response matrix y (traits × observations)
 y = Lambda_true * eta' .+ sigma_true .* randn(n_traits, n_sites)
-y .-= mean(y; dims = 2)        # centre each trait for this first model
 ```
 
-## 2. Fit the model
+## 2. Fit the same model from wide or long data
+
+Both formulas estimate one mean per response, two shared latent axes,
+and a common observation residual SD.
 
 ```julia
-fit = fit_gaussian_gllvm(y; K = K)
+wide = (unit = 1:n_sites, a = y[1, :], b = y[2, :], c = y[3, :], d = y[4, :], e = y[5, :])
+fit_wide = gllvm(
+    :(responses(a, b, c, d, e) ~ 1 + latent(1 | unit, d = 2, unique = false)),
+    wide; unit = :unit,
+)
 ```
 
-This first model is for continuous responses and assumes that every response
-has the same amount of residual variation. That keeps the example simple and
-makes the output easy to inspect.
+If your table stores one measurement per row, pass the response label
+and unit ID columns explicitly. The formula names the measured value.
+
+```julia
+long = (
+    unit = repeat(1:n_sites; inner = n_traits),
+    response = repeat(["a", "b", "c", "d", "e"], n_sites),
+    value = vec(y),
+)
+fit = gllvm(@formula(value ~ 1), long; K, response = :response, unit = :unit)
+```
 
 Calculate the quantities you can interpret directly:
 

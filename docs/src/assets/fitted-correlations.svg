@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="490" height="557"
+viewBox="0 0 490 557" role="img" aria-label="Response correlation matrix">
+<title>Response correlation matrix</title><rect width="490" height="557" fill="white"/>
+<g font-family="sans-serif" font-size="13" fill="#2B2B2B">
+<text x="20" y="27" font-size="19" font-weight="bold">Response correlation matrix</text>
+<text x="20" y="49">Upper triangle: between-unit  |  Lower triangle: within-unit</text>
+<rect class="correlation-tile" data-row="1" data-col="2" x="185" y="76" width="105" height="105" fill="#E58144" stroke="#0072B2" stroke-width="1.4"/>
+<text class="correlation-value" x="237.5" y="128.5" text-anchor="middle" dominant-baseline="middle" fill="white">0.77</text>
+<rect class="correlation-tile" data-row="1" data-col="3" x="290" y="76" width="105" height="105" fill="#92AFD3" stroke="#0072B2" stroke-width="1.4"/>
+<text class="correlation-value" x="342.5" y="128.5" text-anchor="middle" dominant-baseline="middle" fill="#2B2B2B">-0.52</text>
+<rect class="correlation-tile" data-row="2" data-col="3" x="290" y="181" width="105" height="105" fill="#729BC9" stroke="#0072B2" stroke-width="1.4"/>
+<text class="correlation-value" x="342.5" y="233.5" text-anchor="middle" dominant-baseline="middle" fill="white">-0.67</text>
+<rect class="correlation-tile" data-row="2" data-col="1" x="80" y="181" width="105" height="105" fill="#98B3D5" stroke="#E69F00" stroke-width="1.4"/>
+<text class="correlation-value" x="132.5" y="233.5" text-anchor="middle" dominant-baseline="middle" fill="#2B2B2B">-0.49</text>
+<rect class="correlation-tile" data-row="3" data-col="1" x="80" y="286" width="105" height="105" fill="#F1A579" stroke="#E69F00" stroke-width="1.4"/>
+<text class="correlation-value" x="132.5" y="338.5" text-anchor="middle" dominant-baseline="middle" fill="#2B2B2B">0.54</text>
+<rect class="correlation-tile" data-row="3" data-col="2" x="185" y="286" width="105" height="105" fill="#82A5CE" stroke="#E69F00" stroke-width="1.4"/>
+<text class="correlation-value" x="237.5" y="338.5" text-anchor="middle" dominant-baseline="middle" fill="#2B2B2B">-0.60</text>
+<rect class="correlation-tile" data-row="1" data-col="1" x="80" y="76" width="105" height="105" fill="#F4F4F4" stroke="#D9D9D9" stroke-width="1.4"/>
+<rect class="correlation-tile" data-row="2" data-col="2" x="185" y="181" width="105" height="105" fill="#F4F4F4" stroke="#D9D9D9" stroke-width="1.4"/>
+<rect class="correlation-tile" data-row="3" data-col="3" x="290" y="286" width="105" height="105" fill="#F4F4F4" stroke="#D9D9D9" stroke-width="1.4"/>
+<text class="response-label-y" x="70" y="128.5" text-anchor="end" dominant-baseline="middle">a</text>
+<text class="response-label-x" transform="translate(132.5 402) rotate(42)" text-anchor="start">a</text>
+<text class="response-label-y" x="70" y="233.5" text-anchor="end" dominant-baseline="middle">b</text>
+<text class="response-label-x" transform="translate(237.5 402) rotate(42)" text-anchor="start">b</text>
+<text class="response-label-y" x="70" y="338.5" text-anchor="end" dominant-baseline="middle">c</text>
+<text class="response-label-x" transform="translate(342.5 402) rotate(42)" text-anchor="start">c</text>
+<text x="20" y="445">Correlation</text>
+<rect x="112" y="433" width="6.2" height="15" fill="#0072B2"/>
+<rect x="118" y="433" width="6.2" height="15" fill="#2678B5"/>
+<rect x="124" y="433" width="6.2" height="15" fill="#397EB9"/>
+<rect x="130" y="433" width="6.2" height="15" fill="#4884BC"/>
+<rect x="136" y="433" width="6.2" height="15" fill="#558BC0"/>
+<rect x="142" y="433" width="6.2" height="15" fill="#6191C3"/>
+<rect x="148" y="433" width="6.2" height="15" fill="#6D98C7"/>
+<rect x="154" y="433" width="6.2" height="15" fill="#779ECA"/>
+<rect x="160" y="433" width="6.2" height="15" fill="#82A5CE"/>
+<rect x="166" y="433" width="6.2" height="15" fill="#8CABD1"/>
+<rect x="172" y="433" width="6.2" height="15" fill="#96B2D5"/>
+<rect x="178" y="433" width="6.2" height="15" fill="#A0B9D8"/>
+<rect x="184" y="433" width="6.2" height="15" fill="#AABFDC"/>
+<rect x="190" y="433" width="6.2" height="15" fill="#B4C6DF"/>
+<rect x="196" y="433" width="6.2" height="15" fill="#BECDE2"/>
+<rect x="202" y="433" width="6.2" height="15" fill="#C7D4E6"/>
+<rect x="208" y="433" width="6.2" height="15" fill="#D1DBE9"/>
+<rect x="214" y="433" width="6.2" height="15" fill="#DAE2ED"/>
+<rect x="220" y="433" width="6.2" height="15" fill="#E4E9F0"/>
+<rect x="226" y="433" width="6.2" height="15" fill="#EDF0F4"/>
+<rect x="232" y="433" width="6.2" height="15" fill="#F7F7F7"/>
+<rect x="238" y="433" width="6.2" height="15" fill="#F8EFEB"/>
+<rect x="244" y="433" width="6.2" height="15" fill="#F9E8DF"/>
+<rect x="250" y="433" width="6.2" height="15" fill="#F9E0D3"/>
+<rect x="256" y="433" width="6.2" height="15" fill="#F9D8C7"/>
+<rect x="262" y="433" width="6.2" height="15" fill="#F8D0BB"/>
+<rect x="268" y="433" width="6.2" height="15" fill="#F8C9AF"/>
+<rect x="274" y="433" width="6.2" height="15" fill="#F7C1A4"/>
+<rect x="280" y="433" width="6.2" height="15" fill="#F5BA98"/>
+<rect x="286" y="433" width="6.2" height="15" fill="#F4B28D"/>
+<rect x="292" y="433" width="6.2" height="15" fill="#F2AA81"/>
+<rect x="298" y="433" width="6.2" height="15" fill="#F0A376"/>
+<rect x="304" y="433" width="6.2" height="15" fill="#EE9B6B"/>
+<rect x="310" y="433" width="6.2" height="15" fill="#EC9460"/>
+<rect x="316" y="433" width="6.2" height="15" fill="#E98C54"/>
+<rect x="322" y="433" width="6.2" height="15" fill="#E68549"/>
+<rect x="328" y="433" width="6.2" height="15" fill="#E37D3D"/>
+<rect x="334" y="433" width="6.2" height="15" fill="#E07532"/>
+<rect x="340" y="433" width="6.2" height="15" fill="#DC6E25"/>
+<rect x="346" y="433" width="6.2" height="15" fill="#D96616"/>
+<rect x="352" y="433" width="6.2" height="15" fill="#D55E00"/>
+<text x="115" y="465" text-anchor="middle">-1</text>
+<text x="175" y="465" text-anchor="middle">-0.5</text>
+<text x="235" y="465" text-anchor="middle">0</text>
+<text x="295" y="465" text-anchor="middle">0.5</text>
+<text x="355" y="465" text-anchor="middle">1</text>
+<rect x="20" y="480" width="12" height="12" fill="white" stroke="#0072B2" stroke-width="2"/>
+<text x="38" y="491">Between-unit</text>
+<rect x="154" y="480" width="12" height="12" fill="white" stroke="#E69F00" stroke-width="2"/>
+<text x="172" y="491">Within-unit</text>
+<rect x="288" y="480" width="12" height="12" fill="white" stroke="#D9D9D9" stroke-width="2"/>
+<text x="306" y="491">Diagonal</text>
+<text class="plot-caption" x="20" y="517" fill="#555555">Cells show total correlations of the fitted tiers.</text>
+<text class="plot-caption" x="20" y="533" fill="#555555">The diagonal is muted because self-correlation is fixed at one.</text>
+</g></svg>

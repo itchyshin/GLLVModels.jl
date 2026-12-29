@@ -26,6 +26,11 @@ using Test
     @test G.dof(row.fit) == G.dof(row.fit.count_fit) + p
     @test result.observation_mask == mask
 
+    report_fit = G._FormulaHurdleRankFit(row.fit, ["a", "b", "c"], result, 6)
+    @test family(report_fit) == (; family = "hurdle_poisson", link = ["logit", "log"])
+    @test occursin("35 measured cells in 6 groups, $(nobs(row.fit.count_fit)) positive counts",
+                   sprint(show, MIME"text/plain"(), report_fit))
+
     positive = mask .& (Y .> 0)
     n_positive = vec(sum(positive; dims=2))
     n_zero = vec(sum(mask; dims=2)) .- n_positive

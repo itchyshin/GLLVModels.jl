@@ -113,6 +113,7 @@ temporal_*(0 + trait | series, time = ...), family = gaussian())`, alone or
 beside ordinary `unit` / `unit_obs` terms.
 
 `formula` is the mean model, for example `@formula(value ~ 0 + trait)`;
+You can also use `gllvm(formula, long_data; temporal, response = trait)`.
 `temporal` is a [`TemporalTerm`](@ref) from [`temporal_indep`](@ref),
 [`temporal_dep`](@ref) or [`temporal_latent`](@ref). `long_data` is any
 Tables.jl table. The marginal covariance of the response is
@@ -144,7 +145,7 @@ Hessian are recomputed.
 
 Not available in this version: cross-source cells (kernel, phylo, animal,
 spatial), more than one ordinary term per level, `common = true`, the
-`gllvm()` formula route, the wide `traits()` form, offsets, non-Gaussian
+wide `traits()` form, offsets, non-Gaussian
 families and the R bridge. The helpers `forecast_temporal`,
 `profile_temporal`, `bootstrap_temporal` and `compare_temporal` refuse
 composed fits, as gllvmTMB does. Helper

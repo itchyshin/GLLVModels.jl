@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="326"
+viewBox="0 0 870 326" role="img" aria-label="Communality and uniqueness by response"><title>Communality and uniqueness by response</title>
+<rect width="870" height="326" fill="white"/>
+<g font-family="sans-serif" font-size="13" fill="#2B2B2B">
+<text x="20" y="28" font-size="19" font-weight="bold">Communality and uniqueness by response</text>
+<text x="240.0" y="61" text-anchor="middle" font-weight="bold">Between-unit</text>
+<line x1="75.0" x2="75.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="75.0" y="215" text-anchor="middle">0%</text>
+<line x1="157.5" x2="157.5" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="157.5" y="215" text-anchor="middle">25%</text>
+<line x1="240.0" x2="240.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="240.0" y="215" text-anchor="middle">50%</text>
+<line x1="322.5" x2="322.5" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="322.5" y="215" text-anchor="middle">75%</text>
+<line x1="405.0" x2="405.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="405.0" y="215" text-anchor="middle">100%</text>
+<text class="variance-response" x="66" y="104.0" text-anchor="end" dominant-baseline="middle">a</text>
+<text class="variance-response" x="66" y="140.0" text-anchor="end" dominant-baseline="middle">b</text>
+<text class="variance-response" x="66" y="176.0" text-anchor="end" dominant-baseline="middle">c</text>
+<rect class="variance-segment" x="208.87045386132442" y="91.04" width="196.12954613867558" height="25.919999999999998" fill="#009E73" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="75.0" y="127.04" width="330.0" height="25.919999999999998" fill="#009E73" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="255.1247755118283" y="163.04" width="149.8752244881717" height="25.919999999999998" fill="#009E73" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="75.0" y="91.04" width="133.87045386132442" height="25.919999999999998" fill="#D0D0D0" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="75.0" y="127.04" width="0.0" height="25.919999999999998" fill="#D0D0D0" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="75.0" y="163.04" width="180.1247755118283" height="25.919999999999998" fill="#D0D0D0" stroke="white" stroke-width="0.5"/>
+<text x="675.0" y="61" text-anchor="middle" font-weight="bold">Within-unit</text>
+<line x1="510.0" x2="510.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="510.0" y="215" text-anchor="middle">0%</text>
+<line x1="592.5" x2="592.5" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="592.5" y="215" text-anchor="middle">25%</text>
+<line x1="675.0" x2="675.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="675.0" y="215" text-anchor="middle">50%</text>
+<line x1="757.5" x2="757.5" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="757.5" y="215" text-anchor="middle">75%</text>
+<line x1="840.0" x2="840.0" y1="86" y2="194" stroke="#E5E5E5"/>
+<text x="840.0" y="215" text-anchor="middle">100%</text>
+<text class="variance-response" x="501" y="104.0" text-anchor="end" dominant-baseline="middle">a</text>
+<text class="variance-response" x="501" y="140.0" text-anchor="end" dominant-baseline="middle">b</text>
+<text class="variance-response" x="501" y="176.0" text-anchor="end" dominant-baseline="middle">c</text>
+<rect class="variance-segment" x="694.1556628555688" y="91.04" width="145.84433714443122" height="25.919999999999998" fill="#009E73" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="658.8095307985268" y="127.04" width="181.19046920147326" height="25.919999999999998" fill="#009E73" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="623.7509524665693" y="163.04" width="216.2490475334307" height="25.919999999999998" fill="#009E73" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="510.0" y="91.04" width="184.1556628555688" height="25.919999999999998" fill="#D0D0D0" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="510.0" y="127.04" width="148.80953079852674" height="25.919999999999998" fill="#D0D0D0" stroke="white" stroke-width="0.5"/>
+<rect class="variance-segment" x="510.0" y="163.04" width="113.75095246656929" height="25.919999999999998" fill="#D0D0D0" stroke="white" stroke-width="0.5"/>
+<rect x="20" y="237" width="12" height="12" fill="#009E73"/>
+<text x="39" y="247">Shared latent (c^2)</text>
+<rect x="20" y="256" width="12" height="12" fill="#D0D0D0"/>
+<text x="39" y="266">Response-specific uniqueness</text>
+<text x="20" y="312">Fitted point estimates.</text></g></svg>

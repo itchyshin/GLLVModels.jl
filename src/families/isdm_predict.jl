@@ -121,8 +121,11 @@ with `est` last.
   count row is an expected count at that support; set the offset column to zero
   in `newdata` for the effort-free scale.
 
-`se_fit = true` is refused: with `newdata` as in R, and in-sample because the
-fixed-effect-only delta-method standard error is fenced in P1.
+With a fit made using `se = true`, set `se_fit = true` to append training-row
+standard errors in `se_fit`. This propagates fixed-effect covariance while
+holding the fitted unit effects fixed. On the response scale the delta method
+uses each row's inverse-link derivative at the requested prediction. Fresh
+data with `se_fit = true` are refused.
 """
 function predict(fit::IsdmFit; newdata = nothing, type::Symbol = :link, re_form = :all,
         se_fit::Bool = false)
@@ -132,10 +135,8 @@ function predict(fit::IsdmFit; newdata = nothing, type::Symbol = :link, re_form 
         newdata === nothing || throw(ArgumentError(
             "`se.fit = TRUE` is not yet supported together with `newdata`. Standard errors are " *
             "only available for the training rows."))
-        throw(ArgumentError(
-            "`se_fit = true` is not available on the Julia integrated door in P1: R's in-sample " *
-            "value is a fixed-effect-only delta-method standard error, not a map interval, and it " *
-            "is fenced here."))
+        fit.fixed_vcov === nothing && throw(ArgumentError(
+            "Fixed-effect covariance was not retained. Refit with se = true."))
     end
     tab = fit.table
     if newdata === nothing
@@ -156,10 +157,29 @@ function predict(fit::IsdmFit; newdata = nothing, type::Symbol = :link, re_form 
         end
         fid = tab.sources.fid[srcid]
     end
-    if type === :response
-        est = [fid[i] == 2 ? exp(est[i]) : -expm1(-exp(est[i])) for i in eachindex(est)]
+    response_scale = type === :response
+    eta = est
+    if response_scale
+        est = [fid[i] == 2 ? exp(eta[i]) : -expm1(-exp(eta[i])) for i in eachindex(eta)]
     end
-    return NamedTuple{(tab.unit, tab.trait, :isdm_source, :est)}((units, traits, srcs, est))
+    result = NamedTuple{(tab.unit, tab.trait, :isdm_source, :est)}((units, traits, srcs, est))
+    se_fit || return result
+
+    covariance = fit.fixed_vcov
+    if !all(isfinite, covariance)
+        @warn "The integrated-source fit has no positive-definite marginal information. Standard errors are unavailable."
+        return merge(result, (se_fit=fill(missing, length(est)),))
+    end
+    X = tab.X
+    variance = vec(sum((X * covariance) .* X; dims=2))
+    se = sqrt.(max.(variance, 0.0))
+    if response_scale
+        for i in eachindex(se)
+            derivative = fid[i] == 2 ? est[i] : exp(eta[i] - exp(eta[i]))
+            se[i] *= derivative
+        end
+    end
+    return merge(result, (se_fit=se,))
 end
 
 """

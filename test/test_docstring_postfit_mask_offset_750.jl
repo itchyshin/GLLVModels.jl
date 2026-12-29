@@ -27,26 +27,45 @@ _kws_750(me) = [string(k) for k in Base.kwarg_decl(me) if !endswith(string(k), "
     end
 end
 
-# The three methods the issue names must each be matched to their own docstring
-# (so the loop above cannot pass by skipping them), and their prose must say
-# what `mask` and `offset` do.
+# A shared docstring can be stored under a union of complete tuple signatures.
+_doc_keys_750(docs, signature) = [key for key in keys(docs) if signature in Base.uniontypes(key)]
+
+# Require help for each native positional method named by the issue. Separate
+# keyword-only overloads for the same fit type do not satisfy this check.
 @testset "postfit docstrings explain mask and offset (#750)" begin
+    first_arm = Tuple{GllvmFit,AbstractMatrix}
+    second_arm = Tuple{GllvmFit}
+    shared_key = Union{first_arm,second_arm}
+    shared_docs = Dict(shared_key => nothing)
+    @test _doc_keys_750(shared_docs, first_arm) == [shared_key]
+    @test _doc_keys_750(shared_docs, second_arm) == [shared_key]
+    @test isempty(_doc_keys_750(shared_docs, Tuple{BinomialFit,AbstractMatrix}))
+
     for (g, T) in ((:getLV, GllvmFit), (:getLV, BinomialFit), (:getLV, PoissonFit),
                    (:predict, GllvmFit), (:predict, BinomialFit), (:predict, PoissonFit),
                    (:residuals, GllvmFit), (:residuals, BinomialFit), (:residuals, PoissonFit),
                    (:simulate, BinomialFit), (:simulate, PoissonFit))
         docs = _docs_750(g)
-        keys_T = [k for k in keys(docs) if k <: Tuple && length(k.parameters) >= 1 &&
-                  k.parameters[1] === T]
-        @test length(keys_T) == 1
-        prose = join(docs[only(keys_T)].text)
-        body = join(split(prose, "\n\n")[2:end], "\n\n")
-        kws = _kws_750(first(m for m in methods(getfield(GLLVModels, g))
-                             if m.module === GLLVModels &&
-                                Base.tuple_type_tail(m.sig) == only(keys_T)))
-        for kw in ("mask", "offset")
-            kw in kws && @test occursin(kw, body)
+        signature = g === :simulate ? Tuple{T,Integer} : Tuple{T,AbstractMatrix}
+        matching_keys = _doc_keys_750(docs, signature)
+        @test length(matching_keys) == 1
+        length(matching_keys) == 1 || continue
+
+        native_methods = [m for m in methods(getfield(GLLVModels, g))
+                          if m.module === GLLVModels && Base.tuple_type_tail(m.sig) == signature]
+        @test length(native_methods) == 1
+        length(native_methods) == 1 || continue
+
+        doc = docs[only(matching_keys)]
+        kws = _kws_750(only(native_methods))
+        for kw in kws
+            @test occursin(kw, _sig_block_750(doc))
         end
-        "offset" in kws && @test occursin("ArgumentError", body)
+        body = join(split(join(doc.text), "\n\n")[2:end], "\n\n")
+        for kw in (g === :simulate ? ("offset",) : ("mask", "offset"))
+            @test kw in kws
+            @test occursin(kw, body)
+        end
+        @test occursin("ArgumentError", body)
     end
 end

@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="355"
+viewBox="0 0 600 355" role="img" aria-label="Factor loadings">
+<rect width="600" height="355" fill="white"/>
+<g font-family="sans-serif" font-size="12" fill="#2B2B2B">
+<text x="16" y="24" font-size="16" font-weight="bold">Factor loadings</text>
+<text x="16" y="40">Raw fitted loadings. Use covariance for rotation-invariant comparisons.</text>
+<text x="70" y="58" font-weight="bold">Level unit</text>
+<g class="loading-panel" data-panel="1">
+<text class="response-label" x="62" y="135.5" text-anchor="end">c</text>
+<text class="response-label" x="62" y="108.5" text-anchor="end">b</text>
+<text class="response-label" x="62" y="81.5" text-anchor="end">a</text>
+<text class="axis-label" x="100.0" y="162" text-anchor="middle">LV1</text>
+<rect class="loading-tile" x="70" y="64" width="60" height="27"
+fill="#D55E00" stroke="white" stroke-width="1"/>
+<text class="loading-value" x="100.0" y="81.5"
+text-anchor="middle" fill="white">1.01</text>
+<rect class="loading-tile" x="70" y="91" width="60" height="27"
+fill="#E27C3C" stroke="white" stroke-width="1"/>
+<text class="loading-value" x="100.0" y="108.5"
+text-anchor="middle" fill="white">0.81</text>
+<rect class="loading-tile" x="70" y="118" width="60" height="27"
+fill="#8DABD1" stroke="white" stroke-width="1"/>
+<text class="loading-value" x="100.0" y="135.5"
+text-anchor="middle" fill="#2B2B2B">-0.55</text>
+<text x="100.0" y="182" text-anchor="middle">Latent axis</text></g>
+<text x="70" y="200" font-weight="bold">Level unit_obs</text>
+<g class="loading-panel" data-panel="2">
+<text class="response-label" x="62" y="277.5" text-anchor="end">c</text>
+<text class="response-label" x="62" y="250.5" text-anchor="end">b</text>
+<text class="response-label" x="62" y="223.5" text-anchor="end">a</text>
+<text class="axis-label" x="100.0" y="304" text-anchor="middle">LV1</text>
+<rect class="loading-tile" x="70" y="206" width="60" height="27"
+fill="#F2AB82" stroke="white" stroke-width="1"/>
+<text class="loading-value" x="100.0" y="223.5"
+text-anchor="middle" fill="#2B2B2B">0.50</text>
+<rect class="loading-tile" x="70" y="233" width="60" height="27"
+fill="#8DACD2" stroke="white" stroke-width="1"/>
+<text class="loading-value" x="100.0" y="250.5"
+text-anchor="middle" fill="#2B2B2B">-0.55</text>
+<rect class="loading-tile" x="70" y="260" width="60" height="27"
+fill="#ED9865" stroke="white" stroke-width="1"/>
+<text class="loading-value" x="100.0" y="277.5"
+text-anchor="middle" fill="#2B2B2B">0.63</text>
+<text x="100.0" y="324" text-anchor="middle">Latent axis</text></g>
+<text x="152" y="57" font-weight="bold">Loading</text>
+<rect x="152" y="63" width="12" height="1" fill="#D55E00"/>
+<rect x="152" y="64" width="12" height="1" fill="#D7630F"/>
+<rect x="152" y="65" width="12" height="1" fill="#DA681A"/>
+<rect x="152" y="66" width="12" height="1" fill="#DC6D23"/>
+<rect x="152" y="67" width="12" height="1" fill="#DE722C"/>
+<rect x="152" y="68" width="12" height="1" fill="#E07734"/>
+<rect x="152" y="69" width="12" height="1" fill="#E27C3B"/>
+<rect x="152" y="70" width="12" height="1" fill="#E48043"/>
+<rect x="152" y="71" width="12" height="1" fill="#E6854A"/>
+<rect x="152" y="72" width="12" height="1" fill="#E88A51"/>
+<rect x="152" y="73" width="12" height="1" fill="#EA8F58"/>
+<rect x="152" y="74" width="12" height="1" fill="#EB945F"/>
+<rect x="152" y="75" width="12" height="1" fill="#ED9867"/>
+<rect x="152" y="76" width="12" height="1" fill="#EF9D6E"/>
+<rect x="152" y="77" width="12" height="1" fill="#F0A275"/>
+<rect x="152" y="78" width="12" height="1" fill="#F1A77C"/>
+<rect x="152" y="79" width="12" height="1" fill="#F2AC83"/>
+<rect x="152" y="80" width="12" height="1" fill="#F4B08A"/>
+<rect x="152" y="81" width="12" height="1" fill="#F5B592"/>
+<rect x="152" y="82" width="12" height="1" fill="#F5BA99"/>
+<rect x="152" y="83" width="12" height="1" fill="#F6BFA0"/>
+<rect x="152" y="84" width="12" height="1" fill="#F7C4A8"/>
+<rect x="152" y="85" width="12" height="1" fill="#F8C9AF"/>
+<rect x="152" y="86" width="12" height="1" fill="#F8CDB6"/>
+<rect x="152" y="87" width="12" height="1" fill="#F8D2BE"/>
+<rect x="152" y="88" width="12" height="1" fill="#F9D7C5"/>
+<rect x="152" y="89" width="12" height="1" fill="#F9DCCD"/>
+<rect x="152" y="90" width="12" height="1" fill="#F9E1D4"/>
+<rect x="152" y="91" width="12" height="1" fill="#F9E6DC"/>
+<rect x="152" y="92" width="12" height="1" fill="#F8EBE4"/>
+<rect x="152" y="93" width="12" height="1" fill="#F8F0EB"/>
+<rect x="152" y="94" width="12" height="1" fill="#F7F5F3"/>
+<rect x="152" y="95" width="12" height="1" fill="#F4F5F6"/>
+<rect x="152" y="96" width="12" height="1" fill="#EEF0F4"/>
+<rect x="152" y="97" width="12" height="1" fill="#E8ECF2"/>
+<rect x="152" y="98" width="12" height="1" fill="#E2E7EF"/>
+<rect x="152" y="99" width="12" height="1" fill="#DCE3ED"/>
+<rect x="152" y="100" width="12" height="1" fill="#D6DEEB"/>
+<rect x="152" y="101" width="12" height="1" fill="#D0DAE9"/>
+<rect x="152" y="102" width="12" height="1" fill="#C9D5E7"/>
+<rect x="152" y="103" width="12" height="1" fill="#C3D1E5"/>
+<rect x="152" y="104" width="12" height="1" fill="#BDCDE2"/>
+<rect x="152" y="105" width="12" height="1" fill="#B7C8E0"/>
+<rect x="152" y="106" width="12" height="1" fill="#B1C4DE"/>
+<rect x="152" y="107" width="12" height="1" fill="#ABC0DC"/>
+<rect x="152" y="108" width="12" height="1" fill="#A5BBDA"/>
+<rect x="152" y="109" width="12" height="1" fill="#9EB7D7"/>
+<rect x="152" y="110" width="12" height="1" fill="#98B3D5"/>
+<rect x="152" y="111" width="12" height="1" fill="#92AFD3"/>
+<rect x="152" y="112" width="12" height="1" fill="#8BAAD1"/>
+<rect x="152" y="113" width="12" height="1" fill="#85A6CF"/>
+<rect x="152" y="114" width="12" height="1" fill="#7EA2CC"/>
+<rect x="152" y="115" width="12" height="1" fill="#779ECA"/>
+<rect x="152" y="116" width="12" height="1" fill="#709AC8"/>
+<rect x="152" y="117" width="12" height="1" fill="#6996C6"/>
+<rect x="152" y="118" width="12" height="1" fill="#6292C4"/>
+<rect x="152" y="119" width="12" height="1" fill="#5B8EC1"/>
+<rect x="152" y="120" width="12" height="1" fill="#538ABF"/>
+<rect x="152" y="121" width="12" height="1" fill="#4A86BD"/>
+<rect x="152" y="122" width="12" height="1" fill="#4182BB"/>
+<rect x="152" y="123" width="12" height="1" fill="#377EB9"/>
+<rect x="152" y="124" width="12" height="1" fill="#2C7AB6"/>
+<rect x="152" y="125" width="12" height="1" fill="#1D76B4"/>
+<rect x="152" y="126" width="12" height="1" fill="#0072B2"/>
+<text x="169" y="70">1.01</text>
+<text x="169" y="128">-1.01</text>
+</g></svg>

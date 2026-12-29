@@ -46,16 +46,11 @@ end
 EXPERIMENTAL: formula marker for a known sampling covariance. This is the Julia name of
 gllvmTMB's `meta_V(V = V)`.
 
-`V` names the marker and is not stored. In gllvmTMB the matrix is passed
-separately as `known_V` (build it with [`block_V`](@ref)). `type = "exact"`
-is the implemented mode. `type = "proportional"` is refused, matching the
-gllvmTMB formula parser, which rejects that mode instead of treating it as
-exact. A direct `meta_V(..., type = "proportional")` call in R returns
-without checking; the check lives in the parser. Julia has no `meta_V`
-formula desugarer yet, so the constructor applies that parser check.
-
-The marker does not store `V` and does not fit a model. Internal ML fits
-(`_fit_gaussian_known_v`, `_fit_poisson_known_v`, `_fit_gaussian_exact_pair`) are not exported.
+`V` names the marker and is not stored. Supply the matrix separately as
+`known_V` to [`gllvm`](@ref) with a quoted formula. Build block-diagonal
+covariances with [`block_V`](@ref). The Gaussian formula uses
+`type = "exact"` and refuses `"proportional"`. A direct Julia call checks
+the type immediately, while R checks it in the formula parser.
 
 See also [`meta_known_V`](@ref), [`block_V`](@ref).
 """

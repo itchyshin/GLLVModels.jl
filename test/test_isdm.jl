@@ -532,3 +532,83 @@ end
     @test length(tab.y) == n - 1
     @test !("missing" in tab.unit_levels)
 end
+
+@testset "ordinary gllvm forwards integrated-source formulas" begin
+    case = isdm_case("srcform_mixed")
+    data = read_isdm_csv(case.csv)
+    legacy = fit_isdm_gllvm(case.formula, data; family=case.family)
+    public_fit = gllvm(case.formula, data; family=case.family, trait=:trait,
+                       unit="cell_id", integration="laplace")
+    @test legacy.converged && public_fit.converged
+    @test legacy.b_names == public_fit.b_names
+    @test coef(legacy) == coef(public_fit)
+    @test loglikelihood(legacy) == loglikelihood(public_fit)
+    @test predict(legacy) == predict(public_fit)
+    @test nobs(legacy) == nobs(public_fit)
+    @test keys(predict(public_fit)) == (:cell_id, :trait, :isdm_source, :est)
+end
+
+@testset "ordinary gllvm keeps the integrated-source unique variance" begin
+    case = isdm_psi_case("psi4")
+    data = read_isdm_csv(case.csv)
+    fit = gllvm(case.formula, data; family=case.family, response=:trait, unit=:cell_id)
+    legacy = fit_isdm_gllvm(case.formula, data; family=case.family)
+    @test fit.converged && legacy.converged
+    @test fit.unique && fit.table.unique
+    @test length(fit.theta_diag_B) == 4
+    @test fit.theta_diag_B == legacy.theta_diag_B
+    @test fit.s_B == legacy.s_B
+    @test loglikelihood(fit) == loglikelihood(legacy)
+end
+
+@testset "ordinary integrated-source training prediction standard errors" begin
+    case = isdm_case("srcform_mixed")
+    data = read_isdm_csv(case.csv)
+    fit = gllvm(case.formula, data; family=case.family, response=:trait,
+                unit=:cell_id, se=true)
+    @test fit.converged
+    covariance = vcov(fit)
+    @test covariance == covariance'
+    @test all(isfinite, covariance)
+    point = predict(fit)
+    uncertain = predict(fit; se_fit=true)
+    @test uncertain.est == point.est
+    @test keys(point) == (:cell_id, :trait, :isdm_source, :est)
+    @test keys(uncertain) == (:cell_id, :trait, :isdm_source, :est, :se_fit)
+    @test uncertain.se_fit ≈ sqrt.(sum((fit.table.X * covariance) .* fit.table.X; dims=2)[:])
+    @test_throws ArgumentError predict(fit; newdata=data, se_fit=true)
+end
+
+@testset "integrated-source residual reports and Q–Q panels" begin
+    case = isdm_case("srcform_mixed")
+    data = read_isdm_csv(case.csv)
+    fit = gllvm(case.formula, data; family=case.family, response=:trait, unit=:cell_id)
+    uniform = diagnostic_table(residuals(fit; scale=:uniform, seed=1924))
+    @test uniform.var".row" == collect(1:nobs(fit))
+    @test uniform.trait == data.trait
+    @test Set(uniform.family) == Set(["poisson", "binomial"])
+    @test all(uniform.cdf_lower .<= uniform.u .<= uniform.cdf_upper)
+    @test uniform.u == uniform.residual
+    plot = predictive_check(fit; seed=1924)
+    @test diagnostic_table(plot) == diagnostic_table(residuals(fit; seed=1924))
+    @test length(plot.panels) == length(unique(zip(uniform.trait, uniform.family)))
+    @test sum(length(panel.sample) for panel in plot.panels) == nobs(fit)
+end
+
+@testset "integrated-source simulation and rank diagnostics" begin
+    case = isdm_case("srcform_mixed")
+    data = read_isdm_csv(case.csv)
+    fit = gllvm(case.formula, data; family=case.family, response=:trait, unit=:cell_id)
+    @test fit.converged
+    draws = simulate(fit; nsim=3, seed=1924)
+    @test size(draws) == (nobs(fit), 3)
+    @test draws == simulate(fit; nsim=3, seed=1924, condition_on_RE=true)
+    @test all(isinteger, draws)
+    @test all(draws[fit.table.fid .== 1, :] .<= 1)
+    report = diagnostic_table(residuals(fit; type=:simulation_rank, nsim=3, seed=1924))
+    @test report.var".row" == collect(1:nobs(fit))
+    @test report.nsim == fill(3, nobs(fit))
+    @test all(ismissing, report.cdf_lower) && all(ismissing, report.cdf_upper)
+    plot = predictive_check(fit; residual_type=:simulation_rank, nsim=3, seed=1924)
+    @test isequal(diagnostic_table(plot), report)
+end

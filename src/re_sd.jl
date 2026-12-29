@@ -340,16 +340,12 @@ function latent_score_sd(fit::BetaFit, Y::AbstractMatrix{<:Real};
 end
 
 # ---------------------------------------------------------------------------
-# Deprecated forwarding shim. `getREsd` is renamed to `latent_score_sd`
-# (maintainer decision docs/dev-log/decisions/2026-09-01-maintainer-decisions-
-# round2-3.md #5) so the `getREsd` name is free for a future true mirror of
-# R's `getREsd(fit, block=)` auxiliary-random-effect-block surface, which
-# this function has never covered — see the module docstring above.
+# Retain the legacy positional call for latent-score SDs. The fitted
+# random-effect block report has its own one-argument method.
 # ---------------------------------------------------------------------------
 
-function getREsd(args...; kwargs...)
+function getREsd(fit, y; kwargs...)
     Base.depwarn(
-        "getREsd is deprecated: renamed to latent_score_sd; the name getREsd is reserved " *
-        "for a future R-mirroring surface", :getREsd)
-    return latent_score_sd(args...; kwargs...)
+        "getREsd(fit, y) is deprecated. Use latent_score_sd(fit, y) for factor-score SDs.", :getREsd)
+    return latent_score_sd(fit, y; kwargs...)
 end

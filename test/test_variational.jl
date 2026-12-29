@@ -1,5 +1,7 @@
 using GLLVModels, Test, Random, Distributions, Statistics
 
+include("variational_grouped_count_cells.jl")
+
 @testset "Variational (VA) marginal — Poisson (increment 1)" begin
     @testset "Λ=0 reduces to independent Poisson loglik (exact)" begin
         Random.seed!(200)

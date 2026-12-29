@@ -1,0 +1,7 @@
+library(gllvmTMB)
+args <- commandArgs(TRUE)
+wide <- read.csv(args[[1L]])
+f1 <- gllvmTMB(traits(a, b, c) ~ 1 + latent(1 | id, d = 1, unique = FALSE), wide, unit = "id")
+f2 <- gllvmTMB(traits(a, b, c) ~ 1 + latent(1 | id, d = 2, unique = FALSE), wide, unit = "id")
+writeLines(capture.output(print(summary(f1))), file.path(args[[2L]], "summary-r.txt"))
+writeLines(capture.output(print(anova(f1, f2))), file.path(args[[2L]], "anova-r.txt"))

@@ -209,6 +209,10 @@ function spde_projector(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer},
                         locs::AbstractMatrix;
                         outside_tol::Real = 2 * _spde_max_edge_length(nodes, tris),
                         nsnapped::Union{Nothing, Ref{Int}} = nothing)
+    return _spde_projector(nodes, tris, locs, outside_tol, nsnapped, false)
+end
+
+function _spde_projector(nodes, tris, locs, outside_tol, nsnapped, zero_outside)
     N = size(nodes, 1)
     T = size(tris, 1)
     M = size(locs, 1)
@@ -254,6 +258,7 @@ function spde_projector(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer},
         end
 
         if !found
+            zero_outside && continue
             # Outside every triangle: snap only if within outside_tol of a vertex.
             best = 1
             bestd = Inf

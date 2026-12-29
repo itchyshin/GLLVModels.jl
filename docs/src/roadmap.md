@@ -56,7 +56,8 @@ non-Gaussian Laplace.
   covariance in the Laplace path.
 - **Zero-inflated and additional two-part families** — ZIP/ZINB and Delta-Gamma
   after the current two-part substrate hardens.
-- **Same-as-R model syntax**: `gllvm(@formula(traits(...) ~ ... + phylo(...)), data; family = ...)`.
+- **Wider formula support** — extend the quoted-table interface beyond the
+  [single-term Gaussian example](gllvmtmb-parity.md#Fit-the-same-wide-Gaussian-model-in-R-and-Julia).
 - **The R bridge** — keep the live `gllvmTMB` JuliaCall route as the admission
   oracle, then widen deliberately from the current partial rows: fixed-effect
   `X` for selected one-part families, response masks for selected no-X

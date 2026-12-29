@@ -22,9 +22,9 @@ const _GROUPED_MODELS_DOC = joinpath(@__DIR__, "..", "docs", "src", "grouped-mod
     Y = rand(0:8, 4, 40)
     fit = fit_gllvm(Y; family = Poisson(), K = 1, iterations = 50)
     @test fit isa PoissonFit
-    @test_throws MethodError predict(fit)
-    @test_throws MethodError fitted(fit)
-    @test_throws MethodError residuals(fit)
+    @test_throws UndefKeywordError(:y) predict(fit)
+    @test_throws UndefKeywordError(:y) fitted(fit)
+    @test_throws UndefKeywordError(:y) residuals(fit)
     @test predict(fit, Y) isa AbstractMatrix
     @test fitted(fit, Y) isa AbstractMatrix
     @test residuals(fit, Y) isa AbstractMatrix

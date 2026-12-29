@@ -34,12 +34,25 @@ p, n, K = 6, 200, 2
 Λtrue = 0.8 .* randn(p, K)
 Y = Λtrue * randn(K, n) .+ 0.5 .* randn(p, n)   # p × n responses
 
-fit = fit_gaussian_gllvm(Y; K = K)
+fit = gllvm(@formula(y ~ 0), Y, NamedTuple(); K)
 
 Σ  = sigma_y_site(fit)    # p×p covariance, including observation noise
 c² = communality(fit; denominator = :site)  # per-response shared fraction (ΛΛᵀ)ₜₜ / Σₜₜ ∈ [0,1]
 R  = correlation(fit)     # p×p cross-response correlation derived from Σ_y
 ```
+
+The same zero-mean model can start from a long table. Use one row per
+unit and response and keep the intercept excluded with `~ 0`.
+
+```julia
+long = (;
+    value = vec(Y),
+    response = repeat(axes(Y, 1), size(Y, 2)),
+    unit = repeat(axes(Y, 2); inner = size(Y, 1)),
+)
+fit_long = gllvm(@formula(value ~ 0), long; response = :response, unit = :unit, K)
+```
+
 
 ## Reading the results
 

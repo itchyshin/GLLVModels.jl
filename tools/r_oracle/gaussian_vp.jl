@@ -32,10 +32,10 @@ end
     @test maximum(abs, r_columns - r_vp) < 5e-6
     @test maximum(abs, residual_share - r_vp[:, 3]) < 2e-11
     data = (id = collect(1:n), a = Y[1, :], b = Y[2, :], c = Y[3, :], d = Y[4, :])
-    rfit = GLLVModels.R.gllvm(:(traits(a, b, c, d) ~ 1 + latent(1 | id, d = 1)), data;
+    rfit = GLLVModels.gllvm(:(traits(a, b, c, d) ~ 1 + latent(1 | id, d = 1)), data;
                                  unit = "id")
     @test rfit.fit.converged
-    vp = GLLVModels.R.VP(rfit)
+    vp = GLLVModels.VP(rfit)
     @test vp.rownames == ["a", "b", "c", "d"]
     @test vp.colnames == ("rr_B", "diag_B", "residual")
     @test maximum(abs, Matrix(vp) - r_vp) < 1e-5

@@ -119,19 +119,22 @@ _temporal_refit(f::TemporalGaussianFit, data) = update(f; data=data)
 
 """
     update(fit::TemporalGaussianFit; data, formula, temporal, trait, structure,
-           unit, unit_obs, g_tol, iterations)
+           unit, unit_obs, g_tol, iterations, start = nothing, evaluate = true)
 
-Refit a temporal model, replaying the saved call with any named argument
-replaced, twin of gllvmTMB's `update()` on a temporal fit. Arguments not given
-keep their fitted values (`data` the fitted table, `structure` the ordinary
-terms, `unit` / `unit_obs` the fitted columns).
+Refit a temporal model with named overrides. Arguments not supplied keep their
+fitted values. The optimizer still starts automatically unless you supply
+`start`. For a zero-iteration fit evaluated at a supplied point, pass that
+point as `start` to evaluate it again. Set `evaluate = false` to get a Julia
+`gllvm` call expression without running the refit.
 """
 function update(f::TemporalGaussianFit; data=f.data, formula=f.formula, temporal=f.term,
         trait=f.trait, structure=f.spec.composition.terms,
         unit=f.spec.composition.unit_col, unit_obs=f.spec.composition.unit_obs_col,
-        g_tol=f.g_tol, iterations=f.max_iterations)
-    return fit_temporal_gllvm(data; formula=formula, temporal=temporal, trait=trait,
-        structure=structure, unit=unit, unit_obs=unit_obs, g_tol=g_tol, iterations=iterations)
+        g_tol=f.g_tol, iterations=f.max_iterations, start=nothing, evaluate::Bool=true)
+    options = (; temporal, response = trait, structure, unit, unit_obs, start, g_tol, iterations)
+    evaluate && return gllvm(formula, data; options...)
+    keywords = Expr(:parameters, (Expr(:kw, name, QuoteNode(value)) for (name, value) in pairs(options))...)
+    return Expr(:call, GlobalRef(@__MODULE__, :gllvm), keywords, QuoteNode(formula), QuoteNode(data))
 end
 
 # ---------------------------------------------------------------------------
@@ -412,7 +415,7 @@ predict(fit::TemporalGaussianFit, newdata) = predict(fit; newdata=newdata)
 # ---------------------------------------------------------------------------
 
 """
-    bootstrap_temporal(fit; n_boot = 100, seed = nothing)
+    bootstrap_temporal(fit; n_boot = 100, seed = nothing, rule = :native)
 
 Parametric bootstrap of the temporal persistence or rate, twin of gllvmTMB's
 `bootstrap_temporal()`. Each replicate draws an unconditional response
@@ -424,11 +427,13 @@ negative log-likelihood), `time_estimate` (`phi` for AR1, `kappa` for OU) and
 `error` (empty when converged). No interval is computed.
 
 Supported: an unreplicated `temporal_indep` fit with the temporal source by
-itself. Draw seeds come from `Random.Xoshiro(seed)`; the same `seed`
-reproduces a run within a Julia version, but the draws differ from R's. The
+itself. The default uses Julia's Xoshiro stream. Use `rule = :gllvmtmb`
+with an explicit seed for the pinned R replicate seeds and normal draws.
+The rule uses Julia's fitted parameters and refits, so separate fitted
+optima can affect the reported objectives and time estimates. The
 caller's global random stream is never advanced.
 """
-function bootstrap_temporal(fit; n_boot=100, seed=nothing)
+function bootstrap_temporal(fit; n_boot=100, seed=nothing, rule=:native)
     fit isa TemporalGaussianFit || _temporal_abort("`bootstrap_temporal()` requires a native temporal fit.")
     other = _temporal_other_tiers(fit)
     isempty(other) || _temporal_abort("`bootstrap_temporal()` currently requires the temporal source by itself.";
@@ -442,9 +447,19 @@ function bootstrap_temporal(fit; n_boot=100, seed=nothing)
     seed === nothing || (seed isa Real && !(seed isa Bool) && isfinite(seed) && seed >= 0 &&
         seed <= typemax(Int32) && isinteger(seed)) ||
         _temporal_fit_abort(fit, "`seed` must be one non-negative whole number or `NULL`.")
+    rule isa Union{Symbol,AbstractString} && Symbol(rule) in (:native, :gllvmtmb) ||
+        _temporal_fit_abort(fit, "`rule` must be :native or :gllvmtmb.")
+    r_rule = Symbol(rule) === :gllvmtmb
+    r_rule && n_boot > typemax(Int32) &&
+        _temporal_fit_abort(fit, "The R rule supports at most $(typemax(Int32)) replicate seeds.")
     n = Int(n_boot)
     seed_rng = seed === nothing ? copy(default_rng()) : Random.Xoshiro(Int(seed))
-    draw_seeds = rand(seed_rng, 1:Int(typemax(Int32)), n)
+    draw_seeds = if r_rule
+        r_seed = seed === nothing ? rand(seed_rng, 0:Int(typemax(Int32))) : Int(seed)
+        _r_temporal_bootstrap_seeds(r_seed, n)
+    else
+        rand(seed_rng, 1:Int(typemax(Int32)), n)
+    end
     resp = fit.formula.lhs.sym
     replicate = collect(1:n)
     convergence = Vector{Union{Missing,Int}}(undef, n)
@@ -452,7 +467,8 @@ function bootstrap_temporal(fit; n_boot=100, seed=nothing)
     time_estimate = Vector{Union{Missing,Float64}}(undef, n)
     errors = Vector{String}(undef, n)
     for i in 1:n
-        draw = simulate(fit; nsim=1, condition_on_RE=false, rng=Random.Xoshiro(draw_seeds[i]))[:, 1]
+        rng = r_rule ? _RTemporalNormalRNG(_RUniformStream(draw_seeds[i])) : Random.Xoshiro(draw_seeds[i])
+        draw = simulate(fit; nsim=1, condition_on_RE=false, rng)[:, 1]
         data = merge(fit.data, NamedTuple{(resp,)}((draw,)))
         refit = try
             _temporal_refit(fit, data)
@@ -698,7 +714,7 @@ function getLV(fit::TemporalGaussianFit)
 end
 
 """
-    extract_ordination(fit::TemporalGaussianFit; level = :unit)
+    extract_ordination(fit::TemporalGaussianFit; level = :unit, component = :total)
 
 Ordination scores of a temporal fit, twin of gllvmTMB's
 `extract_ordination()` on a temporal fit. At `level = :unit` (alias `:B`):
@@ -710,16 +726,28 @@ for a rank-one `temporal_latent` fit, the temporal state scores of
 `temporal_sign`; otherwise `nothing`. At `level = :unit_obs` (alias `:W`):
 the conditional unit_obs scores of an ordinary unit_obs term with loadings,
 else `nothing`. Returns a `NamedTuple` `(scores, loadings, row_id, ...)`.
+
+The reconstructed temporal states support only `component = :total`. For
+ordinary unit or unit_obs loadings in the supported temporal models,
+`:innovation` gives the same scores as `:total` and `:mean` gives zeros.
+Component names can also be strings.
 """
-function extract_ordination(fit::TemporalGaussianFit; level=:unit)
+function extract_ordination(fit::TemporalGaussianFit; level=:unit, component=:total)
     lev = Symbol(level)
     lev in (:unit, :B, :unit_obs, :W) ||
         throw(ArgumentError("`level` must be :unit (or :B) or :unit_obs (or :W); got $(repr(level))"))
+    component isa Union{Symbol,AbstractString} && Symbol(component) in (:total, :innovation, :mean) ||
+        throw(ArgumentError("`component` must be :total, :innovation, or :mean; got $(repr(component))"))
+    comp = Symbol(component)
     spec = fit.spec; c = spec.composition
     L = TemporalLayout(size(fit.X, 2), spec)
     if lev in (:unit, :B)
         if L.rank_B == 0
             spec.mode === :latent || return nothing
+            comp === :total || _temporal_fit_abort(fit,
+                "Temporal state ordination supports only `component = :total`.";
+                kind=:gllvmTMB_ordination_temporal_component_unsupported,
+                action="Use `component = :total` to report the reconstructed temporal states.")
             lv = getLV(fit)
             return (scores=lv.scores, loadings=lv.loadings, row_id=copy(lv.pair_index.pair_id),
                 row_index=lv.pair_index, temporal_sign=lv.sign)
@@ -731,9 +759,11 @@ function extract_ordination(fit::TemporalGaussianFit; level=:unit)
     end
     p = length(spec.traits)
     Lam = Matrix{Float64}(unpack_lambda(view(fit.parameters, rr), p, rank))
+    scores = zeros(length(levels), rank)
+    # The admitted ordinary terms have zero prior score mean.
+    comp === :mean && return (scores=scores, loadings=Lam, row_id=copy(levels))
     V = _temporal_covariance(fit.parameters, spec, size(fit.X, 2))
     w = cholesky(Symmetric(V)) \ (fit.y .- fit.X * fit.beta)
-    scores = zeros(length(levels), rank)
     for o in eachindex(w), k in 1:rank
         scores[ids[o], k] += Lam[spec.trait_id[o], k] * w[o]
     end

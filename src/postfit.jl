@@ -1209,7 +1209,10 @@ _summary_not_converged_suffix(fit) =
 
 Return a concise string summary of a fitted GLLVM model.
 """
-Base.summary(fit::GllvmFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "exact Gaussian/Laplace ($(fit.integration.reason)) ") * "Gaussian GLLVM fit (p=$(fit.model.p), K=$(fit.model.K), logLik=$(round(fit.logLik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+function Base.summary(fit::GllvmFit; report::Bool = false)
+    report && return _retained_gaussian_summary(fit)
+    return (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "exact Gaussian/Laplace ($(fit.integration.reason)) ") * "Gaussian GLLVM fit (p=$(fit.model.p), K=$(fit.model.K), logLik=$(round(fit.logLik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+end
 Base.summary(fit::BinomialFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Binomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::PoissonFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Poisson GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::NBFit) = "NegativeBinomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
@@ -3875,35 +3878,73 @@ function getLV(fit::ZiFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
 end
 
 """
-    predict(fit::ZiFit, Y; type=:response) -> p×n matrix
+    predict(fit::ZiFit, Y; type, rule = :native, re_form = :all) -> p×n matrix
 
-`:link` = count linear predictor `η^c`; `:zeroinfl` = structural-zero probability
-`π`; `:mean` = the count mean (`exp(η^c)` for Poisson/NB2, `N·μ` for binomial);
-`:response` = unconditional mean `(1−π)·μ_count`.
+The native default, `:response`, gives the expected count including structural
+zeros. Use `:link` for the count linear predictor, `:zeroinfl` for the
+structural-zero probability, and `:mean` for the mean of the count component.
+For binomial data both native mean scales include the number of trials.
 
-For `zi_binomial`, `:link`, `:mean` and `:response` use the trials matrix stored
-on the fit (the latent mode depends on it), so `Y` must have that same size; a
-different size raises `DimensionMismatch`. `:zeroinfl` does not depend on the
-trials and follows `size(Y)`.
+With `rule = :gllvmtmb`, omission selects `:link`, as in pinned R.
+Use `type = :response` to return R's probability of success for grouped
+binomial data, including structural zeros. Poisson and NB2 use the same
+response mean under either rule. Use `re_form = :zero` for fixed-effects-only
+training predictions. Pass the original training response matrix `Y`; a
+grouped-binomial fit also uses its stored trials matrix.
 """
-function predict(fit::ZiFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)
-    type in (:response, :zeroinfl, :mean, :link) ||
-        throw(ArgumentError("type must be :response, :zeroinfl, :mean, or :link; got :$type"))
+function predict(fit::ZiFit, Y::AbstractMatrix{<:Real}; type=nothing, rule=:native,
+                 re_form=:all)
+    (rule === :native || rule === :gllvmtmb) || throw(ArgumentError("Use rule = :native or :gllvmtmb."))
+    r_rule = rule === :gllvmtmb
+    scale = if type === nothing
+        r_rule ? :link : :response
+    elseif type isa Union{AbstractString,Symbol}
+        Symbol(type)
+    else
+        throw(ArgumentError("Prediction type must be a string or symbol."))
+    end
+    if r_rule
+        scale in (:link, :response) || throw(ArgumentError(
+            "Use type = :link or :response with rule = :gllvmtmb."))
+    else
+        scale in (:response, :zeroinfl, :mean, :link) || throw(ArgumentError(
+            "type must be :response, :zeroinfl, :mean, or :link; got $(repr(scale))."))
+    end
+    (re_form === :all || re_form === :zero) || throw(ArgumentError("Use re_form = :all or :zero."))
     π = fit.zi
-    type === :zeroinfl && return repeat(π, 1, size(Y, 2))
-    Z = getLV(fit, Y; rotate = false)
-    ηc = fit.β .+ fit.Λ * Z'
-    type === :link && return ηc
+    scale === :zeroinfl && return repeat(π, 1, size(Y, 2))
+    ηc = if re_form === :zero
+        size(Y, 1) == length(fit.β) || throw(DimensionMismatch(
+            "Y must have one row per fitted response."))
+        _zi_check_trials(fit, Y)
+        repeat(fit.β, 1, size(Y, 2))
+    else
+        Z = getLV(fit, Y; rotate = false)
+        fit.β .+ fit.Λ * Z'
+    end
+    scale === :link && return ηc
     μ = if fit.family === :zi_binomial
-        inv.(1 .+ exp.(-ηc))
+        probability = inv.(1 .+ exp.(-ηc))
+        r_rule ? probability : fit.trials .* probability
     else
         exp.(ηc)
     end
-    if fit.family === :zi_binomial
-        μ = fit.trials .* μ
-    end
-    type === :mean && return μ
+    scale === :mean && return μ
     return (1 .- π) .* μ
+end
+
+function _zi_count_distribution(fit::ZiFit, eta, response, unit)
+    if fit.family === :zi_binomial
+        return Binomial(fit.trials[response, unit], inv(1 + exp(-eta)))
+    elseif fit.family === :zi_nbinom2
+        return _NB2Mean(exp(eta), fit.phi[response])
+    end
+    return Poisson(exp(eta))
+end
+
+function _zi_cdf_bounds(d, y, pi)
+    lower = y == 0 ? 0.0 : pi + (1 - pi) * cdf(d, y - 1)
+    return lower, pi + (1 - pi) * cdf(d, y)
 end
 
 """
@@ -3922,28 +3963,13 @@ function residuals(fit::ZiFit, Y::AbstractMatrix{<:Real};
     @inbounds for s in 1:n, t in 1:p
         πt = fit.zi[t]
         y = Int(round(Y[t, s]))
-        μ = if fit.family === :zi_binomial
-            inv(1 + exp(-ηc[t, s]))
-        else
-            exp(ηc[t, s])
-        end
-        d = if fit.family === :zi_poisson
-            Poisson(μ)
-        elseif fit.family === :zi_nbinom2
-            _NB2Mean(μ, fit.phi[t])          # exact at a large size, as for ZINBFit
-        else
-            Nt = fit.trials[t, s]
-            Binomial(Nt, μ)
-        end
+        d = _zi_count_distribution(fit, ηc[t, s], t, s)
+        lo, hi = _zi_cdf_bounds(d, y, πt)
         if y == 0
-            lo = 0.0
-            hi = πt + (1 - πt) * cdf(d, 0)
             clo = 1.0
             chi = (1 - πt) * ccdf(d, 0)
             lm = log(hi)
         else
-            lo = πt + (1 - πt) * cdf(d, y - 1)
-            hi = πt + (1 - πt) * cdf(d, y)
             clo = (1 - πt) * ccdf(d, y - 1)
             chi = (1 - πt) * ccdf(d, y)
             lm = log1p(-πt) + logpdf(d, y)

@@ -94,7 +94,10 @@ The defaults differ from gllvmTMB: `rotate=true` returns principal-rotated
 coordinates, while R's `ordiplot()` defaults to `rotate = "none"`; pass
 `rotate=false` for the unrotated scores and loadings that R returns.
 
-You plot with any backend, e.g.
+This matrix call returns coordinates for plotting with your own backend.
+For a replicated Gaussian formula fit, call [`ordiplot(fit)`](@ref replicated-gaussian-ordiplot) to draw directly.
+
+For example, to plot the matrix coordinates:
 
 ```julia
 using Plots

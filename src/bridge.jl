@@ -755,7 +755,8 @@ function _bridge_require_integer_counts(Yf::AbstractMatrix, family::AbstractStri
     return Int.(Yf)
 end
 
-function _bridge_require_integer_trials(N, p::Integer, n::Integer, family::AbstractString)
+function _bridge_require_integer_trials(N, p::Integer, n::Integer, family::AbstractString;
+                                        mask = nothing)
     if N === nothing
         return fill(1, p, n)
     end
@@ -770,16 +771,26 @@ function _bridge_require_integer_trials(N, p::Integer, n::Integer, family::Abstr
     size(A) == (p, n) || throw(ArgumentError(
         "bridge_fit: family=\"$(family)\" trials N must be a scalar or a " *
         "$(p)×$(n) array; got $(size(A))"))
+    trials = Matrix{Int}(undef, size(A))
     for i in eachindex(A)
         v = A[i]
-        _bridge_exact_integer(v, 1) && continue
+        # A missing pair has no trials. Preserve a known positive total
+        # even when its response is excluded from the likelihood.
+        if mask !== nothing && !mask[i] && (ismissing(v) || (v isa Real && (isnan(v) || iszero(v))))
+            trials[i] = 0
+            continue
+        end
+        if v isa Real && _bridge_exact_integer(v, 1)
+            trials[i] = Int(v)
+            continue
+        end
         r, c = Tuple(CartesianIndices(A)[i])
         throw(ArgumentError(
             "bridge_fit: family=\"$(family)\" requires finite integer trial counts " *
             "exactly representable as Int (≥ 1); values are not rounded " *
             "(bad cell row=$(r), col=$(c), value=$(v))"))
     end
-    return Int.(A)
+    return trials
 end
 
 function _bridge_ci_guard_pertrait_ordinal(key::AbstractString, ci_method::AbstractString)
@@ -1366,7 +1377,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             gradient_max = NaN)
     elseif key in _BRIDGE_BINOMIAL_FAMILIES
         Yi = _bridge_require_integer_counts(Yf, key)
-        Ni = _bridge_require_integer_trials(N, p, n, key)
+        Ni = _bridge_require_integer_trials(N, p, n, key; mask = M)
         link = _bridge_binomial_link(key)
         if X_lv !== nothing
             Xlv = Matrix{Float64}(X_lv)

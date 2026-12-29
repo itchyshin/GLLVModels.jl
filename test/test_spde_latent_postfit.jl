@@ -222,3 +222,87 @@ end
     @test GLLVModels.StatsAPI.nobs(fit) == p * M
     @test GLLVModels.StatsAPI.nobs(fit) != p * size(nodes, 1)
 end
+
+@testset "Gaussian SPDE identity link keeps large predictors" begin
+    nodes, triangles = _grid_mesh_pf(2, 1.0)
+    Y = [0.2 0.4 1.3 -0.1; 1.1 0.4 2.1 0.8]
+    β = [0.5, 1.0]
+    Λ = reshape([0.7, -0.4], 2, 1)
+    κ, τ, variance = 1.2, 1.1, 0.35
+    link = GLLVModels.IdentityLink()
+    family = GLLVModels.Normal(0, sqrt(variance))
+    trials = ones(size(Y))
+    Cdiag, G = spde_fem(nodes, triangles)
+    Q = spde_precision(Cdiag, G, κ, τ)
+    A = spde_projector(nodes, triangles, nodes)
+    shift = [80.0, -60.0]
+    objective(y, intercept) = spde_latent_marginal_loglik(
+        family, y, trials, Λ, intercept, link, A, Q)
+    @test isfinite(objective(Y, β))
+    @test objective(Y .+ shift, β .+ shift) ≈ objective(Y, β) atol=1e-10 rtol=0
+end
+
+@testset "Ordinary Gaussian spatial simulation follows the fitted row order" begin
+    nodes, triangles = _grid_mesh_pf(3, 1.0)
+    unit = ["u$i" for i in axes(nodes, 1)]
+    mesh = make_mesh((; unit, x=nodes[:, 1], y=nodes[:, 2]), [:x, :y];
+                     mesh=(nodes, triangles), id_col=:unit)
+    values = [sin(i) + j * cos(2i) for j in 1:2, i in eachindex(unit)]
+    long = (unit=reverse(repeat(unit; inner=2)),
+            response=reverse(repeat(["a", "b"]; outer=length(unit))),
+            value=reverse(vec(values)))
+    fit = gllvm(:(value ~ 0 + response +
+                  spatial(0 + response | coords, mesh=mesh, mode=:latent, unique=true)),
+                long; unit=:unit, kernel_env=(; mesh), iterations=30)
+
+    prediction = predict(fit)
+    @test prediction.unit == long.unit
+    @test prediction.response == long.response
+    seed = 628
+    draws = simulate(fit; seed, nsim=2)
+    conditional = simulate(fit; seed, nsim=2, condition_on_RE=true)
+    @test size(draws) == size(conditional) == (length(long.value), 2)
+    @test all(isfinite, draws)
+    @test simulate(fit; seed)[:, 1] == draws[:, 1]
+    @test maximum(abs, draws .- conditional) > 1e-3
+
+    result = diagnostic_table(residuals(fit; type=:simulation_rank, response="b",
+                                        scale=:uniform, nsim=9, seed))
+    rows = findall(==("b"), long.response)
+    @test result.var".row" == rows
+    @test result.observed == long.value[rows]
+    @test all(u -> 0 < u < 1, result.residual)
+
+    qq = predictive_check(fit; residual_type=:simulation_rank, response="b", nsim=9, seed)
+    @test diagnostic_table(qq).var".row" == rows
+    @test occursin("<circle", repr(MIME"image/svg+xml"(), qq))
+    grouped = predictive_check(fit; type=:stat_grouped, stat=:median, nsim=9, seed)
+    @test sort(diagnostic_table(grouped).group) == ["a", "b"]
+    @test occursin("central 95%", repr(MIME"image/svg+xml"(), grouped))
+    density = predictive_check(fit; type=:dens_overlay, response="b", nsim=9, seed)
+    @test length(diagnostic_table(density).value) == length(rows) * 10
+    @test occursin("stroke-dasharray", repr(MIME"image/svg+xml"(), density))
+    @test_throws ArgumentError predictive_check(fit; type=:rootogram)
+
+    @test extract_Sigma(fit) === nothing
+    total = @test_logs (:info, r"spatial tier") extract_Sigma(fit; level=:spatial)
+    @test total.Sigma.rownames == GLLVModels.StatsAPI.coefnames(fit)
+    @test size(total.Sigma) == (2, 2)
+    omega = extract_Omega(fit; tiers=:spatial)
+    @test omega.Omega == total.Sigma
+    @test omega.tiers_used == ["spatial"]
+    @test omega.residual_split.sigma2_total == zeros(2)
+
+    entries = extract_Sigma_table(fit; level=:spatial, entries=:offdiag)
+    @test length(entries) == 2
+    @test all(row -> row.level == "spatial", entries)
+    @test entries[1].estimate == entries[2].estimate
+    pair = only(extract_correlations(fit; pair=("a", "b")))
+    @test pair.method == "none"
+    @test pair.correlation ≈ total.R["a", "b"]
+    boot = @test_logs (:info, r"Fisher-z Wald") extract_correlations(fit; method=:bootstrap)
+    @test only(boot).method == "wald"
+    @test only(boot).interval_status == "target_specific_uncalibrated"
+    @test_throws ArgumentError extract_Omega(fit)
+    @test_throws ArgumentError sigma(fit)
+end

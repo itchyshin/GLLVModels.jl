@@ -80,6 +80,22 @@ Dispersion parameters are estimated on the log scale internally; their interval
 `parm` subsets the terms: an exact name (`"beta[1]"`, `"r"`), a group (`"beta"`,
 `"Lambda"`, `"betac"`, `"tau"`), or a vector of these.
 
+## Wald reports for the R Julia engine
+
+Use the [paired confidence-interval example](gllvmtmb-parity.md#bridge-wald-intervals)
+to reproduce the Wald report from `gllvmTMB(..., engine = "julia")`.
+For a complete wide Gaussian fit, `confint(fit; rule = :gllvmtmb_julia)`
+reports the observation residual SD and loadings. For an ordinary
+unweighted Poisson Laplace fit without offsets or predictor-informed
+scores, use `confint(fit, Y; rule = :gllvmtmb_julia)`. Pass the
+fitted mask if some measurements were unobserved.
+
+The report is a matrix with `rownames`, `colnames`, `ci_method`,
+`ci_status`, and `ci_note` properties. The `parm` selector accepts
+exact names or one-based positions and preserves order and repeats.
+Ordinary Julia calls still return the native intervals and selectors.
+A Julia fit on either route has no stored bridge interval payload.
+
 ## The three methods
 
 ### Wald — `method = :wald`
@@ -127,6 +143,12 @@ interval. Returns a per-term `status` (`:profile` / `:partial` / `:failed`).
 Use `profile_iterations`, `profile_g_tol`, `profile_max_expand`, and
 `profile_max_bisect` to tune the constrained-refit and bracketing budget when a
 profile canary needs tighter or cheaper refits.
+
+Use [`tmbprofile_wrapper`](@ref) with keywords for the R-style
+Gaussian profile of a fixed coefficient, residual log-SD, or linear
+contrast. It interpolates the crossings from the scan and accepts
+a working-scale range and likelihood budget. See the
+[Profile a Gaussian coefficient by name or contrast](@ref).
 
 ### Parametric bootstrap — `method = :bootstrap`
 
@@ -224,6 +246,19 @@ definite, every SE and bound is `NaN`, the pinned loadings' included, as in
 gllvmTMB's `loading_ci()`. See [`confint`](@ref) for the keywords.
 
 ### Confirmatory fits and `loading_profile` (D3 Stage 1)
+
+For centered Gaussian responses, start with the [paired wide and long
+formula examples](gllvmtmb-parity.md#paired-confirmatory-loading-profile).
+Fit with `gllvm(...; lambda_constraint = (unit = M,))` and call
+`loading_profile(fit)` on the fitted object. This formula method uses
+`grid_extent` as the full width in fitted standard errors, matching the
+checked R examples. The matrix method below keeps its half-width
+convention and takes the response matrix through `y`.
+
+Use [the paired loading interval example](gllvmtmb-parity.md#paired-confirmatory-loading-intervals)
+for `loading_ci(fit)` or `loading_ci(fit; method = :profile)`.
+Use `gllvm(...; se = false)` on this formula route to omit Wald loading
+uncertainty. The profile table then uses the fallback grid.
 
 `fit_gaussian_gllvm(y; K, lambda_constraint = M)` fits a **confirmatory**
 ordinary Gaussian model: `M` is a `p × K` matrix of raw `Λ` values (`NaN` =

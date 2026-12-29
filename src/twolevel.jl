@@ -392,7 +392,8 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
         K_B::Integer, K_W::Integer, center::Bool = true,
         σ²_B_init::Real = 0.5, σ²_W_init::Real = 0.5,
         g_tol::Real = 1e-8, iterations::Integer = _TWOLEVEL_ITERATIONS,
-        lambda_constraint = nothing, lambda_constraint_W = nothing)
+        lambda_constraint = nothing, lambda_constraint_W = nothing,
+        _within_variance_floor::Float64 = 0.0)
     _refuse_na_response("fit_twolevel_gaussian", y)
     p, ntot = size(y)
     length(individual) == ntot ||
@@ -421,6 +422,8 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
 
     pin_pairs = _twolevel_pin_pairs(p, K_B, K_W, lambda_constraint, lambda_constraint_W)
     if !isempty(pin_pairs)
+        iszero(_within_variance_floor) ||
+            throw(ArgumentError("A fixed observation variance cannot be combined with pinned loadings."))
         return _twolevel_optimize_pinned(yf, ind_idx, p, K_B, K_W, L, pin_pairs;
             σ²_B_init = σ²_B_init, σ²_W_init = σ²_W_init,
             g_tol = g_tol, iterations = iterations, center = center,
@@ -428,10 +431,11 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
             lambda_constraint = lambda_constraint, lambda_constraint_W = lambda_constraint_W)
     end
 
-    negloglik(z) = θ -> begin
+    # During optimization σ²_W is latent; the likelihood sees total within-unit variance.
+    negloglik(z, floor) = θ -> begin
         v = try
             Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)
-            -_twolevel_loglik(z, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
+            -_twolevel_loglik(z, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W .+ floor;
                               profile_mean = center)
         catch
             return 1e12
@@ -448,7 +452,7 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
         return _twolevel_boundary_restart(f, res, ls, z, p, rrB, rrW, g_tol, iterations)
     end
 
-    nll = negloglik(yf)
+    nll = negloglik(yf, _within_variance_floor)
     res = run_from(yf, nll, first(ppca_init(yf, max(K_B, K_W))), σ²_B_init, σ²_W_init)
     th = Optim.minimizer(res)
     ll_hat, conv_hat, iters_hat = _fit_verdict(res)
@@ -458,7 +462,7 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
     if !unidentified_split
         s = _twolevel_rms(yf)
         z = yf ./ s
-        nllz = negloglik(z)
+        nllz = negloglik(z, _within_variance_floor ./ s.^2)
         Λz = first(ppca_init(z, max(K_B, K_W)))
         for (vB, vW) in _TWOLEVEL_EXTRA_STARTS
             θ, conv, iters = try
@@ -479,7 +483,7 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
     end
     Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(th, p, K_B, K_W)
     Λ_Bf = Matrix{Float64}(Λ_B); σ²_Bf = Vector{Float64}(σ²_B)
-    Λ_Wf = Matrix{Float64}(Λ_W); σ²_Wf = Vector{Float64}(σ²_W)
+    Λ_Wf = Matrix{Float64}(Λ_W); σ²_Wf = Vector{Float64}(σ²_W) .+ _within_variance_floor
     Σ_B = Matrix{Float64}(_dense_sigma(Λ_Bf, σ²_Bf))
     Σ_W = Matrix{Float64}(_dense_sigma(Λ_Wf, σ²_Wf))
     return TwoLevelFit(Λ_Bf, σ²_Bf, Λ_Wf, σ²_Wf, Σ_B, Σ_W, L,

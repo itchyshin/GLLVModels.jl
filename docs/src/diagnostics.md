@@ -28,6 +28,11 @@ return to the data and scientific question before reporting a result.
 For the first Gaussian example, start with the [Quick start](quickstart.md).
 For fitted values and residuals, see [Working with a fitted model](working-with-a-fit.md).
 
+For a Gaussian model with separate unit and observation-record effects,
+see the [wide and long simulation examples](gllvmtmb-parity.md#replicated-gaussian-diagnostics).
+They show how to inspect marginal simulation ranks and keep the fitted
+row keys in the Julia diagnostic table.
+
 ## What the detailed checks do
 
 `sanity_multi` and `gllvmTMB_diagnose`/`check_gllvmTMB` run Hessian-based
@@ -43,13 +48,23 @@ given `io = stdout`. R's per-family boundary rows (binomial-prevalence
 loading, multinomial degeneracy, ordinal cutpoint span, spatial-domain
 diameter) are not ported; only the generic variance/correlation scan is.
 
-`gllvmTMB_check_consistency` re-simulates a fit's own single-tier Gaussian
-generative model and tests score-centring across replicate refits via a
-Hotelling T² omnibus test. It is scoped to a plain Gaussian generative model
-(`K_W == 0`, no diagonal component, no phylogenetic block, no fixed-effect
-`β`) — any other model structure raises `ArgumentError` rather than
-simulating the wrong generative process. `estimate = TRUE` (R's re-fit
-`joint_p_value` route) is not implemented; that field is always `missing`.
+`gllvmTMB_check_consistency(fit; n_sim=100, seed=nothing)` simulates
+measurements at a complete Gaussian fit with one unit latent tier,
+no unique diagonal, and response-specific intercepts. For a long
+formula, fit with `keep_data = true` to retain the training grid.
+The native diagnostic evaluates the marginal score at the fitted
+parameters for each draw and tests score centering with Hotelling's T².
+`scores` contains one row per replicate. Use `format = :text` to
+read the simulation count, p-value and parameter mean scores without
+printing the score matrix. Julia flags the standardized score mean.
+The joint p-value is unavailable on the native route.
+
+On the checked Gaussian formulas and wide Poisson formula, the
+explicit `rule = :gllvmtmb` reproduces the pinned R
+simulation-unavailable error. Public `simulate` has its own implementation.
+Use [the paired example](gllvmtmb-parity.md#paired-gaussian-consistency)
+for the two data layouts and [`gllvmTMB_diagnose`](@ref) for convergence
+and gradient checks.
 
 `check_auto_residual` checks a fit's declared link against its family; the
 family-mixing branch of R's check is vacuously `false` here, since GLLVModels.jl
@@ -77,17 +92,59 @@ or store matching row and column names on the matrices. When names are
 present they must be the same set on every kernel, and each kernel is
 reordered to the first kernel's level order before the comparison.
 
-`fit_diagnostic_table` computes its summary rows directly from the raw fit
-(unlike R's `diagnostic_table`, which reads metadata already attached by a
-prior `predictive_check()`/`residuals()` call).
+`fit_diagnostic_table(fit; y = Y)` computes a Julia summary from the raw fit.
+`predictive_check(fit, Y)` summarises simulations from the fitted family
+against the observed data.
 
-`predictive_check` simulates from the fit's own family (reusing the existing
-per-family `simulate` machinery — no new simulation code) and summarises
-against the observed data. Fit types with no `simulate` method raise
-`ArgumentError` naming the gap.
+### Gaussian residual rows and Q–Q plots
+
+Use `keep_data = true` when fitting a long Gaussian formula. A supported
+wide Gaussian fit already has its fitting data.
+
+```julia
+report = residuals(fit; type = :randomized_quantile, seed = 412)
+rows = diagnostic_table(report)
+counts = diagnostic_table(report; table = :row_status)
+qq = predictive_check(fit; type = :rq_qq, seed = 412)
+health = check_gllvmTMB(fit; format = :table)
+```
+
+The report keeps the original long-row numbers. A missing response has
+`status = "missing_response"`, a zero placeholder in `observed`, and missing
+CDF and residual values. The same rows are available from the plot, which
+draws the observed residuals by response. For one response or a uniform
+probability scale, pass `response = "b"` or `scale = :uniform` to `residuals`.
+The table retains the R output labels `trait` and `trait_id`. The continuous
+Gaussian CDF has no random draw, so the seed is recorded in the rows.
+
+The explicit fit-health table reports Julia convergence, gradient, Hessian,
+largest fixed-effect standard error, and residual SD checks. Its rows use
+Julia's fitted evidence. See [the paired example](gllvmtmb-parity.md#check-gaussian-residuals-by-response)
+for the R calls and the scope of the comparison.
+
+### Poisson residual rows and rootograms
+
+Pass the fitted response matrix as `y`, with responses in rows. Use
+`response_names` to carry the fitted column labels into the report and
+`response` to select one or more labels. Both plots use fitted latent
+scores by default. The rootogram accepts `condition_on_RE = false` to
+simulate new scores and `max_count` to set where the last bin starts.
+See the [paired Poisson example](gllvmtmb-parity.md#check-poisson-diagnostics)
+for the residual, Q–Q and rootogram calls. These diagnostic tables cover
+unit-weight log-link Poisson fits. The reported health check is the
+Julia convergence verdict.
 
 `confint_inspect` reports per-term profile-likelihood diagnostics; it does
 not wire in bootstrap CIs or render R's comparison plot.
+
+### Count fits with latent predictors
+
+For an ordinary Poisson or NB2 latent-predictor fit, use
+`check_gllvmTMB(fit; format = :table)` to inspect the optimizer
+flag, fitted convergence verdict, observed information and
+boundary checks. The NB2 rows identify each response's fitted size.
+The [paired diagnostics example](@ref nb2-latent-diagnostics)
+uses the same model in wide and long data.
 
 ## Comparing two fits
 
@@ -100,27 +157,32 @@ reports the Procrustes rotation, the rotated `Lambda_a`, the Frobenius
 distance after alignment and the per-factor correlations; the matrix method
 `compare_loadings(Lambda_a, Lambda_b)` returns the same fields.
 
-`compare_fits_dep_vs_two_psi` and `compare_fits_indep_vs_two_psi` bridge any
-two same-`p` fits via their implied `Σ_y` and an information-criterion
-comparison (`nobs`/BIC). This is a generic two-fit bridge, not R's specific
-named "two-ψ" phylogenetic reparameterisation — GLLVModels.jl does not implement a
-distinct "two-ψ" model family — so `n` (sample size for BIC) must be passed
-explicitly.
+For a fitted Gaussian `phylo_latent(..., unique = true)` formula,
+[`compare_indep_vs_two_psi`](@ref) refits diagonal response covariances.
+[`compare_dep_vs_two_psi`](@ref) refits full response covariances when the
+unit and cluster selectors name the same column. Each report includes
+both covariance components, the relative disagreement and the refit.
+Read the likelihood-ratio test alongside convergence and boundary flags.
+The [paired two-Psi example](@ref paired-two-psi-comparisons) runs the
+wide and long formulas.
+
+Use `compare_fits_dep_vs_two_psi(fit, alt, n)` or
+`compare_fits_indep_vs_two_psi(fit, alt, n)` to compare two existing
+fits with the same number of responses. Pass the BIC sample size as `n`.
 
 ## Pre-fit screening
 
-`screen_gllvmtmb` runs before a fit. It is the binomial screen from
-gllvmTMB's `screen_gllvmTMB()`: sparse and constant traits, duplicate or
-complement pairs, the rank of the fixed design, and exact affine relations
-among the responses (a one-hot block is the usual case). `screen_gllvmTMB`
-is the same function. `screen_table` pulls one table out of the result.
-Nothing here is removed from the data, and nothing is fitted.
+Use `screen_gllvmTMB(formula, data; family = Binomial())` before fitting.
+It reports sparse and constant responses, duplicate or complement pairs,
+the rank of the fixed design, and exact affine relations among responses.
+See the [wide and long screening formulas](gllvmtmb-parity.md#formula-screen).
+Use `screen_table` to read one diagnostic table from the result.
 
-Pass a trait × unit matrix, the same orientation as `fit_gllvm`. A gllvmTMB
-wide data frame is the transpose of that matrix: one row per unit, one
-`traits()` column per response. On a matrix, `intercept = true` is the wide
-expansion of `traits(...) ~ 1`, a separate intercept for each trait. On long
-`(y, trait)` vectors, `intercept = true` is `y ~ 1`, one shared intercept.
+For matrix input, use a response × unit matrix, as in `fit_gllvm`. A gllvmTMB
+wide data frame has one row per unit and one column per response.
+On a matrix, `intercept = true` corresponds to `responses(...) ~ 1`,
+with one intercept per response. On long `(y, trait)` vectors,
+`intercept = true` corresponds to `y ~ 1`, with one shared intercept.
 `latent_rank` records the `d` from `latent(1 | unit, d = ...)` and does not
 fit that term.
 
@@ -141,12 +203,15 @@ gllvmTMB_check_consistency
 check_auto_residual
 diagnose_kernel_separability
 fit_diagnostic_table
+diagnostic_table
 predictive_check
 confint_inspect
 compare_fits_Sigma_table
 compare_loadings
 compare_fits_dep_vs_two_psi
 compare_fits_indep_vs_two_psi
+compare_dep_vs_two_psi
+compare_indep_vs_two_psi
 ```
 
 ## Renamed in this release
@@ -158,15 +223,13 @@ those names for a future true R-mirror:
 
 | Old name | New name | Why it moved |
 | --- | --- | --- |
-| `getREsd` | [`latent_score_sd`](@ref) (see [SE and profile machinery](se-profile-machinery.md)) | R's `getREsd(fit, block=)` reads auxiliary TMB random-effect blocks; Julia's reads latent factor-score conditional SDs — a different quantity. |
+| `getREsd(fit, y)` | [`latent_score_sd`](@ref) | Use the new name for conditional factor-score SDs. The one-argument [`getREsd`](@ref) reports the independent unit-by-response block on supported wide and retained long Gaussian fits. |
 | `compare_Sigma_table` | [`compare_fits_Sigma_table`](@ref) | R's version compares a fit against a supplied ground-truth matrix; Julia's compares two fits. |
-| `compare_dep_vs_two_psi` | [`compare_fits_dep_vs_two_psi`](@ref) | R's version internally refits a named "two-ψ" alternative; Julia's is a generic two-fit bridge. |
-| `compare_indep_vs_two_psi` | [`compare_fits_indep_vs_two_psi`](@ref) | Same mismatch, the `indep` counterpart. |
-| `diagnostic_table` | [`fit_diagnostic_table`](@ref) | R's version needs metadata already attached by a prior call; Julia's computes from the raw fit. |
+| `compare_dep_vs_two_psi(fit, alt, n)` | [`compare_fits_dep_vs_two_psi`](@ref) | The one-fit call refits the full-covariance alternative. |
+| `compare_indep_vs_two_psi(fit, alt, n)` | [`compare_fits_indep_vs_two_psi`](@ref) | The one-fit call refits the diagonal alternative. |
+| `diagnostic_table` | [`fit_diagnostic_table`](@ref) | For a raw fit, use the new name. For an attached Gaussian residual report or Q–Q plot, use `diagnostic_table(report)`. |
 
-Each old name still resolves, via a deprecated forwarding call that emits a
-`Base.depwarn` and delegates to the new name — it is not otherwise
-documented here. A sixth rename, `profile_targets` →
+Each old fit signature still resolves through a deprecation warning and forwards to the new name. A sixth rename, `profile_targets` →
 [`profile_curve_targets`](@ref), is covered on
 [SE and profile machinery](se-profile-machinery.md).
 

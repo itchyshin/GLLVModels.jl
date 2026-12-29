@@ -1,4 +1,4 @@
-# Internal fit for the replicated, intercept-only two-source COM-Poisson model.
+# Internal fit for the intercept-only two-source COM-Poisson model.
 # Natural parameters are intercepts, then each source's variances and rank-one
 # loadings in source order, then log(ν). Optim works on signed SDs instead.
 struct _COMPoissonRankSourcesFit <: StatsAPI.StatisticalModel
@@ -32,6 +32,11 @@ const _CMP_RANK_LABEL = "structured COM-Poisson"
 const _CMP_RANK_SCORE_TOL = 1e-5
 const _CMP_RANK_FD_STEP = 4e-5
 const _CMP_RANK_DEFAULT_G_TOL = 2e-6
+
+function _compoisson_rank_sources(sources, site_groups, n, p)
+    return _delta_rank_sources(sources, site_groups, n, p; label=_CMP_RANK_LABEL,
+                               require_identity=false, require_replication=false)
+end
 
 function _compoisson_rank_layout(sources, p)
     length(sources) == 2 && allunique(s.name for s in sources) ||
@@ -69,7 +74,7 @@ end
 function _compoisson_rank_data(Y, sources, site_groups, mask; fitting=false)
     p, n = size(Y)
     layout = _compoisson_rank_layout(sources, p)
-    geometry = _delta_rank_sources(sources, site_groups, n, p; label=_CMP_RANK_LABEL)
+    geometry = _compoisson_rank_sources(sources, site_groups, n, p)
     measured = _compoisson_rank_mask(Y, mask)
     observed = _compoisson_rank_observed(Y, measured)
     traits, units, values = observed.traits, observed.units, observed.y
@@ -79,7 +84,8 @@ function _compoisson_rank_data(Y, sources, site_groups, mask; fitting=false)
             any(>(0), view(values, traits .== trait)) ||
                 throw(ArgumentError("$_CMP_RANK_LABEL requires a positive observed count in trait $trait"))
         end
-        _delta_rank_validate_measured_groups(geometry, (; units, traits), sources, p, _CMP_RANK_LABEL)
+        _delta_rank_validate_measured_groups(geometry, (; units, traits), sources, p, _CMP_RANK_LABEL;
+                                              require_replication=false)
     end
     slots = (geometry.ids[units] .- 1) .* p .+ traits
     represented = sort!(unique(slots))
@@ -449,7 +455,7 @@ end
 function _structured_compoisson_rank_cv_point(Y, sources, training; site_groups, mask=nothing, kwargs...)
     p, n = size(Y)
     _compoisson_rank_layout(sources, p)
-    _delta_rank_sources(sources, site_groups, n, p; label=_CMP_RANK_LABEL)
+    _compoisson_rank_sources(sources, site_groups, n, p)
     training isa AbstractVector{<:Integer} && allunique(training) &&
         all(i -> !(i isa Bool) && 1 <= i <= n, training) ||
         throw(ArgumentError("COM-Poisson training columns must be distinct valid indices"))
@@ -499,15 +505,17 @@ function _select_compoisson_ranks(Y, sources; ranks, criterion, site_groups, fol
         throw(ArgumentError("invalid COM-Poisson optimizer tolerance or iteration limit"))
 
     p, n = size(Y)
-    _compoisson_rank_layout(sources, p)
-    _, grid = _structured_rank_grid(sources, ranks, p)
+    selected, grid = _structured_rank_grid(sources, ranks, p)
     all(configuration -> all(<=(1), configuration), grid) ||
         throw(ArgumentError("$_CMP_RANK_LABEL rank selection supports ranks zero or one"))
-    geometry = _delta_rank_sources(sources, site_groups, n, p; label=_CMP_RANK_LABEL)
+    first_candidate = _structured_candidate_sources(sources, NamedTuple{Tuple(selected)}(first(grid)))
+    _compoisson_rank_layout(first_candidate, p)
+    geometry = _compoisson_rank_sources(first_candidate, site_groups, n, p)
     measured = _compoisson_rank_mask(Y, mask)
     observed = _compoisson_rank_observed(Y, measured)
     _check_every_trait_observed(measured, Y)
-    _delta_rank_validate_measured_groups(geometry, observed, sources, p, _CMP_RANK_LABEL)
+    _delta_rank_validate_measured_groups(geometry, observed, first_candidate, p, _CMP_RANK_LABEL;
+                                          require_replication=false)
 
     function evaluate(candidate, training)
         point = _structured_compoisson_rank_cv_point(Y, candidate, training;

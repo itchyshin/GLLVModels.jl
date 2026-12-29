@@ -137,6 +137,9 @@ With `has_diag = true` and `K_W == 0`, do not add the `:unit` and `:unit_obs`
 results: `:unit` already contains all of `:unit_obs`. Use `level = :site` for
 the total.
 
+With `rule = :gllvmtmb`, an absent `:unit` or `:unit_obs` tier returns
+`nothing`. The default uses the native covariance report.
+
 Identification: each column of `y` is one unit observed once, so the data
 identify only the sum of the two tiers, `Λ_B Λ_Bᵀ + Λ_W Λ_Wᵀ` and
 `σ²_B + σ²_W + σ²_eps`, not the split (#135). With `K_W > 0` (for the
@@ -148,7 +151,16 @@ the identified total; `:site` uses only the identified total. A `GllvmFit` with
 tiers, fit repeated observations per unit with
 [`fit_twolevel_gaussian`](@ref) and use the [`TwoLevelFit`](@ref) method.
 """
-function extract_Sigma(fit::GllvmFit; level::Symbol = :unit, part::Symbol = :total)
+function extract_Sigma(fit::GllvmFit; level::Symbol = :unit, part::Symbol = :total,
+                       rule = :native)
+    if _sigma_legacy_rule(rule) === :gllvmtmb
+        level = _canonical_level(level)
+        level in (:unit, :unit_obs) ||
+            throw(ArgumentError("Use level = :unit or :unit_obs with rule = :gllvmtmb."))
+        part in (:total, :shared, :unique) ||
+            throw(ArgumentError("part must be one of :total, :shared, :unique."))
+        _r_tier_present(fit, level) || return nothing
+    end
     out = _extract_sigma_split(fit; level = level, part = part)
     (out.level === :unit && part !== :shared && _r_unit_folds_diag(fit)) || return out
     Σ = Matrix(sigma_y_site(fit))  # identified total, as R (#701)
@@ -666,13 +678,77 @@ fitted ordinal GLLVM. Mirrors `gllvmTMB::extract_cutpoints()`.
 extract_cutpoints(fit::OrdinalFit) = (τ = copy(fit.τ), C = fit.C)
 
 """
-    extract_cutpoints(fit::OrdinalPerTraitFit) -> (τ = Matrix, C = Vector{Int})
+    extract_cutpoints(fit; format = :native, response_names = nothing, quiet = false)
+    extract_cutpoints(fit, Y; format = :table, response_names = nothing, quiet = false,
+                      X = nothing, mask = nothing, newton_maxiter = 100, newton_tol = 1e-9)
 
-Per-trait ordered cutpoints (native `gllvmTMB` parity shape): `τ` is
-`p × max(C_t - 1)`, padded with `NaN` past each trait's own cutpoint count;
-`C` is the per-trait category count.
+Extract the ordered cutpoints from a per-response ordinal fit. The native result
+has the cutpoint matrix `τ` and the category counts `C`. The matrix includes
+the fixed zero cutpoint and is padded with `NaN`.
+
+The table includes only the free cutpoints. Supply `response_names` in fitted
+row order or use the default labels `response_1`, `response_2`, and so on.
+Use `format = :r` when you need the pinned R table's column name `trait`.
+
+With the fitted response matrix `Y`, the table includes Wald standard errors
+on the cutpoint scale. Pass the original design `X` for a covariate fit or
+the fitted `mask` for a supported masked fit. These inputs must reproduce
+the fitted likelihood. Without `Y`, standard errors
+are `missing`. Set `quiet = true` to suppress the note about missing standard
+errors.
 """
-extract_cutpoints(fit::OrdinalPerTraitFit) = (τ = copy(fit.τ), C = copy(fit.C))
+function extract_cutpoints(fit::Union{OrdinalPerTraitFit,OrdinalPerTraitCovFit};
+                           format::Symbol = :native, response_names = nothing,
+                           quiet::Bool = false)
+    if format === :native
+        response_names === nothing || throw(ArgumentError("response_names applies to a cutpoint table."))
+        return (; τ = copy(fit.τ), C = copy(fit.C))
+    end
+    return _ordinal_cutpoint_table(fit, nothing; format, response_names, quiet)
+end
+
+function extract_cutpoints(fit::Union{OrdinalPerTraitFit,OrdinalPerTraitCovFit},
+                           Y::AbstractMatrix; format::Symbol = :table,
+                           response_names = nothing, quiet::Bool = false,
+                           X = nothing, mask = nothing,
+                           newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    size(Y, 1) == length(fit.C) || throw(DimensionMismatch("Y must have one row per fitted response."))
+    fit isa OrdinalPerTraitFit && X !== nothing &&
+        throw(ArgumentError("This ordinal fit has no covariate design. Omit X."))
+    return _ordinal_cutpoint_table(fit, Y; format, response_names, quiet, X, mask,
+                                    newton_maxiter, newton_tol)
+end
+
+function _ordinal_cutpoint_table(fit, Y; format, response_names, quiet, X = nothing,
+                                 mask = nothing, newton_maxiter = 100, newton_tol = 1e-9)
+    format in (:table, :r) || throw(ArgumentError("Use format = :table or :r for a cutpoint table."))
+    response_names isa Union{Nothing,AbstractVector,Tuple} ||
+        throw(ArgumentError("response_names must be a vector or tuple of response names."))
+    labels = response_names === nothing ? ["response_$t" for t in eachindex(fit.C)] :
+             collect(string.(response_names))
+    length(labels) == length(fit.C) && allunique(labels) ||
+        throw(ArgumentError("Supply one distinct response name per fitted response."))
+    indices = [CartesianIndex(t, c) for t in eachindex(fit.C) for c in 2:(fit.C[t] - 1)]
+    response = [labels[t] for (t, _) in Tuple.(indices)]
+    cutpoint_index = [c for (_, c) in Tuple.(indices)]
+    cutpoint_label = ["cutpoint_$c" for c in cutpoint_index]
+    tau_se = Vector{Union{Missing,Float64}}(missing, length(indices))
+    if !isempty(indices)
+        if Y === nothing
+            quiet || @info "Cutpoint standard errors are missing. Supply the fitted response matrix to calculate them."
+        else
+            terms = ["tau[$t,$c]" for (t, c) in Tuple.(indices)]
+            ad, _ = _family_confint_setup(fit, Y; method = :wald, level = 0.95,
+                N = nothing, X, mask, objective = :laplace, newton_maxiter, newton_tol)
+            _ci_reproduces(-ad.nll(ad.θ), fit.loglik) || throw(ArgumentError(
+                "The supplied Y, X and mask do not reproduce the fitted ordinal log likelihood."))
+            report = _family_wald(ad, _family_select(terms, ad.names), 0.95)
+            tau_se .= map(se -> isfinite(se) ? se : missing, report.se)
+        end
+    end
+    values = (; cutpoint_index, cutpoint_label, tau_estimate = fit.τ[indices], tau_se)
+    return format === :r ? (; trait = response, values...) : (; response, values...)
+end
 
 # ---------------------------------------------------------------------------
 # Variance-proportion decomposition and phylogenetic signal — forward to the
@@ -790,16 +866,20 @@ residual, `0` for a Gaussian fit (identity link, as in R); `sigma2_e` is the
 estimated observation-level diagonal variance `σ²_W`; `sigma2_total = sigma2_d +
 sigma2_e`. In a [`TwoLevelFit`](@ref) every observation carries its own per-trait
 diagonal term, which is the "genuine observation-level diagonal" case in which
-R reports `σ²_W` (and not `0`) as `sigma2_e`. Only the Gaussian two-level fit
-exists in this package, so the non-Gaussian `sigma2_d` values R reports for
-binomial, Poisson and the other families are not reachable here.
+R reports `σ²_W` as `sigma2_e`. The native return uses integer response
+indices. Use `rule = :gllvmtmb, response_names = names` for the same variance
+components with the fitted response labels.
 """
-function extract_residual_split(fit::TwoLevelFit)
+function extract_residual_split(fit::TwoLevelFit; rule = :native, response_names = nothing)
     p = length(fit.σ²_W)
-    sigma2_d = zeros(Float64, p)
-    sigma2_e = Vector{Float64}(fit.σ²_W)
-    return (trait = collect(1:p), sigma2_d = sigma2_d, sigma2_e = sigma2_e,
-            sigma2_total = sigma2_d .+ sigma2_e)
+    labels = if rule === :gllvmtmb
+        _bridge_prediction_names(response_names, p, "trait")
+    elseif rule === :native && response_names === nothing
+        collect(1:p)
+    else
+        throw(ArgumentError("Use rule = :gllvmtmb to supply response_names."))
+    end
+    return _residual_split_table(labels, zeros(p), fit.σ²_W)
 end
 
 """
@@ -923,7 +1003,17 @@ diagonal when `diag(Σ_phy) == 1`, and everywhere only when `Σ_phy` is all ones
 the same phylogenetic block.
 """
 function extract_Omega(fit::GllvmFit; level::Symbol = :auto,
-                       Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
+                       Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
+                       rule = :native, tiers = nothing, link_residual = :auto,
+                       response_names = nothing)
+    if rule === :gllvmtmb
+        level === :auto && Σ_phy === nothing || throw(ArgumentError(
+            "Use tiers with rule = :gllvmtmb. level and Σ_phy select native covariance calculations."))
+        return _r_omega(fit; tiers, link_residual, response_names)
+    end
+    rule === :native || throw(ArgumentError("Use rule = :native or :gllvmtmb."))
+    tiers === nothing && link_residual === :auto && response_names === nothing ||
+        throw(ArgumentError("tiers, link_residual, and response_names require rule = :gllvmtmb."))
     p = fit.model.p
     Ω = if level === :total
         Matrix(_sigma_unit(fit) .+ _sigma_unit_obs(fit))
@@ -944,9 +1034,6 @@ end
 # ---------------------------------------------------------------------------
 # Still blocked (no stub — see docs/dev-log/core070/extractors-slice-notes.md
 # for the full accounting):
-#   * extract_residual_split for a GllvmFit and for the non-Gaussian families:
-#     needs the per-family link-residual bank wired to an explicit OLRE fit tag;
-#     only the Gaussian TwoLevelFit method exists (see its docstring).
 #   * extract_coevolution_modules — needs a module/eigen-decomposition of Γ
 #     that no coevolution fit type currently computes.
 #   * getREsd — needs TMB-sdreport-style marginal SDs of the random effects

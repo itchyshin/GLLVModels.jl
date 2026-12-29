@@ -53,7 +53,16 @@ function _prior_table_selector(row, name::Symbol, default::AbstractString, i::In
     return String(value)
 end
 
-function _parse_gllvm_prior_rows(table)
+struct _RFixedPriorTable{T}
+    table::T
+end
+
+_prior_input_table(table) = table
+_prior_input_table(table::_RFixedPriorTable) = table.table
+_parse_gllvm_prior_rows(table::_RFixedPriorTable) =
+    _parse_gllvm_prior_rows(table.table; literal_coef=true)
+
+function _parse_gllvm_prior_rows(table; literal_coef::Bool=false)
     Tables.istable(typeof(table)) || throw(ArgumentError(
         "priors must be a Tables.jl table with `prior`, `class`, and `coef` columns"))
     # `NamedTuple[]` is the row-oriented empty-table spelling used when a
@@ -123,7 +132,7 @@ function _parse_gllvm_prior_rows(table)
             args[1] >= 0 || throw(ArgumentError("prior_table row $i: ridge lambda must be nonnegative"))
         end
         class = Symbol(lowercase(String(class_raw)))
-        coef = strip(String(coef_raw))
+        coef = literal_coef ? String(coef_raw) : strip(String(coef_raw))
         isempty(coef) && class !== :unique_variance && throw(ArgumentError(
             "prior_table row $i: `coef` cannot be empty for `$class`; use `all` explicitly"))
         dpar_default = class === :residual_sd ? "sigma" : class === :unique_variance ? "" : "mu"
@@ -140,6 +149,7 @@ function _parse_gllvm_prior_rows(table)
 end
 
 function _gllv_prior_table_controls(table)
+    literal_fixed_targets = table isa _RFixedPriorTable
     rows = _parse_gllvm_prior_rows(table)
     isempty(rows) && throw(ArgumentError("prior table must not be empty"))
     coefficient_priors = NamedTuple[]
@@ -151,8 +161,8 @@ function _gllv_prior_table_controls(table)
         isempty(row.trait) && isempty(row.kernel) || throw(ArgumentError(
             "prior_table row $i: `trait` and `kernel` selectors are supported only for unique-variance priors"))
         if row.class === :fixef
-            row.kind in (:normal, :student_t) || throw(ArgumentError(
-                "prior_table row $i: fixed-effect priors support Normal or Student-t"))
+            row.kind in (:normal, :student_t) || (literal_fixed_targets && row.kind === :ridge) ||
+                throw(ArgumentError("prior_table row $i: fixed-effect priors support Normal or Student-t"))
             !isempty(row.coef) || throw(ArgumentError(
                 "prior_table row $i: fixed-effect target `coef` must be named or `all`"))
             row.dpar == "mu" || throw(ArgumentError("prior_table row $i: fixed effects require dpar=`mu`"))
@@ -163,10 +173,13 @@ function _gllv_prior_table_controls(table)
             push!(seen_coefficients, row.coef)
             push!(resolved_targets, (; class="fixef", coef=row.coef,
                 dpar=row.dpar, scale=row.scale))
-            location, scale = row.args[1:2]
-            df = row.kind === :student_t ? row.args[3] : nothing
-            push!(coefficient_priors, (; coef=row.coef, kind=row.kind,
-                location, scale, df))
+            if row.kind === :ridge
+                push!(coefficient_priors, (; coef=row.coef, kind=row.kind, precision=only(row.args)))
+            else
+                location, scale = row.args[1:2]
+                df = row.kind === :student_t ? row.args[3] : nothing
+                push!(coefficient_priors, (; coef=row.coef, kind=row.kind, location, scale, df))
+            end
         elseif row.class === :loading
             row.kind === :ridge || throw(ArgumentError("prior_table row $i: loading priors support ridge(lambda) only"))
             row.coef == "all" || throw(ArgumentError("prior_table row $i: loading ridge requires coef=`all`"))
@@ -182,7 +195,7 @@ function _gllv_prior_table_controls(table)
             throw(ArgumentError("prior_table row $i: `$(row.class)` priors are not supported by this Binomial covariate route"))
         end
     end
-    return (; lambda=loading_lambda, loading_ridge, coefficient_priors,
+    return (; lambda=loading_lambda, loading_ridge, coefficient_priors, literal_fixed_targets,
         resolved_targets, dpar="mu", scale=isempty(resolved_targets) ? "link" :
             any(t -> t.class == "loading", resolved_targets) ? "loading_coef" : "link")
 end
@@ -347,9 +360,10 @@ function _resolve_gaussian_intercept_prior_table(table, p::Integer; response_nam
             row.dpar == "mu" || throw(ArgumentError("prior_table row $row_index: Gaussian mean coefficients require dpar=`mu`"))
             isempty(row.group) || throw(ArgumentError("prior_table row $row_index: Gaussian mean coefficients do not accept `group`"))
             row.scale == "link" || throw(ArgumentError("prior_table row $row_index: Gaussian mean coefficients require scale=`link`"))
-            row.kind in (:normal, :student_t) || throw(ArgumentError(
-                "prior_table row $row_index: Gaussian fixed effects support Normal and Student-t priors only"))
-            selected = row.coef == "all" ? collect(eachindex(names)) : begin
+            row.kind in (:normal, :student_t) || (table isa _RFixedPriorTable && row.kind === :ridge) ||
+                throw(ArgumentError(
+                    "prior_table row $row_index: Gaussian fixed effects support Normal and Student-t priors only"))
+            selected = row.coef == "all" && !(table isa _RFixedPriorTable) ? collect(eachindex(names)) : begin
                 idx = findfirst(==(row.coef), intercept_names)
                 idx === nothing && throw(ArgumentError(
                     "prior_table row $row_index: unknown Gaussian response coefficient `$(row.coef)`; expected one of $(join(intercept_names, ", ")) or `all`"))
@@ -407,9 +421,13 @@ function _gllvm_gaussian_intercept_prior_components(resolution::GLLVMPriorResolu
     for row in resolution.rows
         if row.class === :fixef
             value = beta[row.index]
-            d = row.kind === :normal ? Normal(row.args[1], row.args[2]) :
-                Distributions.LocationScale(row.args[1], row.args[2], TDist(row.args[3]))
-            fixed_effect -= logpdf(d, value)
+            if row.kind === :ridge
+                fixed_effect += 0.5 * only(row.args) * value^2
+            else
+                d = row.kind === :normal ? Normal(row.args[1], row.args[2]) :
+                    Distributions.LocationScale(row.args[1], row.args[2], TDist(row.args[3]))
+                fixed_effect -= logpdf(d, value)
+            end
         elseif row.class === :residual_sd
             mean_sd, shape = row.args
             residual_sd -= logpdf(Gamma(shape, mean_sd / shape), sigma)

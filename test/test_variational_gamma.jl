@@ -65,3 +65,27 @@ using GLLVModels, Test, Random, Distributions, Statistics
         end
     end
 end
+
+@testset "Gamma variational fixed-effect Wald report" begin
+    rng = MersenneTwister(17594)
+    n = 140
+    intercept = [0.25, 0.45, 0.05, -0.25, 0.35]
+    loading = [0.43, -0.45, 0.53, 0.37, -0.32]
+    shape = [2.1, 6.0, 3.4, 7.5, 4.4]
+    eta = intercept .+ loading * randn(rng, n)'
+    Y = [rand(rng, Gamma(shape[j], exp(eta[j, i]) / shape[j]))
+         for j in eachindex(shape), i in 1:n]
+    data = (; unit = 1:n, a = Y[1, :], b = Y[2, :], c = Y[3, :],
+            d = Y[4, :], e = Y[5, :])
+    fit = gllvm(:(responses(a, b, c, d, e) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+                data; unit = :unit, family = Gamma(), integration = :va)
+    @test fit.fit.converged
+    report = vcov(fit; format = :report)
+    @test report.calibrated === false
+    @test report.covariance.rownames == ["traita", "traitb", "traitc", "traitd", "traite"]
+    @test size(report.covariance) == (5, 5)
+    @test all(isfinite, Matrix(report.covariance))
+    intervals = confint(fit; parm = [3, 1, 3], level = 0.9)
+    @test intervals.rownames == ["traitc", "traita", "traitc"]
+    @test Matrix(intervals)[1, :] == Matrix(intervals)[3, :]
+end

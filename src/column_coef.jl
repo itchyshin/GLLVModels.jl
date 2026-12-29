@@ -209,8 +209,12 @@ EXPERIMENTAL: phylogenetic response-column coefficients. Supply exactly one of `
 `vcv`. `rho = nothing` (the default) asks to estimate the source mixture
 `rho * K + (1 - rho) * diag(diag(K))`; a number in `[0, 1]` fixes it.
 
-Parsing only. [`fit_gaussian_column_coef`](@ref) does not fit this source:
-the existing phylogenetic fitters are a different estimand.
+Use `phylo_coef(1 + x | response, vcv = K)` in a quoted [`gllvm`](@ref)
+Gaussian formula with `kernel_env = (; K)` and matrix order in
+`kernel_labels`. A dense `vcv` is a covariance. A sparse `vcv`
+is a precision matrix. For `tree = tree`, supply a Newick string or
+an augmented phylogeny in `kernel_env`; its tip labels identify responses.
+[`fit_gaussian_column_coef`](@ref) fits IID coefficients.
 """
 function phylo_coef(formula::Expr; tree=nothing, vcv=nothing, rho=nothing)
     nsrc = (tree !== nothing) + (vcv !== nothing)
@@ -228,7 +232,12 @@ EXPERIMENTAL: animal response-column coefficients. Supply exactly one of `pedigr
 or `Ainv`. `rho` is one number in `[0, 1]` (default `1`). Estimated `rho`
 is not available.
 
-Parsing only. [`fit_gaussian_column_coef`](@ref) does not fit this source.
+Use `animal_coef(1 + x | response, A = A)` in a quoted [`gllvm`](@ref)
+Gaussian formula with `kernel_env = (; A)` and matrix order in
+`kernel_labels`. Use `Ainv` for a dense or sparse precision matrix,
+or `pedigree` for a table with ID and parent columns. The pedigree IDs
+supply the response labels. [`fit_gaussian_column_coef`](@ref) fits
+IID coefficients.
 """
 function animal_coef(formula::Expr; pedigree=nothing, A=nothing, Ainv=nothing, rho::Union{Real,Nothing}=1)
     rho === nothing && throw(ArgumentError(
@@ -267,8 +276,12 @@ end
 EXPERIMENTAL: spatial response-column coefficients on a labelled mesh. This slice accepts
 only `rho = 1`.
 
-Parsing only. [`fit_gaussian_column_coef`](@ref) does not fit this source,
-and [`fit_spatial_dep_gllvm`](@ref) is not the coefficient model.
+Use `spatial_coef(1 + x | response, mesh = column_mesh)` in a quoted
+Gaussian [`gllvm`](@ref) formula. Pass the mesh in `kernel_env` and
+build it with [`make_mesh`](@ref), with `id_col` naming the response
+label column. The fit estimates the spatial range, and
+[`extract_Sigma`](@ref) reports the range and projected correlation.
+[`fit_gaussian_column_coef`](@ref) fits IID coefficients.
 """
 function spatial_coef(formula::Expr, mesh; rho::Union{Real,Nothing}=1)
     mesh === nothing && throw(ArgumentError(
@@ -280,6 +293,82 @@ function spatial_coef(formula::Expr, mesh; rho::Union{Real,Nothing}=1)
         "spatial_coef currently accepts only rho = 1."))
     return _column_coef_term(:spatial_coef, :spatial, formula; rho=rho_v, rho_mode=mode,
                              payload=(; mesh))
+end
+
+const _RESPONSE_COLUMN_SLOPES = (:slope, :phylo_slope, :animal_slope, :kernel_slope, :spatial_slope)
+
+function _column_slope_formula(formula::Expr, helper::Symbol)
+    correlated, lhs, group = _column_coef_split_bar(formula, helper)
+    predictors = _flatten_plus(lhs)
+    all(t -> t isa Symbol, predictors) ||
+        throw(ArgumentError("$helper accepts bare numeric predictors without an intercept"))
+    Symbol(group) in predictors &&
+        throw(ArgumentError("the response column cannot be a slope predictor"))
+    zero_intercept = Expr(:call, :+, 0, predictors...)
+    return correlated ? Expr(:call, :|, zero_intercept, Symbol(group)) :
+           Expr(:||, zero_intercept, Symbol(group))
+end
+
+function _column_slope_marker(helper, term::ColumnCoefTerm)
+    return ColumnCoefTerm(helper, term.source, term.correlated, term.intercept,
+                          term.predictors, term.basis, term.group, term.rho_mode,
+                          term.rho, term.payload)
+end
+
+"""
+    slope(formula::Expr) -> ColumnCoefTerm
+
+Independent response-column slopes for long Gaussian data. Use
+`slope(x + z | response)` inside a quoted [`gllvm`](@ref) formula.
+The predictors have a full covariance with `|` or a diagonal
+covariance with `||`. Put intercepts in the fixed part of the formula.
+"""
+function slope(formula::Expr)
+    return _column_slope_marker(:slope, column_coef(_column_slope_formula(formula, :slope)))
+end
+
+"""
+    phylo_slope(formula::Expr; tree=nothing, vcv=nothing, A=nothing, Ainv=nothing) -> ColumnCoefTerm
+
+Related response-column slopes for long Gaussian data. Use
+`phylo_slope(x | response, vcv = K)` inside a quoted [`gllvm`](@ref)
+formula, with the source in `kernel_env`. Supply one tree,
+phylogenetic covariance or sparse precision, animal covariance `A`,
+or animal precision `Ainv`. Use `kernel_labels` for matrix order.
+"""
+function phylo_slope(formula::Expr; tree = nothing, vcv = nothing, A = nothing, Ainv = nothing)
+    count(x -> x !== nothing, (tree, vcv, A, Ainv)) == 1 ||
+        throw(ArgumentError("phylo_slope requires exactly one of tree, vcv, A or Ainv"))
+    basis = _column_slope_formula(formula, :phylo_slope)
+    term = A === nothing && Ainv === nothing ? phylo_coef(basis; tree, vcv, rho = 1) :
+           animal_coef(basis; A, Ainv)
+    return _column_slope_marker(:phylo_slope, term)
+end
+
+"""
+    animal_slope(formula::Expr; pedigree=nothing, A=nothing, Ainv=nothing) -> ColumnCoefTerm
+
+Animal response-column slopes for long Gaussian data. A quoted
+[`gllvm`](@ref) formula accepts one pedigree, dense covariance
+`A` or precision `Ainv` supplied through `kernel_env`. Use
+`kernel_labels` for matrix order. The pedigree provides its own labels.
+"""
+function animal_slope(formula::Expr; pedigree = nothing, A = nothing, Ainv = nothing)
+    basis = _column_slope_formula(formula, :animal_slope)
+    return _column_slope_marker(:animal_slope, animal_coef(basis; pedigree, A, Ainv))
+end
+
+"""
+    spatial_slope(formula::Expr; mesh) -> ColumnCoefTerm
+
+Spatial response-column slopes for long Gaussian data. Use
+`spatial_slope(x | response, mesh = column_mesh)` inside a quoted
+[`gllvm`](@ref) formula. The mesh from [`make_mesh`](@ref) must
+label its rows by response. The fit estimates the spatial range.
+"""
+function spatial_slope(formula::Expr; mesh)
+    basis = _column_slope_formula(formula, :spatial_slope)
+    return _column_slope_marker(:spatial_slope, spatial_coef(basis, mesh))
 end
 
 # ---------------------------------------------------------------------------
