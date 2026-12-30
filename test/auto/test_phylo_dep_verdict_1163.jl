@@ -56,6 +56,37 @@ const _NW_1163 = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522993893
     @test !z.convergence.pd_hessian
 end
 
+# With every trait's mean over sites at zero, the effect shared across sites explains nothing,
+# so zero phylogenetic loadings are the best point: the restarts run and are not kept.
+@testset "phylo 1163 restart keeps zero loadings when they are best" begin
+    phy = augmented_phy(_NW_1163)
+    p = phy.n_leaves
+    Σ = sigma_phy_dense(phy; σ²_phy = 1.0)
+    Y = 0.8 .* (cholesky(Symmetric(Σ)).L * randn(MersenneTwister(3), p)) .+
+        0.5 .* randn(MersenneTwister(13), p, 20)
+    Y0 = Y .- sum(Y; dims = 2) ./ size(Y, 2)
+    restarts(fit) = filter(s -> s.name === :phy_boundary_restart,
+                           GLLVModels.optimizer_info(fit).stages)
+
+    f = fit_gaussian_gllvm(Y0; K = 1, K_phy = 1, Σ_phy = Σ)
+    @test length(restarts(f)) == 2
+    @test !any(s -> s.accepted, restarts(f))
+    @test GLLVModels._gaussian_lambda_phy_at_boundary(f.pars)
+    @test !f.converged
+    @test f.convergence.status === :boundary
+
+    # A `has_phy_unique` fit is not restarted.
+    u = fit_gaussian_gllvm(Y0; K = 1, K_phy = 1, has_phy_unique = true, Σ_phy = Σ)
+    @test GLLVModels._gaussian_lambda_phy_at_boundary(u.pars)
+    @test isempty(restarts(u))
+
+    # Nor is `iterations = 0`, which asks for the start itself. In these units the start's
+    # loadings are already below the zero test.
+    z = fit_gaussian_gllvm(1e-8 .* Y; K = 1, K_phy = 1, Σ_phy = Σ, iterations = 0)
+    @test GLLVModels._gaussian_lambda_phy_at_boundary(z.pars)
+    @test isempty(restarts(z))
+end
+
 # X_lv path: a near-null kernel (Σ_phy = 1e-8 I) leaves the phylogenetic loadings
 # unidentified (Λ_phy only enters through diag(Λ_phy Λ_phyᵀ) * 1e-8; |Λ_phy| runs to
 # ~1e3 and the Hessian at the returned point is indefinite). The X_lv route skipped the
