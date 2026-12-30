@@ -23705,3 +23705,9 @@ matched at absolute tolerance `1e-8`. The Gamma, Beta and shared NB2 tests kept
 the archived likelihood as a floor. The grouped NB2 test checked the lower
 warning and convergence veto directly. GP-1 checked the fitted likelihood at
 independently solved latent modes and at both nearby dispersion values.
+
+The first package sweep cleared those seven assertions and found a GP-1
+exception in the extreme-count eta-clamp test. An entirely infeasible
+dispersion grid now returns the failed fit before range refinement.
+Out-of-support GP-1 trials return a negative infinite log density.
+All 701 affected checks passed, including the existing eta-clamp fixture.

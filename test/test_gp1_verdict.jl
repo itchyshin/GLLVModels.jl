@@ -110,6 +110,13 @@ _gp1v_sha(Y) = bytes2hex(sha256(reinterpret(UInt8, vec(Int64.(Y)))))
         end
     end
 
+    @testset "negative dispersion support in line search" begin
+        family = GM.GeneralizedPoisson1(-0.1)
+        @test isfinite(GM._glm_logpdf(family, 2.0, 1, 9))
+        @test GM._glm_logpdf(family, 2.0, 1, 10) == -Inf
+        @test GM._glm_logpdf(family, 11.0, 1, 9) == -Inf
+    end
+
     @testset "healthy fits agree with the ordinary-count likelihood" begin
         # The archived #611 likelihoods used a capped Fisher mode search.
         # Check the exact-mode likelihood and nearby dispersion values.

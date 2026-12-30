@@ -118,6 +118,8 @@ function _glm_logpdf(f::GeneralizedPoisson1, μ, n, y)
     a > 0 && y >= _GP1_Y_STABLE && return _gp1_logpdf_large_y(a, μ, y)
     g = 1 + a * μ
     h = 1 + a * y
+    # A trial outside the negative-dispersion support has zero density.
+    g > 0 && h > 0 || return zero(g) - Inf
     return y * (log(μ) - log(g)) + (y - 1) * log(h) - loggamma(y + 1.0) - μ * h / g
 end
 
@@ -419,6 +421,12 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
             best = (α = α, β = r.β, Λ = r.Λ, nll = r.nll,
                     converged = r.converged, iters = r.iters)
         end
+    end
+
+    # An infeasible grid leaves no fitted means for the lower-edge scan.
+    if !isfinite(best.nll)
+        return GP1Fit(best.β, best.Λ, best.α, link, -Inf, false, best.iters,
+                      hessian, _stored_offset(offset))
     end
 
     # Brent-refine α on the profile in the bracket around the best grid point, then
