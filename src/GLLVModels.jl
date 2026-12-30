@@ -205,6 +205,7 @@ include("link_residual.jl")
 include("extractors.jl")                # extract_*/get* post-fit extractor family (core070 Cluster 1)
 include("r_api_sigma_legacy.jl")         # legacy between- and within-unit covariance names
 include("plot_data.jl")                # plot_Sigma_table / plot_Sigma_heatmap / plot_correlations: plot-ready data twins of gllvmTMB (no plotting dependency). AFTER extractors.jl (extract_Sigma, extract_correlations).
+include("plot_data_anisotropy.jl")
 include("families/nb_grouped_postfit.jl") # predict/fitted/residuals/getResidualCor for NBGroupedFit + NBGroupedCovFit (#555). AFTER extractors.jl (getResidualCor, _canonical_level) and link_residual.jl (_latent_correlation).
 include("families/grouped_cov_postfit.jl") # in-sample predict/fitted for Beta/Gamma/Ordinal grouped cov fits (#1529).
 include("families/beta_binomial_postfit.jl") # residuals for the beta-binomial fits (#1149). AFTER nb_grouped_postfit.jl (_nb_grouped_check_residual_type) and postfit.jl (_ds_z).
@@ -290,6 +291,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        GllvmTMBMesh, make_mesh, get_crs, add_utm_columns,
        spde_gaussian_marginal_loglik, fit_spde_gaussian, SPDEGaussianFit,
        spde_latent_marginal_loglik, fit_spde_latent_gllvm, SPDELatentFit,
+       plot_anisotropy, plot_anisotropy2,
        spatial_latent, spatial_indep, spatial_scalar, spatial_dep, SPDEIndepFit,
        confint_spde_latent,
        confint_speciescov, confint_fourthcorner, confint_rrr, confint_constrained,

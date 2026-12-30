@@ -870,6 +870,8 @@ spatial_latent
 spatial_indep
 spatial_scalar
 spatial_dep
+plot_anisotropy
+plot_anisotropy2
 SPDEIndepFit
 predict_spatial
 predict(::GLLVModels._SpatialGaussianFormulaFit)

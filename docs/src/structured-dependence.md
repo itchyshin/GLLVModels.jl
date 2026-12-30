@@ -510,6 +510,30 @@ Both plots use equal scales for the two coordinate axes. Hollow points
 mark the observations. A k-means mesh also marks its stored centres.
 
 
+### Draw the fitted spatial range
+
+For either the wide or long fitted spatial model above, draw the
+range circle with equal coordinate scales. The radius is the fitted
+practical range, `sqrt(8) / kappa`. A circle describes the isotropic
+model assumption.
+
+```julia
+range_plot = plot_anisotropy(wide_fit)
+range_plot_long = plot_anisotropy2(long_fit)
+open(io -> show(io, MIME"image/svg+xml"(), range_plot), "spatial-range.svg", "w")
+geometry = plot_anisotropy(long_fit; return_data = true)
+```
+
+```r
+range_plot <- plot_anisotropy(wide_fit)
+range_plot_long <- plot_anisotropy2(long_fit)
+geometry <- plot_anisotropy(long_fit, return_data = TRUE)
+```
+
+Julia retains the mesh coordinate names on an ordinary formula fit.
+For a matrix fit, supply `axes = (:longitude, :latitude)` to label
+the coordinates explicitly. Both calls describe one fitted spatial range.
+
 ## Function reference
 
 See [`spatial_cov`](@ref), [`relatedness_cov`](@ref), [`pedigree_to_A`](@ref),

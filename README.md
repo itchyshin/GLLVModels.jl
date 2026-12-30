@@ -261,6 +261,8 @@ The [fitted covariance table example](docs/src/gllvmtmb-parity.md#paired-reporta
 shows the reader-facing reports in both layouts.
 The [confirmatory loading builder](docs/src/gllvmtmb-parity.md#paired-confirmatory-loading-builder)
 shows the group restrictions and automatic anchors.
+The [spatial range example](docs/src/structured-dependence.md#draw-the-fitted-spatial-range)
+draws the fitted isotropic range on equal coordinate scales.
 The [spatial mesh example](docs/src/structured-dependence.md#paired-spatial-mesh-plot)
 draws the shared triangulation and observed locations.
 The [fitted variance views](docs/src/gllvmtmb-parity.md#fit-variance-views)

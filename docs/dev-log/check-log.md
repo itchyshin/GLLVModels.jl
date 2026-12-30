@@ -23682,3 +23682,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: integrated the exact owner-approved ridge-path display patch a931a8542. Two R builds gave identical report text. Julia passed 111 owner checks, 210 fitting and dispatch checks, and five paired display checks. The composed source preserves the rank-zero guard. See after-task `2026-12-29-ridge-display-owner-integration.md`.
 
 2026-12-29: continued the approved #2190 plot draft locally. All 887 Julia checks passed. Five rendered SVG modes match the pinned R interval, eye, heatmap and ellipse coordinates. The comparator fails when an actual SVG interval endpoint is moved. See after-task `2026-12-29-covariance-plot-renderer.md`.
+
+2026-12-29: continued #2110 locally and verified both isotropic spatial range figures. All 74 Julia checks passed. The four actual SVG paths pair to pinned R within 3.67e-15 at their respective fitted radii. Wide and long formula inputs keep their mesh labels. See after-task `2026-12-29-isotropic-spatial-drawing.md`.
