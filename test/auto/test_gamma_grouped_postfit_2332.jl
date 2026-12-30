@@ -6,6 +6,7 @@ using GLLVModels
 using Random
 using Distributions
 using LinearAlgebra
+using SpecialFunctions: trigamma
 
 @testset "GammaGroupedFit post-fit calls (#2332)" begin
     rng = MersenneTwister(4); p, n = 4, 50
@@ -26,6 +27,9 @@ using LinearAlgebra
         sd = latent_score_sd(fit, Y)
         @test size(sd) == (n, 1)
         @test all(x -> 0 < x < 1, sd)
+        @test size(extract_Sigma(fit, Y).Sigma) == (p, p)
+        @test size(rotate_loadings(fit, Y).Lambda) == (p, 1)
+        @test length(extract_rotated_loadings_table(fit, Y).loading) == p
     end
 
     β = [0.2, 0.5, -0.1, 0.3]
@@ -41,6 +45,15 @@ using LinearAlgebra
         for rot in (true, false)
             @test latent_score_sd(g, Yg; rotate = rot) ≈ latent_score_sd(s, Yg; rotate = rot) rtol = 1e-6
         end
+        for part in (:total, :shared)
+            @test extract_Sigma(g, Yg; part = part).Sigma ≈ extract_Sigma(s, Yg; part = part).Sigma rtol = 1e-6
+        end
+        @test extract_Sigma(g, Yg; part = :unique).s ≈ extract_Sigma(s, Yg; part = :unique).s rtol = 1e-6
+        @test rotate_loadings(g, Yg).Lambda ≈ rotate_loadings(s, Yg).Lambda
+        @test rotate_loadings(g, Yg).scores ≈ rotate_loadings(s, Yg).scores rtol = 1e-6
+        tg = extract_rotated_loadings_table(g, Yg; loading_scale = :standardized)
+        ts = extract_rotated_loadings_table(s, Yg; loading_scale = :standardized)
+        @test tg.loading ≈ ts.loading rtol = 1e-6
         a = ordination_uncertainty(g, Yg; n_boot = 15, rng = MersenneTwister(6))
         b = ordination_uncertainty(s, Yg; n_boot = 15, rng = MersenneTwister(6))
         @test a.se ≈ b.se rtol = 1e-6
@@ -63,6 +76,12 @@ using LinearAlgebra
         end
         S = simulate(g, 25; rng = MersenneTwister(7))
         @test S ≈ want
+        # extract_Sigma and the standardised loadings use each trait's own shape
+        Σ = extract_Sigma(g, S).Sigma
+        @test Σ ≈ Λ * Λ' + Diagonal(trigamma.(αt)) rtol = 1e-8
+        tab = extract_rotated_loadings_table(g, S; method = :none, sign_anchor = :none,
+                                             order_axes = false, loading_scale = :standardized)
+        @test tab.loading ≈ vec(Λ ./ sqrt.(diag(Σ))) rtol = 1e-8
         # latent_score_sd: Gamma/log observed curvature is α y / μ at the mode
         Z = getLV(g, S; rotate = false)
         sd = latent_score_sd(g, S; rotate = false)
