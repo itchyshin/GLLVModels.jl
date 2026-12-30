@@ -23674,3 +23674,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: The final Julia check classifies failures only after verifying test completion and unchanged package inputs. All eight offline controls passed. See after-task `2026-12-29-final-test-terminal-preflight.md`.
 
 2026-12-29: Ordinary vcov now reports saved Poisson quadrature fixed-effect covariance and correlation. Both R builds and 38 focused Julia checks agree on the named response order and retained masks. See after-task `2026-12-29-poisson-aghq-vcov.md`.
+
+2026-12-29: saved Poisson quadrature simulation. Two R builds returned byte-identical artifacts. All 44 focused Julia checks passed for conditional and marginal simulation, 1,950 numeric draws and 30 missing positions. The long fit reverses input order and retains an entirely unmeasured unit. See after-task `2026-12-29-poisson-aghq-seeded-simulation.md`.

@@ -69,6 +69,29 @@ Julia returns a response-by-unit matrix. R returns the fitted values in
 the model's row order, and its `predict` report supplies the unit and
 response labels.
 
+## Poisson quadrature training simulation
+
+For the same wide or long Poisson quadrature fit, the default draws new
+unit scores. Set `condition_on_RE` to use the fitted scores. Each replicate
+draws a count for every fitted position before masking unmeasured responses.
+
+```julia
+marginal = simulate(fit; nsim = 3, seed = 384)
+conditional = simulate(fit; nsim = 3, seed = 384, condition_on_RE = true)
+grid = simulate(fit; nsim = 3, seed = 384, format = :array)
+```
+
+```r
+marginal <- simulate(fit, nsim = 3, seed = 384)
+conditional <- simulate(fit, nsim = 3, seed = 384, condition_on_RE = TRUE)
+```
+
+The Julia array is indexed by response, unit and draw. For exact seeded
+replay of a reordered R fit, use `row_order` for R's row order expressed
+as linear indices into that grid. Marginal replay also needs matching
+unit-level order and loading orientation. Supply `level_order` and
+`loading_signs` when these differ between fits.
+
 ## Poisson Laplace summary
 
 Keep the training counts to request the native R-style Poisson report.
