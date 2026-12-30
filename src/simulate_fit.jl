@@ -95,9 +95,15 @@ end
     simulate(fit::BinomialFit, n; N=nothing, X_lv=nothing,
              rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
-Binomial simulation with trial counts `N` (default all-ones / Bernoulli). For
-fits that used `X_lv`, pass the matching n×`q_lv` predictor matrix; the simulator
-draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
+Binomial simulation. Pass trial counts as `N` (p×n) to override the fit. Without
+`N`, the draws use the trial counts of the fit: the training matrix when `n` is the
+training number of sites, and at another `n` each trait's own count when that count is
+the same at every training site (so a fit with one trial per cell draws 0s and 1s at
+any `n`). When the counts differ between sites and `n` is not the training number, `N`
+is needed (`ArgumentError`). An AGHQ fit reuses the trials in its integration data at
+the training `n`; at another `n` it needs `N` unless every count is one.
+For fits that used `X_lv`, pass the matching `n×q_lv` predictor matrix; the
+simulator draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
 
 `offset` is a known additive term in `η` (p×n). On a Laplace fit it replaces the stored
 training offset (wrong shape: `DimensionMismatch`; non-finite: `ArgumentError`); with no
@@ -116,9 +122,10 @@ function simulate(fit::BinomialFit, n::Integer;
         return _binomial_aghq_simulate(fit,n;N=N,rng=rng,offset=offset)
     end
     p, K = size(fit.Λ)
-    Nm = N === nothing ? fill(1, p, n) : N
-    size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
+    Nm = _binomial_trials(fit, n, N, "simulate")
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this BinomialFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -200,6 +207,8 @@ function simulate(fit::PoissonFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this PoissonFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -242,6 +251,8 @@ function simulate(fit::NBFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this NBFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -285,6 +296,8 @@ function simulate(fit::GammaFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this GammaFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -328,6 +341,8 @@ function simulate(fit::BetaFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this BetaFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -365,6 +380,8 @@ function simulate(fit::OrdinalFit, n::Integer;
                   rng::AbstractRNG = default_rng())
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this OrdinalFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -628,7 +645,7 @@ function simulate(fit::ZiFit, n::Integer; rng::AbstractRNG = default_rng())
             elseif fit.family === :zi_nbinom2
                 φ = fit.phi[t]
                 μ = exp(ηc[t])
-                Y[t, s] = rand(rng, _nb2_draw_dist(φ, μ))
+                Y[t, s] = rand(rng, _nb2_sampler(μ, φ))
             else
                 Nt = fit.trials[t, col]
                 μ = inv(1 + exp(-ηc[t]))
@@ -640,19 +657,26 @@ function simulate(fit::ZiFit, n::Integer; rng::AbstractRNG = default_rng())
 end
 
 """
-    simulate(fit::TweedieFit, n; rng=Random.default_rng()) -> p×n matrix
+    simulate(fit::TweedieFit, n; rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
 Simulate a fresh response matrix from a fitted Tweedie GLLVM (compound Poisson–
 Gamma, power `1 < p < 2`): a new latent `z_s ~ N(0, I_K)` per site, `η = β + Λ z`,
 `μ = linkinv(link, η)`, and each response drawn from the compound Poisson–Gamma at
 `(μ, φ, p)` — a point mass at `0` plus a positive continuous part. Pass a fixed
 `rng` to reproduce.
+
+On a fit made with an `offset`, `η = β + offset + Λ z`: the stored training offset when
+`n` is the training number of sites, otherwise the `offset` you pass (a different `n`
+without one is an `ArgumentError`).
 """
-function simulate(fit::TweedieFit, n::Integer; rng::AbstractRNG = default_rng())
+function simulate(fit::TweedieFit, n::Integer; rng::AbstractRNG = default_rng(),
+                  offset = nothing)
     p, K = size(fit.Λ)
+    O = _laplace_prediction_offset(fit.offset, zeros(p, n), offset, nothing, "simulate")
     Y = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n
         η = fit.β .+ fit.Λ * randn(rng, K)
+        O === nothing || (η .+= view(O, :, s))
         for t in 1:p
             μ = linkinv(fit.link, _clamp_eta(fit.link, η[t]))
             Y[t, s] = _tweedie_sample(μ, fit.φ, fit.p, rng)
@@ -764,7 +788,7 @@ function simulate(fit::ZINBFit, n::Integer; rng::AbstractRNG = default_rng())
             π = inv(1 + exp(-fit.βz[t]))
             μ = exp(ηc[t])
             Y[t, s] = rand(rng) < π ? 0 :
-                      rand(rng, _nb2_draw_dist(r, μ))
+                      rand(rng, _nb2_sampler(μ, r))
         end
     end
     return Y
@@ -822,6 +846,10 @@ fixed-effect offset: `η = β + Xγ + Λ z`. `n` is taken from `size(X, 2)`. For
 Binomial fit, `N` defaults to the trial counts stored on the fit (one trial when
 none were stored); an explicit `N` wins. If `X` has a different number of sites
 from the stored `N` and no `N` is given, an `ArgumentError` asks for `N`.
+
+`N` must be `p×n` (else `DimensionMismatch`). For a Binomial fit it must also hold
+finite non-negative integers (else `ArgumentError`); other families do not use
+its values.
 """
 function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
                   N::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng())
@@ -829,6 +857,7 @@ function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
     fam = _cov_family(fit.family, fit.dispersion)
     Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
+    fit.family isa Binomial && (Nm = _sim_cov_trials(Nm))
     O = _build_offset(X, fit.γ)
     Y = Matrix{_sim_eltype(fit.family)}(undef, p, n)
     @inbounds for s in 1:n
@@ -839,4 +868,13 @@ function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
         end
     end
     return Y
+end
+
+# Trial counts for a Binomial covariate simulation: finite non-negative integers
+# (integer-valued floats accepted), returned as Int. The caller has checked the shape.
+function _sim_cov_trials(N::AbstractMatrix)
+    all(v -> v isa Real && isfinite(v) && isinteger(v) && 0 <= v <= 2.0^53, N) ||
+        throw(ArgumentError(
+            "simulate: N must hold finite non-negative integer trial counts"))
+    return Matrix{Int}(N)
 end

@@ -218,6 +218,75 @@ function extract_Sigma(fit::TwoLevelFit; level::Symbol = :unit, part::Symbol = :
     end
 end
 
+# `residual()` returns the link residual variances; `part = :shared` does not need them.
+function _nongaussian_latent_sigma_parts(residual, Λ::AbstractMatrix, level::Symbol, part::Symbol)
+    lvl = _canonical_level(level)
+    lvl === :unit || throw(ArgumentError(
+        "single-tier non-Gaussian fits only support level = :unit (got :$lvl)"))
+    if part === :shared
+        return (Sigma = Matrix(Λ * Λ'), level = lvl, part = part)
+    elseif part === :unique
+        return (s = collect(Float64, residual()), level = lvl, part = part)
+    elseif part === :total
+        Σ = _latent_sigma(Λ, residual())
+        return (Sigma = Σ, R = _latent_correlation(Σ), level = lvl, part = part)
+    else
+        throw(ArgumentError("part must be one of :total, :shared, :unique; got $(part)"))
+    end
+end
+
+"""
+    extract_Sigma(fit::Union{NBFit,BetaFit,GammaFit}, Y; level=:unit, part=:total, mask=nothing) -> NamedTuple
+
+Latent-scale trait covariance of a one-part non-Gaussian fit, as gllvmTMB's
+`extract_Sigma(..., link_residual = "auto")`: `ΛΛᵀ` plus the link residual variances on the
+diagonal. `Y` must be the matrix the fit was made on, because these fits do not keep it.
+`part` is `:total` (returns `Sigma` and `R`), `:shared` (`ΛΛᵀ`) or `:unique` (the residual
+variances `s`). See [`sigma_y_site`](@ref) and [`link_residual`](@ref).
+"""
+function extract_Sigma(fit::_NonGaussianLatentFit, Y::AbstractMatrix;
+        level::Symbol = :unit, part::Symbol = :total, mask = nothing)
+    return _nongaussian_latent_sigma_parts(fit.Λ, level, part) do
+        link_residual(fit, Y; mask = mask)
+    end
+end
+
+"""
+    extract_Sigma(fit::PoissonFit, [Y]; level=:unit, part=:total, mask=nothing) -> NamedTuple
+
+The Poisson form of the method above. `Y` may be left out: the fit then uses the mean fitted
+count of each trait that was stored when it was made (`fit.trait_mean_response`). AGHQ,
+variational and hand-built fits do not store it and need `Y`.
+"""
+function extract_Sigma(fit::PoissonFit; level::Symbol = :unit, part::Symbol = :total,
+        Y::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
+    return _nongaussian_latent_sigma_parts(fit.Λ, level, part) do
+        Y === nothing || return link_residual(fit, Y; mask = mask)
+        mask === nothing || throw(ArgumentError(
+            "extract_Sigma: mask is used only together with Y"))
+        fit.trait_mean_response === nothing && throw(ArgumentError(
+            "extract_Sigma: this Poisson fit does not store its mean fitted counts; " *
+            "pass the response matrix: extract_Sigma(fit, Y)"))
+        return [Float64(_link_residual_one(Poisson(), fit.link, m, nothing))
+                for m in fit.trait_mean_response]
+    end
+end
+
+extract_Sigma(fit::PoissonFit, Y::AbstractMatrix; kwargs...) = extract_Sigma(fit; Y = Y, kwargs...)
+
+"""
+    extract_Sigma(fit::BinomialFit, Y; N=nothing, level=:unit, part=:total, mask=nothing) -> NamedTuple
+
+The Binomial form of the method above. The link residual variance depends on the link only.
+"""
+function extract_Sigma(fit::BinomialFit, Y::AbstractMatrix;
+        N::Union{Nothing, AbstractMatrix} = nothing,
+        level::Symbol = :unit, part::Symbol = :total, mask = nothing)
+    return _nongaussian_latent_sigma_parts(fit.Λ, level, part) do
+        link_residual(fit, Y; N = N, mask = mask)
+    end
+end
+
 """
     extract_Sigma_B(fit) -> Union{Nothing, NamedTuple}
 
@@ -393,21 +462,21 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    extract_loadings(fit; rotate::Bool = true) -> p×K matrix
+    extract_loadings(fit; rotate = true, level = :unit) -> p×K matrix
 
 Canonical `snake_case` accessor for the fitted species/trait loadings.
 Forwards to [`getLoadings`](@ref) (`gllvm`-style spelling), mirroring
 `gllvmTMB::extract_loadings()`'s forwarding to `getLoadings()`.
 
-Deviation from R: no `level` tier argument (GLLVModels.jl's `_loadings` reads
-the single loadings matrix each fit type carries; there is no Julia-bridge
-rotation gate to special-case).
+`rotate` and `level` are those of [`getLoadings`](@ref).
 
 Differs from gllvmTMB: the default is `rotate = true` (loading SVD, via
 [`getLoadings`](@ref)); gllvmTMB's `extract_loadings` defaults to
 `rotate = "none"`. Pass `rotate = false` for the unrotated R default.
 """
-extract_loadings(fit; rotate::Bool = true) = getLoadings(fit; rotate = rotate)
+extract_loadings(fit; rotate::Union{Bool, Symbol, AbstractString} = true,
+                 level::Union{Symbol, AbstractString} = :unit) =
+    getLoadings(fit; rotate = rotate, level = level)
 
 """
     extract_rotated_loadings(fit) -> (Λ = p×K matrix, R = K×K matrix)
@@ -588,8 +657,22 @@ extract_communality(fit::Union{_NonGaussianLatentFit, BinomialFit, OrdinalFit,
                                 OrdinalPerTraitFit, _GroupedLatentFit},
                     Y::AbstractMatrix; kwargs...) = communality(fit, Y; kwargs...)
 
+function _resolve_corr_tier(level, tier)
+    if level isa Real
+        throw(ArgumentError(
+            "extract_correlations: in GLLVModels.jl `level` selects the covariance tier " *
+            "(default :unit), not a confidence level; correlation confidence intervals are not yet implemented in extract_correlations (use bootstrap_ci_derived for per-entry CIs, and `tier` for R-style tier selection)"))
+    end
+    level !== nothing && tier !== nothing && throw(ArgumentError(
+        "extract_correlations: pass either level or tier, not both."))
+    raw = tier !== nothing ? tier : (level !== nothing ? level : :unit)
+    raw isa Symbol && return raw
+    raw isa AbstractString && return Symbol(raw)
+    throw(ArgumentError("extract_correlations: tier/level must be a Symbol or String; got $(repr(raw))"))
+end
+
 """
-    extract_correlations(fit::GllvmFit; level::Symbol = :unit) -> Matrix
+    extract_correlations(fit::GllvmFit; level = :unit, tier = nothing) -> Matrix or NamedTuple
 
 Cross-trait correlation at ONE tier, `cov2cor(Σ_tier,total)`, mirroring
 `gllvmTMB::extract_correlations(tier = ...)`'s point-only route
@@ -612,26 +695,42 @@ With `K_W > 0`, a `GllvmFit` does not identify the split between the `:unit`
 and `:unit_obs` tiers (one unit per column of `y`), so the tier-scoped value
 depends on the starting values; see [`extract_Sigma(::GllvmFit)`](@ref).
 
+`tier` is R's name for `level`; give one of the two. `tier = :all` returns a `NamedTuple` with
+one matrix per tier the fit has. In R, `level` is a confidence level: a number is refused here,
+because this function returns no intervals (see [`bootstrap_ci_derived`](@ref)).
+
 Differs from gllvmTMB: the default is `level = :unit` and returns one `p×p`
 matrix for that tier. gllvmTMB defaults to `tier = "all"` and returns a table
 of every tier present. In R, `level` names the confidence level for intervals,
 not the tier scope; use `level = :unit` or `:unit_obs` here to pick a tier.
 """
-function extract_correlations(fit::GllvmFit; level::Symbol = :unit)
-    lvl = _validate_communality_level(level)
+function extract_correlations(fit::GllvmFit; level = nothing, tier = nothing)
+    sym = _resolve_corr_tier(level, tier)
+    if sym === :all
+        pairs = Pair{Symbol, Matrix{Float64}}[]
+        _r_tier_present(fit, :unit) && push!(pairs, :unit => _cov2cor(_r_tier_total(fit, :unit)))
+        _r_tier_present(fit, :unit_obs) && push!(pairs, :unit_obs => _cov2cor(_r_tier_total(fit, :unit_obs)))
+        return NamedTuple(pairs)
+    end
+    lvl = _validate_communality_level(sym)
     lvl === :total && return correlation(fit)
     return _cov2cor(_r_tier_total(fit, lvl))
 end
 
 """
-    extract_correlations(fit::TwoLevelFit; level::Symbol = :unit) -> Matrix
+    extract_correlations(fit::TwoLevelFit; level = :unit, tier = nothing) -> Matrix or NamedTuple
 
 `level = :unit` returns [`correlation_B`](@ref); `level = :unit_obs` returns
-[`correlation_W`](@ref). `level = :site` throws an `ArgumentError`: a two-level fit
+[`correlation_W`](@ref). `tier = :all` (as in R) returns both as
+`(unit = ..., unit_obs = ...)`. `level = :site` throws an `ArgumentError`: a two-level fit
 has no `:site` tier.
 """
-function extract_correlations(fit::TwoLevelFit; level::Symbol = :unit)
-    lvl = _twolevel_level(level)
+function extract_correlations(fit::TwoLevelFit; level = nothing, tier = nothing)
+    sym = _resolve_corr_tier(level, tier)
+    if sym === :all
+        return (unit = correlation_B(fit), unit_obs = correlation_W(fit))
+    end
+    lvl = _twolevel_level(sym)
     return lvl === :unit ? correlation_B(fit) : correlation_W(fit)
 end
 
@@ -799,11 +898,12 @@ getResidualCor(fit::_GllvmOrTwoLevel; level::Symbol = :unit) = extract_residual_
     extract_ordination(fit, Y; rotate::Bool = true, kwargs...) -> (sites, species, rotation)
 
 Canonical `snake_case` accessor forwarding to [`ordination`](@ref), mirroring
-`gllvmTMB::extract_ordination()`. Other keywords (`X`, `N`, ...) are forwarded too.
-
-Differs from gllvmTMB: the default is `rotate = true` (principal rotation via
-[`ordination`](@ref)); gllvmTMB's `extract_ordination` defaults to
-`rotate = "none"`. Pass `rotate = false` for the unrotated R default.
+`gllvmTMB::extract_ordination()`. The `rotate` keyword and any other keywords
+(`X`, `N`, ...) are forwarded to [`ordination`](@ref); the default
+`rotate = true` applies principal rotation of site scores and loadings (see
+[`ordination`](@ref)). gllvmTMB's `extract_ordination()` has no `rotate`
+argument; pass `rotate = false` here for coordinates in the unrotated
+orientation that R's `ordiplot()` / `getLV()` return by default.
 """
 extract_ordination(fit, Y::AbstractMatrix; rotate::Bool = true, kwargs...) =
     ordination(fit, Y; rotate = rotate, kwargs...)
@@ -834,9 +934,62 @@ extract_cutpoints(fit::OrdinalPerTraitFit) = (τ = copy(fit.τ), C = copy(fit.C)
 # existing GllvmFit generics in src/confint_derived.jl.
 # ---------------------------------------------------------------------------
 
+function _check_gaussian_link_residual(link_residual)
+    link_residual === nothing && return :none
+    sym = link_residual isa AbstractString ? Symbol(link_residual) :
+          link_residual isa Symbol ? link_residual :
+          throw(ArgumentError("link_residual must be :none or nothing for Gaussian fits; got $(repr(link_residual))"))
+    sym === :none || throw(ArgumentError(
+        "extract_proportions: Gaussian fits have no link residual; pass link_residual = :none or nothing (got :$sym)"))
+    return :none
+end
+
+function _format_proportions_table(comps::Vector{Pair{Symbol, Vector{Float64}}}, p::Int, fmt::Symbol)
+    fmt in (:long, :wide) || throw(ArgumentError("format must be :long or :wide; got :$fmt"))
+    isempty(comps) && throw(ArgumentError("No identifiable variance components in this fit."))
+    total = zeros(Float64, p)
+    for (_, v) in comps
+        total .+= v
+    end
+    ok = [isfinite(t) && t > 0 for t in total]
+    prop(v) = [ok[t] ? v[t] / total[t] : NaN for t in 1:p]
+    if fmt === :long
+        return (trait = repeat(collect(1:p), length(comps)),
+                component = reduce(vcat, [fill(c, p) for (c, _) in comps]),
+                variance = reduce(vcat, [v for (_, v) in comps]),
+                proportion = reduce(vcat, [prop(v) for (_, v) in comps]))
+    end
+    cnames = Tuple(c for (c, _) in comps)
+    cols = Tuple(prop(v) for (_, v) in comps)
+    return merge((trait = collect(1:p),), NamedTuple{cnames}(cols), (total_variance = total,))
+end
+
+function _gllvmfit_components(fit::GllvmFit)
+    comps = Pair{Symbol, Vector{Float64}}[]
+    add!(name, v) = any(>(0), v) && push!(comps, name => Vector{Float64}(v))
+    if _r_tier_present(fit, :unit)
+        su = diag(_r_tier_shared(fit, :unit))
+        tu = diag(_r_tier_total(fit, :unit))
+        add!(:shared_unit, su)
+        add!(:unique_unit, max.(tu .- su, 0.0))
+    end
+    if _r_tier_present(fit, :unit_obs)
+        sw = diag(_r_tier_shared(fit, :unit_obs))
+        tw = diag(_r_tier_total(fit, :unit_obs))
+        add!(:shared_unit_obs, sw)
+        add!(:unique_unit_obs, max.(tw .- sw, 0.0))
+    end
+    # When the :unit total already holds σ_eps² (`_r_unit_folds_diag`), it is not added again.
+    if !_r_unit_folds_diag(fit)
+        add!(:residual, fill(Float64(fit.pars.σ_eps)^2, fit.model.p))
+    end
+    return comps
+end
+
 """
     extract_proportions(fit::GllvmFit; component::Symbol = :shared,
-                        level::Symbol = :unit) -> Vector
+                        level::Symbol = :unit, format = nothing,
+                        link_residual = nothing) -> Vector or NamedTuple
 
 Per-trait variance-share decomposition. For `component = :shared` (the
 default), mirrors `gllvmTMB::extract_proportions()`'s `shared_unit` row:
@@ -864,8 +1017,23 @@ With `has_diag = true` and `K_W == 0`, the denominator is the identified
 `K_W > 0`, a `GllvmFit` does not identify the split between the `:unit` and
 `:unit_obs` tiers (one unit per column of `y`), so the tier-scoped value
 depends on the starting values; see [`extract_Sigma(::GllvmFit)`](@ref).
+
+`format = :long` or `:wide` returns every component instead, as gllvmTMB does, with the
+columns of the [`TwoLevelFit`](@ref) method plus `:residual` (`σ_eps²`). With
+`has_diag = true` and `K_W == 0` there is no `:residual` row: `:unique_unit` is then the whole
+identified diagonal, `σ_eps²` included. `link_residual` may only be `:none`: a Gaussian fit
+has no link residual.
 """
-function extract_proportions(fit::GllvmFit; component::Symbol = :shared, level::Symbol = :unit)
+function extract_proportions(fit::GllvmFit; component::Symbol = :shared, level::Symbol = :unit,
+                             format::Union{Nothing, Symbol, AbstractString} = nothing,
+                             link_residual::Union{Nothing, Symbol, AbstractString} = nothing)
+    _check_gaussian_link_residual(link_residual)
+    if format !== nothing
+        component === :shared && level === :unit || throw(ArgumentError(
+            "extract_proportions: format returns every component; leave out component and level"))
+        fmt = format isa AbstractString ? Symbol(format) : format
+        return _format_proportions_table(_gllvmfit_components(fit), fit.model.p, fmt)
+    end
     (component !== :shared || level === :total) && return proportions(fit; component = component)
     # Only the :unit tier-scoped row and the :total composition exist for :shared. Any
     # other level used to be read as :unit without a word.
@@ -894,7 +1062,7 @@ function _twolevel_components(fit::TwoLevelFit)
 end
 
 """
-    extract_proportions(fit::TwoLevelFit; format::Symbol = :long) -> NamedTuple
+    extract_proportions(fit::TwoLevelFit; format = :long, link_residual = nothing) -> NamedTuple
 
 Per-trait variance-share decomposition of a two-level Gaussian fit
 ([`fit_twolevel_gaussian`](@ref)), mirroring `gllvmTMB::extract_proportions()`
@@ -910,10 +1078,14 @@ gets `NaN`.
 proportion)` with one row per (component, trait), component-major as in R, where
 `trait` is the integer trait index and `component` a `Symbol`. `format = :wide`
 returns `(trait, <one column per component proportion>, total_variance)`. Unlike
-the [`GllvmFit`](@ref) method, which returns only the `:shared` proportion vector,
-this method returns every component.
+the [`GllvmFit`](@ref) method, which by default returns only the `:shared` proportion vector,
+this method returns every component. `link_residual` may only be `:none`.
 """
-function extract_proportions(fit::TwoLevelFit; format::Symbol = :long)
+function extract_proportions(fit::TwoLevelFit;
+                             format::Union{Symbol, AbstractString} = :long,
+                             link_residual::Union{Nothing, Symbol, AbstractString} = nothing)
+    _check_gaussian_link_residual(link_residual)
+    format = format isa AbstractString ? Symbol(format) : format
     format in (:long, :wide) || throw(ArgumentError("format must be :long or :wide; got $(format)"))
     comps = _twolevel_components(fit)
     isempty(comps) && throw(ArgumentError("No identifiable variance components in this fit."))

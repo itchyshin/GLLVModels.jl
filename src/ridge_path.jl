@@ -86,7 +86,10 @@ function ridge_path(y::AbstractMatrix; K::Integer,
     for τ_i in τ_sorted
         ridge = isinf(τ_i) ? Inf : τ_i
         try
-            fit = fit_gaussian_gllvm(y; K = K, loading_ridge = ridge, fit_kw...)
+            # `convergence` is the optimiser's code, as in R, so a Heywood case is not flagged here;
+            # the `communality` column shows it.
+            fit = fit_gaussian_gllvm(y; K = K, loading_ridge = ridge, _flag_limits = false,
+                                     fit_kw...)
             Λ = fit.pars.Λ
             mload = _max_loading_by_trait(Λ)
             comm = try

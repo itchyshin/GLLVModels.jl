@@ -31,7 +31,8 @@ using GLLVModels, Test, Random, Distributions
         @test err isa ArgumentError
         @test occursin("predict: Y[2, 7]", err.msg)
     end
-    @test_throws ArgumentError predict(fit, Ym)          # N left out: responses above one trial
+    # N left out: the fit's stored trial counts are used (refs #1475)
+    @test predict(fit, Ym) == ref
 end
 
 @testset "Gamma: getLV, predict and residuals agree on missing cells" begin
