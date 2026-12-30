@@ -256,9 +256,11 @@ const _I1290_SHORT_40x25 = _i1290_literal("""
 
 @testset "issue 1290 public ordinal structs stay backwards compatible" begin
     @test fieldnames(OrdinalFit) ==
-        (:Λ, :τ, :C, :link, :loglik, :converged, :iterations, :alpha_lv, :theta_packed)
+        (:Λ, :τ, :C, :link, :loglik, :converged, :iterations, :alpha_lv, :theta_packed,
+         :gradient_norm)
     @test fieldnames(OrdinalPerTraitCovFit) ==
-        (:β, :γ, :γ_fixed, :Λ, :τ, :C, :link, :loglik, :converged, :iterations)
+        (:β, :γ, :γ_fixed, :Λ, :τ, :C, :link, :loglik, :converged, :iterations,
+         :gradient_norm, :coefficient_names, :species_names)
 end
 
 @testset "issue 1290 shared-cutpoint interior optimum is converged" begin
