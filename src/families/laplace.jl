@@ -289,7 +289,11 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
             μ .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
         end
         me .= mu_eta.(Ref(link), η)
-        s  .= _glm_score_eta.(Ref(family), μ, n, me, y, Ref(link), η)
+        if plain
+            s .= _glm_score.(Ref(family), μ, n, me, y)
+        else
+            s .= _glm_score_eta.(Ref(family), μ, n, me, y, Ref(link), η)
+        end
         W  .= _laplace_mode_step_weight.(Ref(family), μ, n, me, y, Ref(link), η)
         if mask !== nothing
             s .= ifelse.(mask, s, zero(T))        # masked ⇒ no contribution (NaN safe)
