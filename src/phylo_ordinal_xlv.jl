@@ -383,15 +383,27 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     diagnostics = _ordinal_fd_diagnostics(res, nll, g_tol; boundary_params = boundary)
     loglik, conv_fd, iterations = _ordinal_fd_verdict(res, nll, g_tol;
                                                       boundary_params = boundary)
+    σ_at_zero = _phylo_variance_at_zero(sigma2_hat, phy)
     gate = _phylo_zero_variance_verdict("_fit_phylo_ordinal_xlv", sigma2_hat, phy,
-        loglik, conv_fd, Optim.g_residual(res))
-    reason = gate.convergence.status === :boundary ? :boundary : fit.reason
+        loglik, σ_at_zero ? fit.converged : conv_fd, Optim.g_residual(res))
+    converged = if σ_at_zero
+        gate.converged
+    else
+        gate.converged && conv_fd
+    end
+    convergence = if σ_at_zero
+        gate.convergence
+    else
+        merge(gate.convergence, (converged = converged,))
+    end
+    reason = convergence.status === :boundary ? :boundary :
+             converged ? :converged : fit.reason
     return (Lambda = Matrix(Lambda_hat), alpha_lv = Matrix(alpha_hat),
             tau = Vector{Float64}(tau_hat), C = C, sigma2_phy = sigma2_hat,
             loglik = loglik,
-            converged = gate.converged, iterations = iterations,
+            converged = converged, iterations = iterations,
             theta_packed = theta_hat, stop_reason = reason, starts = fit.starts,
-            convergence = gate.convergence, status = diagnostics.status)
+            convergence = convergence, status = diagnostics.status)
 end
 
 function _phylo_ordinal_xlv_profile_indices(indices, nb::Integer)
