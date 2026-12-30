@@ -23652,3 +23652,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Rank-one Poisson with 15-node quadrature now has paired conditional residual and Q–Q evidence. Both R builds and 34 Julia assertions passed on complete and masked data. The CDF bound gap was below 1.67e-6. See after-task `2026-12-29-poisson-aghq-diagnostics.md`.
 
 2026-12-29: Both R runtimes and Julia verify conditional and marginal rootograms on complete and masked rank-one Poisson quadrature fits. The observed bins agree and independent count probabilities check expected frequencies in each engine. See after-task `2026-12-29-poisson-aghq-rootogram.md`.
+
+2026-12-29: The hurdle Poisson rank guide now verifies a keyed reshape from repeated long data. Both R builds and Julia preserve occurrences, positive counts, missing cells and held units. See after-task `2026-12-29-hurdle-repeated-long-layout.md`.

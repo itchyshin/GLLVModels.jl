@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Repeated hurdle guide layouts (2026-12-29, local API parity lane).** A checked reshape from long data preserves measurements and fold labels. Both R builds and the paired Julia run match the 198 observed outcomes and fold scores. See docs/dev-log/after-task/2026-12-29-hurdle-repeated-long-layout.md.
 - **Poisson quadrature rootograms (2026-12-29, local API parity lane).** Conditional and marginal expected bins match independent probability calculations on complete and masked rank-one fits. Both R builds and 82 Julia checks passed. See docs/dev-log/after-task/2026-12-29-poisson-aghq-rootogram.md.
 - **Poisson quadrature diagnostics (2026-12-29, local API parity lane).** Both R builds and 34 Julia checks verify conditional CDF bounds and Q–Q points under complete and retained missing responses. See docs/dev-log/after-task/2026-12-29-poisson-aghq-diagnostics.md.
 - **Repeated COM-Poisson guide layouts (2026-12-29, local API parity lane).** The two-kernel example reshapes reversed long data by measurement and response before fitting the wide formula. Both R builds and 29 Julia checks preserve the 70 measured counts and whole-unit folds. See docs/dev-log/after-task/2026-12-29-compoisson-repeated-long-layout.md.

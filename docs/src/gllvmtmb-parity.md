@@ -9303,14 +9303,15 @@ units <- sort(unique(data$unit))
 K <- 0.6^abs(outer(seq_along(units), seq_along(units), "-"))
 dimnames(K) <- list(units, units)
 
-fit <- gllvmTMB(
+fit_counts <- function(table) gllvmTMB(
   responses(a, b) ~ 1 +
     phylo_latent(0 + trait | unit, vcv = K, unique = TRUE) +
     latent(0 + trait | unit, unique = TRUE),
-  data, unit = "unit", cluster = "unit", family = hurdle_poisson(),
+  table, unit = "unit", cluster = "unit", family = hurdle_poisson(),
   rank_candidates = list(phy = 0L, tip = 0L),
-  rank_criterion = "blocked_cv", rank_folds = data$fold
+  rank_criterion = "blocked_cv", rank_folds = table$fold
 )
+fit <- fit_counts(data)
 nobs(fit)
 logLik(fit)
 family(fit)
@@ -9322,24 +9323,71 @@ fit$select_lv$folds
 using GLLVModels, DelimitedFiles
 raw, _ = readdlm("structured-rank-hurdle-poisson-formula.csv", ','; header=true)
 count_column(j) = [x == "NA" ? missing : Float64(x) for x in raw[:, j]]
-data = (unit = String.(raw[:, 1]), a = count_column(2), b = count_column(3))
+data = (unit = String.(raw[:, 1]), a = count_column(2), b = count_column(3), fold = Int.(raw[:, 4]))
 units = sort(unique(data.unit))
 K = [0.6^abs(i-j) for i in eachindex(units), j in eachindex(units)]
 
-fit = gllvm(
+fit_counts(table) = gllvm(
     :(responses(a, b) ~ 1 +
       phylo_latent(0 + response | unit, vcv = K, unique = true) +
       latent(0 + response | unit, unique = true)),
-    data; unit = :unit, cluster = :unit, family = hurdle_poisson(),
+    table; unit = :unit, cluster = :unit, family = hurdle_poisson(),
     kernel_env = (; K), rank_candidates = (; phy = 0, tip = 0),
-    rank_criterion = :blocked_cv, rank_folds = Int.(raw[:, 4]),
+    rank_criterion = :blocked_cv, rank_folds = table.fold,
 )
+fit = fit_counts(data)
 nobs(fit)
 loglikelihood(fit)
 family(fit)
 print(fit)
 only(fit.select_lv.attempts).folds
 ```
+
+Both selectors take a wide formula. If the counts arrive in a long table,
+keep the original measurement ID and the fold label when reshaping.
+Repeated measurements within a unit share the fold, and zeros remain
+observed counts.
+
+```r
+long <- rbind(
+  data.frame(measurement = seq_len(nrow(data)), unit = data$unit,
+             fold = data$fold, response = "a", value = data$a),
+  data.frame(measurement = seq_len(nrow(data)), unit = data$unit,
+             fold = data$fold, response = "b", value = data$b)
+)
+long <- long[rev(seq_len(nrow(long))), ]
+stopifnot(!anyDuplicated(long[c("measurement", "response")]))
+wide <- reshape(long, idvar = c("measurement", "unit", "fold"),
+                timevar = "response", direction = "wide")
+wide <- wide[order(wide$measurement), ]
+stopifnot(!anyDuplicated(wide$measurement))
+wide <- data.frame(unit = wide$unit, a = wide$value.a, b = wide$value.b, fold = wide$fold)
+fit_from_long <- fit_counts(wide)
+```
+
+```julia
+measurement = collect(eachindex(data.unit))
+long = (; measurement = vcat(measurement, measurement),
+         unit = vcat(data.unit, data.unit), fold = vcat(data.fold, data.fold),
+         response = repeat(["a", "b"]; inner = length(measurement)),
+         value = vcat(data.a, data.b))
+long = map(reverse, long)
+counts = Dict(zip(zip(long.measurement, long.response), long.value))
+metadata = Dict(zip(long.measurement, zip(long.unit, long.fold)))
+@assert length(counts) == length(long.value)
+@assert all(metadata[id] == (unit, fold) for (id, unit, fold) in
+            zip(long.measurement, long.unit, long.fold))
+ids = sort(unique(long.measurement))
+wide = (; unit = [metadata[id][1] for id in ids],
+         a = [counts[(id, "a")] for id in ids], b = [counts[(id, "b")] for id in ids],
+         fold = [metadata[id][2] for id in ids])
+fit_from_long = fit_counts(wide)
+```
+
+R lists zero and missing counts directly in the fold table. Julia
+lists the measured and positive counts. Subtract positives from
+measured counts to get zeros. Subtract measured counts from all
+response positions in that fold to get the missing count.
 
 Use `cluster` to point to the same grouping column as `unit`. The
 pinned R source terms use `trait` in the formula bars. Julia uses
