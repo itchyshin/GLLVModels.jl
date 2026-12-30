@@ -112,16 +112,33 @@ function big_value_gradient(θ, D)
 end
 
 # The derivative of the value with respect to each symmetric S_k.
+# ForwardDiff is not used here: on some machines it drops the derivative of an entry of S that
+# is exactly zero.
 function gradient_S(θ, D)
-    Ss = term_S(θ, D)
-    sizes = [size(S, 1) for S in Ss]
-    ends = cumsum(sizes .^ 2)
-    block(x, k) = reshape(x[(ends[k] - sizes[k]^2 + 1):ends[k]], sizes[k], sizes[k])
-    g = ForwardDiff.gradient(reduce(vcat, map(vec, Ss))) do x
-        S = [(block(x, k) + block(x, k)') / 2 for k in eachindex(sizes)]
-        criterion(covariance_S(S, θ[resid_range(D)], D), D)
+    Vi = inv(cholesky(Symmetric(covariance(θ, D))))
+    XVi = D.X' * Vi
+    P = size(D.X, 2) == 0 ? Vi : Vi - XVi' * ((XVi * D.X) \ XVi)
+    α = P * D.y
+    return map(D.terms) do t
+        C = [t.C === nothing ? Float64(g == h) : t.C[g, h] for g in t.level, h in t.level]
+        A = t.W * (C .* (P - α * α')) * t.W'
+        (A + A') / 4
     end
-    return [Matrix(block(g, k)) for k in eachindex(sizes)]
+end
+
+# The same by central differences of the value, one entry of S at a time.
+function difference_S(θ, D; h = 1e-4)
+    Ss = term_S(θ, D)
+    return map(eachindex(Ss)) do k
+        function moved(a, b, step)
+            T = map(copy, Ss)
+            T[k][a, b] += step / 2
+            T[k][b, a] += step / 2
+            return criterion(covariance_S(T, θ[resid_range(D)], D), D)
+        end
+        [(8 * (moved(a, b, h) - moved(a, b, -h)) - (moved(a, b, 2h) - moved(a, b, -2h))) / 12h
+         for a in axes(Ss[k], 1), b in axes(Ss[k], 1)]
+    end
 end
 
 function generic(rng, D)
@@ -680,6 +697,13 @@ _rg_error(f) =
         @test bad_value == Any[]
         @test bad_grad == Any[]
         @test bad_dS == Any[]
+        # Designs whose S has entries of exactly zero.
+        for seed in (20, 53, 74, 82)
+            D, θ, _ = _RGD.random_design(seed)
+            dS = Matrix{Float64}[]
+            _RGP._reml_value_grad!(zeros(length(θ)), θ, _rg_model(D); dS = dS)
+            @test all(isapprox.(dS, _RGD.difference_S(θ, D); rtol = 1e-7, atol = 1e-7))
+        end
         # The designs really do mix everything.
         for tag in (:lower, :diag, :common, :identity, :dense, :singular, :traits, :slope,
             :ones, :traitslope, :site, :crossed, :trait, :row, :one, :several, :missing,
