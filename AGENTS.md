@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Final Julia test receipt preflight (2026-12-29, local API parity lane).** The final runbook now checks completed package and core test receipts before classifying baseline assertions. Eight controls passed on archived and deliberately altered transcripts. See docs/dev-log/after-task/2026-12-29-final-test-terminal-preflight.md.
 - **Wide and long Gaussian shared slope (2026-12-29, local API parity lane).** The guide now shows both data layouts in Julia and R. The exact clean examples agree on 160 measured outcomes, 155 residual degrees of freedom and the common slope. See docs/dev-log/after-task/2026-12-29-gaussian-wide-shared-slope-guide.md.
 - **Poisson quadrature fixed profiles (2026-12-29, local API parity lane).** Ordinary profile intervals now use the saved Poisson quadrature mask. Both pinned R builds and a separate dense likelihood check the fixed intercept. See docs/dev-log/after-task/2026-12-29-poisson-aghq-fixed-profile.md.
 - **Poisson quadrature Wald inference (2026-12-29, local API parity lane).** Ordinary confint and standard_errors use the stored measured responses and quadrature information. Both pinned R builds match the 33 focused Julia checks, including deferred Wald intervals. See docs/dev-log/after-task/2026-12-29-poisson-aghq-wald.md.
