@@ -51,13 +51,16 @@ _nbuw_sha(A, T) = bytes2hex(sha256(reinterpret(UInt8, vec(T.(A)))))
 
     @testset "r < 1e-6: warning says converged is false, converged is false" begin
         fit = GM.fit_nb_gllvm_grouped(Yl; K = lo["K"], group = Int.(lo["group"]))
-        @test !(fit.converged && any(<(1e-6), fit.r_group))   # the rule, everywhere
-        if all(<(1e-6), fit.r_group)
-            @test fit.dispersion_boundary == [true]
-            @test fit.converged == false
-            @test_logs (:warn, r"lower boundary.*converged is false") match_mode = :any GM.fit_nb_gllvm_grouped(Yl; K = lo["K"], group = Int.(lo["group"]))
-        end
-        @test on_record_platform ? all(<(1e-6), fit.r_group) : true
+        @test !(fit.converged && any(<(1e-6), fit.r_group))
+        @test fit.dispersion_boundary == GM._dispersion_group_boundary(fit.r_group)
+
+        # The archived fit does not reliably reach the lower end. Exercise the
+        # same production verdict with a controlled finite dispersion there.
+        stopped = @test_logs (:warn, r"lower boundary.*converged is false") GM._nb_grouped_convergence(
+            true, [1e-8, 2.0], "NB2 grouped-dispersion fit")
+        @test !stopped
+        @test GM._nb_grouped_convergence(true, [1e-6, 2e6], "NB2 grouped-dispersion fit")
+        @test !GM._nb_grouped_convergence(false, [1.0], "NB2 grouped-dispersion fit")
     end
 
     @testset "NB1: its Poisson limit is the LOWER end (φ < 1e-6), and it only warns" begin

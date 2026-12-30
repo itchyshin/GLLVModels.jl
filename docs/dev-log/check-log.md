@@ -23697,3 +23697,11 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Documenter stopped on two authored help entries missing from the API reference. The manual now lists the ridge path verdict and retained long Gaussian covariance comparison. The strict site and rendered-code audits will verify this documentation-only follow-up.
 
 2026-12-30: the local API parity closeout verified all 284 pinned keys across 1,440 scoped records. The paired tutorials, figures, and both local sites passed. Julia package and direct core passed 337,511 and 337,493 assertions in their main summaries, respectively. Both raw exits were one with the same seven exact main-baseline failures. The before and after source hashes matched. See after-task `2026-12-30-gllvm-api-parity-local-closeout.md`.
+
+2026-12-30: seven release-baseline assertions reproduced on main
+`44c8331c2` and on the local parity candidate. Julia 1.13.5, macOS aarch64.
+All 515 focused assertions passed after repair. Independent rank-one likelihoods
+matched at absolute tolerance `1e-8`. The Gamma, Beta and shared NB2 tests kept
+the archived likelihood as a floor. The grouped NB2 test checked the lower
+warning and convergence veto directly. GP-1 checked the fitted likelihood at
+independently solved latent modes and at both nearby dispersion values.

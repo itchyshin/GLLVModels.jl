@@ -424,6 +424,13 @@ _dispersion_group_boundary(dvec::AbstractVector{<:Real}) =
 _dispersion_group_lower_boundary(dvec::AbstractVector{<:Real}) =
     Bool[d < 1e-6 for d in dvec]
 
+function _nb_grouped_convergence(converged, dispersion, caller)
+    groups = findall(_dispersion_group_lower_boundary(dispersion))
+    isempty(groups) && return converged
+    @warn "$caller reached the per-group lower boundary (r_group below 1e-6) for group(s) $groups; those groups' overdispersion is extreme and not identified from this data; converged is false for this fit." maxlog=1 _id=Symbol(caller, "_lower_boundary")
+    return false
+end
+
 # Informational upper end for the Gamma shape α (issue #864, maintainer decision
 # 2026-10-25: warn-only). On per-trait USairpollution (K = 1) the `manu` shape stopped at
 # 3.7e5 with the cancelling density (near 1e10 with the stable density, #1175) while
@@ -813,13 +820,12 @@ function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     r̂g = exp.(θ̂[(p + rr + 1):(p + rr + G)])
     boundary = _dispersion_group_boundary(r̂g)   # flags BOTH ends; feeds `dispersion_boundary` and the interval code
-    lowb = _dispersion_group_lower_boundary(r̂g)   # only the lower end blocks `converged` (upper end: warn only)
-    any(lowb) && @warn "NB2 grouped-dispersion fit reached the per-group lower boundary (r_group below 1e-6) for group(s) $(findall(lowb)); those groups' overdispersion is extreme and not identified from this data; converged is false for this fit." maxlog=1
-    any(>(1e6), r̂g) && @warn "NB2 grouped-dispersion fit has r_group above 1e6 for group(s) $(findall(>(1e6), r̂g)); the group's dispersion is at the Poisson limit (no overdispersion left to estimate). The fit's other estimates are unaffected, and converged is not affected by this." maxlog=1
     loglik, conv, iters = _fit_verdict(nll, conv0, iters0)
+    conv = _nb_grouped_convergence(conv, r̂g, "NB2 grouped-dispersion fit")
+    any(>(1e6), r̂g) && @warn "NB2 grouped-dispersion fit has r_group above 1e6 for group(s) $(findall(>(1e6), r̂g)); the group's dispersion is at the Poisson limit (no overdispersion left to estimate). The fit's other estimates are unaffected, and converged is not affected by this." maxlog=1
     receipt = _optimizer_record(optimizer, stages; controls = stage_controls,
                                 derivative, actual = _last_accepted_optimizer(stages))
-    return NBGroupedFit(β̂, Λ̂, r̂g, gidx, link, loglik, conv && !any(lowb), iters, hessian,
+    return NBGroupedFit(β̂, Λ̂, r̂g, gidx, link, loglik, conv, iters, hessian,
                         boundary, _stored_offset(offset), receipt)
 end
 
@@ -1098,12 +1104,11 @@ function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3}
     Λ̂ = unpack_lambda(θ̂[(p + q + 1):(p + q + rr)], p, K)
     r̂g = exp.(θ̂[(p + q + rr + 1):(p + q + rr + G)])
     boundary = _dispersion_group_boundary(r̂g)   # flags BOTH ends; feeds `dispersion_boundary` and the interval code
-    lowb = _dispersion_group_lower_boundary(r̂g)   # only the lower end blocks `converged` (upper end: warn only)
-    any(lowb) && @warn "NB2 grouped-cov fit reached the per-group lower boundary (r_group below 1e-6) for group(s) $(findall(lowb)); those groups' overdispersion is extreme and not identified from this data; converged is false for this fit." maxlog=1
-    any(>(1e6), r̂g) && @warn "NB2 grouped-cov fit has r_group above 1e6 for group(s) $(findall(>(1e6), r̂g)); the group's dispersion is at the Poisson limit (no overdispersion left to estimate). converged is not affected by this, but the other estimates are not guaranteed to be unaffected: the latent loadings can take up overdispersion that the boundary groups' r no longer carries, which can inflate Λ Λ' (see issue 1023; gllvmTMB shows the same). Inspect fit.r_group before interpreting the shared covariance." maxlog=1
     loglik, conv, iters = _fit_verdict(nll, conv0, iters0)
+    conv = _nb_grouped_convergence(conv, r̂g, "NB2 grouped-cov fit")
+    any(>(1e6), r̂g) && @warn "NB2 grouped-cov fit has r_group above 1e6 for group(s) $(findall(>(1e6), r̂g)); the group's dispersion is at the Poisson limit (no overdispersion left to estimate). converged is not affected by this, but the other estimates are not guaranteed to be unaffected: the latent loadings can take up overdispersion that the boundary groups' r no longer carries, which can inflate Λ Λ' (see issue 1023; gllvmTMB shows the same). Inspect fit.r_group before interpreting the shared covariance." maxlog=1
     return NBGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, r̂g, gidx, link,
-                           loglik, conv && !any(lowb), iters, hessian, boundary)
+                           loglik, conv, iters, hessian, boundary)
 end
 
 # ===========================================================================

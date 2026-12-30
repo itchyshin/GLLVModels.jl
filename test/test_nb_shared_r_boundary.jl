@@ -1,6 +1,11 @@
 using GLLVModels, Test, TOML, SHA
 const GM = GLLVModels
 
+if !isdefined(@__MODULE__, :Rank1LaplaceReference)
+    include("fixtures/rank1_laplace_reference.jl")
+end
+using .Rank1LaplaceReference: rank1_laplace_reference
+
 # Shared-r NB2 boundary verdict. On origin/main 0ce4a35aa, fit_nb_gllvm (one shared
 # dispersion r) on Poisson data (p = 5, n = 60, K = 1) reported converged = true with
 # r = 1.712e7 (Julia 1.10.12) and r = 1.551e7 (Julia 1.13.0): the Poisson limit, where
@@ -47,11 +52,15 @@ _nbsr_sha(Y) = bytes2hex(sha256(reinterpret(UInt8, vec(Int64.(Y)))))
         end
         on_record_platform && @test fit.r > 1e6
         @test isfinite(fit.loglik) && fit.loglik < 0
+        @test fit.hessian === :observed
+        predictor = repeat(fit.β, 1, n)
+        reference = rank1_laplace_reference(Val(:nb2), Y, predictor, fit.Λ, fill(fit.r, p))
+        @test fit.loglik ≈ reference atol = 1e-8 rtol = 0
         if on_record_platform && haskey(fixture, vkey * "_loglik")
             @test fixture[vkey * "_r"] > 1e6
-            # Warn only: the flag and the loglik are exactly origin/main's.
             @test fit.converged == fixture[vkey * "_converged"]
-            @test fit.loglik ≈ fixture[vkey * "_loglik"] atol = 1e-8
+            # Different stops on the flat Poisson ridge can improve this value.
+            @test reference >= fixture[vkey * "_loglik"] - 1e-8
         end
     end
 

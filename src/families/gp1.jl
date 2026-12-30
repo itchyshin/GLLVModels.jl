@@ -89,6 +89,19 @@ function _glm_weight(f::GeneralizedPoisson1, μ, n, me)
     return me^2 / (μ * g^2)                            # me²/Var, Var = μ g²
 end
 
+# A positive curvature surrogate for the log-link mode search. The exact
+# curvature can be negative away from the mode, where the Fisher weight
+# provides a positive fallback. The reported Laplace log determinant still
+# uses the requested Fisher or observed weight.
+function _laplace_mode_step_weight(f::GeneralizedPoisson1, μ, n, me, y, ::LogLink, η)
+    fisher = _glm_weight(f, μ, n, me)
+    g = 1 + f.α * μ
+    observed = fisher * (1 + 2 * f.α * (y - μ) / g)
+    return observed > 0 ? observed : fisher
+end
+
+_laplace_mode_robust(::GeneralizedPoisson1) = true
+
 # Counts at or above this use the rearranged log-pmf below (α > 0 only). The direct
 # formula subtracts terms of size y·log(y) (≈4e19 at y = 10^18), so its Float64
 # rounding error grows like y·log(y)·eps: ≈3e-9 at y = 10^6, but thousands by
@@ -304,10 +317,10 @@ fit saturates near the cap. `α_init`, if given, is added to the profile grid as
 Missing data: pass a `mask` (p×n Bool, `false` = unobserved) or `missing` entries in `Y`;
 masked cells are dropped from the marginal and the warm start.
 
-`hessian` selects the Laplace log-det curvature only (`:fisher` expected /
-`:observed` joint — TMB's choice); the inner mode search is always
-Fisher-scored. Default: GP-1/log default `:fisher`. Omitting it is exactly the pre-kwarg
-behaviour.
+`hessian` selects the curvature for the Laplace log determinant. The log-link
+default is `:fisher` (expected information), and `:observed` uses the conditional
+curvature. The log-link mode search uses positive observed curvature with
+Fisher curvature as a fallback under either setting.
 """
 function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
         link::Link = LogLink(), mask = nothing, offset = nothing,
@@ -468,8 +481,10 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
     i = findfirst(==(best.α), grid)
     lo, hi = grid[max(i - 1, 1)], grid[min(i + 1, length(grid))]
     if hi > lo
+        # Resolve the shallow profile finely enough that nearby bracket paths
+        # do not leave avoidable likelihood loss on ordinary counts.
         rb = Optim.optimize(α -> fit_bL(α, best.β, best.Λ).nll, lo, hi, Optim.Brent();
-                            abs_tol = 1e-3)
+                            abs_tol = 1e-5)
         rstar = fit_bL(Optim.minimizer(rb), best.β, best.Λ)
         rstar.nll < best.nll && (fit_star = (α = Optim.minimizer(rb), β = rstar.β,
             Λ = rstar.Λ, nll = rstar.nll, converged = rstar.converged, iters = rstar.iters))

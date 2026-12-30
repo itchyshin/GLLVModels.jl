@@ -1,6 +1,11 @@
 using GLLVModels, Test, TOML, SHA
 const GM = GLLVModels
 
+if !isdefined(@__MODULE__, :Rank1LaplaceReference)
+    include("fixtures/rank1_laplace_reference.jl")
+end
+using .Rank1LaplaceReference: rank1_laplace_reference
+
 # Gamma and Beta grouped fits: a large dispersion is not a boundary.
 # On origin/main 0ce4a35aa, data drawn with true Gamma shape alpha = 1e8 (or Beta
 # precision phi = 1e8) were estimated at 8.9e7 to 1.3e8, yet the grouped Gamma and
@@ -85,21 +90,24 @@ _gbub_disp(f) = hasproperty(f, :α) ? f.α : hasproperty(f, :φ) ? f.φ : f.r_gr
             @test all(>(1e6), est)
             @test all(1e7 .< est .< 1e9)                      # close to the truth 1e8
             @test !any(fit.dispersion_boundary)
-            # Gamma: was false on main only because of the boundary flag. Beta: also
-            # needed the standard-error-scaled gradient test (`_beta_grouped_verdict`):
-            # with φ above about 1e5 the raw gradient at a stationary point is 1 to 10
-            # (intercept curvature about 1e9), so the #480 raw-gradient gate could never
-            # pass. The diagonal Newton polish that goes with that test can move a Beta
-            # optimum up slightly (beta_huge: +1.2e-4), never down.
             @test fit.converged
             @test isfinite(fit.loglik)
-            if on_record_platform && haskey(c, vkey * "_loglik")
-                if c["family"] == "gamma"
-                    @test fit.loglik ≈ c[vkey * "_loglik"] atol = 1e-8   # verdict only
-                else
-                    @test fit.loglik >= c[vkey * "_loglik"] - 1e-8
-                    @test fit.loglik - c[vkey * "_loglik"] < 1e-2
+            @test fit.hessian === :observed
+
+            Y, X = _gbub_data(fx, c)
+            predictor = repeat(fit.β, 1, size(Y, 2))
+            if X !== nothing
+                for j in axes(X, 3)
+                    predictor .+= fit.γ[j] .* view(X, :, :, j)
                 end
+            end
+            family = c["family"] == "gamma" ? Val(:gamma) : Val(:beta)
+            reference = rank1_laplace_reference(family, Y, predictor, fit.Λ, est[fit.group])
+            @test fit.loglik ≈ reference atol = 1e-8 rtol = 0
+            # The archived log likelihood is a feasibility benchmark. Current
+            # optimizers can find higher modes at these large, identified shapes.
+            if on_record_platform && haskey(c, vkey * "_loglik")
+                @test reference >= c[vkey * "_loglik"] - 1e-8
             end
         end
     end

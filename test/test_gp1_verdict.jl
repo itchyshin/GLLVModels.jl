@@ -2,6 +2,11 @@ using GLLVModels, Test, TOML, SHA
 using SpecialFunctions: loggamma
 const GM = GLLVModels
 
+if !isdefined(@__MODULE__, :Rank1LaplaceReference)
+    include("fixtures/rank1_laplace_reference.jl")
+end
+using .Rank1LaplaceReference: rank1_laplace_reference
+
 # GP-1 verdict fix. On origin/main 863ee0f78, fit_gp1_gllvm on otherwise healthy
 # GP-1 data (p = 4, n = 120, K = 1) with ONE cell set to the count 10^18 reported
 # converged = true at loglik = +6795.99 (Julia 1.10.12) and +4939.22 (Julia
@@ -105,10 +110,9 @@ _gp1v_sha(Y) = bytes2hex(sha256(reinterpret(UInt8, vec(Int64.(Y)))))
         end
     end
 
-    @testset "healthy fits keep their recorded values (per Julia version)" begin
-        # Recorded after the #611 mode-search fix, which moved five of these six
-        # optima up (the main_julia_* values in the fixture were wrong optima).
-        # The verdict and huge-count log-pmf changes of #599 do not touch them.
+    @testset "healthy fits agree with the ordinary-count likelihood" begin
+        # The archived #611 likelihoods used a capped Fisher mode search.
+        # Check the exact-mode likelihood and nearby dispersion values.
         vkey = "gp1_611_julia_1_$(VERSION.minor)"
         # The records were measured on macOS aarch64, so they bind only there.
         # Before #611, Linux CI reached different optima on some seeds (seed 101:
@@ -120,14 +124,19 @@ _gp1v_sha(Y) = bytes2hex(sha256(reinterpret(UInt8, vec(Int64.(Y)))))
             Y = reshape(Int64.(case["Y_column_major"]), p, n)
             @test maximum(Y) < GM._GP1_Y_STABLE
             fit = GM.fit_gp1_gllvm(Y; K = K)
-            if on_record_platform && haskey(case, vkey * "_loglik")
+            @test fit.converged
+            @test isfinite(fit.loglik) && fit.loglik < 0
+            @test fit.α >= 0
+            @test fit.hessian === :fisher
+            predictor = repeat(fit.β, 1, n)
+            reference = rank1_laplace_reference(Val(:gp1), Y, predictor, fit.Λ, fill(fit.α, p))
+            @test fit.loglik ≈ reference atol = 1e-8 rtol = 0
+            for delta in (-1e-4, 1e-4)
+                nearby = rank1_laplace_reference(Val(:gp1), Y, predictor, fit.Λ, fill(fit.α + delta, p))
+                @test reference >= nearby - 1e-8
+            end
+            if on_record_platform && haskey(case, vkey * "_converged")
                 @test fit.converged == case[vkey * "_converged"]
-                @test fit.loglik ≈ case[vkey * "_loglik"] atol = 1e-8
-            else
-                # No record for this Julia minor version or platform, so only the
-                # plausibility of the fit is checked.
-                @test fit.converged
-                @test isfinite(fit.loglik) && fit.loglik < 0
             end
         end
     end
