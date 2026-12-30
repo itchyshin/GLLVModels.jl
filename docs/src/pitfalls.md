@@ -43,6 +43,15 @@ For the **per-species residual** Gaussian model
 condition; requiring `K < p` there is a warm-start limit, not this identifiability
 bound. `fit_gaussian_pervar_gllvm` rejects inadmissible `K` before fitting.
 
+**`K = p` in the shared-residual model.** `fit_gaussian_gllvm` accepts `K = p`, but
+`Λ` and `σ_eps` are then not separately identified. With `p` factors `Λ Λᵀ` can take
+up any part of `σ_eps² I`, so every `σ_eps` from 0 up to the square root of the
+smallest eigenvalue of the fitted `Σ = Λ Λᵀ + σ_eps² I` gives the same
+log-likelihood, and `converged = true` does not say otherwise. Do not interpret
+`σ_eps`, the loadings or a split of variance into shared and residual parts from
+such a fit. `K = p − 1` already fits any positive-definite `Σ`, with `σ_eps²` equal
+to its smallest eigenvalue.
+
 ## Check convergence
 
 `fit_gaussian_gllvm` warm-starts from PPCA and usually converges in a step or

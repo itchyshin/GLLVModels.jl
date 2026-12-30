@@ -505,6 +505,11 @@ zero too, but the species effect is constant across sites, so large trait means
 are part of the signal: there is no warning, and one intercept per trait would
 absorb that effect. `fit_gllvm` with `Σ_phy` estimates one common intercept instead.
 
+`K` may be at most `p`. At `K = p` the loadings and the residual SD `σ_eps` are not
+separately identified: `σ_eps` can be anywhere from 0 to the square root of the smallest
+eigenvalue of `Λ Λᵀ + σ_eps² I` with the same log-likelihood (refs #2326). `K = p - 1`
+already fits any positive-definite covariance.
+
 Optional extensions:
 - J2-A-WD: `K_W::Integer = 0` (W-tier rank), `has_diag::Bool = false`
   (per-trait diagonal RE `σ²_B`, `σ²_W`). The W-tier scores are shared by all
