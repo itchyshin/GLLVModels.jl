@@ -66,3 +66,15 @@ end
         end
     end
 end
+
+# The relation above can hold by chance on a platform where no seed stalls. A `g_tol`
+# that finite differences cannot reach makes Optim stop on a no-progress step on every
+# platform: that stop must not be reported as convergence.
+@testset "#505 NB1 grouped-cov: an unmet g_tol is not convergence" begin
+    for seed in (101, 102)
+        Y, X = _nb1cov505_fixture(seed)
+        fit = GLLVModels.fit_nb1_gllvm_grouped_cov(Y; X = X, K = 2, group = collect(1:5),
+                                                   g_tol = 1e-12)
+        @test (seed, fit.converged) == (seed, false)
+    end
+end
