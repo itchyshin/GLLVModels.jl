@@ -152,6 +152,30 @@ function extract_latent_scores(fit::PoissonFit; level=:unit, format::Symbol=:nat
 end
 
 """
+    extract_ordination(fit::PoissonFit; level = :unit, component = :total,
+                       format = :matrix, response_names = nothing, unit_names = nothing)
+
+Read the saved conditional unit modes and fitted response loadings from a
+Poisson quadrature fit. The loadings-only model has zero mean scores, so
+`:total` and `:innovation` return the same modes. Pass the response and unit
+labels in fitted order, or use `format = :native` for plain matrices.
+"""
+function extract_ordination(fit::PoissonFit; level=:unit, component=:total,
+                            format::Symbol=:matrix, response_names=nothing, unit_names=nothing)
+    part = _sigma_choice(component, "component", ("total", "innovation", "mean"))
+    format in (:native, :matrix) || throw(ArgumentError("Use format = :native or :matrix."))
+    fitted_scores = getLV(fit; level, format=:matrix, unit_names)
+    fitted_scores === nothing && return nothing
+    row_id = copy(fitted_scores.rownames)
+    labels = _bridge_prediction_names(response_names, size(fit.Λ, 1), "trait")
+    values = part == "mean" ? zeros(size(fitted_scores)) : Matrix(fitted_scores)
+    axes_names = fitted_scores.colnames
+    scores = _replicated_score_matrix(values, copy(row_id), axes_names, format)
+    loadings = _replicated_score_matrix(copy(fit.Λ), labels, axes_names, format)
+    return (; scores, loadings, row_id)
+end
+
+"""
     extract_latent_scores(simulation; level = :unit, format = :native)
 
 Return the generating scores from `simulate_site_trait`. Use `:unit` for

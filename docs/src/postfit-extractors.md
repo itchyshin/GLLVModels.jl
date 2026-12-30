@@ -35,10 +35,21 @@ original unit labels:
 
 ```julia
 scores = getLV(fit; format = :matrix, unit_names = units)
+ordination = extract_ordination(fit; unit_names = units, response_names = responses_in_order)
 ```
 
-The R fit already stores its unit labels, so `getLV(fit)` returns a
-named matrix. Compare unit labels and align loading signs before
+The ordination returns the unit modes and response loadings together.
+The model has zero mean scores, so its total and innovation scores
+agree. To read the zero component, use `component = :mean`.
+
+The R fit already stores its unit and response labels:
+
+```r
+scores <- getLV(fit)
+ordination <- extract_ordination(fit)
+```
+
+Compare unit labels and align loading signs before
 comparing scores across languages. A fully unmeasured retained unit
 has a zero mode. The quadrature fit supplies point modes and refuses
 a request for score standard errors.

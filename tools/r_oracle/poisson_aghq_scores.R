@@ -27,5 +27,22 @@ for (scenario in c("complete", "masked")) {
                       loading=rep(fit$report$Lambda_B[1, 1], nrow(scores)))
     write.table(out, file.path(args[2], paste0(scenario, "-scores.tsv")),
                 sep="\t", row.names=FALSE, quote=FALSE)
+    total <- extract_ordination(fit)
+    innovation <- extract_ordination(fit, component="innovation")
+    means <- extract_ordination(fit, component="mean")
+    stopifnot(identical(total, innovation), identical(total$scores, scores),
+              identical(total$row_id, rownames(scores)), all(means$scores == 0),
+              identical(total$loadings, means$loadings),
+              is.null(extract_ordination(fit, level="unit_obs")))
+    conditional <- predict(fit, type="link")
+    fixed <- predict(fit, type="link", re_form=~0)
+    site <- match(as.character(conditional$unit), total$row_id)
+    trait <- match(as.character(conditional[[fit$trait_col]]), rownames(total$loadings))
+    stopifnot(!anyNA(site), !anyNA(trait),
+              max(abs(conditional$est - fixed$est - scores[site, 1] *
+                      total$loadings[trait, 1]), na.rm=TRUE) < 1e-12)
+    write.table(data.frame(response=rownames(total$loadings), loadings=total$loadings[,1]),
+                file.path(args[2], paste0(scenario, "-loadings.tsv")), sep="\t",
+                row.names=FALSE, quote=FALSE)
     cat("Score uncertainty refusal:", se_result, "\n")
 }
