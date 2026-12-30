@@ -281,19 +281,17 @@ function _gaussian_reml_negloglik_and_grad!(G::AbstractVector, y::AbstractMatrix
 end
 
 """
-    fit_gaussian_reml(y, X; K, algorithm=:lbfgs, g_tol=1e-6, iterations=500) -> GaussianREMLFit
+    fit_gaussian_reml(y, X; K, algorithm=:ai_reml, g_tol=1e-6, iterations=500) -> GaussianREMLFit
 
 Fit a Gaussian GLLVM by REML over `[vec(Λ); log σ_eps]` (the fixed effects `β` are
 profiled out via GLS each step, so they are not optimised parameters). `y` is `p×n`;
 `X` the `p×n×q` fixed-effect design (include an intercept column to REML-adjust for
-trait means). Warm start = OLS `β` → PPCA on the residuals. HagerZhang line search
-with analytic Woodbury gradient.
+trait means). Warm start = OLS `β` → PPCA on the residuals.
 
 `algorithm` chooses how the REML criterion is maximised, not what is estimated. Both searches
 find a local maximum; with few sites there can be several.
 
-- `:lbfgs` (default): L-BFGS with the analytic gradient.
-- `:ai_reml`: average-information REML. Steps use the average of the observed and expected
+- `:ai_reml` (default): average-information REML. Steps use the average of the observed and expected
   information. If every trait has its own coefficients for the same site-level design (for
   example trait intercepts only), the optimum has a closed form and no search is run. If the
   search cannot finish, L-BFGS takes over and `fallback_used` records it; if that fails too,
@@ -301,9 +299,10 @@ find a local maximum; with few sites there can be several.
   fallback; convergence means a predicted gain in log-likelihood of at most `1e-9`
   (`1e-14` times the log-likelihood if that is larger) at a point that is not a saddle. Traits
   on very different scales (a factor of 1000 or more) are slow and may not converge.
+- `:lbfgs`: L-BFGS with a HagerZhang line search and the analytic gradient.
 """
 function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask = nothing, K::Integer,
-        algorithm::Symbol = :lbfgs, g_tol::Real = 1e-6, iterations::Integer = 500)
+        algorithm::Symbol = :ai_reml, g_tol::Real = 1e-6, iterations::Integer = 500)
     algorithm in (:lbfgs, :ai_reml) || throw(ArgumentError(
         "fit_gaussian_reml: algorithm must be :lbfgs or :ai_reml; got :$algorithm"))
     _refuse_mask_route("fit_gaussian_reml", mask)

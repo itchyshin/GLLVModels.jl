@@ -1,0 +1,2 @@
+- **`fit_gaussian_reml` now searches by AI-REML by default (refs #2172).** The model and the REML criterion are unchanged; only the search differs. Ask for the earlier search with `algorithm = :lbfgs`.
+  The bridge's Gaussian `reml = true` route uses the new default too. `g_tol` now matters only when L-BFGS has to finish a fit, and `iterations` counts AI-REML steps (0 when the answer has a closed form).
