@@ -35,7 +35,7 @@ end
 
 """
     predict(fit::GllvmFit; newdata = nothing, type = :response, re_form = :all,
-            format = :native, se_fit = false)
+            format = :native, se_fit = nothing, var"se.fit" = nothing)
 
 Predict from an ordinary long Gaussian formula fit made with
 `keep_data = true`. With no `newdata`, predictions follow the original

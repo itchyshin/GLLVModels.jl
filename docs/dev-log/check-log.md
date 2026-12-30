@@ -23689,3 +23689,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: completed the ordinary nested Poisson profile continuation from 2ebd3eacd. All 206 focused Julia checks passed. The two R builds regenerate identical profile references. The strict inventory has 1,440 scoped cases on all 284 keys. See after-task `2026-12-29-nested-poisson-aghq-profile.md`.
 
 2026-12-29: the integrated run found a name collision in the retained Poisson tests and an accidental change to the missing-`y` exception for Laplace Poisson `predict` and `fitted`. Qualifying `GLLVModels.terms` passed 72 shared-session checks. Restoring `UndefKeywordError(:y)` passed 19 grouped-model documentation checks, 52 public Poisson quadrature checks, and three positive-definiteness checks. See after-task `2026-12-29-final-poisson-regressions.md`.
+
+2026-12-29: the same integrated run found 19 omitted keywords in the public prediction, residual and simulation help signatures. The signatures now follow their methods. The existing test passed 398 keyword checks and 134 mask, offset and signature checks.

@@ -294,11 +294,13 @@ function simulate(fit::GaussianSourcesFit, count=nothing; nsim=nothing, seed=not
 end
 
 """
-    predict(fit::PenalizedGaussianSourcesFit, [newdata]; kwargs...)
+    predict(fit::PenalizedGaussianSourcesFit, [newdata];
+            se_fit = nothing, var"se.fit" = nothing, kwargs...)
 
 Return the Gaussian source point predictions at the prior-penalized
 estimate. Use `format = :table` for labelled predictions on a quoted
-formula fit, or `re_form = :zero` for fixed means.
+formula fit, or `re_form = :zero` for fixed means. Prediction standard
+errors requested through either keyword are unavailable.
 """
 function predict(fit::PenalizedGaussianSourcesFit, args...;
                  se_fit=nothing, var"se.fit"=nothing, kwargs...)

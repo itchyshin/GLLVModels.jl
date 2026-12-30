@@ -1618,7 +1618,8 @@ end
 
 """
     predict(object::WideGaussianFit{GllvmFit}; type = :response, re_form = :all,
-            format = :native, newdata = nothing, se_fit = false)
+            format = :native, newdata = nothing,
+            se_fit = nothing, var"se.fit" = nothing)
 
 Predict the retained training responses from a wide Gaussian fit with
 `latent(..., unique = false)`. Rows follow the response order in
@@ -2281,7 +2282,8 @@ end
 """
     simulate(object::WideGaussianFit{GllvmFit}; nsim = 1,
              condition_on_RE = nothing, format = nothing, rng = nothing,
-             rule = :native, seed = nothing, newdata = nothing, mask = nothing)
+             rule = :native, seed = nothing, newdata = nothing, mask = nothing,
+             level_order = nothing, loading_signs = nothing)
 
 Simulate the retained training units from a wide Gaussian fit with
 `latent(..., unique = false)`. The native default draws new latent scores

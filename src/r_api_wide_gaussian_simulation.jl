@@ -178,7 +178,8 @@ end
 
 """
     simulate(fit::GllvmFit; nsim=1, seed=nothing, condition_on_RE=false,
-             rng=nothing, level_order=nothing, loading_signs=nothing, newdata=nothing)
+             rng=nothing, level_order=nothing, loading_signs=nothing,
+             rule=:gllvmtmb, newdata=nothing)
 
 Draw fitted rows of a retained ordinary long Gaussian formula fit. The native
 R rule uses one matrix column per draw and stores masked responses as

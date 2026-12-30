@@ -1,6 +1,10 @@
 """
-    simulate(fit::PoissonFit; nsim = 1, seed = nothing, condition_on_RE = false,
-             format = :matrix, rule = :gllvmtmb, ...)
+    simulate(fit::PoissonFit; y = nothing, rule = :gllvmtmb, nsim = 1,
+             seed = nothing, rng = nothing, condition_on_RE = (rule === :gllvmtmb_julia),
+             format = (rule === :gllvmtmb_julia ? :r_matrix : :matrix),
+             newdata = nothing, mask = nothing, response_names = nothing,
+             unit_names = nothing, row_order = nothing, level_order = nothing,
+             loading_signs = nothing)
 
 Simulate responses from a saved Poisson quadrature fit. Marginal draws
 redraw the unit scores. Set `condition_on_RE = true` to use the fitted

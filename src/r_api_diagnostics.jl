@@ -146,7 +146,8 @@ end
 
 """
     residuals(fit::GaussianSourcesFit; type=:randomized_quantile,
-              scale=:normal, response=nothing, trait=nothing, seed=nothing)
+              scale=:normal, response=nothing, trait=nothing, seed=nothing,
+              nsim=nothing, ndraws=nothing, condition_on_RE=true)
 
 Report exact Gaussian CDF residuals on the training rows of a quoted
 relationship or kernel fit. The residuals use the conditional training
