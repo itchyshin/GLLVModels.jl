@@ -23648,3 +23648,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: The retained long Gaussian unit-diagonal fit now supplies the same named point covariance and comparison tables as the wide formula. Both R builds, paired keyed reports, and the new package regression passed. See after-task `2026-12-29-covariance-comparison-layouts.md`.
 
 2026-12-29: The COM-Poisson blocked rank guide now starts from wide or keyed repeated long data. Both R builds and 29 Julia checks verify the same 70 measured counts, both folds and refit. The direct long formula is refused in both engines. See after-task `2026-12-29-compoisson-repeated-long-layout.md`.
+
+2026-12-29: Rank-one Poisson with 15-node quadrature now has paired conditional residual and Q–Q evidence. Both R builds and 34 Julia assertions passed on complete and masked data. The CDF bound gap was below 1.67e-6. See after-task `2026-12-29-poisson-aghq-diagnostics.md`.

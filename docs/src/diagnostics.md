@@ -134,6 +134,12 @@ for the residual, Q–Q and rootogram calls. These diagnostic tables cover
 unit-weight log-link Poisson fits. The reported health check is the
 Julia convergence verdict.
 
+For a rank-one Poisson fit with adaptive Gauss–Hermite quadrature, the
+same Q–Q call uses conditional rates at the fitted latent modes. Missing
+responses occupy rows in the residual table and are excluded from the
+plot. Julia and R use their own random streams, so compare their CDF
+bounds or reference quantiles when checking agreement for a given seed.
+
 `confint_inspect` reports per-term profile-likelihood diagnostics; it does
 not wire in bootstrap CIs or render R's comparison plot.
 
