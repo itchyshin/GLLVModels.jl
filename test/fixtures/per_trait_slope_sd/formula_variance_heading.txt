@@ -1,0 +1,5 @@
+Wald (log-scale) intervals on augmented random-slope
+variances (`total_sd` stays on the SD scale). These are
+recovery-only, UNCALIBRATED intervals --
+repeated-sampling coverage has not been measured for this estimand,
+for any family. Consult the package's current limitations for

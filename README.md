@@ -51,6 +51,8 @@ shows how to inspect both layouts with interval, heatmap, and ellipse views.
 The [phylogenetic profile example](docs/src/gllvmtmb-parity.md#paired-phylo-diagonal-profile)
 fits both layouts and draws the likelihood-ratio curve and interval for the
 diagonal phylogenetic share.
+The [diagonal random-slope guide](docs/src/derived-confidence-intervals.md#diagonal-slopes-by-response)
+shows the paired wide and long formulas and the slope SD and variance reports.
 The [formula ridge path](docs/src/gllvmtmb-parity.md#paired-formula-ridge-path)
 compares Gaussian loadings across penalty scales.
 

@@ -899,6 +899,14 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
         return _fit_quoted_single_kernel(formula.args[2], parts, data, independent_cluster;
             unit, response, kernel_env, kernel_labels, kwargs...)
     end
+    diagonal_slope = family isa Normal ? _quoted_per_trait_slope_terms(formula) : nothing
+    if diagonal_slope !== nothing
+        ismissing(disp_group) && offset === nothing && weights === nothing &&
+            isempty(kernel_env) && kernel_labels === nothing &&
+            all(key -> key in (:trait, :unit_obs, :se, :iterations, :g_tol), keys(kwargs)) ||
+            throw(ArgumentError("Diagonal Gaussian slopes use unweighted complete data and ML."))
+        return _fit_quoted_per_trait_slope(diagonal_slope, data; unit, response, kwargs...)
+    end
     if family isa Normal && _has_gaussian_unit_covariance_formula(formula, :indep)
         crossed = _wide_gaussian_cluster_terms(formula)
         if crossed !== nothing

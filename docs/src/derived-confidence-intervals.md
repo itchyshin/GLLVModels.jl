@@ -110,6 +110,42 @@ returning a bogus interval.
 term, `sqrt(Σ_b[k,k])`, for `GaussianRandomSlopeFit` — the correlated,
 multi-slope generalisation of R's single-slope `slope_sd_ci()`.
 
+### Diagonal slopes by response
+
+Use this Gaussian model when each response has its own independent
+unit-intercept and slope SDs. The shared residual SD is fitted by maximum
+likelihood. For the wide example, each row is one observation with
+columns `unit`, `x`, `t1`, `t2`, and `t3`. For the long example, put
+one measured `value` on each row with its `response`, `unit`, and `x`.
+The grouped predictor design must be shared across the responses.
+
+```julia
+wide_fit = gllvm(:(responses(t1, t2, t3) ~ 1 + indep(1 + x | unit)),
+                 wide; unit = :unit)
+long_fit = gllvm(:(value ~ 0 + response + indep(1 + x | unit)),
+                 long; response = :response, unit = :unit)
+display(slope_sd_ci(wide_fit; level = 0.90))
+slope_sd_ci(long_fit; level = 0.90, scale = :variance)
+```
+
+The pinned R fit uses the compatibility spelling `unique` for the
+augmented intercept-and-slope term. Its `indep` wrapper refuses this
+design.
+
+```r
+wide_fit <- gllvmTMB(responses(t1, t2, t3) ~ 1 + unique(1 + x | unit),
+                     data = wide, unit = "unit")
+long_fit <- gllvmTMB(value ~ 0 + response + unique(1 + x | unit),
+                     data = long, response = "response", unit = "unit")
+print(slope_sd_ci(wide_fit, level = 0.90))
+slope_sd_ci(long_fit, level = 0.90, scale = "variance")
+```
+
+The formula report has one row per response for the slope on `x`.
+The variance view squares the estimate and interval endpoints.
+`total_sd` stays on the SD scale. Inspect `status` before interpreting
+bounds. The display labels these intervals uncalibrated.
+
 ```@docs
 standardized_loading_wald_ci
 raw_loading_wald_ci
@@ -123,6 +159,8 @@ TwoLevelRepeatabilityProfileWithdrawn
 profile_ci_total_variance
 profile_ci_phylo_signal
 slope_sd_ci
+fit_per_trait_random_slope_gaussian
+PerTraitRandomSlopeFit
 ```
 
 See also: [Confidence intervals](confidence-intervals.md) ·

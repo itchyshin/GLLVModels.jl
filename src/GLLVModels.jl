@@ -197,6 +197,7 @@ include("confint_derived.jl")            # derived quantities (Σ_y, communality
 include("loading_profile_confirmatory.jl") # D3 Stage 1 confirmatory loading_profile export
 include("flag_unreliable_loadings.jl")    # flag_unreliable_loadings: gllvmTMB twin on confirmatory fits
 include("confint_derived_wald.jl")       # transformed-Wald CIs for bounded derived quantities
+include("per_trait_random_slope.jl")
 # Cross-family latent-scale link-implicit residual table + non-Gaussian
 # sigma_y_site/communality/correlation extractors. After postfit.jl (needs the
 # family fit structs + predict) and confint_derived.jl (the Gaussian generics it
@@ -325,6 +326,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        confirmatory_lambda, suggest_lambda_constraint, suggest_lambda_constraints,
        profile_ci_total_variance, profile_ci_phylo_signal,
        slope_sd_ci, standard_errors,
+       fit_per_trait_random_slope_gaussian, PerTraitRandomSlopeFit,
        latent_score_sd, getREsd, bootstrap_Sigma, bootstrap_Sigma_r, BootstrapSigmaR, tmbprofile_wrapper, profile_targets, profile_curve_targets,
        profile_phylo_signal,
        ppca_init, em_fa,
@@ -480,6 +482,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        ridge_path, GllvmRidgePath
 
 include("r_api.jl")
+include("r_api_per_trait_slope.jl")
 include("r_api_gaussian_source_predict.jl")
 include("r_api_fit_display.jl")
 
