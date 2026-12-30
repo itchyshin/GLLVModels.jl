@@ -144,11 +144,14 @@ end
     Yn = copy(Yo); Yn[2, :] .= 0.7 .+ 1e-6 .* Yn[2, :]                   # a small but real σ
     # The first three are not collapsed, but they are not reported as converged either: the
     # stationarity test (refs #505) finds a point nearby that is higher by 0.002 to 0.04, over
-    # its threshold of 0.001.
+    # its threshold of 0.001. Each has a site where the observed curvature is nearly singular
+    # (smallest eigenvalue below 0.01), and since #2328 the fit says so and names
+    # hessian = :fisher. That is the only warning: they are still not called collapsed.
     for fit in (() -> fit_studentt_gllvm(ordinary(16, 5, 100); K = 1),
                 () -> fit_studentt_gllvm(ordinary(19, 5, 30); K = 1),
                 () -> fit_studentt_gllvm(ordinary(32, 5, 30); K = 1))
-        g = @test_logs fit()
+        g = @test_logs (:warn, r"nearly singular.*hessian = :fisher") fit()
+        @test !g.converged
         @test isfinite(g.loglik) && minimum(g.σ) > 0.05
     end
     for fit in (() -> fit_studentt_gllvm(Yc; K = 1, nu = 4.0),       # shared σ, one constant trait
