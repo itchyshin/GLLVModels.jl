@@ -291,6 +291,56 @@ function _grouped_laplace_mode(fams::AbstractVector, y::AbstractVector,
     return z
 end
 
+# Shape contract of the grouped kernels. The per-site loops take `@inbounds` column views of
+# `mask` and `offset`, so a matrix with fewer columns than `Y` was read past its end: the
+# result was a finite value that could differ from one call to the next. A length-1 `β` was
+# broadcast as one shared intercept. Refused here instead, before any site is evaluated.
+function _check_grouped_shapes(caller::AbstractString, Y::AbstractMatrix, Λ::AbstractMatrix,
+                               β::AbstractVector; mask = nothing, offset = nothing)
+    p = size(Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "$caller: Y has $(size(Y, 1)) rows (traits) but Λ has $p"))
+    length(β) == p || throw(DimensionMismatch(
+        "$caller: β has length $(length(β)) but Λ has $p rows (traits)"))
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "$caller: mask is $(size(mask)); Y is $(size(Y)). `mask` must have the shape of Y " *
+        "(traits × units, true = observed)."))
+    offset === nothing || size(offset) == size(Y) || throw(DimensionMismatch(
+        "$caller: offset is $(size(offset)); Y is $(size(Y))"))
+    return nothing
+end
+
+# Trait count of a grouped fit, after checking that `Y` has one row per fitted trait (more
+# rows used to be a raw BoundsError on `fit.group`).
+function _grouped_fit_rows(fit, Y::AbstractMatrix, caller::AbstractString)
+    p = size(fit.Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "$caller: Y has $(size(Y, 1)) rows (traits) but the fit has $p"))
+    return p
+end
+
+# The same check for the design array of a grouped covariate fit: `X` is (p, n, q).
+function _check_grouped_X(caller::AbstractString, Y::AbstractMatrix, X::AbstractArray{<:Real, 3})
+    p, n = size(Y)
+    size(X, 1) == p && size(X, 2) == n ||
+        throw(DimensionMismatch("$caller: X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
+    return nothing
+end
+
+# The dispersion vector of a grouped kernel: one finite, positive entry per trait. An `Inf`
+# gave NaN or -Inf, and a zero, negative or NaN entry was a raw DomainError from the density.
+# The fitters pass `exp(θ)`; a trial point whose exp overflows reaches this check as an
+# ArgumentError, which their objectives catch with the other kernel failures (their `try`
+# blocks return the failure value for any exception).
+function _check_grouped_dispersion(caller::AbstractString, d::AbstractVector, name::AbstractString)
+    @inbounds for t in eachindex(d)
+        x = d[t]
+        (x isa Real && isfinite(x) && x > 0) || throw(ArgumentError(
+            "$caller: $name must be finite and positive at every trait; $name[$t] = $x"))
+    end
+    return nothing
+end
+
 # getLV must return the z at which the fit's Laplace objective was evaluated. Families
 # whose likelihood kernel has its own mode chain (NB2, NB1, Gamma, Beta) reuse it; where
 # that chain fails (the likelihood returned -Inf there) keep the generic kernel's z.
@@ -307,6 +357,28 @@ function _grouped_getLV_mode(fams, y, n, Λ, β, link; mask = nothing, offset = 
     return ok ? z : _grouped_laplace_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
 end
 
+# Post-fit calls accept the `Y` with `missing` that the fitter accepted: the mask is derived
+# from `missing` (combined with an explicit `mask`, as `_resolve_obs_mask_cells` does for the
+# fitters), and each `missing` cell is replaced by `placeholder`, a value inside the family's
+# support. Returns `(Y, mask)`; a `Y` without `missing` is returned untouched with `mask` as given.
+function _postfit_observed(Y::AbstractMatrix, mask, placeholder)
+    any(ismissing, Y) || return Y, mask
+    msk = _resolve_obs_mask_cells(mask, Y)
+    return _sanitize_unobserved(Y, msk, placeholder), msk
+end
+
+# The count fitters also take whole numbers stored as floats (`Integer.(Y)` once the
+# unobserved cells are replaced). Post-fit calls read `Y` the same way. An integer `Y`
+# is untouched.
+function _postfit_counts(Y::AbstractMatrix, mask, caller::AbstractString)
+    Y, mask = _postfit_observed(Y, mask, 0)
+    eltype(Y) <: Integer && return Y, mask
+    Yobs = _sanitize_unobserved(Y, mask, 0)
+    all(isinteger, Yobs) ||
+        throw(ArgumentError("$caller: the counts in `Y` must be whole numbers"))
+    return Integer.(Yobs), mask
+end
+
 function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
         link::Link, fams::AbstractVector; N = nothing, rotate::Bool = true,
         mask = nothing, offset = nothing)
@@ -314,6 +386,7 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
     length(fams) == p || throw(ArgumentError("length(fams)=$(length(fams)) must equal p=$p"))
     Nm = N === nothing ? ones(Int, p, n) : N
     size(Nm) == (p, n) || throw(ArgumentError("N must have size $(p)×$(n); got $(size(Nm))"))
+    _check_grouped_shapes("getLV", Y, Λ, β; mask = mask, offset = offset)
     K = size(Λ, 2)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
@@ -360,6 +433,8 @@ function nb_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatri
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(rvec) == p || throw(ArgumentError("length(rvec)=$(length(rvec)) must equal p=$p"))
+    _check_grouped_shapes("nb_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("nb_grouped_marginal_loglik_laplace", rvec, "rvec")
     N = ones(Int, size(Y))
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
     acc = 0.0
@@ -431,10 +506,61 @@ _dispersion_group_lower_boundary(dvec::AbstractVector{<:Real}) =
 # likelihood is flat in that direction and the large shape is a boundary the user should
 # be told about. This stays separate from `dispersion_boundary` (which is lower-end only
 # for Gamma since 2026-09-29, because a large α is identified when the data really are
-# near-deterministic) and never changes `converged`. The 1e5 cut sits below the 3.7e5
+# near-deterministic) and does not change `converged` (above 1e12 see below). The 1e5 cut sits below the 3.7e5
 # case and well above the shapes of ordinary fits (a CV under 0.4%).
 const _GAMMA_SHAPE_UPPER_WARN = 1e5
 _gamma_shape_upper(α::AbstractVector{<:Real}) = Bool[a > _GAMMA_SHAPE_UPPER_WARN for a in α]
+
+# A Gamma shape or Beta precision that ran away (#1451): above the bound of the shared-shape
+# fitters (`_disp_bound_verdict`), far above the 1e8 that real data can identify. It happens when
+# the responses of a group have no spread, or when the latent variables fit them exactly; the
+# likelihood then has no maximum in that direction. The numbers are kept and `converged` is false.
+const _GROUPED_SHAPE_RUNAWAY = 1e12
+
+function _grouped_runaway_verdict(conv::Bool, caller::AbstractString, name::AbstractString,
+                                  values::AbstractVector{<:Real})
+    groups = findall(>(_GROUPED_SHAPE_RUNAWAY), values)
+    conv && !isempty(groups) || return conv
+    @warn string(caller, ": ", name, " ran past ", _GROUPED_SHAPE_RUNAWAY, " for group(s) ",
+        groups, " (largest ", round(maximum(values); sigdigits = 3), "), so the likelihood has ",
+        "no maximum there: these responses have almost no spread, or the latent variables fit ",
+        "them exactly. The estimates are kept and the fit is reported as not converged. A ",
+        "smaller K or one ", name, " for several traits (`group`) may help.")
+    return false
+end
+
+# Verdict of a grouped Gamma fit. A stop on "no change" is tested for a real optimum (refs #505),
+# except when a shape ran past the bound above: that test nearly always refuses such a fit, and
+# would do so without a word, before `_grouped_runaway_verdict` can say why and leave its note for
+# `select_lv`, and in the bootstrap refits, which keep a runaway shape. The runaway rule alone
+# judges those fits (#1451).
+_gamma_grouped_verdict(res, negll, α::AbstractVector{<:Real}) =
+    any(>(_GROUPED_SHAPE_RUNAWAY), α) ? _fit_verdict(res) : _fit_verdict(res, negll)
+
+# Do the traits of the groups that ran away have a likelihood with an upper bound? Yes when the
+# latent variables fit them exactly, no when they have no spread (`_zero_residual_bounded`, on
+# the link scale). `values` holds the fitted shape or precision of each group.
+function _note_grouped_runaway(fit, values, Y; mask = nothing)
+    traits = findall(t -> values[fit.group[t]] > _GROUPED_SHAPE_RUNAWAY, axes(Y, 1))
+    msk = _resolve_obs_mask(mask, Y)
+    seen(t, s) = msk === nothing || msk[t, s]
+    R = [seen(t, s) ? linkfun(fit.link, float(Y[t, s])) -
+             (fit.offset === nothing ? 0.0 : fit.offset[t, s]) - fit.β[t] : 0.0
+         for t in traits, s in axes(Y, 2)]
+    # On the link scale the size to compare with is 1, or the intercept when that is larger.
+    size_y = sqrt(size(Y, 2)) .* max.(1.0, abs.(fit.β[traits]))
+    # `β` is not the mean of an exactly fitted trait, so take out what is left of it.
+    for i in axes(R, 1)
+        cells = findall(s -> seen(traits[i], s), axes(Y, 2))
+        isempty(cells) || (R[i, cells] .-= mean(R[i, cells]))
+    end
+    _zero_residual_bounded(R, size_y) && _note_fit_at_limit()
+    return nothing
+end
+
+# The same fit with another `converged`.
+_with_converged(fit::T, conv::Bool) where {T} =
+    T((f === :converged ? conv : getfield(fit, f) for f in fieldnames(T))...)
 
 # refs #1451. On ordinary Gamma + X data the grouped covariate fit can drive one or
 # more shapes onto an interpolation ridge (α ~ 1e8 to 1e14). The outer gradient is
@@ -695,11 +821,15 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                N::Union{Nothing, AbstractMatrix} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
+    Y, mask = _postfit_counts(Y, mask, "getLV")
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
@@ -977,7 +1107,14 @@ struct NBGroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group Poisson-limit / degenerate flag (T14 F1)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+NBGroupedCovFit(β, γ, γ_fixed, Λ, r_group, group, link, loglik, converged, iterations, hessian,
+                dispersion_boundary) =
+    NBGroupedCovFit(β, γ, γ_fixed, Λ, r_group, group, link, loglik, converged, iterations,
+                    hessian, dispersion_boundary, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -1010,13 +1147,18 @@ end
     getLV(fit::NBGroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB2 dispersion.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
+    Y, mask = _postfit_counts(Y, mask, "getLV")
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -1400,6 +1542,8 @@ function beta_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMat
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
+    _check_grouped_shapes("beta_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("beta_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
     acc = 0.0
@@ -1423,7 +1567,7 @@ Result of [`fit_beta_gllvm_grouped`](@ref): intercepts `β` (length p), loadings
 `1e-6` (see `_dispersion_group_lower_boundary`), the near-Bernoulli
 maximal-variance limit. A large `φ` (the near-deterministic end) is identified by
 the data and is not flagged (2026-09-29); `converged` is forced `false` whenever
-any group is flagged, and is
+any group is flagged or its `φ` ran past `1e12` (#1451), and is
 `true` only when the optimizer's gradient criterion was met (#480).
 `offset` is the p×n training offset the fit was made with (`nothing` when the fit had
 none); [`getLV`](@ref) uses it by default.
@@ -1485,10 +1629,14 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::BetaGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
+    Y, mask = _postfit_observed(Y, mask, 0.5)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
@@ -1631,6 +1779,10 @@ set `hessian=:fisher` to retain the expected-information approximation.
 `β_init` (length p) and `Λ_init` (p×K) replace the default warm start when given,
 as in [`fit_nb_gllvm`](@ref); the per-group `φ` still starts at `φ₀ = 10`.
 
+A species that has its own precision and one response value in all its observed cells has no
+finite maximum-likelihood precision, so it is refused with an `ArgumentError`, with or without
+an `offset`. A group in which every species is constant is refused too.
+
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
 fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
 converged fits, with the same seeding and selection as `n_init` in
@@ -1638,9 +1790,16 @@ converged fits, with the same seeding and selection as `n_init` in
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
 """
-function fit_beta_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+function fit_beta_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1,
+        _flag_runaway::Bool = true, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_beta_gllvm_grouped: n_init must be at least 1; got $n_init"))
-    return _best_of_starts(_fit_beta_gllvm_grouped_start, Y, K, n_init, kwargs)
+    fit = _best_of_starts(_fit_beta_gllvm_grouped_start, Y, K, n_init, kwargs)
+    # Judged on the kept fit only, so that this check does not change which start is kept.
+    _flag_runaway || return fit
+    conv = _grouped_runaway_verdict(fit.converged, "fit_beta_gllvm_grouped", "the precision φ", fit.φ)
+    conv == fit.converged && return fit
+    _note_grouped_runaway(fit, fit.φ, Y; mask = get(kwargs, :mask, nothing))
+    return _with_converged(fit, conv)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_beta_gllvm_grouped` body).
@@ -1714,7 +1873,7 @@ precision `φ[group[t]]`. `dispersion_boundary` (length G, T14 F1, 2026-09-02)
 flags groups whose fitted `φ[g]` fell below `1e-6` (see
 `_dispersion_group_lower_boundary`; a large `φ` is identified and not flagged,
 2026-09-29); `converged` is forced `false` whenever any group
-is flagged, and is `true` only when the optimizer's gradient criterion was met (#480).
+is flagged or its `φ` ran past `1e12` (#1451), and is `true` only when the optimizer's gradient criterion was met (#480).
 """
 struct BetaGroupedCovFit
     β::Vector{Float64}
@@ -1729,7 +1888,14 @@ struct BetaGroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group near-Bernoulli (lower-end) flag (T14 F1)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+BetaGroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                  dispersion_boundary) =
+    BetaGroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                      dispersion_boundary, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -1762,13 +1928,18 @@ end
     getLV(fit::BetaGroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait Beta precision.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real},
+function getLV(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
+    Y, mask = _postfit_observed(Y, mask, 0.5)
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -1787,13 +1958,16 @@ optimizer's gradient criterion, and a run that stops without it gets the same
 restart as [`fit_beta_gllvm_grouped`](@ref) (warm start with `γ = 0` and every
 `φ = 1`, and the returned point; kept only if better by more than `1e-6`). Public / bridge default
 under X for Beta (twin API B). Keep `fit_gllvm_cov` for the shared-`φ` + X opt-in.
+A dispersion group in which every species is constant over its observed cells is refused, as
+in [`fit_beta_gllvm_grouped`](@ref).
 """
 function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         link::Link = LogitLink(), mask = nothing, γ_fixed = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_runaway::Bool = true)
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
@@ -1856,6 +2030,7 @@ function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 
     φ̂g = exp.(θ̂[(p + q + rr + 1):(p + q + rr + G)])
     boundary = _dispersion_group_lower_boundary(φ̂g)
     any(boundary) && @warn "Beta grouped-cov fit reached the per-group lower boundary (φ below 1e-6) for group(s) $(findall(boundary)); those groups' precision is at the near-Bernoulli limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
+    conv = _flag_runaway ? _grouped_runaway_verdict(conv, "fit_beta_gllvm_grouped_cov", "the precision φ", φ̂g) : conv
     return BetaGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, φ̂g, gidx, link,
                              loglik, conv && !any(boundary), iters, hessian, boundary)
 end
@@ -2020,6 +2195,8 @@ function gamma_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMa
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(αvec) == p || throw(ArgumentError("length(αvec)=$(length(αvec)) must equal p=$p"))
+    _check_grouped_shapes("gamma_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("gamma_grouped_marginal_loglik_laplace", αvec, "αvec")
     N = ones(Int, size(Y))
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
     acc = 0.0
@@ -2047,7 +2224,8 @@ flagged.
 `dispersion_upper` (length G, #864) is informational only: it marks groups whose fitted
 `α[g]` is above `1e5`, where the likelihood can be flat in the shape (on per-trait
 USairpollution `manu` stopped at 3.7e5 with the cancelling density, near 1e10 with the stable one, while gllvmTMB reaches 2.8e8). It comes with a
-warning, does not change `dispersion_boundary`, and never changes `converged`.
+warning and does not change `dispersion_boundary` or `converged`. Above `1e12` the shape ran
+away and `converged` is `false` (#1451).
 `offset` is the p×n training offset the fit was made with (`nothing` when the fit had
 none); [`getLV`](@ref) uses it by default.
 """
@@ -2116,10 +2294,14 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::GammaGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
+    Y, mask = _postfit_observed(Y, mask, 1.0)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     αvec = [fit.α[fit.group[t]] for t in 1:p]
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
@@ -2141,6 +2323,10 @@ row-means as intercepts + SVD of row-centred log-Y as loadings + a moderate per-
 `hessian=:observed` (the default) is the TMB Laplace curvature — a different
 objective; set `hessian=:fisher` to retain the expected-information approximation.
 
+A species that has its own shape and one response value in all its observed cells has no
+finite maximum-likelihood shape, so it is refused with an `ArgumentError`, with or without
+an `offset`. A group in which every species is constant is refused too.
+
 `Λ_init` (p×K) replaces the default warm-start loadings when given, as in
 [`fit_nb_gllvm_grouped`](@ref).
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
@@ -2151,9 +2337,16 @@ converged fits, with the same seeding and selection as `n_init` in
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
 `link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
-function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1,
+        _flag_runaway::Bool = true, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_gamma_gllvm_grouped: n_init must be at least 1; got $n_init"))
-    return _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs; reports_stall = true)
+    fit = _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs; reports_stall = true)
+    # Judged on the kept fit only, so that this check does not change which start is kept.
+    _flag_runaway || return fit
+    conv = _grouped_runaway_verdict(fit.converged, "fit_gamma_gllvm_grouped", "the shape α", fit.α)
+    conv == fit.converged && return fit
+    _note_grouped_runaway(fit, fit.α, Y; mask = get(kwargs, :mask, nothing))
+    return _with_converged(fit, conv)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_gamma_gllvm_grouped` body).
@@ -2228,9 +2421,9 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     boundary = _dispersion_group_lower_boundary(α̂g)
     any(boundary) && @warn "Gamma grouped-dispersion fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
-    any(upper) && @warn "Gamma grouped-dispersion fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
-    # A stop on "no change" is tested for a real optimum (refs #505).
-    loglik, conv, iters = _fit_verdict(res, negll)
+    any(upper) && maximum(α̂g) <= _GROUPED_SHAPE_RUNAWAY && @warn "Gamma grouped-dispersion fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
+    # A stop on "no change" is tested for a real optimum (refs #505), not past the runaway bound.
+    loglik, conv, iters = _gamma_grouped_verdict(res, negll, α̂g)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
     stalled[] = !conv && !any(boundary) &&
         _eta_cap_verdict(_fit_verdict(res)[2], link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
@@ -2251,6 +2444,8 @@ shape `α[group[t]]` (`Var = μ²/α`). `dispersion_boundary` (length G, T14 F1,
 2026-09-29); `converged` is forced `false` whenever any group is flagged.
 `dispersion_upper` (length G, #864) is informational only: it marks groups whose fitted
 `α[g]` is above `1e5`, where the likelihood can be flat in the shape. It comes with a
+warning and does not change `dispersion_boundary` or `converged`. Above `1e12` the shape ran
+away and `converged` is `false` (#1451).
 warning and does not change `dispersion_boundary`. A large shape that is still
 identified (near-deterministic data) leaves `converged` as the optimizer verdict.
 When a group with `α > 1e5` has near-zero curvature in `log α`, the shape is
@@ -2271,7 +2466,14 @@ struct GammaGroupedCovFit
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group extreme-overdispersion (lower-end) flag (T14 F1)
     dispersion_upper::Vector{Bool}   # per-group α > 1e5, informational only (#864)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+GammaGroupedCovFit(β, γ, γ_fixed, Λ, α, group, link, loglik, converged, iterations, hessian,
+                   dispersion_boundary, dispersion_upper) =
+    GammaGroupedCovFit(β, γ, γ_fixed, Λ, α, group, link, loglik, converged, iterations,
+                       hessian, dispersion_boundary, dispersion_upper, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -2308,27 +2510,35 @@ function _nparams(fit::GammaGroupedCovFit)
 end
 
 """
-    predict(fit::GammaGroupedCovFit, Y; ...) -> p×n matrix
+    predict(fit::GammaGroupedCovFit, Y; X = nothing, kwargs...) -> p×n matrix
 
-Refused when the fit estimated covariates: pass the same `(p, n, q)` design `X`
-as in the three-argument `predict(fit, Y, X)`.
+Keyword form of the three-argument `predict(fit, Y, X)`. Omitting `X` (or
+passing `X = nothing`) throws `ArgumentError`: this fit estimated fixed
+effects β; provide the same `X` to `getLV`, `predict`, `fitted`, or
+`residuals`. When `X` is supplied, delegates to `predict(fit, Y, X; kwargs...)`.
 """
-function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}; kwargs...)
-    throw(ArgumentError(
+function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}; X = nothing, kwargs...)
+    X === nothing && throw(ArgumentError(
         "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
+    return predict(fit, Y, X; kwargs...)
 end
 
 """
     getLV(fit::GammaGroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait Gamma shape.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real},
+function getLV(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
+    Y, mask = _postfit_observed(Y, mask, 1.0)
     αvec = [fit.α[fit.group[t]] for t in 1:p]
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -2345,7 +2555,8 @@ offset `O = Xγ` is passed into the grouped Laplace marginal. Default
 [`fit_gllvm_cov`](@ref) should force `hessian=:fisher`. Public / bridge default
 under X for Gamma (twin API B; decision 2026-08-03). Keep [`fit_gllvm_cov`](@ref)
 for the shared-`α` + X opt-in. Identity checks against shared cov should use
-`group = ones(Int, p)` (G=1).
+`group = ones(Int, p)` (G=1). A dispersion group in which every species is constant over its
+observed cells is refused, as in [`fit_gamma_gllvm_grouped`](@ref).
 `link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 A fitted shape above `1e5` still warns. If that large shape is unidentified
 (near-zero curvature in `log α`), the returned fit keeps its log-likelihood and
@@ -2356,7 +2567,8 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
         link::Link = LogLink(), mask = nothing, γ_fixed = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_runaway::Bool = true)
     _check_laplace_log_link_only(link, "fit_gamma_gllvm_grouped_cov", "Gamma grouped-dispersion")
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
@@ -2421,12 +2633,13 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     any(boundary) && @warn "Gamma grouped-cov fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
     any(upper) && @warn "Gamma grouped-cov fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
+    # A stop on "no change" is tested for a real optimum (refs #505), not past the runaway bound.
+    loglik, conv, iters = _gamma_grouped_verdict(res, negll, α̂g)
     unidentified = _gamma_cov_unidentified_upper(negll, θ̂, α̂g)
     any(unidentified) && @warn "Gamma grouped-cov fit has unidentified shape α for group(s) $(findall(unidentified)): α is above 1e5 and the Laplace log-likelihood is nearly flat in log α, so the shape is not a sharp estimate. The maximised log-likelihood is kept, and converged is false (refs #1451)." maxlog=1
-    # A stop on "no change" is tested for a real optimum (refs #505).
-    loglik, conv, iters = _fit_verdict(res, negll)
     conv = _eta_cap_verdict(conv, link, β̂, _build_offset(X_fit, γ̂_free); mask = msk,
                             caller = "fit_gamma_gllvm_grouped_cov")
+    conv = _flag_runaway ? _grouped_runaway_verdict(conv, "fit_gamma_gllvm_grouped_cov", "the shape α", α̂g) : conv
     return GammaGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, α̂g, gidx, link,
                               loglik, conv && !any(boundary) && !any(unidentified),
                               iters, hessian, boundary, upper)
@@ -2606,6 +2819,8 @@ function nb1_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatr
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
+    _check_grouped_shapes("nb1_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("nb1_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [NB1(float(φvec[t])) for t in 1:p]
     acc = 0.0
@@ -2691,11 +2906,15 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                N::Union{Nothing, AbstractMatrix} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
+    Y, mask = _postfit_counts(Y, mask, "getLV")
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [NB1(float(φvec[t])) for t in 1:p]
@@ -2854,7 +3073,14 @@ struct NB1GroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group Poisson-limit / flat-overdispersion flag (T14 F1)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+NB1GroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                 dispersion_boundary) =
+    NB1GroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                     dispersion_boundary, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -2887,13 +3113,18 @@ end
     getLV(fit::NB1GroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB1 φ.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
+    Y, mask = _postfit_counts(Y, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [NB1(float(φvec[t])) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -3167,6 +3398,8 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
     # power above 2 a raw DomainError.
     isfinite(power) && 1.0 < power < 2.0 ||
         throw(ArgumentError("the Tweedie power must be finite and strictly between 1 and 2; got $power"))
+    _check_grouped_shapes("tweedie_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("tweedie_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power)) for t in 1:p]
     acc = 0.0
@@ -3191,6 +3424,8 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
     length(power) == p || throw(ArgumentError("length(power)=$(length(power)) must equal p=$p"))
     all(x -> isfinite(x) && 1.0 < x < 2.0, power) ||
         throw(ArgumentError("each Tweedie power must be finite and strictly between 1 and 2"))
+    _check_grouped_shapes("tweedie_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("tweedie_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power[t])) for t in 1:p]
     acc = 0.0
@@ -3273,9 +3508,13 @@ per-trait dispersion `φ[group[t]]` and shared `power` in the same Laplace mode
 equations as the grouped likelihood. On a fit made with an `offset` the modes include it:
 the stored training offset (`fit.offset`) when `Y` has the training size, otherwise the
 `offset` you pass; new units from an offset fit without an `offset` are refused.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _postfit_observed(Y, mask, 1e-6)
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
@@ -3289,7 +3528,8 @@ end
 
 Result of `fit_tweedie_gllvm_grouped(...; power_group=:species)`.  The grouped
 dispersion vector `φ` is indexed by `group`; `power[t]` is the separately
-estimated Tweedie power for species `t`.
+estimated Tweedie power for species `t`. `offset` is the training offset (p×n), or
+`nothing` for a fit made without one.
 """
 struct TweediePerTraitPowerFit
     β::Vector{Float64}
@@ -3302,7 +3542,12 @@ struct TweediePerTraitPowerFit
     converged::Bool
     iterations::Int
     hessian::Symbol
+    offset::Union{Nothing,Matrix{Float64}}
 end
+# Pre-offset compat tier (10 positional args): no stored training offset.
+TweediePerTraitPowerFit(β, Λ, φ, power, group, link, loglik, converged, iterations, hessian) =
+    TweediePerTraitPowerFit(β, Λ, φ, power, group, link, loglik, converged, iterations, hessian,
+                            nothing)
 
 _loadings(fit::TweediePerTraitPowerFit) = fit.Λ
 _loglik(fit::TweediePerTraitPowerFit) = fit.loglik
@@ -3311,6 +3556,23 @@ function _nparams(fit::TweediePerTraitPowerFit)
     return p + rr_theta_len(p, K) + length(fit.φ) + length(fit.power)
 end
 StatsAPI.dof(fit::TweediePerTraitPowerFit) = _nparams(fit)
+
+"""
+    getLV(fit::TweediePerTraitPowerFit, Y; rotate=true, mask=nothing, offset=nothing) -> n×K matrix
+
+Conditional latent-variable scores for a Tweedie fit with one power per species: the Laplace
+mode with species `t` at dispersion `φ[group[t]]` and power `power[t]`. The offset rules are
+those of `getLV(::TweedieGroupedFit, Y)`. As there, `Y` may hold `missing`.
+"""
+function getLV(fit::TweediePerTraitPowerFit, Y::AbstractMatrix{<:Union{Missing, Real}};
+               rotate::Bool = true, mask = nothing, offset = nothing)
+    _grouped_fit_rows(fit, Y, "getLV")
+    Y, mask = _postfit_observed(Y, mask, 1e-6)
+    offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
+    fams = [TweedieED(fit.φ[fit.group[t]], fit.power[t]) for t in eachindex(fit.power)]
+    return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
+                          rotate = rotate, mask = mask, offset = offset)
+end
 
 struct _TweediePowerSpec
     values::Vector{Float64}
@@ -3520,7 +3782,8 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_tweedie_gllvm_grouped")
     if spec.mode === :species && !spec.fixed
         return TweediePerTraitPowerFit(β̂, Λ̂, φ̂g, collect(p̂), gidx, link, loglik, conv,
-                                       Optim.iterations(res), hessian)
+                                       Optim.iterations(res), hessian,
+                                       offset === nothing ? nothing : Matrix{Float64}(offset))
     end
     return TweedieGroupedFit(β̂, Λ̂, φ̂g, p̂[1], gidx, link, loglik, conv,
                              Optim.iterations(res), hessian, spec.fixed,

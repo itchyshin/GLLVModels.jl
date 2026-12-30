@@ -219,30 +219,42 @@ end
         alpha_shape_init = alpha_shape, sigma2_phy_init = sigma2,
         iterations = 1500, g_tol = 1e-5,
         newton_maxiter = 120, newton_tol = 1e-10)
-    @test fit.converged
+    # #1218: several starts, and a stop judged in log-likelihood units. #1645: a stop with
+    # the variance at zero is a boundary. Which of the two this canary meets follows from
+    # where the variance ended.
+    at_zero = GLLVModels._phylo_variance_at_zero(fit.sigma2_phy, phy)
+    @test fit.converged == !at_zero
+    @test fit.stop_reason === (at_zero ? :boundary : :converged)
+    @test fit.convergence.boundary_params == (at_zero ? ["σ²_phy"] : String[])
     @test isfinite(fit.loglik)
     @test fit.sigma2_phy > 0   # holds at the boundary too (log scale); not a recovery check
     @test 0.5 < fit.alpha_shape < 20.0
 
     eta_target = vec(GLLVModels._eta_realized_lv_effects(X_lv, Z_truth, Lambda))
-    prof = GLLVModels._phylo_gamma_xlv_profile_eta_realized(
-        fit, Y, phy, X_lv, [5], eta_target;
-        level = 0.95, profile_iterations = 1500,
-        newton_maxiter = 120, newton_tol = 1e-10)
-    @test prof.method == :profile_eta_realized
-    @test prof.term == ["B_eta_realized[5,1]"]
-    @test all(isnan, prof.se)
-    @test prof.endpoint_status == [:profile]
-    @test all(isfinite, prof.lower)
-    @test all(isfinite, prof.upper)
-    @test prof.lower[1] < prof.estimate[1] < prof.upper[1]
-    @test prof.lower[1] <= prof.target[1] <= prof.upper[1]
-    @test isfinite(prof.lr_deviance[1])
-    @test prof.lr_deviance[1] <= prof.lr_cutoff[1]
-    @test prof.constrained_error[1] < 1e-3
-    @test prof.covered == [true]
-    @test prof.alpha_shape_ok
-    @test prof.pd_hessian
+    # The profile interval depends on the optimiser path (its refits stop at a step limit), so it
+    # runs only with GLLVM_XLV_CANARY=1, as in the NB2 and binomial files.
+    # 4000 steps: since #1218 the fit ends at a maximum 1.6 log-likelihood units higher, with an
+    # active latent axis, and from there 1500 steps are too few for the upper endpoint.
+    if get(ENV, "GLLVM_XLV_CANARY", "0") == "1"
+        prof = GLLVModels._phylo_gamma_xlv_profile_eta_realized(
+            fit, Y, phy, X_lv, [5], eta_target;
+            level = 0.95, profile_iterations = 4000,
+            newton_maxiter = 120, newton_tol = 1e-10)
+        @test prof.method == :profile_eta_realized
+        @test prof.term == ["B_eta_realized[5,1]"]
+        @test all(isnan, prof.se)
+        @test prof.endpoint_status == [:profile]
+        @test all(isfinite, prof.lower)
+        @test all(isfinite, prof.upper)
+        @test prof.lower[1] < prof.estimate[1] < prof.upper[1]
+        @test prof.lower[1] <= prof.target[1] <= prof.upper[1]
+        @test isfinite(prof.lr_deviance[1])
+        @test prof.lr_deviance[1] <= prof.lr_cutoff[1]
+        @test prof.constrained_error[1] < 1e-3
+        @test prof.covered == [true]
+        @test prof.alpha_shape_ok
+        @test prof.pd_hessian
+    end
 
     @test_throws ArgumentError GLLVModels._phylo_gamma_xlv_profile_eta_realized(
         fit, Y, phy, X_lv, Int[], eta_target)

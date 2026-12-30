@@ -13,9 +13,10 @@ const _NW_1163 = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522993893
     ds = 3
     Y = 0.8 .* (cholesky(Symmetric(Σ)).L * randn(MersenneTwister(ds), p)) .+
         0.5 .* randn(MersenneTwister(ds + 10), p, 20)
-    f = fit_phylo_dep_gllvm(Y, phy)
+    f = @test_logs (:warn, r"phylogenetic effect ended at zero \(Λ_phy\)") match_mode = :any fit_phylo_dep_gllvm(Y, phy)
     f0 = fit_gaussian_gllvm(Y; K = 1)
     @test GLLVModels._gaussian_lambda_phy_at_boundary(f.pars)
+    @test GLLVModels._gaussian_phy_at_boundary(f.pars, Σ)
     @test f.logLik ≈ f0.logLik atol = 1e-8
     @test !f.converged
     @test f.convergence.status === :boundary
@@ -49,3 +50,19 @@ end
     @test f.convergence.status in (:not_converged, :degenerate)
 end
 
+
+# The curvature and Newton-step checks of `K_phy > 0` fits have no parameter-count limit, and
+# bootstrap refits get them too.
+@testset "phylogenetic loadings: curvature is checked at every size and in refits" begin
+    p, n = 60, 80
+    rng = MersenneTwister(5)
+    Σ = [0.5^abs(i - j) for i in 1:p, j in 1:p]
+    Y = randn(rng, p, 1) .* randn(rng, 1, n) .+
+        cholesky(Symmetric(Σ)).L * randn(rng, p, 1) .+ 0.5 .* randn(rng, p, n)
+    for flag in (true, false)
+        f = fit_gaussian_gllvm(Y; K = 1, K_phy = 1, Σ_phy = Σ, _flag_limits = flag)
+        @test length(f.pars.θ_packed) > GLLVModels._GAUSSIAN_STOP_GAIN_DENSE_MAX
+        # measured, not skipped
+        f.converged && @test f.convergence.pd_hessian
+    end
+end

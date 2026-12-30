@@ -3,8 +3,7 @@
 # The covariate fit types listed here refuse the call and name the conditional one instead.
 
 const _PopulationPredictUnsupportedCovFit = Union{
-    NBGroupedCovFit, NB1GroupedCovFit, BetaGroupedCovFit, GammaGroupedCovFit,
-    OrdinalPerTraitCovFit,
+    NBGroupedCovFit, NB1GroupedCovFit,
     ZIPCovFit, ZINBCovFit, ZIBCovFit,
     GllvmSpeciesCovFit,
     BetaBinomialGroupedCovFit,
@@ -31,7 +30,8 @@ function _throw_population_predict_unsupported(fit)
         "(unseen sites have no estimable latent score). " *
         _conditional_predict_hint(fit) *
         "New-site prediction from the design alone is supported for GllvmCovFit " *
-        "(trait-major p×n×q array), RRRFit (n×q site matrix), GroupedGaussianFit, " *
+        "(trait-major p×n×q array), BetaGroupedCovFit, GammaGroupedCovFit, " *
+        "OrdinalPerTraitCovFit, RRRFit (n×q site matrix), GroupedGaussianFit, " *
         "PrecisionMultivariateFit, GroupedNonGaussianFit, and JointPhyloGroupedGaussianFit " *
         "(predict(fit[, design]); random effects at mean zero). Spatial latent fits use predict_spatial."))
 end

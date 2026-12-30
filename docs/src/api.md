@@ -56,14 +56,6 @@ whole-group blocked CV with repeated measured Gaussian responses and an
 estimated Gaussian observation SD. Use `missing` for unmeasured cells.
 See the [paired R and Julia examples](rank-selection.md).
 
-`gllvm_tmb_wide` is an experimental wide-matrix entry for R's
-`gllvmTMB_wide` layout (rows are units, columns are traits). This slice is
-the complete-data Gaussian default: per-trait intercepts, `latent(d)` with
-its default unique variances, and the residual SD fixed by gllvmTMB's Q7
-rule. It is not the `traits()` formula left-hand side, and it is not
-[`gllvm`](@ref). `gllvmTMB_wide` is the R-spelling alias of
-`gllvm_tmb_wide`.
-
 `fit_phylo_latent_poisson_gllvm` is the Poisson counterpart (gllvmTMB
 `phylo_latent(species, d = K, tree = tree, unique = FALSE)` with `family = poisson()`):
 a separate function, so the Gaussian signature is unchanged. Log link only, tree source
@@ -71,13 +63,24 @@ only, no covariates, no unique term; the phylogenetic fields are integrated out 
 Laplace approximation over the augmented tree nodes. Compare with R on `loglik`, `beta`
 and the rotation-free `Sigma_phy = Lambda * Lambda'`.
 
+EXPERIMENTAL: `fit_dep_gllvm(Y, unit)` and [`fit_indep_gllvm`](@ref) are the replicated
+Gaussian unit tier: unstructured (`dep`) or diagonal (`indep`) trait
+covariance across units, plus one isotropic observation residual
+`sigma_eps`. `unit` has one entry per column of `Y`. At least two units are
+required, and at least one unit is observed more than once, so `sigma_eps`
+is separate from `Sigma_B`. The one-argument [`fit_dep_gllvm`](@ref)`(Y)`
+matrix fitter is unchanged. The exact marginal likelihood is
+[`unit_tier_gaussian_loglik`](@ref).
+
+
 ```@docs
 fit_gllvm
 gllvm
-gllvm_tmb_wide
-gllvmTMB_wide
 fit_gllvm_cov
 fit_dep_gllvm
+fit_indep_gllvm
+unit_tier_gaussian_loglik
+UnitTierGaussianFit
 fit_phylo_dep_gllvm
 fit_phylo_latent_gllvm
 fit_phylo_latent_poisson_gllvm
@@ -104,6 +107,9 @@ fit_gaussian_gllvm
 fit_gaussian_pervar_gllvm
 fit_gaussian_sources
 optimizer_info
+convergence_status
+boundary_params
+heywood_traits
 OptimizerRecord
 OptimizerStage
 GroupingTerm
@@ -227,6 +233,7 @@ fit_concurrent_gllvm
 fit_rrr_gllvm
 fit_quadratic_gllvm
 fit_gaussian_random_slope
+fit_per_trait_random_slope_gaussian
 fit_poisson_random_slope
 ```
 
@@ -265,8 +272,10 @@ It does not fit a model. [`gllvmTMBcontrol`](@ref) carries that table, or the
 existing `priors` table, into [`fit_gllvm`](@ref) and [`gllvm`](@ref). Finite-SD
 rows become that prior table. Gaussian fits remain intercept-only
 (`family = Normal()`, `K = 0`). Binomial Laplace fits accept the same rows,
-including a shared slope on `@formula(y ~ 1 + x)`. `loglik` stays the
-unpenalized likelihood at the penalized point. Ridge rows, Gaussian latent
+including a shared slope on `@formula(y ~ 1 + x)`. As an experimental
+route, an eligible loadings-only binomial AGHQ fit accepts the intercept rows; the penalty is added outside
+the quadrature and `loglik` is the unpenalized AGHQ marginal at the same node
+count. Ridge rows, Gaussian latent
 rank, Gaussian covariates, and the rest of `gllvmTMBcontrol` are outside this
 slice. `confint` on a penalized Binomial fit stays refused.
 
@@ -340,6 +349,7 @@ confirmatory_lambda
 suggest_lambda_constraint
 suggest_lambda_constraints
 bootstrap_ci
+calibrated_confset
 transformed_wald_ci_derived
 correlation_wald_ci
 communality_wald_ci
@@ -718,6 +728,7 @@ TwoLevelFit
 UnitLatentUniqueGaussianFit
 GaussianREMLFit
 GaussianRandomSlopeFit
+PerTraitRandomSlopeFit
 PoissonRandomSlopeFit
 GaussianPerVarFit
 FourthCornerFit
@@ -825,6 +836,10 @@ unpenalized and requires one ordinary loadings-only block, a log link and
 requests retain Laplace with a visible reason. Other families and structured
 routes are not qualified by this Poisson implementation.
 
+With `aghq=false`, a `1 <= K <= 3` log-link fit is also audited after fitting: if the Laplace `loglik` is more
+than 2 units above the 9-node adaptive Gauss-Hermite value at the fitted parameters, one warning is issued. The fit is not
+refitted and nothing it returns changes (gllvmTMB refits by default; this package only warns).
+
 **Laplace is kept when no AGHQ estimate exists.** If the selected quadrature run never
 left its start and did not converge, every AGHQ fitter returns the Laplace fit with
 `fit.integration.actual == :laplace`, `fit.integration.reason` equal to that run's own
@@ -864,6 +879,12 @@ expected_counts = N .* probabilities
 (actual=fit.integration.actual, nodes=fit.integration.k,
  converged=fit.converged, reason=fit.integration.reason)
 ```
+
+The default Laplace binomial fit (`aghq=false`, logit, probit or cloglog link, `1 <= K <= 3`, no `X_lv`) gets the same
+warning-only audit as the Poisson route above: one warning when the Laplace `loglik` is more than 2 units above the
+9-node adaptive Gauss-Hermite value at the fitted parameters; the fit is unchanged. Near-separated binary data is the
+typical trigger. Families without an existing quadrature marginal (NB2, Tweedie, ordinal, delta-Gamma, Gaussian and the
+other Laplace fitters) are not audited.
 
 Masks, observed trial counts and offsets are retained. Intervals require the
 original observed data and use the final frozen-node objective. For changed

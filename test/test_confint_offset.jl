@@ -431,8 +431,11 @@ end
                 Ya[t, s] = rand(ra, Poisson(exp(η[t])))
             end
         end
-        fa = fit_poisson_gllvm(Ya; K = 1, aghq = 3, offset = Oa)
+        # aghq = 7: at 3 nodes this Poisson fit stops with stop_reason = :no_merit_descent, so it is
+        # not converged and Wald is refused.
+        fa = fit_poisson_gllvm(Ya; K = 1, aghq = 7, offset = Oa)
         @test fa.integration.actual === :aghq
+        @test fa.converged
         ca = confint(fa, Ya)                           # the offset is on the fit
         @test ca.objective === :aghq
         @test ca.pd_hessian
@@ -441,6 +444,7 @@ end
         @test_throws ArgumentError confint(fa, Ya; offset = zeros(pa, na))
         fl = fit_poisson_gllvm(Ya; K = 1, aghq = 1, offset = Oa)   # Laplace retained
         @test fl.integration.actual === :laplace
+        @test fl.converged
         @test_throws ArgumentError confint(fl, Ya)
         @test confint(fl, Ya; offset = Oa).pd_hessian
         # binomial AGHQ
@@ -452,8 +456,9 @@ end
                 Yb[t, s] = rand(ra, Binomial(6, 1 / (1 + exp(-η[t]))))
             end
         end
-        fb = fit_binomial_gllvm(Yb; K = 1, N = Nb, aghq = 3, offset = Oa)
+        fb = fit_binomial_gllvm(Yb; K = 1, N = Nb, aghq = 7, offset = Oa)
         @test fb.integration.actual === :aghq
+        @test fb.converged
         @test confint(fb, Yb; N = Nb).pd_hessian
         @test_throws ArgumentError confint(fb, Yb; N = Nb, offset = Oa .+ 0.1)
     end

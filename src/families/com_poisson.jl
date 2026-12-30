@@ -494,6 +494,8 @@ returns the rate, not the expectation.
 
 `mask` (p×n, `true` = observed) and `missing` entries in `Y` mark unobserved cells,
 exactly as in [`getLV`](@ref); predictions are still returned at every cell.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::COMPoissonFit, Y::AbstractMatrix; type::Symbol = :rate, mask = nothing)
     type in (:link, :rate) ||
