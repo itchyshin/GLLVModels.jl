@@ -172,16 +172,22 @@ _laplace_mode_step_weight(family, μ, n, me, y, link, η) = _glm_weight(family, 
 
 function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, β::AbstractVector, link::Link, z::AbstractVector;
-        mask = nothing, offset = nothing, weights = nothing)
+        mask = nothing, offset = nothing, weights = nothing, link_clamp::Bool = true)
     p = size(Λ, 1)
     off = offset === nothing ? false : offset
     η = _clamp_eta.(β .+ off .+ Λ * z)
-    μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
+    # `link_clamp = false`: the caller takes its score and value from the two-argument
+    # `_clamp_mu` (covariates.jl), so under logit the merit must use that clamp as well.
+    plain = !link_clamp && link isa LogitLink
+    μ = plain ? _clamp_mu.(Ref(family), linkinv.(Ref(link), η)) :
+                _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
+    term(t) = plain ? _laplace_mode_merit_term(family, μ[t], n[t], y[t]) :
+                      _laplace_mode_merit_term_eta(family, μ[t], n[t], y[t], link, η[t])
     q = -0.5 * dot(z, z)
     if weights === nothing
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
-            q += _laplace_mode_merit_term_eta(family, μ[t], n[t], y[t], link, η[t])
+            q += term(t)
         end
     else
         # Observation weights (see `_laplace_mode`): each cell's term scaled by its weight; a
@@ -189,7 +195,7 @@ function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
             iszero(weights[t]) && continue
-            q += weights[t] * _laplace_mode_merit_term_eta(family, μ[t], n[t], y[t], link, η[t])
+            q += weights[t] * term(t)
         end
     end
     return q
