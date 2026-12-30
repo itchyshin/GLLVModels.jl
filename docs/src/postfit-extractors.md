@@ -137,6 +137,11 @@ per response. The total includes the fitted Gaussian observation variance.
 See the [paired variance plots](@ref fit-variance-views) for the plotted
 variance shares and the separate within-tier communalities.
 
+Compare point tables by response name with
+`compare_Sigma_table`. The [paired comparison](@ref bridge-covariance-table)
+shows the wide and retained long formulas and a reference matrix with
+reordered labels.
+
 ## Plot fitted covariance against a reference
 
 Use a square reference covariance with one row and column per response.

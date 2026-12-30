@@ -3425,41 +3425,74 @@ The correlation uses that same total covariance.
 
 ### [Compare a fitted covariance to a reference matrix](@id bridge-covariance-table)
 
-For a wide Gaussian fit, use `extract_Sigma_table()` to report selected entries
-of the unit covariance. This example assumes `measurements` has columns
-`id`, `a`, `b`, `c`, and `d`. The reference is a diagonal covariance whose
-responses are deliberately listed in reverse order.
+Download the [Gaussian response table](assets/gaussian-unit-effect-sd.csv).
+The wide and long formulas fit the same unit covariance, with one shared
+loading axis and an independent variance for each response. The reference
+matrix deliberately lists responses in reverse order.
 
 ```r
-fit <- gllvmTMB(
+library(gllvmTMB)
+
+wide <- read.csv("gaussian-unit-effect-sd.csv")
+labels <- c("a", "b", "c", "d")
+long <- do.call(rbind, lapply(labels, function(name) {
+  data.frame(unit = wide$id, response = name, value = wide[[name]])
+}))
+wide_fit <- gllvmTMB(
   responses(a, b, c, d) ~ 1 + latent(1 | id, d = 1, unique = TRUE),
-  data = measurements, unit = "id"
+  wide, unit = "id"
 )
-rows <- extract_Sigma_table(fit, entries = "offdiag")
-truth_names <- c("d", "c", "b", "a")
-truth <- diag(c(5, 4, 3, 2))
-dimnames(truth) <- list(truth_names, truth_names)
-comparison <- compare_Sigma_table(rows, truth)
+long_fit <- gllvmTMB(
+  value ~ 0 + response + latent(0 + response | unit, d = 1, unique = TRUE),
+  long, unit = "unit", response = "response"
+)
+truth_names <- rev(labels)
+truth <- matrix(c(5, 0.7, -0.3, 0.2,
+                  0.7, 4, 0.5, -0.1,
+                  -0.3, 0.5, 3, 0.4,
+                  0.2, -0.1, 0.4, 2), nrow = 4, byrow = TRUE,
+                dimnames = list(truth_names, truth_names))
+wide_rows <- extract_Sigma_table(wide_fit, entries = "offdiag")
+long_rows <- extract_Sigma_table(long_fit, entries = "offdiag")
+wide_comparison <- compare_Sigma_table(wide_rows, truth)
+long_comparison <- compare_Sigma_table(long_rows, truth)
 ```
 
 ```julia
-using LinearAlgebra: Diagonal
+using DelimitedFiles, GLLVModels, Statistics
 
-fit = gllvm(
+values, _ = readdlm("gaussian-unit-effect-sd.csv", ',', Float64; header = true)
+wide = (id = Int.(values[:, 1]), a = values[:, 2], b = values[:, 3],
+        c = values[:, 4], d = values[:, 5])
+labels = ["a", "b", "c", "d"]
+long = (unit = repeat(wide.id, 4),
+        response = repeat(labels; inner = length(wide.id)),
+        value = vcat(wide.a, wide.b, wide.c, wide.d))
+wide_fit = gllvm(
     :(responses(a, b, c, d) ~ 1 + latent(1 | id, d = 1, unique = true)),
-    measurements; unit = :id,
+    wide; unit = :id,
 )
-rows = extract_Sigma_table(fit; entries = :offdiag)
-truth_names = ["d", "c", "b", "a"]
-truth = Matrix(Diagonal([5.0, 4.0, 3.0, 2.0]))
-comparison = compare_Sigma_table(rows, truth; truth_names)
+fixed_residual_sd = max(1e-3 * std(long.value), 1e-6)
+long_fit = gllvm(@formula(value ~ 1), long;
+                 unit = :unit, response = :response, K = 1,
+                 pervar = true, fixed_residual_sd, keep_data = true)
+truth_names = reverse(labels)
+truth = [5.0 0.7 -0.3 0.2
+         0.7 4.0 0.5 -0.1
+         -0.3 0.5 3.0 0.4
+         0.2 -0.1 0.4 2.0]
+wide_rows = extract_Sigma_table(wide_fit; entries = :offdiag)
+long_rows = extract_Sigma_table(long_fit; entries = :offdiag)
+wide_comparison = compare_Sigma_table(wide_rows, truth; truth_names)
+long_comparison = compare_Sigma_table(long_rows, truth; truth_names)
 ```
 
 The comparison matches the reference by response name. Each row reports
 the fitted entry, the reference value, and their signed and absolute
-differences. Use `measure = :correlation` on both calls to compare correlations
-from the two covariance matrices. Use `part = :unique` on the extractor to
-read the fitted diagonal component.
+differences. Pass the correlation measure to both calls to compare
+correlations. Use `part = :unique` on the extractor to read the fitted
+diagonal component. The long Julia fit retains the labels with
+`keep_data = true` and fixes the small observation SD to R's convention.
 
 For the [grouped Beta fit](#bridge-beta-simulation), supply the original
 training matrix as `y` and the labels as `response_names` in Julia. The total

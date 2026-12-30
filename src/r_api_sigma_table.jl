@@ -123,7 +123,9 @@ for the response-specific diagonal variances. The report traverses columns
 first and uses the fitted response names. For grouped Beta, pass `y` for
 the total covariance with link residuals and `response_names` to label it.
 """
-function extract_Sigma_table(fit::_SigmaTableFit; format = :native, kwargs...)
+extract_Sigma_table(fit::_SigmaTableFit; kwargs...) = _formatted_sigma_point_report(fit; kwargs...)
+
+function _formatted_sigma_point_report(fit; format = :native, kwargs...)
     layout = _sigma_choice(format, "format", ("native", "report"))
     rows = _sigma_point_report(fit; kwargs...)
     return layout == "report" ? _ReportableCovarianceTable(rows) : rows
@@ -202,8 +204,10 @@ matrix matches by response name. Supply `truth_names` for a plain matrix in a
 different response order. `measure = :correlation` standardizes the reference
 covariance before comparing.
 """
-function compare_Sigma_table(fit::_SigmaTableFit, truth::AbstractMatrix;
-                             measure = :covariance, truth_names = nothing, kwargs...)
+compare_Sigma_table(fit::_SigmaTableFit, truth::AbstractMatrix; kwargs...) =
+    _compare_fitted_sigma_table(fit, truth; kwargs...)
+
+function _compare_fitted_sigma_table(fit, truth; measure = :covariance, truth_names = nothing, kwargs...)
     rows = extract_Sigma_table(fit; measure, kwargs...)
     return compare_Sigma_table(rows, truth; measure, truth_names)
 end

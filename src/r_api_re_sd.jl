@@ -17,6 +17,29 @@ terms(object::_RetainedGaussianPerVarFit) = deepcopy(object.formula)
 extract_Sigma(object::_RetainedGaussianPerVarFit; kwargs...) =
     _gaussian_unit_sigma(object.fit, string.(object.response_levels); kwargs...)
 
+_sigma_table_payload(fit::_RetainedGaussianPerVarFit; kwargs...) =
+    extract_Sigma(fit; _skip_info = true, kwargs...)
+
+"""
+    extract_Sigma_table(fit::_RetainedGaussianPerVarFit; format = :native, kwargs...)
+
+Report the named covariance or correlation of a complete long Gaussian fit
+retained with `pervar = true` and `keep_data = true`. The total covariance
+includes the fitted independent unit variances. Use `part = :unique` for
+those diagonal entries alone.
+"""
+extract_Sigma_table(fit::_RetainedGaussianPerVarFit; kwargs...) =
+    _formatted_sigma_point_report(fit; kwargs...)
+
+"""
+    compare_Sigma_table(fit::_RetainedGaussianPerVarFit, truth; kwargs...)
+
+Compare the retained long fit's point covariance table with a reference.
+Use `truth_names` to align a matrix supplied in a different response order.
+"""
+compare_Sigma_table(fit::_RetainedGaussianPerVarFit, truth::AbstractMatrix; kwargs...) =
+    _compare_fitted_sigma_table(fit, truth; kwargs...)
+
 """
     extract_residual_split(fit::_RetainedGaussianPerVarFit; rule = :gllvmtmb,
                           response_names = nothing)

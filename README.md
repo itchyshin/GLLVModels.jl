@@ -228,6 +228,8 @@ The [fit display example](docs/src/gllvmtmb-parity.md#display-fits-and-variation
 shows how Julia reports ordinary likelihood and an explicitly selected variational objective.
 The [Julia-engine coefficient and likelihood example](docs/src/gllvmtmb-parity.md#bridge-coefficients-and-likelihood)
 shows the explicit report formats for the checked Gaussian and Poisson fits.
+The [paired covariance comparison](docs/src/gllvmtmb-parity.md#bridge-covariance-table)
+shows how to compare wide and long fitted covariance to a named reference matrix.
 The [zero-inflated design example](docs/src/gllvmtmb-parity.md#zi-training-design)
 shows training counts, count-intercept terms and residual degrees of freedom in both layouts.
 Use `extract_cutpoints(fit; format = :r)` for an empty ordinal-report table on those fits.
