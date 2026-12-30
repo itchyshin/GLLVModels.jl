@@ -24,3 +24,35 @@ const _GMlt = GLLVModels
            f([θ[j] - (j == i) * h for j in eachindex(θ)])) / 2h for i in eachindex(θ)]
     @test isapprox(_GMlt.binomial_laplace_grad(Y, N, Λ, β), fd; atol = 1e-6)
 end
+
+@testset "Binomial logit: covariate route keeps one clamp for score, value and merit (#870)" begin
+    # This route still takes its score and value from the two-argument clamp. A mode search
+    # whose merit used the core's unclamped density returned -Inf for this site.
+    β = [15.715534236063458, 4.787829422431, 18.217346966484648, -11.331313617235676,
+         11.160041471593477, 3.2970236752587114]
+    Λ = reshape([-11.480874316650521, -3.1750274475450717, 0.0399702837935829,
+                 -8.190190674922258, 6.3943649002925955, 7.854883219048187], 6, 1)
+    Y = reshape([0, 0, 1, 1, 0, 0], 6, 1); N = ones(Int, 6, 1)
+    v = _GMlt._marginal_loglik_offset(_GMlt.Binomial(), Y, N, Λ, β, zeros(6, 1), _GMlt.LogitLink())
+    @test isapprox(v, -41.640105029430224; rtol = 1e-8)
+end
+
+@testset "Binomial logit: AGHQ k = 1 is the Laplace site past |η| = 27.6 (#870)" begin
+    fam = _GMlt.Binomial(); lk = _GMlt.LogitLink()
+    y = [1, 0]; n = [1, 1]; Λ = reshape([0.5, 0.3], 2, 1); β = [-29.0, 29.0]
+    @test _GMlt.aghq_stage1a_loglik_site(fam, y, n, Λ, β, lk; k = 1) ==
+          _GMlt.laplace_loglik_site(fam, y, n, Λ, β, lk)
+end
+
+@testset "Binomial logit: the AGHQ adapter's mode start matches its clamped joint (#870)" begin
+    # The adapter's joint keeps μ inside [1e-12, 1 - 1e-12]. Started from the core's unclamped
+    # mode, its mode check failed at this site.
+    β = [-16.63571153177289, -36.877930553275526, 18.908404073387555, -31.721163881012703,
+         6.536212121972109, 21.53464764054168]
+    Λ = reshape([-3.9994497653286807, 0.7220000684690763, -1.9217475725091995,
+                 -4.6945981976376485, -1.3009621710080703, 7.518048352270308], 6, 1)
+    Y = reshape([0, 5, 0, 1, 3, 2], 6, 1); N = reshape([5, 5, 1, 1, 5, 5], 6, 1)
+    prob = _GMlt.aghq_binomial_problem(Y, 1; k = 5, N = N)
+    θ = [β; _GMlt.pack_lambda(Λ)]
+    @test isapprox(prob.objective(θ, prob.adapt(θ)), 206.4437267176318; rtol = 1e-8)
+end

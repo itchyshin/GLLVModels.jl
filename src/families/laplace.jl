@@ -259,7 +259,7 @@ LaplaceModeWorkspace(::Type{T}, p::Integer, K::Integer) where {T} =
 function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, β::AbstractVector, link::Link;
         mask = nothing, offset = nothing, weights = nothing, maxiter::Integer = 100, tol::Real = 1e-9,
-        ws = nothing, z0 = nothing, alt_starts::Bool = true)
+        ws = nothing, z0 = nothing, alt_starts::Bool = true, link_clamp::Bool = true)
     p = size(Λ, 1)
     K = size(Λ, 2)
     off = offset === nothing ? false : offset    # additive identity ⇒ no-offset path unchanged
@@ -278,11 +278,16 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
             Vector{T}(undef, p), Vector{T}(undef, p), Vector{T}(undef, p),
             Matrix{T}(undef, p, K), Matrix{T}(undef, K, K), Vector{T}(undef, K)
         end
+    plain = !link_clamp && link isa LogitLink   # see `_laplace_mode_logpost`
     restarted = false
     for _ in 1:maxiter
         mul!(Λz, Λ, z)
         η  .= _clamp_eta.(β .+ off .+ Λz)
-        μ  .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
+        if plain
+            μ .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+        else
+            μ .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
+        end
         me .= mu_eta.(Ref(link), η)
         s  .= _glm_score_eta.(Ref(family), μ, n, me, y, Ref(link), η)
         W  .= _laplace_mode_step_weight.(Ref(family), μ, n, me, y, Ref(link), η)
@@ -321,7 +326,8 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
             z = z .+ Δ
         else
             q0 = _laplace_mode_logpost(family, y, n, Λ, β, link, z;
-                                       mask = mask, offset = offset, weights = weights)
+                                       mask = mask, offset = offset, weights = weights,
+                                       link_clamp = link_clamp)
             if isfinite(q0)
                 accepted = false
                 step = 1.0
@@ -333,7 +339,8 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
                 @inbounds for _half in 1:30
                     ztrial = z .+ step .* Δ
                     q1 = _laplace_mode_logpost(family, y, n, Λ, β, link, ztrial;
-                                               mask = mask, offset = offset, weights = weights)
+                                               mask = mask, offset = offset, weights = weights,
+                                               link_clamp = link_clamp)
                     if isfinite(q1) && q1 >= q0 - slack
                         z = ztrial
                         step_taken = step
@@ -348,7 +355,8 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
                             @inbounds for _dbl in 1:10
                                 zx = z .+ step_taken .* Δ   # z + 2^k Δ from the start
                                 qx = _laplace_mode_logpost(family, y, n, Λ, β, link, zx;
-                                                           mask = mask, offset = offset, weights = weights)
+                                                           mask = mask, offset = offset, weights = weights,
+                                                           link_clamp = link_clamp)
                                 (isfinite(qx) && qx > q1 + 1e-10 * (1 + abs(q1))) || break
                                 z = zx; q1 = qx; step_taken *= 2
                             end
