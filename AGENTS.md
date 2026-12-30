@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Repeated COM-Poisson guide layouts (2026-12-29, local API parity lane).** The two-kernel example reshapes reversed long data by measurement and response before fitting the wide formula. Both R builds and 29 Julia checks preserve the 70 measured counts and whole-unit folds. See docs/dev-log/after-task/2026-12-29-compoisson-repeated-long-layout.md.
 - **Named covariance comparison layouts (2026-12-29, local API parity lane).** Ordinary wide and retained long Gaussian unit-diagonal fits now report and compare covariance and correlation against reordered named references. Both R builds and the paired and package checks passed. See docs/dev-log/after-task/2026-12-29-covariance-comparison-layouts.md.
 - **Zero-inflated empty cutpoint reports (2026-12-29, local API parity lane).** The explicit R-format table is verified for all six complete wide and long zero-inflated count examples. Both R builds and 281 Julia assertions passed. See docs/dev-log/after-task/2026-12-29-zi-empty-cutpoints.md.
 - **Zero-inflated training frames (2026-12-29, local API parity lane).** Ordinary complete wide and long formulas report the measured counts and count-intercept terms. Long zero-inflated binomial accepts paired counts. Both R builds and 357 focused and neighboring Julia assertions passed. See docs/dev-log/after-task/2026-12-29-zi-training-frame.md.

@@ -9191,14 +9191,15 @@ K <- 0.45^abs(outer(seq_along(units), seq_along(units), "-"))
 I12 <- diag(length(units))
 dimnames(K) <- dimnames(I12) <- list(units, units)
 
-fit <- gllvmTMB(
+fit_counts <- function(table, fold_ids) gllvmTMB(
   responses(count_a, count_b) ~ 1 +
     kernel_latent(unit, K = K, unique = TRUE, name = "phy") +
     kernel_latent(unit, K = I12, unique = TRUE, name = "tip"),
-  data, unit = "unit", family = COMPoisson(),
+  table, unit = "unit", family = COMPoisson(),
   rank_candidates = list(phy = 0L, tip = 0L),
-  rank_criterion = "blocked_cv", rank_folds = folds
+  rank_criterion = "blocked_cv", rank_folds = fold_ids
 )
+fit <- fit_counts(data, folds)
 coef(fit)
 nobs(fit)
 logLik(fit)
@@ -9217,17 +9218,61 @@ n = length(units)
 K = [0.45^abs(i - j) for i in 1:n, j in 1:n]
 I12 = Matrix{Float64}(I, n, n)
 
-fit = gllvm(
+fit_counts(table, fold_ids) = gllvm(
     :(responses(count_a, count_b) ~ 1 +
         kernel_latent(unit, K = K, unique = true, name = "phy") +
         kernel_latent(unit, K = I12, unique = true, name = "tip")),
-    data; unit = :unit, family = COMPoisson(), kernel_env = (; K, I12),
+    table; unit = :unit, family = COMPoisson(), kernel_env = (; K, I12),
     rank_candidates = (; phy = 0, tip = 0),
-    rank_criterion = :blocked_cv, rank_folds = folds,
+    rank_criterion = :blocked_cv, rank_folds = fold_ids,
 )
+fit = fit_counts(data, folds)
 coef(fit)
 nobs(fit)
 loglikelihood(fit)
+```
+
+Both packages take a wide formula for this rank selector. If your data
+are long, keep a measurement ID that distinguishes repeated rows in
+the same unit. Store one row per measurement and response, including
+missing counts, and assign the fold using the unit.
+
+```r
+long <- rbind(
+  data.frame(measurement = seq_len(nrow(data)), unit = data$unit,
+             response = "count_a", value = data$count_a),
+  data.frame(measurement = seq_len(nrow(data)), unit = data$unit,
+             response = "count_b", value = data$count_b)
+)
+long <- long[rev(seq_len(nrow(long))), ]
+stopifnot(!anyDuplicated(long[c("measurement", "response")]))
+wide <- reshape(long, idvar = c("measurement", "unit"),
+                timevar = "response", direction = "wide")
+wide <- wide[order(wide$measurement), ]
+stopifnot(!anyDuplicated(wide$measurement))
+wide <- data.frame(unit = wide$unit, count_a = wide$value.count_a,
+                   count_b = wide$value.count_b)
+wide_folds <- 1L + (match(wide$unit, units) - 1L) %% 2L
+fit_from_long <- fit_counts(wide, wide_folds)
+```
+
+```julia
+measurement = collect(eachindex(data.unit))
+long = (; measurement = vcat(measurement, measurement),
+         unit = vcat(data.unit, data.unit),
+         response = repeat(["count_a", "count_b"]; inner = length(measurement)),
+         value = vcat(data.count_a, data.count_b))
+long = map(reverse, long)
+counts = Dict(zip(zip(long.measurement, long.response), long.value))
+@assert length(counts) == length(long.value)
+unit_by_measurement = Dict(zip(long.measurement, long.unit))
+@assert all(unit_by_measurement[id] == unit for (id, unit) in zip(long.measurement, long.unit))
+ids = sort(unique(long.measurement))
+wide = (; unit = [unit_by_measurement[id] for id in ids],
+         count_a = [counts[(id, "count_a")] for id in ids],
+         count_b = [counts[(id, "count_b")] for id in ids])
+wide_folds = [1 + mod(group[unit] - 1, 2) for unit in wide.unit]
+fit_from_long = fit_counts(wide, wide_folds)
 ```
 
 Julia resolves kernel matrices from `kernel_env`. Use `kernel_labels`

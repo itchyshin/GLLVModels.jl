@@ -23646,3 +23646,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Ordinary wide and long zero-inflated count fits now expose the explicit R-format empty cutpoint report. Both pinned R builds verify the five typed columns for Poisson, NB2 and grouped binomial with both quiet settings. See after-task `2026-12-29-zi-empty-cutpoints.md`.
 
 2026-12-29: The retained long Gaussian unit-diagonal fit now supplies the same named point covariance and comparison tables as the wide formula. Both R builds, paired keyed reports, and the new package regression passed. See after-task `2026-12-29-covariance-comparison-layouts.md`.
+
+2026-12-29: The COM-Poisson blocked rank guide now starts from wide or keyed repeated long data. Both R builds and 29 Julia checks verify the same 70 measured counts, both folds and refit. The direct long formula is refused in both engines. See after-task `2026-12-29-compoisson-repeated-long-layout.md`.
