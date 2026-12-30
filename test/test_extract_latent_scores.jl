@@ -227,6 +227,48 @@ _els_read_scalar(path::AbstractString) = parse(Float64, only(readlines(path)))
         @test size(z_rr) == (n, K)
     end
 
+    @testset "rotate and component are reserved (native innovation scores)" begin
+        # A forwarded keyword used to win over the value this extractor sets
+        # (the rightmost keyword takes precedence), so `rotate = true`
+        # returned rotated scores and `component = :total` added the fitted
+        # score mean. R's rotate = "none" path returns the native scores.
+        fit = fit_gaussian_gllvm(Y_gauss; K = K, X = X)
+        z = extract_latent_scores(fit, Y_gauss; X = X)
+        z_rot = getLV(fit, Y_gauss; component = :innovation, rotate = true, X = X)
+        if K > 1
+            @test !isapprox(z, z_rot; atol = 1e-6)  # the rotation is not the identity here
+        end
+        @test_throws ArgumentError extract_latent_scores(fit, Y_gauss; X = X, rotate = true)
+        @test_throws ArgumentError extract_latent_scores(fit, Y_gauss; X = X, component = :total)
+        @test_throws ArgumentError extract_latent_scores(fit, Y_gauss; X = X, component = :mean)
+        # Refused at either level, before the unit_obs early return.
+        @test_throws ArgumentError extract_latent_scores(fit, Y_gauss; level = :unit_obs, rotate = true)
+        # The values the extractor already uses are accepted and change nothing.
+        @test extract_latent_scores(fit, Y_gauss; X = X, rotate = false) == z
+        @test extract_latent_scores(fit, Y_gauss; X = X, component = :innovation) == z
+        @test extract_latent_scores(fit, Y_gauss; X = X, rotate = false,
+                                    component = :innovation) == z
+        @test extract_latent_scores(fit, Y_gauss; level = :unit_obs, rotate = false) === nothing
+
+        # A fit with a predictor-informed score mean: :total and :innovation differ.
+        X_lv = reshape(collect(range(-1.5, 1.5; length = n)), n, 1)
+        Y_lv = Y_gauss .+ 0.8 .* ones(p) * X_lv'
+        fit_lv = fit_gaussian_gllvm(Y_lv; K = 1, X_lv = X_lv, iterations = 300)
+        z_lv = extract_latent_scores(fit_lv, Y_lv; X_lv = X_lv)
+        z_total = getLV(fit_lv, Y_lv; X_lv = X_lv, component = :total, rotate = false)
+        @test z_lv == getLV(fit_lv, Y_lv; X_lv = X_lv, component = :innovation, rotate = false)
+        @test maximum(abs, z_lv .- z_total) > 1e-3
+        @test_throws ArgumentError extract_latent_scores(fit_lv, Y_lv; X_lv = X_lv, component = :total)
+        @test_throws ArgumentError extract_latent_scores(fit_lv, Y_lv; X_lv = X_lv, rotate = true)
+
+        # Plain fit types (no `component` keyword on getLV): same contract.
+        fit_nb1 = fit_nb1_gllvm(Y_pois; K = K)
+        z_nb1 = extract_latent_scores(fit_nb1, Y_pois)
+        @test_throws ArgumentError extract_latent_scores(fit_nb1, Y_pois; rotate = true)
+        @test_throws ArgumentError extract_latent_scores(fit_nb1, Y_pois; component = :total)
+        @test extract_latent_scores(fit_nb1, Y_pois; rotate = false, component = :innovation) == z_nb1
+    end
+
     @testset "fit types needing an extra positional getLV argument refuse cleanly" begin
         # GllvmCovFit's getLV needs X positionally (getLV(fit, Y, X; ...)):
         # extract_latent_scores's (fit, y; kwargs...) signature cannot route

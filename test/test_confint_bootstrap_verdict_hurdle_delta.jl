@@ -8,9 +8,8 @@
 # warm start) was counted as a good replicate. They now report
 # `(θ = ..., converged = ..., loglik = ...)`.
 #
-# No `upper_boundary` flag (the #542 option-3 field) is set: this slice only
-# reports the refit's verdict. Whether the hurdle-NB size `r` needs such a flag
-# (as NB2 `r` does) is left open and is not tested here.
+# Only the hurdle-NB refit carries the `upper_boundary` flag (the #542 option-3
+# field), for its size `r`; a flat `r` is tested in `test/auto/test_zinbr_1215.jl`.
 #
 # Assertions are relations (adapter against a direct refit, new contract against
 # the old bare-vector one, counts), so the seeded draw differing across Julia
@@ -116,7 +115,9 @@ end
         @test raw.converged == fb.converged
         @test raw.loglik == fb.loglik
         @test raw.θ == pack(fb)
-        @test !haskey(raw, :upper_boundary)   # deliberately not flagged (see header)
+        # only hurdle NB has the flag (see header), and this ordinary `r` is not marked
+        @test haskey(raw, :upper_boundary) == (route === :hurdle_nb)
+        @test !any(get(raw, :upper_boundary, false))
     end
 
     @testset "a failed refit is rejected ($route)" for (route, fit, Y, ad, direct, pack) in routes
