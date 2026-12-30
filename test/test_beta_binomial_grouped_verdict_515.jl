@@ -62,12 +62,14 @@ end
         # At that φ the log-pmf is exactly Binomial (flat in φ), so Optim's
         # zero-gradient stop is not evidence of an optimum in φ. The verdict
         # keeps the loglik (it is a genuine value) but reports converged=false.
+        # The 9103 value was -1189.3083638718 until the raw observed weights (#1209):
+        # two of its 720 cells have negative curvature. Same value on 1.10.12 and 1.13.1.
         fixture = TOML.parsefile(BBG515_FIXTURE_PATH)
         p, n = fixture["p"], fixture["n"]
         X = _bbg515_X(p, n)
         cases = (("healthy_seed_9003", :grouped, -1614.0736190046484),
                  ("healthy_seed_9003", :grouped_cov, -1613.7418188600086),
-                 ("healthy_seed_9103", :grouped_cov, -1189.3083638717906))
+                 ("healthy_seed_9103", :grouped_cov, -1189.2838284421))
         for (key, route, ll_main) in cases
             y, nn = _bbg515_case(fixture, key)
             fit = route === :grouped ?
@@ -77,7 +79,7 @@ end
                                                        group = collect(1:p), iterations = 500)
             @test maximum(fit.φ) >= GM._BB_PHI_STABLE   # the recorded state is reached
             @test !fit.converged                        # ... and no longer reported as converged
-            @test fit.loglik ≈ ll_main atol = 1e-3      # the loglik itself is unchanged
+            @test fit.loglik ≈ ll_main atol = 1e-3      # the verdict leaves the loglik alone
         end
     end
 

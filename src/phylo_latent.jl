@@ -188,8 +188,9 @@ end
 
 # Trees whose very short branches make `height / edge_length` entries too large
 # to store in `Float64` without rounding in `Q`: the analytic `log_det` shipped
-# with the bundle is still the right target, but `precision_logdet_check` no
-# longer agrees with it within `_PRECISION_FIT_LOGDET_TOL` (issue #1218).
+# with the bundle is still the right target, but the recomputed value differs
+# from it by more than an admitted fit may carry, 1e-4 (issue #1218; the limit
+# below that grows with the tree, see `_precision_logdet_agrees`).
 # Called by the Gaussian fitter only: the Poisson fitter shares the builder
 # above but does not use `log_det` and fits such trees.
 @noinline function _phylo_latent_tree_precision_float64_gate(phy::PrecisionPhy, tree)
@@ -200,13 +201,13 @@ end
         _phylo_latent_refuse("could not verify the tree precision log-determinant.",
             "GJL-GATE-PRECISION-FIT-LOGDET")
     end
-    abs_diff <= _PRECISION_FIT_LOGDET_TOL && return
+    _precision_logdet_agrees(phy.Q, abs_diff) && return
     F = cholesky(Symmetric(phy.Q); check = false)
     issuccess(F) ||
         _phylo_latent_refuse("tree branch lengths do not yield a positive-definite " *
             "augmented precision.", "GJL-GATE-PRECISION-FIT-PD")
     min_branch = minimum(_phylo_latent_tree_edges(tree).edge_length)
-    tol = _PRECISION_FIT_LOGDET_TOL
+    tol = _PRECISION_FIT_LOGDET_MAX_TOL
     throw(ArgumentError("GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64: shortest branch " *
         "length is $(min_branch); the augmented phylogenetic precision cannot be " *
         "stored in Float64 accurately enough for its log-determinant (recomputed " *
@@ -374,7 +375,9 @@ decrement `g' H^-1 g / 2` at most `1000 * eps() * max(1, |nll|)`, and
 `max |gradient| <= 100 * max(g_tol, 1e-5)`) is reported `converged = true` with
 `stopping_reason = :rounding_floor` only when the stored `gradient_norm` is
 already `<= g_tol` (#822). The fitter never reports `converged = true` when
-`gradient_norm > g_tol`. Returns a
+`gradient_norm > g_tol`. When the phylogenetic loadings end at zero, next to the
+residual standard deviation, the estimates are kept, a warning says so,
+`converged` is `false` and `stopping_reason` is `:boundary`. Returns a
 [`PrecisionMultivariateFit`](@ref) with `residual_mode = :shared`; use
 `extract_Sigma(fit; level = :phy)` and [`extract_phylo_signal`](@ref).
 """
@@ -466,6 +469,7 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
     fit = _phylo_latent_newton_polish(run(start), run, g_tol)
     fit = _phylo_latent_accept_rounding_floor(fit, g_tol)
     start === nothing && (fit = _phylo_latent_scale_rescue(fit, Y, run_on, g_tol))
+    fit = _phylo_latent_apply_loading_boundary(fit)
     return _pmv_with_labels(fit, obs_labels, tip_names)
 end
 
@@ -680,6 +684,23 @@ function _phylo_latent_accept_rounding_floor(fit::PrecisionMultivariateFit, g_to
         fit.parameters, fit.loglik, true, fit.gradient_norm, fit.hessian_min_eigenvalue,
         fit.hessian_positive_definite, fit.hessian_condition_number, fit.iterations,
         :rounding_floor, fit.response, fit.mean_design, fit.response_shape,
+        fit.coefficient_names, fit.residual_mode, fit.parameter_labels)
+end
+
+# Phylogenetic loadings that ended at zero (#1645). The numbers are kept; the status goes in
+# `stopping_reason`. A fit that was already not converged is left alone.
+function _phylo_latent_apply_loading_boundary(fit::PrecisionMultivariateFit)
+    fit.converged || return fit
+    residual_sd = sqrt(mean(fit.residual_variance))
+    norm(fit.loading) < _GAUSSIAN_PHY_ZERO_TOL * residual_sd || return fit
+    @warn string("fit_phylo_latent_gllvm: the phylogenetic loadings ended at zero, so this is ",
+        "the model without them. The estimates are kept and the fit is reported as not ",
+        "converged (stopping_reason = :boundary).")
+    return PrecisionMultivariateFit(fit.beta, fit.loading, fit.phylo_unique_variance,
+        fit.residual_variance, fit.mode, fit.rank, fit.phy, fit.species_id,
+        fit.parameters, fit.loglik, false, fit.gradient_norm, fit.hessian_min_eigenvalue,
+        fit.hessian_positive_definite, fit.hessian_condition_number, fit.iterations,
+        :boundary, fit.response, fit.mean_design, fit.response_shape,
         fit.coefficient_names, fit.residual_mode, fit.parameter_labels)
 end
 
