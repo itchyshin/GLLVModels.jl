@@ -63,6 +63,8 @@ function meta_V(V; type::AbstractString="exact")
     _meta_v_check_type(type)
     return MetaVTerm("exact")
 end
+meta_V(V, type::AbstractString) = meta_V(V; type=type)
+meta_V(; V, type::AbstractString="exact") = meta_V(V; type=type)
 
 """
     meta_known_V(V; type::AbstractString = "exact") -> MetaVTerm
@@ -75,6 +77,8 @@ function meta_known_V(V; type::AbstractString="exact")
     @warn "meta_known_V() was deprecated in gllvmTMB 0.2.0 in favour of meta_V(). Both markers record the same type." maxlog=1
     return meta_V(V; type=type)
 end
+meta_known_V(V, type::AbstractString) = meta_known_V(V; type=type)
+meta_known_V(; V, type::AbstractString="exact") = meta_known_V(V; type=type)
 
 function _block_v_label(s)
     if s isa Missing
@@ -118,6 +122,9 @@ function _block_v_rho_table(rho_within, levels::Vector{String})
         _block_v_is_na(rho_within) && throw(ArgumentError(
             "rho_within must not contain NA. Supply a complete within-study correlation, or one named value per study, with no missing entries."))
         value = Float64(rho_within)
+        if value <= -1 || value >= 1
+            throw(ArgumentError("All rho_within entries must lie strictly in (-1, 1)."))
+        end
         return Dict(level => value for level in levels)
     elseif rho_within isa NamedTuple
         names = String[string(k) for k in keys(rho_within)]
@@ -127,7 +134,7 @@ function _block_v_rho_table(rho_within, levels::Vector{String})
         names = String[]
         values = Any[]
         for (k, v) in pairs(rho_within)
-            push!(names, k isa Symbol ? String(k) : String(k))
+            push!(names, _block_v_label(k))
             push!(values, v)
         end
         return _block_v_named_rho(names, values, levels)
@@ -135,8 +142,7 @@ function _block_v_rho_table(rho_within, levels::Vector{String})
         names = String[]
         values = Any[]
         for p in rho_within
-            k = p.first
-            push!(names, k isa Symbol ? String(k) : String(k))
+            push!(names, _block_v_label(p.first))
             push!(values, p.second)
         end
         return _block_v_named_rho(names, values, levels)
@@ -145,8 +151,11 @@ function _block_v_rho_table(rho_within, levels::Vector{String})
             throw(ArgumentError(
                 "rho_within must not contain NA. Supply a complete within-study correlation, or one named value per study, with no missing entries."))
         end
-        if length(rho_within) == 1 && rho_within[1] isa Real
+        if length(rho_within) == 1 && rho_within[1] isa Real && !(rho_within[1] isa Bool)
             value = Float64(rho_within[1])
+            if value <= -1 || value >= 1
+                throw(ArgumentError("All rho_within entries must lie strictly in (-1, 1)."))
+            end
             return Dict(level => value for level in levels)
         end
         throw(ArgumentError("If rho_within is a vector, it must be named with study levels."))
@@ -164,7 +173,7 @@ function _block_v_named_rho(names::Vector{String}, values, levels::Vector{String
     end
     table = Dict{String,Float64}()
     for (name, value) in zip(names, values)
-        value isa Real || throw(ArgumentError("rho_within values must be real."))
+        (value isa Real && !(value isa Bool)) || throw(ArgumentError("rho_within values must be real."))
         # First name wins, matching R's named-vector subset.
         haskey(table, name) && continue
         table[name] = Float64(value)
@@ -232,6 +241,10 @@ function block_V(study_id, sampling_var; rho_within=0.5)
         v isa Real || throw(ArgumentError("sampling_var entries must be real."))
         v isa Bool && throw(ArgumentError("sampling_var entries must be real variances, not Bool."))
         fv = Float64(v)
+        if !isfinite(fv)
+            throw(ArgumentError(
+                "sampling_var must be finite (got $(v)). Drop rows with a missing or infinite variance before calling block_V."))
+        end
         if fv < 0
             throw(ArgumentError("All sampling_var entries must be non-negative."))
         end
@@ -264,12 +277,12 @@ function block_V(study_id, sampling_var; rho_within=0.5)
             end
             for a in 1:m
                 i = idx[a]
-                V[i, i] = sd[i] * sd[i]
+                V[i, i] = variances[i]
                 for b in (a + 1):m
                     j = idx[b]
-                    covariance = rho * sd[i] * sd[j]
-                    V[i, j] = covariance
-                    V[j, i] = covariance
+                    cov_ij = rho * sd[i] * sd[j]
+                    V[i, j] = cov_ij
+                    V[j, i] = cov_ij
                 end
             end
         end

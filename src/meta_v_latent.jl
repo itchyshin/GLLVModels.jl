@@ -78,7 +78,8 @@ function _fit_gaussian_known_v_latent(y::AbstractVector{<:Real}, X::AbstractMatr
     un = collect(Int, unit)
     single_cells = allunique(zip(un, tr))
     sigma_estimated = !(unique && single_cells)
-    sigma_fixed = max(1e-3 * std(y64), 1e-6)
+    sy = n > 1 ? std(y64) : 0.0
+    sigma_fixed = max(1e-3 * (isfinite(sy) ? sy : 0.0), 1e-6)
     spec = (n=n, T=T, d=Int(d), unique=unique, sigma_estimated=sigma_estimated,
         sigma_fixed=sigma_fixed, trait=tr, same=[un[i] == un[j] for i in 1:n, j in 1:n])
 
@@ -174,10 +175,14 @@ end
 function _kvl_start(y, X, tr, un, spec)
     T, d = spec.T, spec.d
     r = y - X * (X \ y)
-    U = maximum(un)
+    unit_map = Dict{Int,Int}()
+    for u in un
+        haskey(unit_map, u) || (unit_map[u] = length(unit_map) + 1)
+    end
+    U = length(unit_map)
     W = zeros(U, T)
     for i in eachindex(r)
-        W[un[i], tr[i]] = r[i]
+        W[unit_map[un[i]], tr[i]] = r[i]
     end
     S = Symmetric(W' * W / max(U - 1, 1))
     ev = eigen(S)
@@ -185,7 +190,8 @@ function _kvl_start(y, X, tr, un, spec)
     L0 = ev.vectors[:, idx] * Diagonal(sqrt.(max.(ev.values[idx], 1e-4)) .* 0.7)
     Lt = Matrix(qr(L0').R)'          # L0 L0' = Lt Lt', Lt lower trapezoidal (T × d)
     theta = Float64[Lt[i, j] for j in 1:d for i in j:T]
-    vr = max(var(r), 1e-4)
+    vr_raw = length(r) > 1 ? var(r) : 0.0
+    vr = max(isfinite(vr_raw) ? vr_raw : 0.0, 1e-4)
     spec.unique && append!(theta, fill(sqrt(0.2 * vr), T))
     spec.sigma_estimated && push!(theta, log(sqrt(0.3 * vr)))
     return theta

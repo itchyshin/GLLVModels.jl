@@ -92,7 +92,9 @@ function _known_v_optimize_sigma(y::AbstractVector{Float64}, X::AbstractMatrix{F
     opt = optimize(objective, -8.0, 3.0, Brent(); rel_tol=1e-12, abs_tol=1e-12)
     ls = Float64(Optim.minimizer(opt))
     if min(abs(ls - -8.0), abs(ls - 3.0)) < 1e-4
-        opt = optimize(objective, -12.0, 5.0, Brent(); rel_tol=1e-12, abs_tol=1e-12)
+        sy = length(y) > 1 ? std(y) : 1.0
+        hi = max(5.0, log(max(isfinite(sy) ? sy : 1.0, 1.0)) + 4.0)
+        opt = optimize(objective, -12.0, hi, Brent(); rel_tol=1e-12, abs_tol=1e-12)
     end
     return opt
 end
