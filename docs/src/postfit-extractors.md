@@ -28,7 +28,30 @@ rank-test p-value.
 
 ## [Poisson quadrature unit scores](@id poisson-quadrature-unit-scores)
 
-On an ordinary Poisson quadrature fit, `getLV(fit)` reads the fitted
+Use either formula for a loadings-only Poisson model with one latent axis
+and 15 quadrature nodes. The wide table has one row per unit and one
+column per response. The long table has `unit`, `response`, and `value`
+columns, with one row for each unit and response.
+
+```julia
+wide_fit = gllvm(:(responses(t1, t2, t3) ~ 1 + latent(1 | unit, d = 1, unique = false)),
+                 wide; unit = :unit, family = Poisson(), aghq = 15)
+long_fit = gllvm(@formula(value ~ 1), long; unit = :unit, response = :response,
+                 family = Poisson(), K = 1, aghq = 15)
+```
+
+```r
+control <- gllvmTMBcontrol(aghq = 15L, aghq_ridge = Inf, se = FALSE)
+policy <- miss_control(response = "include")
+wide_fit <- gllvmTMB(responses(t1, t2, t3) ~ 1 + latent(1 | unit, d = 1, unique = FALSE),
+                     wide, unit = "unit", family = poisson(), control = control, missing = policy)
+long_fit <- gllvmTMB(value ~ 0 + response + latent(0 + response | unit, d = 1, unique = FALSE),
+                     long, unit = "unit", response = "response", family = poisson(),
+                     control = control, missing = policy)
+```
+
+Use either fitted model as `fit` below. On an ordinary Poisson quadrature
+fit, `getLV(fit)` reads the fitted
 conditional modes in unit order. `extract_latent_scores(fit)` gives
 the same scores. To label a fit made from a response matrix, pass the
 original unit labels:

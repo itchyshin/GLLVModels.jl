@@ -23660,3 +23660,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Ordinary Poisson quadrature ordination now reports fitted unit scores and response loadings together on complete and masked data. Both R builds and 51 Julia checks passed. See after-task `2026-12-29-poisson-aghq-ordination.md`.
 
 2026-12-29: Ordinary Poisson quadrature uses its saved measured response count for nobs, residual df and BIC. Both R builds and 23 Julia checks passed. See after-task `2026-12-29-poisson-aghq-criteria.md`.
+
+2026-12-29: Ordinary wide responses now accepts explicit loadings-only Poisson quadrature. Both pinned R builds and 32 Julia checks passed on wide and long complete/masked data. See after-task `2026-12-29-poisson-aghq-formulas.md`.

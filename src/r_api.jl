@@ -568,6 +568,8 @@ likelihood. Use the original response matrix and formula column names
 when requesting cutpoint standard errors.
 
 Use `family = Poisson()` and `unique = false` for counts with a log link. This returns the same Poisson fit as the long formula route.
+Set `aghq = 15` to request adaptive quadrature for that loadings-only model.
+Unmeasured counts remain on its grid and are excluded from the likelihood.
 For conditional predictions and residuals, pass the original
 response-by-unit matrix, in the order of the selected columns and rows.
 For Poisson exposure, pass the log exposure as `offset` on that same grid.
@@ -1030,8 +1032,10 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
     grouped_missing_policy = family isa Union{NB1,NegativeBinomial,Beta,Gamma} && keys(kwargs) == (:missing,)
     gaussian_missing_policy = family isa Normal && keys(kwargs) == (:missing,)
     poisson_missing_policy = family isa Poisson && keys(kwargs) == (:missing,)
+    poisson_quadrature = family isa Poisson && keys(kwargs) == (:aghq,)
     isempty(kernel_env) && kernel_labels === nothing &&
-        (isempty(kwargs) || grouped_missing_policy || gaussian_missing_policy || poisson_missing_policy || retain_response) ||
+        (isempty(kwargs) || grouped_missing_policy || gaussian_missing_policy ||
+         poisson_missing_policy || poisson_quadrature || retain_response) ||
         throw(ArgumentError("kernel arguments and fitter options require a quoted single-kernel term"))
     retain_grouped = false
     if grouped_missing_policy
@@ -1121,7 +1125,8 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
     end
     trait_names = Symbol[t.success for t in specs]
     allow_missing = (family isa Normal && (!with_unique || gaussian_missing_policy)) ||
-                    family isa _WidePositiveResponse || retain_grouped
+                    family isa _WidePositiveResponse || retain_grouped ||
+                    (poisson_quadrature && _aghq_request(kwargs[:aghq]) !== :off)
     responses, units = _wide_response_columns(data, trait_names, group, unit; allow_missing)
     if family isa Poisson
         if weights !== nothing
@@ -1130,7 +1135,8 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
             # The R wide route keeps ordinary likelihood reporting for explicit unit weights.
             all(weight -> weight isa Real && isone(weight), weights) && (weights = nothing)
         end
-        return fit_poisson_gllvm(stack(responses; dims = 1); K = rank, offset, weights)
+        return fit_poisson_gllvm(stack(responses; dims = 1); K = rank, offset, weights,
+                                 aghq = get(kwargs, :aghq, false))
     elseif family isa Binomial
         return fit_binomial_gllvm(stack(responses; dims = 1); K = rank)
     elseif family isa Union{NB1,NegativeBinomial,Beta,Gamma}

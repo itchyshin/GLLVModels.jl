@@ -72,10 +72,12 @@ Gaussian alias against the corresponding `indep(..., common = TRUE)` fit.
 
 ## Pinned keys and owner decisions
 
-The current local ledger has 1,421 scoped cases on 275 of the
+The current local ledger has 1,423 scoped cases on 275 of the
 284 pinned keys. Two cases have [approved R-only scope](r-only-study-printers.md).
 The nine remaining keys stay with existing work. They still require
-tested evidence before the final integrated run.
+tested evidence before the final integrated run. The 29 December owner
+check found the same four PR heads. On the three drafts only the
+guard ran. The slope PR still has a failed package shard.
 
 | Pinned R keys | Existing work | Required evidence |
 | --- | --- | --- |
