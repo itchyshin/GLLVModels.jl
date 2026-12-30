@@ -71,10 +71,10 @@ const _I1451_X = [-0.285272847276066, -0.29428766642912391, -0.09240788799050436
         @test all(>(0), fit.α)
         @test occursin("NOT CONVERGED", sprint(show, fit))
         @test any(m -> occursin("unidentified shape", m), warns)
-        @test any(m -> occursin("shape α above 1e5", m), warns)
+        @test any(m -> occursin("shape α is at or above", m), warns)
     end
 
-    @testset "identified huge shape stays converged" begin
+    @testset "identified huge shape: not unidentified, but past the 1e8 limit" begin
         bf = TOML.parsefile(joinpath(@__DIR__, "..", "fixtures", "gamma_beta_upper_boundary.toml"))
         c = bf["gamma_huge_cov"]
         p, n, q = bf["p"], bf["n"], bf["q"]
@@ -88,10 +88,11 @@ const _I1451_X = [-0.285272847276066, -0.29428766642912391, -0.09240788799050436
         warns = [string(r.message) for r in logger.logs if r.level == Logging.Warn]
         @test all(>(1e6), fit.α)
         @test fit.dispersion_upper == fill(true, length(fit.α))
-        @test fit.converged
+        @test maximum(fit.α) >= 1e8
+        @test !fit.converged
         @test isfinite(fit.loglik)
         @test !any(m -> occursin("unidentified shape", m), warns)
-        @test any(m -> occursin("shape α above 1e5", m), warns)
+        @test any(m -> occursin("shape α is at or above", m), warns)
     end
 
     @testset "healthy Gamma covariate fixture stays interior and converged" begin
