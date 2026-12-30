@@ -531,8 +531,9 @@ function _gamma_shape_limit_verdict(conv::Bool, caller::AbstractString,
     return false
 end
 
-# A Beta precision (or Gamma shape, for the two rules below) that ran away (#1451): above the
-# bound of the shared fitters (`_disp_bound_verdict`), far above what real data can identify. It happens when
+# A Gamma shape or Beta precision that ran away (#1451): above the bound of the shared-shape
+# fitters (`_disp_bound_verdict`), far above what real data can identify (a Gamma fit is
+# already not converged from `_GAMMA_SHAPE_LIMIT`). It happens when
 # the responses of a group have no spread, or when the latent variables fit them exactly; the
 # likelihood then has no maximum in that direction. The numbers are kept and `converged` is false.
 const _GROUPED_SHAPE_RUNAWAY = 1e12
@@ -2366,7 +2367,8 @@ function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer 
     fit = _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs; reports_stall = true)
     # Judged on the kept fit only, so that this check does not change which start is kept.
     _flag_runaway || return fit
-    conv = _gamma_shape_limit_verdict(fit.converged, "fit_gamma_gllvm_grouped", fit.α)
+    conv = _grouped_runaway_verdict(fit.converged, "fit_gamma_gllvm_grouped", "the shape α", fit.α)
+    conv = _gamma_shape_limit_verdict(conv, "fit_gamma_gllvm_grouped", fit.α)
     conv == fit.converged && return fit
     _note_grouped_runaway(fit, fit.α, Y; mask = get(kwargs, :mask, nothing),
                           over = _gamma_shape_at_limit)
@@ -2665,6 +2667,7 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     conv = _eta_cap_verdict(conv, link, β̂, _build_offset(X_fit, γ̂_free); mask = msk,
                             caller = "fit_gamma_gllvm_grouped_cov")
     !conv && _gamma_shape_at_limit(maximum(α̂g)) && @warn "Gamma grouped-cov fit has shape α at or above 1e8 (largest $(round(maximum(α̂g); sigdigits = 3))) and is reported as not converged." maxlog=1
+    conv = _flag_runaway ? _grouped_runaway_verdict(conv, "fit_gamma_gllvm_grouped_cov", "the shape α", α̂g) : conv
     conv = _flag_runaway ? _gamma_shape_limit_verdict(conv, "fit_gamma_gllvm_grouped_cov", α̂g) : conv
     return GammaGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, α̂g, gidx, link,
                               loglik, conv && !any(boundary) && !any(unidentified),

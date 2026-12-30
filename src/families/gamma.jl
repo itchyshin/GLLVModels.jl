@@ -195,9 +195,12 @@ function gamma_lv_nll_packed(params::AbstractVector, Y::AbstractMatrix,
                                           maxiter = maxiter, tol = tol)
 end
 
-# The shape limit for the one shared shape. Above the runaway bound `select_lv` gets no note.
+# The runaway bound and the shape limit for the one shared shape. Above the runaway bound
+# `select_lv` gets no note.
 function _gamma_shared_limit(fit, Y, mask)
-    conv = _gamma_shape_limit_verdict(fit.converged, "fit_gamma_gllvm", [fit.α])
+    conv = _disp_bound_verdict(fit.converged, "fit_gamma_gllvm", "shape α", fit.α, 1e12,
+                               fit.α > 1e12)
+    conv = _gamma_shape_limit_verdict(conv, "fit_gamma_gllvm", [fit.α])
     conv == fit.converged && return fit
     fit.α <= _GROUPED_SHAPE_RUNAWAY &&
         _note_grouped_runaway(fit, [fit.α], Y; mask = mask, group = ones(Int, size(Y, 1)),

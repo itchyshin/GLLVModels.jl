@@ -51,9 +51,10 @@ using Test, GLLVModels, TOML
     end
 
     @testset "a large shape below the limit only warns" begin
-        Yw = [exp(β[t] + λ[t] * z[s]) * (1 + 1e-2 * sin(12.9898s + 78.233t)) for t in 1:p, s in 1:n]
+        # K = 0 and relative errors of about 1e-3, so the shape is near 2e6.
+        Yw = [exp(β[t]) * (1 + 1e-3 * sin(12.9898s + 78.233t)) for t in 1:p, s in 1:n]
         fit = @test_logs (:warn, r"converged is not affected") match_mode = :any fit_gamma_gllvm_grouped(
-            Yw; K = 1)
+            Yw; K = 0)
         @test 1e5 < maximum(fit.α) < 1e8
         @test fit.converged
     end

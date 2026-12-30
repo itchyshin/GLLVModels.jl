@@ -71,7 +71,7 @@ const _I1451_X = [-0.285272847276066, -0.29428766642912391, -0.09240788799050436
         @test all(>(0), fit.α)
         @test occursin("NOT CONVERGED", sprint(show, fit))
         @test any(m -> occursin("unidentified shape", m), warns)
-        @test any(m -> occursin("shape α is at or above", m), warns)
+        @test any(m -> occursin("shape α ran past", m), warns)
     end
 
     @testset "identified huge shape: not unidentified, but past the 1e8 limit" begin

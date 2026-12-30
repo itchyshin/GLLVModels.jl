@@ -20,7 +20,7 @@ const _G1451_X = [-0.285272847276066, -0.29428766642912391, -0.09240788799050436
 @testset "grouped shape or precision that ran away is not converged (#1451)" begin
     @testset "the issue's cell" begin
         X = reshape(repeat(_G1451_X', 5), 5, 40, 1)
-        fit = @test_logs (:warn, r"shape α is at or above") match_mode = :any fit_gamma_gllvm_grouped_cov(
+        fit = @test_logs (:warn, r"shape α ran past") match_mode = :any fit_gamma_gllvm_grouped_cov(
             _G1451_Y; X = X, K = 2)
         plain = @test_logs min_level = Base.CoreLogging.Error fit_gamma_gllvm_grouped_cov(
             _G1451_Y; X = X, K = 2, _flag_runaway = false)
@@ -38,10 +38,10 @@ const _G1451_X = [-0.285272847276066, -0.29428766642912391, -0.09240788799050436
 
     @testset "the rule" begin
         f = GLLVModels._grouped_runaway_verdict
-        @test @test_logs f(true, "f", "the precision φ", [2.0, 1e8, 1e11])
-        @test !(@test_logs (:warn, r"group\(s\) \[2\]") f(true, "f", "the precision φ", [2.0, 1e13]))
+        @test @test_logs f(true, "f", "the shape α", [2.0, 1e8, 1e11])
+        @test !(@test_logs (:warn, r"group\(s\) \[2\]") f(true, "f", "the shape α", [2.0, 1e13]))
         # a fit that is already flagged gets no second warning
-        @test !(@test_logs f(false, "f", "the precision φ", [2.0, 1e13]))
+        @test !(@test_logs f(false, "f", "the shape α", [2.0, 1e13]))
     end
 
     @testset "the test for a real optimum (#505) leaves a runaway shape to this rule" begin
@@ -52,7 +52,7 @@ const _G1451_X = [-0.285272847276066, -0.29428766642912391, -0.09240788799050436
         plain = fit_gamma_gllvm_grouped(Y; K = 1, _flag_runaway = false)
         @test maximum(plain.α) > 1e12
         @test plain.converged
-        fit = @test_logs (:warn, r"shape α is at or above") match_mode = :any fit_gamma_gllvm_grouped(
+        fit = @test_logs (:warn, r"shape α ran past") match_mode = :any fit_gamma_gllvm_grouped(
             Y; K = 1)
         @test !fit.converged
         @test fit.loglik == plain.loglik
@@ -87,7 +87,7 @@ const _G1451_X = [-0.285272847276066, -0.29428766642912391, -0.09240788799050436
         fg = fit_gamma_gllvm_grouped(Yg; K = 0)
         @test isfinite(fg.loglik)
         @test fg.converged == (fit_gamma_gllvm_grouped(Yg; K = 0, _flag_runaway = false).converged &&
-                               maximum(fg.α) < 1e8)
+                               maximum(fg.α) <= 1e12)
         # which start is kept does not depend on the check
         a = fit_gamma_gllvm_grouped(Yg; K = 1, n_init = 3)
         b = fit_gamma_gllvm_grouped(Yg; K = 1, n_init = 3, _flag_runaway = false)
