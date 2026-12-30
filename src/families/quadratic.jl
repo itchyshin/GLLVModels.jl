@@ -352,6 +352,8 @@ In-sample fitted values at the quadratic conditional mode `ẑ` (see [`getLV`](@
 `type=:link` returns the linear predictor `η = β + Λ ẑ + D ẑ²`; `type=:response`
 applies the inverse link to the (clamped) `η`. `N` is as in [`getLV`](@ref): it
 defaults to the trial counts stored in the fit.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix} = nothing)
@@ -448,10 +450,13 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_quadratic_gllvm", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_quadratic_gllvm")
     rr = rr_theta_len(p, K)
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
+    _refuse_identity_link("fit_quadratic_gllvm", family, link)
     _check_family_response_support(family, Y, nothing; caller = "fit_quadratic_gllvm", N = N)
     pK = p * K
 

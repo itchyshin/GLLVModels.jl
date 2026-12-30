@@ -1,0 +1,1 @@
+- **`coeftable(fit; y = Y)` works for a Gaussian `GllvmFit`, and `coeftable(fit)` without data now says what is missing (refs #1515).** The table is the same as `coeftable(fit, Y)`. `coeftable(fit)` on a fit that does not keep its training matrix is an `ArgumentError` naming `coeftable(fit, Y)`; it was a `MethodError`.

@@ -114,8 +114,9 @@ Fit an Exponential GLLVM by maximising the **variational** lower bound
 counterpart of [`fit_exponential_gllvm`](@ref) (which maximises the Laplace
 marginal). Same warm start (log row-mean intercepts + SVD loadings) and
 finite-difference gradient. The returned `ExponentialFit`'s `loglik` field holds the
-maximised ELBO (a lower bound on the true log-marginal), so it sits slightly below
-the Laplace `loglik` for the same data. (No dispersion — `Var = μ²` is fixed.) The
+maximised ELBO (a lower bound on the true log-marginal), so it is usually a little
+below the Laplace `loglik` for the same data, and [`aic`](@ref) and [`bic`](@ref) warn
+on such a fit. (No dispersion — `Var = μ²` is fixed.) The
 ELBO is derived for the log link only: any other `link` throws `ArgumentError`.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
@@ -132,6 +133,7 @@ function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     _check_response_support(:positive, Y, mask; caller = "fit_exponential_gllvm_va")
     p, n = size(Y)
     rr = rr_theta_len(p, K)
+    _va_check_start("fit_exponential_gllvm_va", p, K; β_init = β_init, Λ_init = Λ_init)
 
     Zemp = log.(max.(Y, 1e-6))
     mask === nothing || _mask_warmstart!(Zemp, mask)
@@ -170,7 +172,7 @@ function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    return ExponentialFit(β̂, Λ̂, link, _fit_verdict(res)...)
+    return _mark_variational(ExponentialFit(β̂, Λ̂, link, _fit_verdict(res)...))
 end
 
 function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Real}};

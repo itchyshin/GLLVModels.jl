@@ -1,4 +1,5 @@
 using GLLVModels, Test, LinearAlgebra, ForwardDiff, Random, Statistics
+using DelimitedFiles
 using Distributions: Normal, Poisson, quantile
 using StatsModels: @formula
 
@@ -7,12 +8,16 @@ using StatsModels: @formula
 # (impute_model / miss_control / fit_gaussian_mi_fiml). This file is the numeric
 # twin of that workflow.
 #
-# predict_missing(fit, x; y) and imputed(fit, x; y) return the plug-in
-# conditional Gaussian law of the site-level predictor,
+# predict_missing(fit, x; y) returns the plug-in conditional Gaussian law of
+# the site-level predictor (imputed(fit, x; y) returns the same means),
 #   E[x | y_obs], Var(x | y_obs),
 # checked against an independent Schur complement of the joint covariance
 # (and, for one trait, against the scalar formula). That is not gllvmTMB's
 # sdreport random-effect SE. Observed x is left as recorded, with SE 0.
+#
+# imputed(fit, x; y).std_error adds the uncertainty in the fitted parameters
+# and is gllvmTMB's imputed()$std_error. It is pinned against R at the end
+# (fixtures in test/fixtures/parity_imputed_se).
 
 const _ATOL = 1e-10
 
@@ -71,6 +76,11 @@ function _oracle_conditional(fit, y, x, Z, s)
     return (mean = mean, var = var)
 end
 
+# predict_missing refuses x, y, Z that do not give back fit.eblup_x, so a
+# hand-built result carries the conditional means of the independent oracle.
+_with_eblup(fit, y, x, Z) =
+    (; fit..., eblup_x = [_oracle_conditional(fit, y, x, Z, s).mean for s in 1:length(x)])
+
 function _synthetic_fit(; p = 3, σx = 0.7, σe = 0.4, b = 0.8)
     a = p == 1 ? [0.25] : [0.2, -0.4, 0.1][1:p]
     Λ = p == 1 ? reshape([0.5], 1, 1) : [0.6 0.1; -0.2 0.4; 0.3 -0.3][1:p, :]
@@ -106,6 +116,7 @@ end
                eblup_x = zeros(1))
         y = reshape([1.1], 1, 1)
         x = Union{Missing, Float64}[missing]
+        fit = _with_eblup(fit, y, x, nothing)
         λ, σe, b, σx, m, a = 0.5, 0.3, 1.2, 0.9, -0.4, 0.25
         Σ = λ^2 + σe^2 + b^2 * σx^2
         mean_hand = m + (b * σx^2) * (1.1 - a - b * m) / Σ
@@ -125,6 +136,7 @@ end
     @testset "joint-covariance oracle, observed entries, and intervals" begin
         fit = _synthetic_fit()
         y, x, Z = _synthetic_data(fit)
+        fit = _with_eblup(fit, y, x, Z)
         pred = predict_missing(fit, x; y = y, Z = Z)
         n = length(x)
         @test length(pred.index) == n
@@ -185,6 +197,7 @@ end
         fit = (b_x = b, a = a, μ_x = m, γ = Float64[], σ_x = σx, σ_eps = σe, Λ = Λ,
                eblup_x = zeros(nmc))
         xmiss = Vector{Union{Missing, Float64}}(missing, nmc)
+        fit = _with_eblup(fit, Y, xmiss, nothing)
         pred = predict_missing(fit, xmiss; y = Y)
         # Every x is missing, so the returned mean is E[x | y] at the true parameters.
         resid = x .- pred.estimate
@@ -196,9 +209,11 @@ end
     @testset "ordering does not change the conditional law" begin
         fit = _synthetic_fit()
         y, x, Z = _synthetic_data(fit)
+        fit = _with_eblup(fit, y, x, Z)
         pred = predict_missing(fit, x; y = y, Z = Z)
         perm = [4, 1, 6, 2, 5, 3]
-        pred_s = predict_missing(fit, x[perm]; y = y[:, perm], Z = Z[perm, :])
+        fit_s = (; fit..., eblup_x = fit.eblup_x[perm])
+        pred_s = predict_missing(fit_s, x[perm]; y = y[:, perm], Z = Z[perm, :])
         @test pred_s.estimate ≈ pred.estimate[perm] atol = _ATOL
         @test pred_s.se ≈ pred.se[perm] atol = _ATOL
         @test pred_s.variance ≈ pred.variance[perm] atol = _ATOL
@@ -227,6 +242,7 @@ end
     @testset "imputed matches predict_missing and keeps observed values" begin
         fit = _synthetic_fit()
         y, x, Z = _synthetic_data(fit)
+        fit = _with_eblup(fit, y, x, Z)
         # Store the conditional means so the no-y table agrees with the oracle
         # on this hand-built result (a real fit's eblup_x is checked below).
         pred = predict_missing(fit, x; y = y, Z = Z)
@@ -242,31 +258,18 @@ end
             @test bare.estimate[s] === Float64(x[s])
         end
 
-        filled = imputed(fit, x; y = y, Z = Z)
-        @test filled.estimate == pred.estimate
-        @test filled.std_error == pred.se
-        @test filled.observed == pred.observed
-        @test filled.level == pred.index
-        @test all(isfinite, filled.estimate)
-        @test all(isfinite, filled.std_error)
-        @test !any(ismissing, filled.estimate)
-        @test !any(isnan, filled.estimate)
-        @test !any(isnan, filled.std_error)
-        @test all(filled.variable .== :x)
-        for s in 1:length(x)
-            @test filled.status[s] === (pred.observed[s] ? :observed : :conditional)
-            if pred.observed[s]
-                @test filled.estimate[s] === Float64(x[s])
-                @test filled.std_error[s] == 0.0
-            else
-                @test filled.std_error[s] > 0
-            end
-        end
+        # The standard error needs the information matrix at a maximum of the
+        # likelihood of these data. A hand-built result is not one: its logLik
+        # (0.0) is not what the data give at its parameters. The filled table
+        # is checked on the fitted model below.
+        @test_throws ArgumentError imputed(fit, x; y = y, Z = Z)
     end
 
     @testset "invalid inputs raise ArgumentError" begin
         fit = _synthetic_fit()
         y, x, Z = _synthetic_data(fit)
+        fit = _with_eblup(fit, y, x, Z)
+        @test predict_missing(fit, x; y = y, Z = Z).observed == .!ismissing.(x)
         @test_throws ArgumentError predict_missing(fit, x)
         @test_throws ArgumentError predict_missing(fit, x; y = y)          # γ needs Z
         @test_throws ArgumentError predict_missing(fit, x[1:end-1]; y = y, Z = Z)
@@ -335,10 +338,14 @@ end
     tab = imputed(fit, x; y = ym, Z = Z)
     bare = imputed(fit, x)
     @test tab.estimate == pred.estimate
-    @test tab.std_error == pred.se
+    @test tab.observed == pred.observed
+    @test tab.level == pred.index
+    @test all(tab.variable .== :x)
     @test all(isfinite, tab.estimate)
     @test all(isfinite, tab.std_error)
     @test !any(ismissing, tab.estimate)
+    @test !any(isnan, tab.estimate)
+    @test !any(isnan, tab.std_error)
     @test bare.estimate ≈ pred.estimate atol = 1e-8
     @test all(isfinite, bare.estimate)
     for s in 1:n
@@ -351,12 +358,16 @@ end
             @test pred.se[s] > 0
             @test pred.lower[s] < pred.estimate[s] < pred.upper[s]
             @test tab.status[s] === :conditional
+            # the plug-in value plus the uncertainty in the fitted parameters
+            @test tab.std_error[s] > pred.se[s]
         else
             @test pred.observed[s]
             @test pred.estimate[s] === Float64(x[s])
             @test bare.estimate[s] === Float64(x[s])
             @test tab.estimate[s] === Float64(x[s])
             @test pred.se[s] == 0.0
+            @test tab.status[s] === :observed
+            @test tab.std_error[s] == 0.0
         end
     end
     @test pred.variance[18] ≈ fit.σ_x^2 atol = 1e-8
@@ -397,6 +408,55 @@ end
     # first fit, with its two coefficients in the swapped order.
     fit_re = (; fit..., γ = reverse(fit.γ))
     @test imputed(fit_re, x; y = ym, Z = Z[:, [2, 1]]).estimate ≈ tab.estimate atol = 1e-12
+    @test_throws ArgumentError imputed(fit, x; y = ym, Z = Z[:, [2, 1]])
+    @test tab_swap.std_error ≈ tab.std_error atol = 1e-6
+    @test tab_named.std_error ≈ tab.std_error atol = 1e-8
+
+    # The fit stores no data, so other data must be refused, not used.
+    y_bad = copy(ym); y_bad[1, 4] += 1.0          # a response where x is missing
+    @test_throws ArgumentError predict_missing(fit, x; y = y_bad, Z = Z)
+    @test_throws ArgumentError imputed(fit, x; y = y_bad, Z = Z)
+    Z_bad = copy(Z); Z_bad[27, 2] += 0.5          # a covariate where x is missing
+    @test_throws ArgumentError predict_missing(fit, x; y = ym, Z = Z_bad)
+    @test_throws ArgumentError imputed(fit, x; y = ym, Z = Z_bad)
+    x_bad = copy(x); x_bad[1] += 0.25             # an observed x
+    @test_throws ArgumentError predict_missing(fit, x_bad; y = ym, Z = Z)
+    x_more = copy(x); x_more[2] = missing         # another missing pattern
+    @test_throws ArgumentError predict_missing(fit, x_more; y = ym, Z = Z)
+    @test_throws ArgumentError predict_missing(fit, x[n:-1:1]; y = ym[:, n:-1:1], Z = Z[n:-1:1, :])
+    # A response where x is observed enters no conditional mean, so
+    # predict_missing is unchanged. It does enter the information matrix:
+    # imputed needs the fitted likelihood back as well.
+    y_obs = copy(ym); y_obs[2, 1] += 1.0
+    @test predict_missing(fit, x; y = y_obs, Z = Z).estimate == pred.estimate
+    @test_throws ArgumentError imputed(fit, x; y = y_obs, Z = Z)
+    @test_throws ArgumentError imputed((; fit..., logLik = fit.logLik + 1.0), x; y = ym, Z = Z)
+    @test_throws ArgumentError imputed(Base.structdiff(fit, (logLik = 0.0,)), x; y = ym, Z = Z)
+    # The check does not depend on the units of x: with x in millionths the
+    # changed response is still refused and the right data are still accepted.
+    u = 1e-6
+    fit_u = (; fit..., b_x = fit.b_x / u, μ_x = u * fit.μ_x, γ = u .* fit.γ,
+             σ_x = u * fit.σ_x, eblup_x = u .* fit.eblup_x)
+    @test predict_missing(fit_u, u .* x; y = ym, Z = Z).se ≈ u .* pred.se rtol = 1e-8
+    @test_throws ArgumentError predict_missing(fit_u, u .* x; y = y_bad, Z = Z)
+    # The same sites in another order, with the fit's stored means reordered, is the same fit.
+    perm = n:-1:1
+    tab_perm = imputed((; fit..., eblup_x = fit.eblup_x[perm]), x[perm]; y = ym[:, perm], Z = Z[perm, :])
+    @test tab_perm.std_error ≈ tab.std_error[perm] atol = 1e-10
+
+    # No positive definite information: a second, all-zero loading column is a
+    # saddle of the rank 2 likelihood, with the same logLik and conditional means.
+    flat = imputed((; fit..., Λ = hcat(fit.Λ, zeros(p))), x; y = ym, Z = Z)
+    @test flat.estimate ≈ tab.estimate atol = 1e-12
+    for s in 1:n
+        if s in miss_x
+            @test isnan(flat.std_error[s])
+            @test flat.status[s] === :information_not_pd
+        else
+            @test flat.std_error[s] == 0.0
+            @test flat.status[s] === :observed
+        end
+    end
 
     # fit_gllvm_mi has no conditional mode. The call must be an ArgumentError.
     Yp = [rand(MersenneTwister(3), Poisson(exp(0.2 + 0.1 * y[t, s]))) for t in 1:p, s in 1:n]
@@ -405,4 +465,97 @@ end
     @test_throws ArgumentError predict_missing(poi, x; y = Float64.(y))
     @test_throws ArgumentError predict_missing(poi, Float64.(y))
     @test_throws ArgumentError imputed(poi, x)
+end
+
+# imputed(fit, x; y).std_error against gllvmTMB's imputed()$std_error (the x_mis
+# entries of sdreport's diag.cov.random). R values and the simulated data come
+# from test/fixtures/parity_imputed_se/generate_imputed_se.R (see PROVENANCE.md
+# there). Comparator, as for the other fixture pins:
+# |a-b| <= 1e-6 + 1e-4*max(|a|,|b|).
+const _SE_FIXTURE = joinpath(@__DIR__, "..", "fixtures", "parity_imputed_se")
+const _MI_FIXTURE = joinpath(@__DIR__, "..", "fixtures", "parity_miss_miss_control")
+
+# One site per row. Columns y1.. (or t1..) are responses, x the predictor, any
+# other column a covariate of the predictor model, in file order.
+function _read_sites(files...)
+    names = String[]
+    cols = Vector{Any}[]
+    for f in files
+        raw, hdr = readdlm(f, ',', header = true)
+        for j in 1:size(raw, 2)
+            push!(names, String(strip(String(hdr[j]), '"')))
+            push!(cols, raw[:, j])
+        end
+    end
+    num(v) = v isa Real ? Float64(v) : missing
+    isy = [occursin(r"^[yt][0-9]+$", nm) for nm in names]
+    isz = [!isy[j] && names[j] != "x" for j in eachindex(names)]
+    # Float64 when every response is present, as the fitter expects
+    Y = permutedims(hcat([num.(c) for c in cols[isy]]...))
+    x = Vector{Union{Missing, Float64}}(num.(cols[findfirst(==("x"), names)]))
+    Z = any(isz) ? Matrix{Float64}(hcat([Float64.(c) for c in cols[isz]]...)) : nothing
+    return Y, x, Z
+end
+
+function _r_values(case)
+    tab = readdlm(joinpath(_SE_FIXTURE, case * "_r.csv"), ',', header = true)[1]
+    return Dict(String(tab[i, 1]) => Float64(tab[i, 2]) for i in 1:size(tab, 1))
+end
+
+_pin_close(a, b) = abs(a - b) <= 1e-6 + 1e-4 * max(abs(a), abs(b))
+
+@testset "imputed std_error against gllvmTMB" begin
+    cases = (
+        # the Gaussian mi() fixture of scorecard row miss_miss_control
+        (name = "fix", K = 1, files = (joinpath(_MI_FIXTURE, "y_sites.csv"),
+                                       joinpath(_MI_FIXTURE, "xz.csv")), n_missing = 8),
+        # x ~ z, missing responses, sites with no response at all
+        (name = "s1", K = 1, files = (joinpath(_SE_FIXTURE, "s1_data.csv"),), n_missing = 10),
+        # x ~ 1, four traits
+        (name = "s2", K = 1, files = (joinpath(_SE_FIXTURE, "s2_data.csv"),), n_missing = 9),
+        # x ~ z + w, six traits, two latent axes
+        (name = "s3", K = 2, files = (joinpath(_SE_FIXTURE, "s3_data.csv"),), n_missing = 16),
+    )
+    ctrl = miss_control(response = "include", predictor = "model")
+    for case in cases
+        @testset "$(case.name)" begin
+            Y, x, Z = _read_sites(case.files...)
+            q = Z === nothing ? 0 : size(Z, 2)
+            imp = q == 0 ? impute_model(@formula(x ~ 1)) :
+                  q == 1 ? impute_model(@formula(x ~ z)) : impute_model(@formula(x ~ z + w))
+            fit = fit_gaussian_mi_fiml(Y, x; K = case.K, Z = Z, missing = ctrl, impute = imp)
+            @test fit.converged
+            R = _r_values(case.name)
+            @test _pin_close(fit.logLik, R["logLik"])
+            pred = predict_missing(fit, x; y = Y, Z = Z)
+            tab = imputed(fit, x; y = Y, Z = Z)
+            miss = findall(ismissing, x)
+            @test length(miss) == case.n_missing
+            @test count(k -> startswith(k, "std_error."), keys(R)) == case.n_missing
+            for s in miss
+                @test _pin_close(tab.estimate[s], R["estimate.$s"])
+                @test _pin_close(tab.std_error[s], R["std_error.$s"])
+                # R's sdreport with the parameters held fixed is the plug-in value
+                @test _pin_close(pred.se[s], R["conditional_sd.$s"])
+                @test tab.std_error[s] > pred.se[s]
+                @test tab.status[s] === :conditional
+            end
+            for s in setdiff(1:length(x), miss)
+                @test tab.std_error[s] == 0.0
+                @test tab.status[s] === :observed
+            end
+            if case.K > 1
+                # Λ is fitted up to a rotation. Another rotation of the same fit
+                # has the same likelihood and the same standard errors.
+                c, sn = cos(0.7), sin(0.7)
+                turned = (; fit..., Λ = fit.Λ * [c -sn; sn c])
+                @test imputed(turned, x; y = Y, Z = Z).std_error ≈ tab.std_error atol = 1e-8
+                # With slightly smaller loadings the curvature along the rotation
+                # is negative. It must not enter: without the projection the
+                # information is not positive definite and every entry is NaN.
+                near = imputed((; fit..., Λ = (1 - 1e-7) .* fit.Λ), x; y = Y, Z = Z)
+                @test near.std_error ≈ tab.std_error atol = 1e-6
+            end
+        end
+    end
 end

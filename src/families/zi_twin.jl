@@ -115,7 +115,7 @@ end
 
 Julia twin of gllvmTMB's `zi_binomial()`: the zero-inflation mixture over a
 `Binomial(N_ti, p)` count, `p = logistic(beta_t + Lambda_t' z)`, with trials
-`N_ti` per observation (pass `trials`, a p×n matrix of whole numbers or one whole number, to
+`N_ti` per observation (pass `trials`, or its alias `N` — a p×n matrix of whole numbers or one whole number, to
 the fitter). As in R, every trait needs at least one observation with
 `N_ti >= 2`: with single-trial (0/1) data `P(y=1) = (1-zi) p` does not separate
 `zi` from `p`, and the fit is refused with `Binomial()` named as the
@@ -461,7 +461,7 @@ function _zi_twin_warmstart(family::_ZiTwinFamily, Y::AbstractMatrix, N, K::Inte
 end
 
 """
-    fit_zi_gllvm(Y; family, K, trials = nothing, link = nothing, hessian = nothing,
+    fit_zi_gllvm(Y; family, K, trials = nothing, N = nothing, link = nothing, hessian = nothing,
                  eigmin_floor = ZI_LAPLACE_EIGMIN_FLOOR,
                  g_tol = 1e-6, iterations = 1000,
                  newton_maxiter = 100, newton_tol = 1e-9) -> ZiFit
@@ -471,7 +471,7 @@ Fit gllvmTMB's zero-inflated GLLVM (`family = zi_poisson()`, `zi_nbinom2()` or
 for `zi_nbinom2()` only), maximising the Laplace marginal of
 [`zi_marginal_loglik_laplace`](@ref). `Y` is p×n (traits × sites) counts;
 `trials` (p×n, or one number; whole-valued reals such as `4.0` are accepted) is required for `zi_binomial()` and refused
-otherwise. A `link` other than the family's only link is refused.
+otherwise. `N` is accepted as an alias for `trials` (passing both throws an `ArgumentError`). A `link` other than the family's only link is refused.
 
 The model is R's: a per-trait, intercept-only structural-zero probability (no
 covariates and no latent loadings on the zero part), the count process active
@@ -491,7 +491,7 @@ an optimum at the guard is reported with `converged = false`. The floor is store
 on the fit, and `confint` rebuilds the marginal with that same floor.
 """
 function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing, family::_ZiTwinFamily, K::Integer,
-        trials = nothing, link = nothing, hessian = nothing,
+        trials = nothing, N = nothing, link = nothing, hessian = nothing,
         eigmin_floor::Real = ZI_LAPLACE_EIGMIN_FLOOR,
         g_tol::Real = 1e-6, iterations::Integer = 1000,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
@@ -502,13 +502,20 @@ function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing,
         "Laplace log-determinant, as gllvmTMB does; `hessian = $(repr(hessian))` is not " *
         "offered. Julia's own ZIPoisson() / ZINegBin() / ZIB(N) routes take `hessian`."))
     K >= 1 || throw(ArgumentError("fit_zi_gllvm: K must be >= 1 (got $K)"))
-    N = _zi_admit(family, Y, trials)
+    trials !== nothing && N !== nothing && throw(ArgumentError(
+        "$(_zi_rname(family)): pass either `trials` or `N`, not both."))
+    if !(family isa ZiBinomial) && N !== nothing
+        throw(ArgumentError(
+            "$(_zi_rname(family)): `N` applies to zi_binomial() only."))
+    end
+    trials_in = trials === nothing ? N : trials
+    N_admitted = _zi_admit(family, Y, trials_in)
     Yf = Matrix{Float64}(Y)
     p, n = size(Yf)
     rr = rr_theta_len(p, K)
     isnb = family isa ZiNbinom2
     zlink = default_link(family)   # fixed by `_zi_check_link`: log for zi_poisson / zi_nbinom2
-    β0, lz0, Λ0, logphi0 = _zi_twin_warmstart(family, Yf, N, K)
+    β0, lz0, Λ0, logphi0 = _zi_twin_warmstart(family, Yf, N_admitted, K)
     function unpack(θ)
         β = θ[1:p]; lz = θ[(p + 1):(2p)]
         Λ = unpack_lambda(θ[(2p + 1):(2p + rr)], p, K)
@@ -519,7 +526,7 @@ function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing,
         β, lz, Λ, phi = unpack(θ)
         _eta_cap_guarded(zlink) && _eta_above_clamp(β, nothing) && return 1e12   # #869: η-clamp plateau
         v = try
-            -zi_marginal_loglik_laplace(family, Yf, Λ, β, lz; phi = phi, trials = N,
+            -zi_marginal_loglik_laplace(family, Yf, Λ, β, lz; phi = phi, trials = N_admitted,
                                         eigmin_floor = eigmin_floor, maxiter = newton_maxiter, tol = newton_tol)
         catch e
             e isa InterruptException && rethrow()
@@ -537,7 +544,7 @@ function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing,
                              autodiff = :finite)
         β, lz, Λ, phi = unpack(Optim.minimizer(res))
         loglik, conv, iters = _fit_verdict(res)
-        mineig = _zi_min_site_eigen(family, Yf, Λ, β, lz; phi = phi, trials = N,
+        mineig = _zi_min_site_eigen(family, Yf, Λ, β, lz; phi = phi, trials = N_admitted,
                                     maxiter = newton_maxiter, tol = newton_tol)
         return (β = β, lz = lz, Λ = Λ, phi = phi, loglik = loglik, converged = conv,
                 iters = iters, mineig = mineig)
@@ -563,6 +570,7 @@ function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing,
         at_guard(r2) || (r = r2)
     end
     β, lz, Λ, phi = r.β, r.lz, r.Λ, r.phi
+    phi === nothing || (phi = min.(phi, _ZINB_R_CAP))   # see `_ZINB_R_CAP`
     zi = @. inv(1 + exp(-lz))
     loglik, converged, iters, mineig = r.loglik, r.converged, r.iters, r.mineig
     if converged && at_guard(r)
@@ -574,7 +582,7 @@ function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing,
     end
     converged = _eta_cap_verdict(converged, zlink, β, nothing; caller = "fit_zi_gllvm")
     return ZiFit(Symbol(_zi_rname(family)), β, Λ, lz, zi,
-                 phi === nothing ? Float64[] : phi, N, loglik, converged, iters, mineig,
+                 phi === nothing ? Float64[] : phi, N_admitted, loglik, converged, iters, mineig,
                  Float64(eigmin_floor))
 end
 
@@ -598,6 +606,7 @@ function _zi_min_site_eigen(family::_ZiTwinFamily, Y::AbstractMatrix, Λ::Abstra
     return m
 end
 
+# `N` and `trials` go on as they came: `fit_zi_gllvm` takes either and refuses both.
 _fit_gllvm(family::_ZiTwinFamily, Y::AbstractMatrix; kwargs...) =
     fit_zi_gllvm(Y; family = family, kwargs...)
 

@@ -62,6 +62,8 @@ predictor-informed score mean; use [`extract_lv_effects`](@ref) for the
 rotation-stable trait-scale product `Λ * alpha_lv'`. `offset` is the p×n training
 offset the fit was made with (`nothing` when the fit had none); [`predict`](@ref)
 and [`getLV`](@ref) use it by default.
+`variational` is `true` for a fit from [`fit_nb_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct NBFit
     β::Vector{Float64}
@@ -76,7 +78,11 @@ struct NBFit
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     optimizer_info::Union{Nothing,OptimizerRecord}
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+# Before the `variational` field (12 positional args): not a variational fit.
+NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, optimizer_info) =
+    NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, optimizer_info, false)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
@@ -101,7 +107,7 @@ function Base.show(io::IO, f::NBFit)
     print(io, "NBFit(p=", p, ", K=", K, ", r=", round(f.r; sigdigits = 4),
           ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 

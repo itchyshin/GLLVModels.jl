@@ -61,7 +61,7 @@ function _coevolution_glm_mode(family, Y, N, β, Λ, link, Pspec, mask, T, n, d;
             Hj = zeros(d, d)
             for t in 1:T
                 (mask === nothing || mask[t, j]) || continue
-                ηtj = _clamp_eta(β[t] + dot(view(Λ, t, :), view(Z, j, :)))
+                ηtj = _clamp_eta(link, β[t] + dot(view(Λ, t, :), view(Z, j, :)))
                 μtj = _clamp_mu(family, linkinv(link, ηtj))
                 metj = mu_eta(link, ηtj)
                 stj = _glm_score(family, μtj, N[t, j], metj, Y[t, j])
@@ -144,7 +144,7 @@ function coevolution_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractM
     ℓ = 0.0
     @inbounds for j in 1:n, t in 1:T
         (mask === nothing || mask[t, j]) || continue
-        ηtj = _clamp_eta(β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
+        ηtj = _clamp_eta(link, β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
         μtj = _clamp_mu(family, linkinv(link, ηtj))
         ℓ += _glm_logpdf(family, μtj, N[t, j], Y[t, j])
     end
@@ -169,7 +169,7 @@ function coevolution_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractM
         Hobs = copy(P)
         @inbounds for j in 1:n, t in 1:T
             (mask === nothing || mask[t, j]) || continue
-            ηtj = _clamp_eta(β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
+            ηtj = _clamp_eta(link, β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
             μtj = _clamp_mu(family, linkinv(link, ηtj))
             metj = mu_eta(link, ηtj)
             wtj = _glm_obs_weight(family, μtj, N[t, j], metj, Y[t, j], link, ηtj)
@@ -291,6 +291,9 @@ on `σ²_phy` and `Λ` only through `σ²_phy · Λ Λᵀ`, so a free `σ²_phy`
 ridge against the overall scale of `Λ` (the same scale-fold the Gaussian Kronecker
 oracle `fit_coevolution_gaussian` uses, which has no `σ²_phy`). The reported
 `σ²_phy` is therefore `1.0`.
+
+`K_star` must be finite, symmetric and positive definite (an `ArgumentError` otherwise),
+because its inverse is the latent prior precision.
 """
 function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         family = Poisson(), link::Link = default_link(family),
@@ -299,10 +302,23 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9,
         rng::AbstractRNG = Random.default_rng())
     T, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_coevolution_glm")
     (size(K_star, 1) == n && size(K_star, 2) == n) ||
         throw(ArgumentError("K_star must be n × n = $n × $n; got $(size(K_star))."))
     d ≥ 1 || throw(ArgumentError("d must be ≥ 1."))
     d ≤ T || throw(ArgumentError("d must be ≤ T = $T."))
+    # The latent prior precision is (K*)⁻¹. When K* has no Cholesky factor the marginal is -Inf
+    # at every parameter value, and the fit came back with `loglik = -Inf`, `converged = false`
+    # and the random starting Λ, with no message. The positive-definite test here is the one the
+    # marginal makes, so it refuses no kernel that could be fitted. The symmetry test does: the
+    # marginal reads only the upper triangle, so a kernel stored as that triangle alone used to
+    # fit, while the lower triangle alone was silently read as a diagonal kernel.
+    _coevolution_check_kernel_entries(K_star, "K_star", "fit_coevolution_glm")
+    issuccess(cholesky(Symmetric(Matrix{Float64}(K_star)); check = false)) || throw(ArgumentError(
+        "fit_coevolution_glm: `K_star` must be positive definite. `make_cross_kernel` with " *
+        "|rho| = 1 gives a singular kernel; use |rho| < 1. Two identical species also make " *
+        "it singular."))
 
     mask = _resolve_obs_mask(nothing, Y)                     # nothing if fully observed
     Yc = _sanitize_missing(Y, zero(eltype(skipmissing(Y))))  # placeholder for masked cells
@@ -311,9 +327,25 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
             throw(ArgumentError("size(N)=$(size(N)) must equal size(Y)=$((T, n))."))
     end
     Ntr = N === nothing ? ones(Float64, T, n) : _coevolution_glm_trials(N, mask)
+    _refuse_identity_link("fit_coevolution_glm", family, link)
     _check_family_response_support_normal(family, Y, mask;
         caller = "fit_coevolution_glm", N = Ntr)
     nd = _spde_disp_len(family)
+
+    # Normal family, identity link: fit in units of the pooled response SD. The start
+    # (`Λ0 = 0.1 .* randn`, a variance floor of 1e-4) and `g_tol` are absolute, so on the raw
+    # scale the fit depended on the units of `Y`: at 1e4 × Y the start sat on the Λ = 0
+    # saddle with a gradient below `g_tol` and the fit came back `converged` with the
+    # loadings at zero, and at 1e-4 × Y it did not converge. The model is exactly
+    # equivariant (Y → cY gives β → cβ, Λ → cΛ, σ² → c²σ², logLik → logLik − N log c with
+    # N the number of observed cells), so the estimates are mapped back below.
+    yscale = 1.0
+    if family isa Normal && link isa IdentityLink
+        ysd = Statistics.std(mask === nothing ? vec(Yc) : Yc[mask])
+        (isfinite(ysd) && ysd > 0) && (yscale = float(ysd))
+    end
+    Yw = yscale == 1.0 ? Yc : Yc ./ yscale
+    n_obs = mask === nothing ? length(Yc) : count(mask)
 
     # warm start: per-trait link-scale mean over observed cells; small random Λ.
     β0 = Vector{Float64}(undef, T)
@@ -321,7 +353,7 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         cnt = 0; acc = 0.0
         for j in 1:n
             (mask === nothing || mask[t, j]) || continue
-            acc += linkfun(link, _ws_mean(family, Yc[t, j], Ntr[t, j]))
+            acc += linkfun(link, _ws_mean(family, Yw[t, j], Ntr[t, j]))
             cnt += 1
         end
         β0[t] = cnt > 0 ? acc / cnt : 0.0
@@ -329,14 +361,14 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
     # σ²_phy ≡ 1 (folded into Λ — see the docstring); params = [β; vec(Λ); disp].
     Λ0 = 0.1 .* randn(rng, T, d)
     dbase = T + T * d                                         # first dispersion-param index − 0
-    θ0 = vcat(β0, vec(Λ0), _spde_disp_init(family, Yc))
+    θ0 = vcat(β0, vec(Λ0), _spde_disp_init(family, Yw))
 
     function negll(θ)
         β = θ[1:T]
         Λ = reshape(view(θ, (T + 1):(T + T * d)), T, d)
         fam = _spde_make_family(family, view(θ, (dbase + 1):(dbase + nd)))
         v = try
-            -coevolution_glm_marginal_loglik(fam, Yc, Ntr, β, Λ, 1.0, K_star;
+            -coevolution_glm_marginal_loglik(fam, Yw, Ntr, β, Λ, 1.0, K_star;
                                              link = link, mask = mask,
                                              maxiter = newton_maxiter, tol = newton_tol)
         catch caught_err
@@ -355,6 +387,8 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
     Λ̂ = reshape(θ̂[(T + 1):(T + T * d)], T, d)
     disp = _spde_disp_value(family, θ̂[(dbase + 1):(dbase + nd)])
     nh = n_host_traits === nothing ? nothing : Int(n_host_traits)
-    return CoevolutionGLMFit(β̂, Matrix(Λ̂), 1.0, disp, nh, link, family,
-                             _fit_verdict(res)...)
+    ll, cv, it = _fit_verdict(res)
+    # back to the units of Y (yscale is 1 unless the family is Normal with the identity link)
+    return CoevolutionGLMFit(yscale .* β̂, yscale .* Matrix(Λ̂), 1.0, disp * yscale^2, nh,
+                             link, family, ll - n_obs * log(yscale), cv, it)
 end

@@ -1,0 +1,1 @@
+- **`gllvm(@formula(y ~ 1), ...; family = Normal(), K = 0, priors, weights)`: `weights` is now refused with an `ArgumentError`.** The Gaussian intercept-only prior-table route returned before the weights check, so any `weights` value (even all-NaN) was accepted and silently ignored. `fit_gllvm` already refused the same call.

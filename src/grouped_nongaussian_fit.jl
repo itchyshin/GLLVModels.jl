@@ -761,6 +761,8 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
         diag_precision_kernel::Bool=false)
     _refuse_mask_route("fit_grouped_nongaussian", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_grouped_nongaussian")
     p > 0 && n >= 2 || throw(ArgumentError("grouped fitting needs at least one trait and two observations"))
     all(isfinite, Y) || throw(ArgumentError("grouped fitting requires finite complete responses"))
     isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("g_tol must be finite and positive"))
@@ -1008,8 +1010,9 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
     else
         _grouped_fd_hessian(objective, estimate)
     end
-    min_eigenvalue = all(isfinite, H) ? eigmin(Symmetric(H)) : NaN
-    pd_hessian = isfinite(min_eigenvalue) && min_eigenvalue > 0
+    # loadings are on the link scale (unit 1); a coefficient follows its design column
+    units = _grouped_parameter_units(D, p, termvec, 1.0, length(estimate))
+    min_eigenvalue, pd_hessian = _grouped_hessian_pd(H; units=units)
     converged = Optim.converged(result) && valid && gradient_norm <= g_tol
     reason = _grouped_stopping_reason(converged, valid, Optim.iterations(result),
         iterations, gradient_norm, g_tol)

@@ -514,6 +514,8 @@ sites or fewer or data of exact low rank, so do not trust a very small `σ` ther
 `hessian` selects the Laplace log-det curvature (`:observed` default / `:fisher`).
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
 
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
+
 `n_init` (default `1`, a single call of the fit described above) fits from `n_init` starts and
 returns the one with the highest log-likelihood. Start 1 is the usual start (or your `Λ_init`);
 starts `2:n_init` use lower-triangular random loadings from fixed seeds, `0.3` times the
