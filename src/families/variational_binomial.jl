@@ -371,7 +371,7 @@ function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
     return _mark_variational(BinomialFit(base.β, base.Λ, base.link, base.loglik, base.converged,
         base.iterations, base.alpha_lv, base.theta_packed, base.hessian,
         base.saturation, base.integration, base.loading_ridge, base.offset,
-        trials_store, n, _fit_gradient_norm(res)))
+        trials_store, n, _fit_gradient_norm(res), false))
 end
 
 function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};
