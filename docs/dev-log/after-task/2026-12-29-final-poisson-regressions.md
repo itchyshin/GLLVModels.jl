@@ -11,6 +11,8 @@ The retained latent-score tests use `GLLVModels.terms` when both packages
 export that name. Laplace Poisson `predict` and `fitted` again report
 `UndefKeywordError(:y)` if the caller omits the response matrix. The public help signatures for
 prediction, residuals, and simulation now list the supported keywords.
+The Laplace Poisson interval test now checks the supported response
+matrix spellings and the existing rejection when neither is supplied.
 
 ## 3a. Decisions and Rejected Alternatives
 
@@ -19,7 +21,8 @@ quadrature option still allows callers to use saved training responses.
 
 ## 4. Files Touched
 
-`test/auto/test_retained_latent_scores.jl`, `src/r_api.jl`, and
+`test/auto/test_retained_latent_scores.jl`,
+`test/test_confint_y_keyword_1524.jl`, `src/r_api.jl`,
 the public help in the five related `src/r_api_*.jl` files, and the check log.
 
 ## 5. Checks Run
@@ -28,7 +31,8 @@ On Julia 1.13.5, the shared-session retained test passed 72 assertions.
 The grouped-model documentation test passed 19. The public Poisson
 quadrature file passed 52 fit and access checks and three Wald
 positive-definiteness checks. The existing help check passed 398 keyword
-checks and 134 mask, offset, and signature checks.
+checks and 134 mask, offset, and signature checks. The refreshed
+Poisson interval test passed five assertions.
 
 ## 6. Tests of the Tests
 
@@ -38,17 +42,20 @@ name is ambiguous before including the test file. The existing
 documentation test exercises both missing-`y` calls and their working
 counterparts with a supplied response matrix. The original help audit
 identified 19 omitted keyword names from the runtime method table.
+The interval test exercises the `y` keyword and positional matrix at
+90% confidence, in addition to the default call.
 
 ## 7a. Issue Ledger
 
-The repairs address 22 assertions outside the known main baseline
-in shards 1, 2 and 4. Full integration remains open pending the corrected
+The four repairs address 25 assertions outside the known main baseline
+across the first frozen package run. Seven more assertions matched
+the baseline exactly. Full integration remains open pending the corrected
 package and core results and the site checks.
 
 ## 8. Consistency Audit
 
-The existing docs require supplying the response matrix for Laplace
-Poisson. Public quadrature fitting still accepts saved responses. No
+Laplace Poisson prediction and intervals require a response matrix.
+The interval help now names both supported explicit-matrix forms. Public quadrature fitting still accepts saved responses. No
 tutorial uses the unqualified accessor in a session with both exports.
 
 ## 9. What Did Not Go Smoothly

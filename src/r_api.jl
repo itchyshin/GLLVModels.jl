@@ -1572,8 +1572,8 @@ end
 
 Compute Wald or profile intervals on the saved responses and mask of an
 ordinary Poisson quadrature fit. These use the fitted quadrature objective.
-Wald is the default. Supply `y` for an explicit-data call or for bootstrap
-intervals.
+Wald is the default. Supply `y` or use `confint(fit, y)` for an explicit-data
+call. Laplace fits and bootstrap intervals require the response matrix.
 """
 function confint(fit::PoissonFit; y::Union{Nothing,AbstractMatrix} = nothing,
                  method = :wald, rule::Symbol = :native, mask = nothing, kwargs...)
