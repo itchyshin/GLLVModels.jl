@@ -1,8 +1,55 @@
-# PR 2 review findings, partly worked on, not rechecked
+# PR 2 review findings, settled
 
-Written 30 December 2026, when work paused. Three reviewers (maths, breakage, tests and fit for later PRs) read
-`src/gaussian_reml_general.jl` before any fix. "Confirmed" means the reviewer reproduced it. An agent then
-changed the source and test for some of these and was stopped before it reported which. Treat every item as open until rechecked.
+Status, 30 December 2026: every item below is fixed, written down as a limit, or deferred to a later pull request. The fixes
+were rechecked twice by reviewers who had not written them; the last review found nothing important. The text from "Maths" down is the first review as
+written, about the earlier source. "<scratch>" in it was a temporary folder.
+
+| First review | Level | Settled |
+|:--|:--|:--|
+| Lost check refuses full-rank models from about 28 traits | blocker | fixed: new generic point |
+| Too few probes, and the verdict changing with N (two items) | important | fixed: probes double |
+| Ill-conditioned X gives a wrong value | important | fixed: QR solve; condition past 1e10 refused |
+| Gradient slow for crossed groupings | important | fixed up to 10 000 columns; limit above |
+| Dense or sparse choice ignores N | important | fixed for M; dense C cost is a limit |
+| Fixed residual SD cannot be written | important | fixed: `resid = 0` |
+| Correlated known sampling covariance | important | deferred to PR 6 |
+| Pinned loadings | important | deferred to PR 4 |
+| No precision or sparse-factor input | important | deferred to PR 7 |
+| Test never checks which parameters and entries are named | important | fixed |
+| `params` in rescaled coordinates (two items) | minor | fixed |
+| Covariate far from zero reported lost | minor | fixed |
+| Discrete non-identifiability passes | minor | limit: the check is local |
+| Probe cap with one level and many weights | minor | fixed: probes double |
+| L-BFGS units of y; zero start at a saddle (two items) | minor | fixed; `theta0` must be in the units of y |
+| `:common` term, covariate near 1e-6, reported absorbed | minor | limit |
+| Cholesky drops levels of C | minor | fixed |
+| Check log not updated | minor | fixed |
+
+| Second round, on `864d22d229` | Level | Settled |
+|:--|:--|:--|
+| Exact dependence through a large constant accepted | important | fixed: smallest singular value |
+| Uncentred column slope refused as absorbed | important | fixed: centred within level where X allows |
+| Dense factor of H builds a huge dense block | important | fixed: solved in chunks |
+| Three deferred limits not written down | important | fixed: source header and after-task report |
+| After-task report out of date | important | fixed |
+| Positions and entries short for far-offset covariates | minor | limit |
+| An entry named that is not lost | minor | fixed: all parameters summed |
+| Names depend on the random point | minor | fixed: draws pooled |
+| Indefinite C accepted | minor | fixed up to a variance ratio of 1e11 |
+| Zero-start threshold too small | minor | fixed: 1e-3; see the recheck |
+| Tiny fixed variance gives `Inf` | minor | limit |
+| X ill-conditioned past Float64 accepted | minor | fixed: refused |
+| Surviving faults that change results (unit scaling, C fallback, `:diag` zero start) | minor | fixed: tests added |
+
+| Recheck of those fixes | Level | Settled |
+|:--|:--|:--|
+| Variance absorbed by a covariate near 1.7e9 accepted | important | fixed: basis of X by Gram-Schmidt, constants first |
+| Column slope refused when one trait's covariate is constant | important | fixed: every spanned level is centred |
+| Notes claimed more than the source does | important | fixed |
+| L-BFGS stops at a zero loading beside a nonzero one | minor | fixed: every small loading is moved |
+| Indefinite C accepted at a variance ratio of 1e12 | minor | limit |
+| Names short, extra or changing far from zero | minor | limit |
+| Loss shared with ML labelled "confounded" (1 of 1,000) | minor | limit |
 
 ## Maths
 

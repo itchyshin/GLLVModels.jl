@@ -10,6 +10,17 @@
 # Mixed-model form, never an N×N matrix: with C = F Fᵀ, u = (F ⊗ L) v and v ~ N(0, I),
 # V = R + M Mᵀ, M = [Zt_k (I ⊗ L_k)], H = I + Mᵀ R⁻¹ M. Neither S nor C is inverted, so
 # zero loadings, zero SDs and a singular C are ordinary points.
+#
+# Limits of this form, and the pull request of the #2172 plan that takes each:
+# - the known sampling variance is one number per row; a correlated sampling covariance
+#   (`meta_V` with a matrix, `block_V`) cannot be written (PR 6);
+# - loadings cannot be pinned (`lambda_constraint`) (PR 4);
+# - C is a covariance matrix, factored once here. A precision or sparse-factor input, as
+#   large trees and meshes need, is not taken (PR 7).
+#
+# Also: a dense C is not summed by level first, so its cost grows with N; a sparse M
+# of more than 10 000 columns has H always factored sparse, which is slow for crossed groupings; and a fixed
+# residual variance below 1e-10 of a row's random-effect variance gives `Inf`.
 
 #    _REMLTerm(name, level, W; C = nothing, K = size(W, 1), shape = :lower)
 #
@@ -89,6 +100,10 @@ function _reml_factor(C::Matrix{Float64}, label::String)
         # tolerance for the others. Kept as is where rounding makes that form indefinite.
         D = [B[i, i] > 0 ? sqrt(B[i, i]) : 1.0 for i in axes(B, 1)]
         R = B ./ (D .* D')
+        # The test above is blind to a part that is small beside the largest variance.
+        big = [i for i in axes(B, 1) if B[i, i] > 1e-12 * top]
+        isempty(big) || eigmin(Symmetric(R[big, big])) >= -1e-8 || throw(ArgumentError(
+            "$label: C must be positive semi-definite"))
         maximum(abs, R) <= 1 + 1e-8 || (D .= 1; R = B)
         c = cholesky(Symmetric(R, :L), RowMaximum(); check = false,
             tol = 10 * length(idx) * eps() * maximum(diag(R)))
@@ -166,8 +181,8 @@ end
 # (M dense?, H factored dense?). M is dense when it is small or mostly filled. A sparse M
 # can still give an H whose sparse Cholesky factor is nearly full (crossed groupings); the
 # selected inverse is then far slower than dense linear algebra. Σ (column counts of L)²
-# measures the sparse work, h³ the dense work. A dense H costs memory: two crossed groupings
-# of 4000 levels peak near 4 GB.
+# measures the sparse work, h³ the dense work. A dense H costs memory: value and gradient for
+# two crossed groupings of 3000 levels peak at 1.4 GB.
 function _reml_use_dense(terms, Zt, N::Int)
     Ls = [_reml_sparse_L(t, ones(_reml_term_npar(t))) for t in terms]
     M = _reml_assemble(terms, Zt, Ls, N)
@@ -212,8 +227,10 @@ function _REMLModel(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Real},
     if q > 0
         # Unit columns, so the rank does not depend on the units of the covariates.
         len = [norm(view(Xm, :, j)) for j in 1:q]
-        (all(>(0), len) && rank(Xm ./ len') == q) || throw(ArgumentError(
-            "X must have full column rank; drop zero, duplicated or collinear columns"))
+        # Past a condition number of 1e10, fewer than about six digits of the value hold.
+        (all(>(0), len) && rank(Xm ./ len'; rtol = 1e-10) == q) || throw(ArgumentError(
+            "X must have full column rank; drop zero, duplicated or collinear columns, " *
+            "and centre covariates that are far from zero"))
     end
     designs = [_reml_design(t) for t in terms]
     Zt = SparseMatrixCSC{Float64, Int}[d[1] for d in designs]
@@ -250,11 +267,12 @@ function _reml_factor_H(M::Matrix{Float64}, d::Vector{Float64}, ::Bool = true)
     return _reml_cholesky_dense(H)
 end
 
+# Factors H in place: L is its lower triangle, and the upper one is never read.
 function _reml_cholesky_dense(H::Matrix{Float64})
     all(isfinite, H) || return nothing
-    c = cholesky(Symmetric(H); check = false)
+    c = cholesky!(Symmetric(H, :L); check = false)
     issuccess(c) || return nothing
-    return _REMLFactor(Matrix(c.L), nothing), logdet(c)
+    return _REMLFactor(H, nothing), logdet(c)
 end
 
 function _reml_factor_H(M::SparseMatrixCSC{Float64, Int}, d::Vector{Float64},
@@ -360,12 +378,32 @@ function _reml_leverage(M::SparseMatrixCSC{Float64, Int}, c::_REMLFactor)
 end
 
 # Σ_a B_aᵀ H⁻¹ B_a, where B_a is the a-th block of m columns of B.
-function _reml_block_gram(c::_REMLFactor{Matrix{Float64}}, B::Matrix{Float64}, m::Int)
-    Y = _reml_fsolve(c, B)
-    h = size(Y, 1)
-    r = size(Y, 2) ÷ m
-    G = reshape(permutedims(reshape(Y, h, m, r), (2, 1, 3)), m, h * r)
-    return G * G'
+# Writes the columns `cols` of B into the first columns of Y, and zero into the rest.
+function _reml_columns!(Y::Matrix{Float64}, B::Matrix{Float64}, cols)
+    fill!(Y, 0.0)
+    return copyto!(Y, view(B, :, cols))
+end
+function _reml_columns!(Y::Matrix{Float64}, B::SparseMatrixCSC{Float64, Int}, cols)
+    fill!(Y, 0.0)
+    for (j, col) in enumerate(cols), s in nzrange(B, col)
+        Y[rowvals(B)[s], j] = nonzeros(B)[s]
+    end
+    return Y
+end
+
+# B may be sparse with far more columns than rows, so it is solved a few columns at a time.
+function _reml_block_gram(c::_REMLFactor{Matrix{Float64}}, B::AbstractMatrix{Float64}, m::Int)
+    h, n = size(B)
+    G = zeros(m, m)
+    step = m * max(1, 64 ÷ m)
+    Y, T = zeros(h, step), zeros(m, h * (step ÷ m))
+    for first in 1:step:n
+        _reml_columns!(Y, B, first:min(first + step - 1, n))
+        ldiv!(LowerTriangular(c.L), Y)
+        permutedims!(reshape(T, m, h, :), reshape(Y, h, m, :), (2, 1, 3))
+        mul!(G, T, T', 1.0, 1.0)
+    end
+    return G
 end
 
 # The same with a sparse factor: each block only visits the columns of L it can reach.
@@ -450,7 +488,7 @@ function _reml_value_grad!(G::AbstractVector, θ::AbstractVector, M::_REMLModel;
         B = Mm' * (spdiagm(1 ./ d) * Zt)
         # ½ Σ_{ij} C[g_i, g_j] (P − ααᵀ)_ij w_i w_jᵀ
         GS = (t.W .* (M.cdiag[k] ./ d)') * t.W'
-        GS .-= _reml_block_gram(c, c.perm === nothing ? Matrix(B) : sparse(B), m)
+        GS .-= _reml_block_gram(c, c.perm === nothing ? B : sparse(B), m)
         U = reshape(Matrix(Zt' * Xw), m, r * size(Xw, 2))
         mul!(GS, U, U', -1.0, 1.0)
         A = reshape(Vector(Zt' * α), m, r)
@@ -484,19 +522,28 @@ function _reml_size(w)
     return n == 0 ? 1.0 : sqrt(sum(abs2, w) / n)
 end
 
-function _reml_basis(t::_REMLTerm, cdiag::Vector{Float64})
+# `noise[j]`: how much rounding error weight j carries, relative to its size.
+function _reml_basis(t::_REMLTerm, cdiag::Vector{Float64},
+        noise::Vector{Float64} = ones(size(t.W, 1)))
     m, N = size(t.W)
     c = sum(cdiag) / N
     root_c = c > 0 ? sqrt(c) : 1.0
     t.shape === :common && return Matrix(1.0I, m, m) ./ (_reml_size(t.W) * root_c)
-    len = [_reml_size(view(t.W, j, :)) for j in 1:m]
+    len = [(n = norm(view(t.W, j, :))) > 0 ? n : 1.0 for j in 1:m]
     B = Matrix(Diagonal(1 ./ len))
-    if t.shape === :lower && m <= N
-        R = qr((t.W ./ len)').R
-        # Exactly dependent weights leave R[j, j] at rounding level and are left alone.
-        if all(j -> abs(R[j, j]) > 1e-12 * norm(view(R, :, j)), 1:m)
-            B = Matrix(R') \ B
+    if t.shape === :lower
+        # A weight that depends on the earlier ones is left as it is. The test is the smallest
+        # singular value; |R[j, j]| is not at rounding level for such a weight when the
+        # earlier ones are nearly collinear. `R` has the singular values of any set of rows.
+        R = Matrix(qr((t.W ./ len)').R)
+        keep = Int[]
+        for j in 1:m
+            length(keep) < size(R, 1) || break
+            with = [keep; j]
+            tol = eps() * max(100 * sqrt(N), 10 * maximum(noise[with]))
+            svdvals(R[:, with])[end] > tol && push!(keep, j)
         end
+        isempty(keep) || (B[keep, :] = Matrix(qr(R[:, keep]).R)' \ B[keep, :])
     end
     W = B * t.W
     return Matrix(Diagonal([1 / (_reml_size(view(W, j, :)) * root_c) for j in 1:m]) * B)
@@ -542,10 +589,10 @@ end
 #
 # Minimise `_reml_value` by L-BFGS with a HagerZhang line search. The response is rescaled
 # to unit residual size and each term to weights of size 1 (`_reml_basis`), so the result
-# does not depend on the units of y, W or C, given `theta0` in the same units. A zero SD or
-# zero column of L in `theta0` is moved off zero, where the slope vanishes whether or not the
-# point is a minimum. `converged` means the largest gradient entry on that scale is at most
-# `g_tol * max(1, N / 100)`; a fit that ends with a variance at zero may not reach it.
+# does not depend on the units of y, W or C, given `theta0` in the same units. Every
+# zero or tiny loading or SD in `theta0` is moved away from zero, where the slope vanishes whether or
+# not the point is a minimum. `converged` means the largest gradient entry on that scale is at
+# most `g_tol * max(1, N / 100)`; a fit that ends with a variance at zero may not reach it.
 function _reml_lbfgs(M::_REMLModel, θ0::AbstractVector; g_tol::Real = 1e-5,
         iterations::Integer = 1000)
     N, q = size(M.X)
@@ -555,14 +602,11 @@ function _reml_lbfgs(M::_REMLModel, θ0::AbstractVector; g_tol::Real = 1e-5,
     Bs = [_reml_basis(t, M.cdiag[k]) for (k, t) in enumerate(M.terms)]
     Ms = _reml_rebase(M, Bs, s)
     φ = _reml_change(θ0, M, [inv(B') for B in Bs], s)
-    for (k, r) in enumerate(_reml_ranges(Ms.terms))
-        t = Ms.terms[k]
-        m = size(t.W, 1)
-        columns = t.shape === :lower ?
-                  [[a; [_lower_index(m, t.K, i, a) for i in (a + 1):m]] for a in 1:(t.K)] :
-                  [[j] for j in 1:length(r)]
-        for col in columns
-            maximum(abs, φ[r[col]]) < 1e-8 && (φ[r[col[1]]] = 0.1)
+    for r in _reml_ranges(Ms.terms)
+        # Below 1e-3 the slope can already pass `g_tol`. Every entry is moved: where two
+        # weights never meet, a zero loading has zero slope whatever the others are.
+        for j in r
+            abs(φ[j]) < 1e-3 && (φ[j] = 0.1)
         end
     end
     best = Ref((Inf, copy(φ)))
@@ -615,10 +659,70 @@ end
 # ML information (P = V⁻¹) has δ in its null space exactly when dV(δ) = 0. Too few probes
 # can only add a false loss, so probes are doubled until the null spaces stop shrinking.
 #
-# The maps are built in the coordinates of `_reml_basis`, where they are well conditioned,
-# and the results are carried back to the parameters in θ. It is a local test: it does not
-# find two separate points with the same likelihood (factor analysis with (p − K)² = p + K
-# can have them), so passing does not mean the estimate is unique.
+# The maps are built from centred weights (`_reml_centred`) in the coordinates of
+# `_reml_basis`, where they are well conditioned, and the results are carried back to the
+# parameters in θ. It is a local test: it does not find two separate points with the same
+# likelihood (factor analysis with (p − K)² = p + K can have them), so passing does not mean
+# the estimate is unique. A parameter whose REML effect is below 1e-8 of its ML effect counts
+# as absorbed (for example a :common term with weights 1 and a covariate near 1e-6).
+
+# Orthonormal basis of X, by Gram–Schmidt done twice with the columns of fewest distinct values
+# first and, among equals, the ones farthest from zero last. A large constant in a covariate is then subtracted as a constant and leaves no
+# rounding noise; in a Householder QR that noise hides what X absorbs once the constant is
+# about 1e8 times the spread.
+function _reml_x_basis(X::Matrix{Float64})
+    Q = zeros(size(X))
+    offset(x) = ((low, high) = extrema(x); high > low ? max(abs(low), abs(high)) / (high - low) : 0.0)
+    for (k, j) in enumerate(sortperm([(length(Set(x)), offset(x)) for x in eachcol(X)]))
+        v = X[:, j]
+        for _ in 1:2
+            for i in 1:(k - 1)
+                q = view(Q, :, i)
+                v .-= dot(q, v) .* q
+            end
+            v ./= norm(v)
+        end
+        Q[:, k] = v
+    end
+    return Q
+end
+
+# Z and Z − X A give the same restricted likelihood for every S and C. So where a level's
+# indicator lies in the span of X, a weight may be centred within that level. Otherwise the
+# constant of an uncentred covariate sets the ML scale, and a coefficient that REML does see
+# looks absorbed. A weight constant within every such level is left alone, so what X absorbs
+# still shows as absorbed. Only the REML part may use them (ML does see the constant, see
+# `_reml_ml_losses`). `Qx` is an orthonormal basis of X. Returns the term and the `noise` of
+# `_reml_basis`.
+function _reml_centred(t::_REMLTerm, Qx::Matrix{Float64})
+    m, N = size(t.W)
+    rows = [Int[] for _ in 1:maximum(t.level; init = 0)]
+    for i in 1:N
+        push!(rows[t.level[i]], i)
+    end
+    W = copy(t.W)
+    spanned = Vector{Int}[]
+    varies = falses(m)
+    for idx in rows
+        isempty(idx) && continue
+        s = vec(sum(view(Qx, idx, :), dims = 1))
+        sum(abs2, s) > (1 - 1e-6) * length(idx) || continue          # a cheap first look
+        e = -(Qx * s)
+        e[idx] .+= 1
+        norm(e) <= 1e-10 * sqrt(length(idx)) || continue
+        push!(spanned, idx)
+        for j in 1:m
+            low, high = extrema(view(W, j, idx))
+            varies[j] |= high - low > 1e-10 * max(abs(low), abs(high))
+        end
+    end
+    for idx in spanned, j in findall(varies)
+        W[j, idx] .-= sum(view(W, j, idx)) / length(idx)
+    end
+    W == t.W && return t, ones(m)
+    noise = [(n = norm(view(W, j, :))) > 0 ? norm(view(t.W, j, :)) / n : 1.0 for j in 1:m]
+    return _REMLTerm(t.name, t.level, W, t.C, t.K, t.shape), noise
+end
 
 # Maps the parameters in θ to those of the basis coordinates: B⁻ᵀ user[p] B⁻¹ = Σ_q T[q,p] dS[q].
 function _reml_map(dS, user, B::Matrix{Float64})
@@ -712,8 +816,84 @@ function _reml_column_scales(Rr, Rm)
     return (; nm, zero_ml, absorbed, len)
 end
 
-# One generic point: null spaces of the REML and ML maps, for the parameters in θ.
-function _reml_lost_draw(M::_REMLModel, Bs, Qx, rng, probes::Int)
+# dV_p x for every parameter p; `tangents[k][j]` is dS_k for the j-th parameter of term k.
+function _reml_images(M::_REMLModel, tangents, σ², x)
+    npar = _reml_npar(M)
+    J = zeros(length(x), npar)
+    for (k, (t, r)) in enumerate(zip(M.terms, _reml_ranges(M.terms)))
+        u = reshape(M.Zt[k]' * x, size(t.W, 1), :)
+        for (p, A) in zip(r, tangents[k])
+            J[:, p] .= M.Zt[k] * vec(A * u)
+        end
+    end
+    for g in 1:M.nresid
+        J[:, npar - M.nresid + g] .= 2 .* σ²[g] .* (M.resid .== g) .* x
+    end
+    return J
+end
+
+# For centred draws: the combinations of the REML losses `Vr` that leave V itself unchanged,
+# with the weights as given. The losses are first written as changes of every S and row-reduced
+# there, so that each touches few entries, and what is zero but for rounding is set to zero:
+# times the constant of an uncentred covariate it would hide the rest. That constant also makes
+# the images nearly parallel, hence the low cut.
+function _reml_ml_losses(M::_REMLModel, a, σ², rng, probes::Int)
+    N, npar = length(M.y), _reml_npar(M)
+    o = npar - M.nresid
+    ranges = _reml_ranges(M.terms)
+    δ = a.Vr ./ a.len
+    k = size(δ, 2)
+    # One column per loss: every S, free of the units of W, then the residual log SDs.
+    E = reduce(hcat, map(1:k) do d
+        S = [sum(δ[p, d] .* a.at[i].user[j] for (j, p) in enumerate(r)) ./
+             (a.at[i].sd .* a.at[i].sd') for (i, r) in enumerate(ranges)]
+        vcat(vec.(S)..., δ[(o + 1):npar, d])
+    end)
+    R = reduce(hcat, _reml_reduce(svd(E).U); init = zeros(size(E, 1), 0))
+    δ = δ * (E \ R)
+    k = size(R, 2)
+    changes = map(eachcol(R)) do x
+        x = ifelse.(abs.(x) .<= 1e-8 * maximum(abs, x), 0.0, x)
+        at = 0
+        S = map(a.at) do u
+            m = length(u.sd)
+            at += m^2
+            reshape(x[(at - m^2 + 1):at], m, m) .* (u.sd .* u.sd')
+        end
+        (S, 2 .* σ² .* x[(at + 1):end])
+    end
+    # The size of Z_k for each weight, to measure an image against its parts.
+    size_Z = [[norm(M.Zt[i][:, j:size(t.W, 1):end]) for j in 1:size(t.W, 1)]
+              for (i, t) in enumerate(M.terms)]
+    R, len = zeros(0, k), ones(k)
+    for probe in 1:probes
+        z = randn(rng, N)
+        u = [reshape(M.Zt[i]' * z, size(t.W, 1), :) for (i, t) in enumerate(M.terms)]
+        J = zeros(N, k)
+        for (d, (S, σ)) in enumerate(changes)
+            for i in eachindex(S)
+                J[:, d] .+= M.Zt[i] * vec(S[i] * u[i])
+            end
+            for g in 1:M.nresid
+                J[:, d] .+= σ[g] .* (M.resid .== g) .* z
+            end
+            probe == 1 || continue
+            parts = sum(abs, σ; init = 0.0) * norm(z)
+            for i in eachindex(S)
+                parts += dot(size_Z[i], abs.(S[i]) * norm.(eachrow(u[i])))
+            end
+            parts > 0 && (len[d] = parts)
+        end
+        R = Matrix(qr!(vcat(R, J ./ len')).R)
+    end
+    F = svd(R; full = true)
+    null = F.V[:, vcat(F.S, zeros(k - length(F.S))) .<= 1e-10]
+    return _reml_orth(a.len .* (δ * (null ./ len)))
+end
+
+# One generic point: null spaces of the REML and ML maps, for the parameters in θ. `given` is
+# the model before centring, or `nothing` if no weight was centred.
+function _reml_lost_draw(M::_REMLModel, Bs, Qx, rng, probes::Int, given = nothing)
     N = length(M.y)
     npar = _reml_npar(M)
     ranges = _reml_ranges(M.terms)
@@ -725,20 +905,9 @@ function _reml_lost_draw(M::_REMLModel, Bs, Qx, rng, probes::Int)
     while true
         for _ in (done + 1):target
             z = randn(rng, N)
-            Jr, Jm = zeros(N, npar), zeros(N, npar)
-            for (J, x, restricted) in ((Jr, project(z), true), (Jm, z, false))
-                for k in eachindex(M.terms)
-                    m = size(M.terms[k].W, 1)
-                    u = reshape(M.Zt[k]' * x, m, :)
-                    for (p, A) in zip(ranges[k], at[k].dS)
-                        J[:, p] .= M.Zt[k] * vec(A * u)
-                    end
-                end
-                for g in 1:M.nresid
-                    J[:, npar - M.nresid + g] .= 2 .* σ²[g] .* (M.resid .== g) .* x
-                end
-                restricted && (J .= project(J))
-            end
+            dS = [x.dS for x in at]
+            Jr = project(_reml_images(M, dS, σ², project(z)))
+            Jm = _reml_images(M, dS, σ², z)
             Rr = Matrix(qr!(vcat(Rr, Jr)).R)
             Rm = Matrix(qr!(vcat(Rm, Jm)).R)
         end
@@ -760,6 +929,10 @@ function _reml_lost_draw(M::_REMLModel, Bs, Qx, rng, probes::Int)
             b = _reml_column_scales(Rr * T, Rm * T)
             Vr = _reml_orth(b.len .* (T \ Vr))
             Vm = _reml_orth(b.len .* (T \ Vm))
+            if given !== nothing && size(Vr, 2) > 0
+                Vm = _reml_ml_losses(given, (; Vr, b.len, at), σ², rng,
+                    max(done, min(npar, 32)))
+            end
             return (; Vr, Vm, b.absorbed, b.len, at)
         end
         before, target = found, min(npar, 2done)
@@ -774,8 +947,11 @@ end
 # vanishes under REML but not under ML), `:confounded` (a combination that vanishes once X
 # is removed) or `:not_identified` (also under ML); `names` are the terms and residual
 # groups involved; `params` the positions in θ; `coefficients` the affected entries of each
-# term's S. A loss is reported only if it appears at every one of the `draws`. `probes` is
-# the starting number.
+# term's S. A loss is reported only if it appears at every one of the `draws`; `params` and
+# `coefficients` are pooled over the draws, as one point can leave an entry below the cut.
+# `probes` is the starting number. With a covariate very far from zero and no centring
+# possible, θ is badly scaled: `params` and `coefficients` can be short or too long, and a model
+# with nearly collinear weights can be refused.
 #
 # Cost grows as `probes × N × npar²`, memory as `N × npar` (no N×N matrix). Measured on one
 # core: 0.4 s for N = 10⁵ with 20 parameters, 3 s for N = 4000 with 298, 17 s for N = 4800
@@ -784,23 +960,29 @@ end
 function _reml_lost(M::_REMLModel; draws::Integer = 3,
         probes::Integer = min(_reml_npar(M), 32, max(6, 200_000 ÷ length(M.y))),
         seed::Integer = 2172)
-    N, q = size(M.X)
-    Bs = [_reml_basis(t, M.cdiag[k]) for (k, t) in enumerate(M.terms)]
-    Mb = _reml_rebase(M, Bs, 1.0)
-    Qx = q > 0 ? Matrix(qr(M.X ./ [norm(view(M.X, :, j)) for j in 1:q]').Q) : zeros(N, 0)
+    Qx = _reml_x_basis(M.X)
+    centred = [_reml_centred(t, Qx) for t in M.terms]
+    Zt = SparseMatrixCSC{Float64, Int}[first(c) === t ? Z : _reml_design(first(c))[1]
+                                       for (c, t, Z) in zip(centred, M.terms, M.Zt)]
+    Mc = _REMLModel(M.y, M.X, _REMLTerm[first(c) for c in centred], M.resid, M.known,
+        M.nresid, Zt, M.cdiag, M.dense, M.denseH)
+    given = Zt == M.Zt ? nothing : M
+    Bs = [_reml_basis(first(c), M.cdiag[k], last(c)) for (k, c) in enumerate(centred)]
+    Mb = _reml_rebase(Mc, Bs, 1.0)
     rng = Random.Xoshiro(seed)
-    best = nothing
+    best = []                                           # the draws with the fewest losses
     for _ in 1:draws
-        a = _reml_lost_draw(Mb, Bs, Qx, rng, Int(probes))
-        (best === nothing || size(a.Vr, 2) < size(best.Vr, 2)) && (best = a)
-        size(best.Vr, 2) == 0 && break
+        a = _reml_lost_draw(Mb, Bs, Qx, rng, Int(probes), given)
+        n = size(a.Vr, 2)
+        (isempty(best) || n < size(best[1].Vr, 2)) && empty!(best)
+        (isempty(best) || n == size(best[1].Vr, 2)) && push!(best, a)
+        n == 0 && break
     end
     return _reml_describe(M, best)
 end
 
-function _reml_describe(M::_REMLModel, a)
-    npar = _reml_npar(M)
-    ranges = _reml_ranges(M.terms)
+# The independent lost directions of one draw, each with its kind.
+function _reml_directions(a, npar::Int)
     found = Tuple{Symbol, Vector{Float64}}[(:not_identified, v) for v in _reml_reduce(a.Vm)]
     # Orthonormal basis of what has been explained so far.
     Qd = size(a.Vm, 2) == 0 ? zeros(npar, 0) : Matrix(qr(a.Vm).Q)
@@ -817,22 +999,27 @@ function _reml_describe(M::_REMLModel, a)
         F = svd(left)
         append!(found, (:confounded, v) for v in _reml_reduce(F.U[:, F.S .> 1e-5]))
     end
+    return found
+end
 
+function _reml_describe(M::_REMLModel, draws)
+    npar = _reml_npar(M)
+    ranges = _reml_ranges(M.terms)
     groups = Dict{Tuple{Symbol, Vector{String}}, Tuple{Set{Int}, Dict{String, Set{Tuple{Int, Int}}}}}()
     order = Tuple{Symbol, Vector{String}}[]
-    for (kind, v) in found
+    for a in draws, (kind, v) in _reml_directions(a, npar)
         δ = v ./ a.len
         on = findall(abs.(v) .> 1e-6 * maximum(abs, v))
         names = String[]
         coefs = Dict{String, Set{Tuple{Int, Int}}}()
         for (k, t) in enumerate(M.terms)
-            used = intersect(on, ranges[k])
-            isempty(used) && continue
+            isempty(intersect(on, ranges[k])) && continue
             push!(names, t.name)
             m = size(t.W, 1)
             D = zeros(m, m)
-            for p in used
-                D .+= δ[p] .* a.at[k].user[p - first(ranges[k]) + 1]
+            # All of the term's parameters: a small one can be needed to cancel an entry.
+            for (j, p) in enumerate(ranges[k])
+                D .+= δ[p] .* a.at[k].user[j]
             end
             D ./= a.at[k].sd .* a.at[k].sd'                  # free of the units of W
             top = maximum(abs, D)

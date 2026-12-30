@@ -719,6 +719,7 @@ _rg_error(f) =
         θ = [0.8, 0.5, -0.6, 0.7, log(0.6)]
         M = _rg_model(D)
         @test !M.dense && M.denseH
+        @test _RGP._reml_state(θ, M).c.perm === nothing         # H really is factored dense
         dS = Matrix{Float64}[]
         G = zeros(5)
         @test _RGP._reml_value_grad!(G, θ, M; dS = dS) ≈ _RGD.value(θ, D) rtol = 1e-8
@@ -726,6 +727,26 @@ _rg_error(f) =
         for (x, y) in zip(dS, _RGD.gradient_S(θ, D))
             @test x ≈ y rtol = 1e-8
         end
+    end
+
+    @testset "a dense factor of H does not make the sparse B dense" begin
+        rng = StableRNG(48)
+        N = 3000
+        a, b = rand(rng, 1:300, N), rand(rng, 1:300, N)
+        trait = [mod1(i, 20) for i in 1:N]
+        W = _RGD.traitW(trait, 20)
+        M = _rg_model(_RGD.design(randn(rng, N), _RGD.indicators(trait, 20),
+            [_RGD.term("a", a, W; K = 1), _RGD.term("b", b, W; K = 1)]))
+        @test !M.dense && M.denseH
+        θ = vcat(0.3 .+ rand(rng, 40), -0.2)
+        G, H = zero(θ), zero(θ)
+        f = _RGP._reml_value_grad!(G, θ, M)
+        # B is 600 × 12 000, 58 MB if stored dense.
+        @test @allocated(_RGP._reml_value_grad!(G, θ, M)) < 60_000_000
+        sparse_H = _RGP._REMLModel(M.y, M.X, M.terms, M.resid, M.known, M.nresid, M.Zt,
+            M.cdiag, false, false)
+        @test _RGP._reml_value_grad!(H, θ, sparse_H) ≈ f rtol = 1e-10
+        @test H ≈ G rtol = 1e-9
     end
 
     @testset "ill-conditioned X: value and gradient match 256-bit dense" begin
@@ -760,6 +781,113 @@ _rg_error(f) =
         @test isempty(_RGP._reml_lost(M))
         θ = [0.5, 1e-10, 1e-10, 0.0]                    # variances of order one in these units
         @test _RGP._reml_value(θ, M) ≈ _RGD.big_value_gradient(θ, D)[1] rtol = 1e-8
+    end
+
+    @testset "an uncentred covariate in column slopes is not reported as lost" begin
+        rng = StableRNG(47)
+        trait, site = _RGD.layout(6, 40)                # one group of rows per trait
+        N = length(trait)
+        X = _RGD.indicators(trait, 6)
+        build(W; shape = :lower) = _rg_model(_RGD.design(randn(rng, N), X,
+            [_RGD.term("coef", trait, W; shape = shape)]))
+        for (label, origin) in (("Julian date", 2.46e6), ("unix seconds", 1.7e9))
+            x1 = (origin .+ 100 .* rand(rng, 40))[site]
+            x2 = (origin .+ 100 .* rand(rng, 40))[site]
+            @testset "$label" begin
+                @test isempty(_RGP._reml_lost(build(permutedims(x1); shape = :common)))
+                @test isempty(_RGP._reml_lost(build(vcat(x1', x2'))))
+                @test isempty(_RGP._reml_lost(build(vcat(x1', x2'); shape = :diag)))
+                # An intercept beside it is still absorbed with its covariance, and ML sees
+                # all of it.
+                found = _RGP._reml_lost(build(_RGD.slopeW(x1)))
+                @test sort!(unique!([x.kind for x in found])) == [:absorbed, :confounded]
+                @test sort!(unique!(reduce(vcat,
+                    [x.coefficients["coef"] for x in found]))) == [(1, 1), (2, 1)]
+            end
+        end
+    end
+
+    @testset "a column slope is kept when one trait's covariate does not vary" begin
+        trait, site = _RGD.layout(6, 20)
+        N = length(trait)
+        X = _RGD.indicators(trait, 6)
+        for origin in (2.46e6, 1.7e9), level6 in (0.0, 50.0)
+            rng = StableRNG(51)
+            x = (origin .+ rand(rng, 0:100, 20))[site]
+            x[trait .== 6] .= origin + level6
+            M = _rg_model(_RGD.design(randn(rng, N), X,
+                [_RGD.term("coef", trait, permutedims(x); shape = :common)]))
+            @test isempty(_RGP._reml_lost(M))
+        end
+    end
+
+    @testset "a variance absorbed by a covariate far from zero is found" begin
+        # The basis of X must not lose the small spread beside the large constant.
+        N = 20
+        for seed in 1:20, traits in (false, true), swap in (false, true)
+            rng = StableRNG(seed)
+            x = 1.7e9 .+ rand(rng, -1:1, N)
+            allequal(x) && continue
+            z = Float64.(rand(rng, -5:5, N))
+            half = Float64.(isodd.(1:N))
+            X = traits ? hcat(half, 1 .- half, x) : swap ? hcat(x, ones(N)) : hcat(ones(N), x)
+            M = _rg_model(_RGD.design(randn(rng, N), X,
+                [_RGD.term("slope", ones(Int, N), vcat(x', z'); K = 1)]))
+            found = _RGP._reml_lost(M)
+            @test any(l -> l.kind === :absorbed && 1 in l.params, found)
+        end
+        # Two values, as many as an indicator has, and listed before the indicators.
+        trait, _ = _RGD.layout(4, 10)
+        for seed in 1:10
+            rng = StableRNG(seed)
+            x = 1.7e9 .+ rand(rng, 0:1, 40)
+            M = _rg_model(_RGD.design(randn(rng, 40), hcat(x, _RGD.indicators(trait, 4)),
+                [_RGD.term("slope", ones(Int, 40), vcat(x', randn(rng, 40)'); K = 1)]))
+            @test any(l -> l.kind === :absorbed && 1 in l.params, _RGP._reml_lost(M))
+        end
+    end
+
+    @testset "what ML sees is judged with the weights as given" begin
+        # Two rows per trait, the covariate a different constant ± 1. Centred, ML could not
+        # tell the two variances from the residual one; as given, it can.
+        trait, _ = _RGD.layout(6, 2)
+        N = length(trait)
+        x = [t + (i <= 6 ? -1.0 : 1.0) for (i, t) in enumerate(trait)]
+        y, X = randn(StableRNG(49), N), _RGD.indicators(trait, 6)
+        D = _RGD.design(y, X, [_RGD.term("coef", trait, _RGD.slopeW(x))])
+        @test _RGD.visible(_RGD.without_X(D)).nullity == 0
+        kinds(D) = sort!(unique!([k.kind for k in _RGP._reml_lost(_rg_model(D))]))
+        @test kinds(D) == [:absorbed, :confounded]
+        # Two copies of one term on an uncentred covariate: ML cannot split them.
+        W = permutedims(1.7e9 .+ x)
+        D = _RGD.design(y, X,
+            [_RGD.term(name, trait, W; shape = :common) for name in ("first", "second")])
+        @test :not_identified in kinds(D)
+    end
+
+    @testset "an exact dependence between weights is found" begin
+        rng = StableRNG(46)
+        N = 60
+        group = repeat(1:10, inner = 6)
+        day = Float64.(rand(rng, 0:100, N))
+        x = 1e4 .+ randn(rng, N)
+        trait, site = _RGD.layout(6, 10)
+        date = (2.46e6 .+ rand(rng, 0:100, 10))[site]
+        for (label, level, X, W, npar) in (
+                ("date and day of season", group, ones(N, 1),
+                    vcat(ones(1, N), (2.46e6 .+ day)', day'), 6),
+                ("x and x minus a constant", group, ones(N, 1),
+                    vcat(ones(1, N), x', (x .- 1e4)'), 6),
+                # Dependent only after centring, which magnifies the rounding error.
+                ("days and weeks, column slopes", trait, _RGD.indicators(trait, 6),
+                    vcat(date', date' ./ 7), 3))
+            @testset "$label" begin
+                M = _rg_model(_RGD.design(randn(rng, N), X, [_RGD.term("dep", level, W)]))
+                found = _RGP._reml_lost(M)
+                @test !isempty(found) &&
+                      sort!(unique!(reduce(vcat, [x.params for x in found]))) == 1:npar
+            end
+        end
     end
 
     @testset "fixed residual: resid = 0 uses the known variance alone" begin
@@ -797,6 +925,12 @@ _rg_error(f) =
         @test size(F, 2) == 20
         sd = sqrt.(diag(C))
         @test maximum(abs, (F * F' .- C) ./ (sd .* sd')) <= 1e-12
+        # A large variance does not hide an indefinite part.
+        C = [1e8 0.1 0.1; 0.1 1 2; 0.1 2 1]
+        @test _rg_error(() -> _RGP._reml_factor(C, "C")) isa ArgumentError
+        # Semi-definite to rounding, with a level of almost no variance: the other stays right.
+        F = Matrix(_RGP._reml_factor([1e-18 1e-8; 1e-8 1.0], "C"))
+        @test (F * F')[2, 2] ≈ 1
     end
 
     @testset "L-BFGS does not stop at a start of zero" begin
@@ -807,6 +941,27 @@ _rg_error(f) =
         fit = _rg_lbfgs(M, zeros(length(_RGD.start(D))); g_tol = 1e-5)
         @test fit.converged
         @test fit.value ≈ ref.value atol = 1e-6
+        # Loadings so small that, with the residual SD of a model without them, every slope
+        # already passes the tolerance.
+        e = D.y .- D.X * (D.X \ D.y)
+        s0 = log(norm(e) / sqrt(length(e) - size(D.X, 2)))
+        tiny = _rg_lbfgs(M, [3e-8, 3e-8, 0.0, s0]; g_tol = 1e-5)
+        @test tiny.value ≈ ref.value atol = 1e-6
+        # Independent intercept and slope, both SDs at zero.
+        D2 = merge(D, (; terms = [merge(only(D.terms), (; shape = :diag))]))
+        M2 = _rg_model(D2)
+        @test _rg_lbfgs(M2, zeros(3); g_tol = 1e-5).value ≈
+              _rg_lbfgs(M2, _RGD.start(D2); g_tol = 1e-5).value atol = 1e-6
+        # One row per unit: the two loadings never meet, so a zero second loading has zero
+        # slope whatever the first one is.
+        rng = StableRNG(2)
+        trait = repeat(1:2, 40)
+        x = randn(rng, 80)
+        y = ifelse.(trait .== 1, 0.2, 1.5) .* x .* randn(rng, 80) .+ 0.3 .* randn(rng, 80)
+        M3 = _rg_model(_RGD.design(y, ones(80, 1), [_RGD.term("unit", collect(1:80),
+            Float64.(vcat((trait .== 1)', (trait .== 2)')) .* x'; K = 1)]))
+        @test _rg_lbfgs(M3, zeros(3); g_tol = 1e-5).value ≈
+              _rg_lbfgs(M3, [0.5, 0.5, -0.5]; g_tol = 1e-5).value atol = 1e-6
     end
 
     @testset "agrees with gaussian_reml_loglik" begin
@@ -1005,6 +1160,53 @@ _rg_error(f) =
             @test sort!(unique!(reduce(vcat, [x.coefficients["unit_load"] for x in found]))) ==
                   [(1, 1), (2, 2), (3, 3)]
         end
+        # Nor on the units of the weights.
+        trait, unit = _RGD.layout(3, 10)
+        W = _RGD.traitW(trait, 3) .* [1.0, 1e4, 1e-4]
+        M = _rg_model(_RGD.design(randn(StableRNG(17), 30), _RGD.indicators(trait, 3),
+            [_RGD.term("unit_load", unit, W; K = 3)]))
+        @test sort!(unique!(reduce(vcat,
+            [x.coefficients["unit_load"] for x in _RGP._reml_lost(M)]))) ==
+              [(1, 1), (2, 2), (3, 3)]
+    end
+
+    @testset "every lost parameter and entry is named, and no other" begin
+        # One parameter of the lost direction can be below the cut at one generic point: the
+        # report pools its draws.
+        rng = StableRNG(1)
+        trait, site = _RGD.layout(3, 12; reps = 2)
+        N = length(trait)
+        x = randn(rng, 12)[site]
+        T = _RGD.traitW(trait, 3)
+        C = Matrix(0.7I(12) .+ 0.5)
+        pooled = _RGD.design(randn(rng, N), ones(N, 1),
+            [_RGD.term("dummy", site, vcat(ones(1, N), T); C = C, shape = :diag),
+                _RGD.term("both", site, vcat(T, T .* x'); C = C, K = 4)];
+            resid = zeros(Int, N), known = 0.1 .+ rand(rng, N))
+        # A small coefficient can be needed to cancel an entry: all of them are summed.
+        rng = StableRNG(51)
+        trait, _ = _RGD.layout(2, 12; reps = 3)
+        N = length(trait)
+        x = 20.0 .+ randn(rng, N)
+        T = _RGD.traitW(trait, 2)
+        W = vcat(T, T .* x')
+        c = [1.0, 0.5 + rand(rng)]
+        summed = _RGD.design(randn(rng, N), zeros(N, 0),
+            [_RGD.term("a", trait, W; K = 2), _RGD.term("one", trait, W; C = c * c', K = 4)];
+            resid = trait)
+        for (label, D) in (("pooled over draws", pooled), ("summed", summed))
+            @testset "$label" begin
+                seen = _RGD.visible(D)
+                found = _RGP._reml_lost(_rg_model(D))
+                @test sort!(unique!(reduce(vcat, [x.params for x in found]))) ==
+                      findall(seen.touched)
+                for t in D.terms
+                    named = [get(x.coefficients, t.name, Tuple{Int, Int}[]) for x in found]
+                    @test sort!(unique!(reduce(vcat, named))) ==
+                          _RGD.moved_entries(D, seen, t.name)
+                end
+            end
+        end
     end
 
     @testset "ordinary designs are accepted" begin
@@ -1079,6 +1281,11 @@ _rg_error(f) =
         @test refused(K = 3)
         @test refused(shape = :full)
         @test refused(X = [X X[:, 1]])                  # rank deficient
+        day, z = collect(0.0:7.0), randn(rng, N)
+        date = 2.46e6 .+ 50 .* day
+        @test refused(X = [ones(N) day day .+ 1e-12 .* z])      # and nearly so
+        @test refused(X = [ones(N) date date .^ 2 date .^ 3])
+        @test !refused(X = [ones(N) day day .+ 1e-7 .* z])
         @test refused(X = Matrix(1.0I, N, N))           # N = q
     end
 end
