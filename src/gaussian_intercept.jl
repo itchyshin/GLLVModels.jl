@@ -46,6 +46,22 @@ _mean_X(fit::GllvmFit, X, n) =
     X === nothing && n !== nothing && _has_intercept_design(fit) ?
         _intercept_design(fit, n) : X
 
+# Gaussian confint/profile paths rebuild the NLL from stored parameters. When the
+# fit estimated coefficients β against an explicit design, the same `X` must be
+# supplied (trait-intercept fits record `:mean_design` and are filled by `_mean_X`).
+# Coefficients held at zero (`β_fixed`) need no design, and a fit that kept its data
+# record reuses the stored design.
+function _confint_mean_X(fit::GllvmFit, X, n, caller::AbstractString)
+    X = _mean_X(fit, X, n)
+    _has_gaussian_record(fit) && return X
+    q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    q_free = count(!, _pars_fixed_mask(fit.pars, :β_fixed, q))
+    q_free > 0 && X === nothing && throw(ArgumentError(
+        "$caller requires the design matrix `X` used when fitting (pass the same " *
+        "`X` as `fit_gaussian_gllvm` / `fit_gllvm`); without it the likelihood cannot be rebuilt"))
+    return X
+end
+
 # _fit_gaussian_trait_intercepts(Y; K, kwargs...) -> GllvmFit
 #
 # Gaussian GLLVM with one estimated intercept per trait: the model behind
@@ -62,10 +78,24 @@ _mean_X(fit::GllvmFit, X, n) =
 # and is passed through unchanged. A phylogenetic fit (`Σ_phy` supplied) gets one
 # common intercept instead (`pars.mean_design = :common_intercept`, `β` length 1).
 function _fit_gaussian_trait_intercepts(Y::AbstractMatrix; K::Integer, kwargs...)
-    if get(kwargs, :X, nothing) !== nothing || get(kwargs, :lambda_constraint, nothing) !== nothing
+    p, n = size(Y)
+    # One cell cannot carry a mean as well as the latent variance. An `X` with a non-zero
+    # entry is a mean too, so the check comes before the `X` route. An all-zero `X` leaves
+    # the zero-mean model and is passed through.
+    X_user = get(kwargs, :X, nothing)
+    has_mean = X_user === nothing ? get(kwargs, :lambda_constraint, nothing) === nothing :
+                                    any(!iszero, X_user)
+    if p == 1 && n == 1 && has_mean
+        throw(ArgumentError(
+            "fit_gllvm(...; family = Normal()) needs at least two sites when p = 1 to estimate " *
+            "a mean (trait intercept or `X` coefficient) jointly with latent factors " *
+            "(one species × one site is not supported). " *
+            "For a single response cell use fit_gaussian_gllvm(Y; K), which fits a zero-mean model " *
+            "(refs #1501)."))
+    end
+    if X_user !== nothing || get(kwargs, :lambda_constraint, nothing) !== nothing
         return fit_gaussian_gllvm(Y; K = K, kwargs...)
     end
-    p, n = size(Y)
     rest = Base.structdiff((; kwargs...), NamedTuple{(:X,)})
     # The phylogenetic effect J_n ⊗ B is constant across sites within a species,
     # so a free per-species intercept would absorb it and drive σ_phy to zero.
@@ -74,5 +104,6 @@ function _fit_gaussian_trait_intercepts(Y::AbstractMatrix; K::Integer, kwargs...
     fit = fit_gaussian_gllvm(Y; K = K, X = X, rest...)
     pars = merge(fit.pars, (mean_design = common ? :common_intercept : :trait_intercepts,))
     return GllvmFit(fit.model, pars, fit.logLik, fit.n_iter, fit.converged,
-                    fit.optim_result, fit.cputime, fit.integration, fit.optimizer_info)
+                    fit.optim_result, fit.cputime, fit.integration, fit.optimizer_info,
+                    fit.convergence)
 end
