@@ -1501,6 +1501,40 @@ function confint(fit::PoissonFit, y::AbstractMatrix; rule::Symbol = :native,
 end
 
 """
+    confint(fit::PoissonFit; y = nothing, method = :wald, kwargs...)
+
+Compute Wald intervals on the saved responses and mask of an ordinary
+Poisson quadrature fit. This uses the fitted quadrature objective.
+Supply `y` to use the explicit-data interval method, including profile
+and bootstrap intervals.
+"""
+function confint(fit::PoissonFit; y::Union{Nothing,AbstractMatrix} = nothing,
+                 method = :wald, rule::Symbol = :native, mask = nothing, kwargs...)
+    if y === nothing
+        _is_poisson_aghq(fit) || throw(ArgumentError(
+            "Supply the original response matrix as y for this Poisson fit."))
+        (method === :wald && rule === :native) || throw(ArgumentError(
+            "The saved Poisson quadrature interval uses native Wald inference. Supply y for other methods."))
+        mask === nothing || throw(ArgumentError("Supply y to set an explicit mask."))
+        data = fit.integration.data
+        y, mask = data.responses, data.mask
+    end
+    return confint(fit, y; method, rule, mask, kwargs...)
+end
+
+"""
+    standard_errors(fit::PoissonFit)
+
+Return `term`, `estimate`, `se`, and `pd_hessian` from the fitted
+quadrature information. This method requires a Poisson quadrature fit
+with saved responses.
+"""
+function standard_errors(fit::PoissonFit)
+    result = confint(fit)
+    return (; result.term, result.estimate, result.se, result.pd_hessian)
+end
+
+"""
     standard_errors(fit::WideGaussianFit)
 
 Return the Wald standard-error table from the retained response matrix and

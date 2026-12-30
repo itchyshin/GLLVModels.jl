@@ -97,6 +97,28 @@ Dispersion parameters are estimated on the log scale internally; their interval
 `parm` subsets the terms: an exact name (`"beta[1]"`, `"r"`), a group (`"beta"`,
 `"Lambda"`, `"betac"`, `"tau"`), or a vector of these.
 
+## Wald intervals for Poisson quadrature
+
+Fit the [wide or long quadrature model](postfit-extractors.md#poisson-quadrature-unit-scores)
+and use either result as `fit`. Julia computes Wald intervals from the
+saved counts, mask, and fitted quadrature objective. In R, restore the
+standard errors first if the fit skipped them.
+
+```julia
+se = standard_errors(fit)
+intervals = confint(fit; parm = "beta[1]", method = :wald, level = 0.90)
+```
+
+```r
+fit <- standard_errors(fit)
+intervals <- confint(fit, parm = "b_fix[1]", method = "wald", level = 0.90)
+```
+
+Julia returns a table of standard errors. R returns the fitted object
+with its standard-error report attached. The first coefficient is the
+first response's intercept on the log scale. Julia requires the original
+response matrix for an explicit profile or bootstrap interval on this fit.
+
 ## Wald reports for the R Julia engine
 
 Use the [paired confidence-interval example](gllvmtmb-parity.md#bridge-wald-intervals)

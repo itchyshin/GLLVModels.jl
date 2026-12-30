@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Poisson quadrature Wald inference (2026-12-29, local API parity lane).** Ordinary confint and standard_errors use the stored measured responses and quadrature information. Both pinned R builds match the 33 focused Julia checks, including deferred Wald intervals. See docs/dev-log/after-task/2026-12-29-poisson-aghq-wald.md.
 - **Poisson quadrature training predictions (2026-12-29, local API parity lane).** Ordinary fitted and predict use the saved grid on both layouts. Both R builds and 80 focused Julia checks passed, including link and response reports for unmeasured positions. See docs/dev-log/after-task/2026-12-29-poisson-aghq-fitted.md.
 - **Poisson quadrature formulas (2026-12-29, local API parity lane).** The ordinary wide responses formula now accepts explicit Poisson quadrature and matches the long formula. Both R builds and the 32 focused Julia checks passed, including masked prediction positions and default Laplace. See docs/dev-log/after-task/2026-12-29-poisson-aghq-formulas.md.
 - **Poisson quadrature criteria (2026-12-29, local API parity lane).** Ordinary nobs, dof_residual and bic use the saved measured cells on the checked fits. Both R builds and 23 Julia checks passed. See docs/dev-log/after-task/2026-12-29-poisson-aghq-criteria.md.
