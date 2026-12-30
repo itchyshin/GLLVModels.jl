@@ -220,6 +220,7 @@ function _phylo_gamma_xlv_marginal_loglik(Y::AbstractMatrix,
     beta_c = Vector{Float64}(beta)
     Lambda_c = Matrix{Float64}(Lambda)
     alpha_c = Matrix{Float64}(alpha_lv)
+    _check_finite_covariates(X_lv, "_phylo_gamma_xlv_marginal_loglik"; unit = :site, name = "X_lv")
     X_c = Matrix{Float64}(X_lv)
     mean_eta = _lv_mean_eta(Lambda_c, X_c, alpha_c)
 
@@ -348,6 +349,7 @@ function _fit_phylo_gamma_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     size(X_lv, 1) == n ||
         throw(ArgumentError("X_lv rows ($(size(X_lv, 1))) must equal size(Y,2)=$n"))
     q_lv = size(X_lv, 2)
+    _check_finite_covariates(X_lv, "_fit_phylo_gamma_xlv"; unit = :site, name = "X_lv")
     _check_response_support(:positive, Y, nothing; caller = "_fit_phylo_gamma_xlv")
     theta0 = _phylo_gamma_xlv_theta0(Y, K, X_lv;
                                      beta_init = beta_init,
@@ -359,19 +361,20 @@ function _fit_phylo_gamma_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
                                                 q_lv = q_lv,
                                                 maxiter = newton_maxiter,
                                                 tol = newton_tol)
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    theta_hat = Optim.minimizer(res)
+    fit = _phylo_xlv_search(nll, theta0, (p + 1, q_lv * K, init_theta_rr(p, K));
+                            g_tol = g_tol, iterations = iterations)
+    theta_hat = fit.theta
     beta_hat, Lambda_hat, alpha_hat, alpha_shape_hat, sigma2_hat =
         _phylo_gamma_xlv_unpack_packed(theta_hat, p, K, q_lv)
-    verdict = _phylo_xlv_verdict(res, g_tol)
+    gate = _phylo_zero_variance_verdict("_fit_phylo_gamma_xlv", sigma2_hat, phy,
+        fit.loglik, fit.converged, fit.g_residual)
+    reason = gate.convergence.status === :boundary ? :boundary : fit.reason
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), alpha_shape = alpha_shape_hat,
-            sigma2_phy = sigma2_hat, loglik = verdict.loglik,
-            converged = verdict.converged, iterations = verdict.iterations,
-            theta_packed = collect(theta_hat), stop_reason = verdict.reason)
+            sigma2_phy = sigma2_hat, loglik = fit.loglik,
+            converged = gate.converged, iterations = fit.iterations,
+            theta_packed = theta_hat, stop_reason = reason, starts = fit.starts,
+            convergence = gate.convergence)
 end
 
 function _phylo_gamma_xlv_profile_indices(indices, nb::Integer)

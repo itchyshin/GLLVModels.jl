@@ -62,6 +62,8 @@ predictor-informed score mean; use [`extract_lv_effects`](@ref) for the
 rotation-stable trait-scale product `Λ * alpha_lv'`. `offset` is the p×n training
 offset the fit was made with (`nothing` when the fit had none); [`predict`](@ref)
 and [`getLV`](@ref) use it by default.
+`variational` is `true` for a fit from [`fit_nb_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct NBFit
     β::Vector{Float64}
@@ -76,7 +78,11 @@ struct NBFit
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     optimizer_info::Union{Nothing,OptimizerRecord}
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+# Before the `variational` field (12 positional args): not a variational fit.
+NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, optimizer_info) =
+    NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, optimizer_info, false)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
@@ -101,7 +107,7 @@ function Base.show(io::IO, f::NBFit)
     print(io, "NBFit(p=", p, ", K=", K, ", r=", round(f.r; sigdigits = 4),
           ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
@@ -109,7 +115,7 @@ end
     nb_lv_nll_packed(params, Y, p, K, link; X_lv, q_lv, kwargs...) -> Real
 
 Negative Laplace log-likelihood for the predictor-informed latent-score NB2
-model. Parameter layout: `params[1:p]` = β; next `q_lv*K` = `alpha_lv` (q_lv×K);
+model. Parameter layout: `params[1:p]` = β; next `q_lv*K` = `alpha_lv` (`q_lv×K`);
 next `rr` = packed loadings `Λ`; last entry = `log r` (shared dispersion). The
 predictor mean enters the Laplace core as the parameter-dependent offset
 `Λ * alpha_lv' * X_lv[s]` (the same offset trick as the Poisson/binomial routes).
@@ -195,7 +201,9 @@ NB fitters; the reported `loglik` is unchanged.
 
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
 fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
-converged fits. Start 1 is the usual warm start (or your `Λ_init`); starts `2:n_init` use
+converged fits. A start whose search stalled short of its optimum is kept, with
+`converged = false`, when it is more than 0.001 above every converged start.
+Start 1 is the usual warm start (or your `Λ_init`); starts `2:n_init` use
 lower-triangular `0.3 * randn` loadings from fixed seeds, as in [`fit_poisson_gllvm`](@ref), so
 the result is reproducible and the global random stream is untouched. The Laplace likelihood can
 have several local optima, and a fit that reports `converged = true` is a local optimum only
@@ -205,8 +213,9 @@ optimum the default start reaches). The default start is not always the best one
 time. A start that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
 function fit_nb_gllvm(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+    Y = _ordinary_response(Y; caller = "fit_nb_gllvm")
     n_init >= 1 || throw(ArgumentError("fit_nb_gllvm: n_init must be at least 1; got $n_init"))
-    return _best_of_starts(_fit_nb_gllvm_start, Y, K, n_init, kwargs)
+    return _best_of_starts(_fit_nb_gllvm_start, Y, K, n_init, kwargs; reports_stall = true)
 end
 
 # Best of `n_init` Laplace fits (#1022), mirroring `fit_poisson_gllvm`'s `n_init` (#915 / #1012).
@@ -214,23 +223,37 @@ end
 # lower-triangular draw (the same seeds as the Poisson fitter). Converged fits rank before
 # unconverged ones, then higher `loglik`; ties keep the earlier start, so `n_init = 1` and any
 # case where start 1 wins are exactly the single-start fit. `fitter` is the single-start function.
-function _best_of_starts(fitter, Y, K, n_init, kwargs)
-    best = fitter(Y; K = K, kwargs...)
+# With `reports_stall`, `fitter` says through its keyword `stalled` that the optimiser finished
+# and only the shared rule for a stop on "no change" refused the fit (refs #505). The
+# log-likelihood of such a start is real, so it is not dropped for a converged start at a lower
+# optimum: it ranks with the converged ones, and one of those wins when it is within the `eta`
+# of the rule.
+function _best_of_starts(fitter, Y, K, n_init, kwargs; reports_stall::Bool = false)
+    stalled = Ref(false)
+    extra = reports_stall ? (; stalled = stalled) : (;)
+    best = fitter(Y; K = K, kwargs..., extra...)
     n_init == 1 && return best
+    best_stalled = stalled[]
     p = size(Y, 1)
-    better(a, b) = a.converged != b.converged ? a.converged : a.loglik > b.loglik
+    function better(a, a_stalled, b, b_stalled)
+        a_usable, b_usable = a.converged || a_stalled, b.converged || b_stalled
+        a_usable == b_usable || return a_usable
+        a_stalled == b_stalled && return a.loglik > b.loglik
+        return a_stalled ? a.loglik > b.loglik + _STATIONARITY_ETA : a.loglik >= b.loglik - _STATIONARITY_ETA
+    end
     for s in 2:n_init
         L = 0.3 .* randn(Random.Xoshiro(915 + s), p, K)
         for k in 1:K, i in 1:min(k - 1, p)
             L[i, k] = 0.0
         end
         cand = try
-            fitter(Y; K = K, merge((; kwargs...), (Λ_init = L,))...)
+            fitter(Y; K = K, merge((; kwargs...), (Λ_init = L,), extra)...)
         catch e
             e isa InterruptException && rethrow()
             nothing
         end
-        cand !== nothing && isfinite(cand.loglik) && better(cand, best) && (best = cand)
+        cand !== nothing && isfinite(cand.loglik) && better(cand, stalled[], best, best_stalled) &&
+            ((best, best_stalled) = (cand, stalled[]))
     end
     return best
 end
@@ -245,7 +268,9 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
         alpha_lv_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        optimizer = nothing)
+        optimizer = nothing, stalled = Ref(false))
+    _check_count_laplace_links(link, "fit_nb_gllvm", "NB2";
+        allow_identity = true, allow_inverse = true)
     _check_response_support(:count, Y, _resolve_obs_mask(mask, Y); caller = "fit_nb_gllvm")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
@@ -343,7 +368,8 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
                                      hessian = hessian,
                                      mask = msk, offset = offset,
                                      maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -372,7 +398,8 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
                                  X_lv = X_lv_fit, q_lv = q_lv,
                                  mask = msk, offset = offset,
                                  maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12
@@ -385,7 +412,7 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
         # :finite path below, which differentiates the actual objective.
         ag = θ -> begin
             β = θ[1:p]; Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K); rv = exp(θ[p + rr + 1])
-            try -nb_laplace_grad(Yc, Λ, β, rv; mask = msk) catch; nothing end
+            try -nb_laplace_grad(Yc, Λ, β, rv; mask = msk) catch e; e isa InterruptException && rethrow(); nothing end
         end
         _optimize_with_analytic(negll, ag, θ0, outer_optimizer, opts)
     else
@@ -403,10 +430,12 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
         Λ̂ = unpack_lambda(@view(θ̂[(cursor + 1):(cursor + rr)]), p, K)
         cursor += rr
         r̂ = exp(θ̂[cursor + 1])
-        ll, conv, iters = _nb_shared_r_verdict(res, r̂)
+        ll, conv, iters = _nb_shared_r_verdict(res, r̂, negll_lv)
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
-        conv = _eta_cap_verdict(conv, link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
-                                mask = msk, caller = "fit_nb_gllvm")
+        lv_off = offset === nothing ? lv_hat : offset .+ lv_hat
+        conv = _eta_cap_verdict(conv, link, β̂, lv_off; mask = msk, caller = "fit_nb_gllvm")
+        stalled[] = !conv && _eta_cap_verdict(_nb_shared_r_verdict(res, r̂)[2], link, β̂, lv_off;
+                                              mask = msk, caller = "fit_nb_gllvm")
         return NBFit(β̂, Λ̂, r̂, link, ll, conv, iters,
                      alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset),
                      _optimizer_record(optimizer, stages; controls = controls,
@@ -415,8 +444,10 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         r̂ = exp(θ̂[p + rr + 1])
-        ll, conv, iters = _nb_shared_r_verdict(res, r̂)
+        ll, conv, iters = _nb_shared_r_verdict(res, r̂, negll)
         conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_nb_gllvm")
+        stalled[] = !conv && _eta_cap_verdict(_nb_shared_r_verdict(res, r̂)[2], link, β̂, offset;
+                                              mask = msk, caller = "fit_nb_gllvm")
         return NBFit(β̂, Λ̂, r̂, link, ll, conv, iters, nothing, Float64[], hessian,
                      _stored_offset(offset),
                      _optimizer_record(optimizer, stages; controls = controls,
@@ -433,11 +464,12 @@ end
 # (fixture test/fixtures/nb_shared_r_boundary.toml) with no message at all. A fitted r
 # BELOW 1e-6 (unidentified extreme overdispersion) still forces converged = false. The
 # loglik and iteration count stay as `_fit_verdict` computed them. Returns the triple in
-# `_fit_verdict`'s order, ready for `NBFit`.
+# `_fit_verdict`'s order, ready for `NBFit`. With the fitter's `objective`, a stop on "no
+# change" is also tested for a real optimum (refs #505).
 _nb_shared_r_lower(r::Real) = r < 1e-6
 
-function _nb_shared_r_verdict(res, r::Real)
-    loglik, conv, iters = _fit_verdict(res)
+function _nb_shared_r_verdict(res, r::Real, objective = nothing)
+    loglik, conv, iters = objective === nothing ? _fit_verdict(res) : _fit_verdict(res, objective)
     if r > 1e6
         @warn "NB2 shared-dispersion fit reached the Poisson limit (r = $(round(r; sigdigits = 4)) above 1e6): the data show no overdispersion; the other estimates are those of a Poisson fit and are unaffected." maxlog=1
     end

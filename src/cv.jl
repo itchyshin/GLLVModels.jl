@@ -6,7 +6,8 @@
 #   - Species-level block split (leave out entire species rows)
 #
 # Evaluates out-of-sample:
-#   - Log-likelihood (conditional and marginal cell/site log-densities)
+#   - Log-likelihood (plug-in: cell log-densities at an estimated latent score, not integrated over it;
+#     a held-out species has no latent term)
 #   - Mean Squared Error (MSE)
 #   - Dunn–Smyth randomized quantile residuals (their spread is usually above 1, also for a correct model; see `CVResult`)
 #
@@ -28,19 +29,28 @@ Summary container holding out-of-sample cross-validation evaluation results.
 Fields:
 - `k_folds::Int`: number of folds ($K$)
 - `split::Symbol`: split strategy (`:random`, `:site`, or `:species`)
-- `loglik::Float64`: total out-of-sample log-likelihood summed across all test cells
+- `loglik::Float64`: total out-of-sample plug-in log-density, summed across all test cells. Each cell is
+  scored at the fold's estimates. Under `:random` and `:site` the site's latent score is set to one
+  value: its posterior mode given the site's training cells, or 0 when the site has none (every cell
+  under `:site`). Under `:species` a held-out species has no loadings, so its cells are scored at the
+  mean intercept of the training species (with `X`, at the mean from `X`), with no latent term. The
+  latent score is not integrated out, so this is not the marginal (predictive) log-density of the
+  held-out cells.
 - `mse::Float64`: overall out-of-sample Mean Squared Error
 - `residual_mean::Float64`: sample mean of out-of-sample Dunn–Smyth randomized quantile residuals (target ≈ 0)
 - `residual_std::Float64`: sample standard deviation of out-of-sample randomized quantile residuals.
   Do not use 1 as its target: held-out cells are scored at estimated values, so it is usually above 1
   even when the fitted model is the correct one. Binary (0/1) data are an exception: there the `:site`
   and `:species` splits often give values close to 1, or slightly below. The reason depends on `split`:
-    - `:random`: the latent score of a site is estimated from that site's other cells (and set to 0 if
-      it has none). For the Gaussian family the fold fit also fills in the held-out cells with their
-      predicted values, which makes its `σ` too small, by a factor of roughly `sqrt(1 - 1 / k_folds)`.
-      Five-fold runs on data simulated from the fitted model gave 1.13 to 1.52 (Gaussian, `p` = 8 to
-      40, closer to 1 for larger `p`). Poisson runs (`p` = 8 and 20) were mostly between 1 and 2,
-      but some with strong loadings were above 4.
+    - `:random`: the latent score of a site is estimated from that site's other observed cells (and set
+      to 0 if it has none), and the parameters from the fold's training cells only. A held-out cell
+      therefore differs from its prediction by its own noise plus the error of those estimates.
+      The value depends on the loadings, on `p` and on `n`, so there is no fixed upper limit for a
+      correct model. Examples from five-fold runs on data simulated from the fitted model, `n` = 80
+      and 200: Gaussian with `σ` = 0.6, `K` = 2 and normal loadings of SD 0.8 gave 1.18 to 1.61 at
+      `p` = 8 and 1.09 to 1.16 at `p` = 20. Poisson with `K` = 1 and 2 and loadings of absolute size 0.2 to
+      1.3 gave 1.07 to 1.98 at `p` = 8 and 1.01 to 1.16 at `p` = 20. Stronger loadings, fewer traits
+      or fewer sites can give larger values.
     - `:site`: a held-out site is scored at latent score 0. For the Gaussian family with all traits
       observed equally often, `residual_std` is about `sqrt(1 + sum(abs2, Λ) / (p * σ²))`, that is,
       the squared loadings summed over the `K` latent variables for each trait, then averaged over traits.
@@ -48,7 +58,7 @@ Fields:
       intercept of the training species, without a latent term. For the Gaussian family without `X`,
       `residual_std` is about `sqrt(1 + (sum(abs2, Λ) + sum(abs2, d)) / (p * σ²))`, where `d[t]` is
       the intercept of species `t` minus that mean.
-- `fold_logliks::Vector{Float64}`: out-of-sample log-likelihood for each fold
+- `fold_logliks::Vector{Float64}`: the same plug-in log-density for each fold
 - `fold_mses::Vector{Float64}`: out-of-sample MSE for each fold
 - `fold_residual_means::Vector{Float64}`: mean of quantile residuals per fold
 - `fold_residual_stds::Vector{Float64}`: standard deviation of quantile residuals per fold
@@ -369,12 +379,16 @@ On a `:random` split that Gaussian fold is the observed-cell fit: held-out
 cells, and cells already missing in `Y` or marked `false` in `mask`, do not
 enter the fold likelihood. A mean imputation of those cells is only a starting
 value inside [`fit_gaussian_gllvm`](@ref).
-Other families reject `X`. `offset` is not supported and is rejected.
+Other families reject `X`. `offset`, `X_lv` and `row_eff` are not supported and are
+rejected: the fold fits would use them but the held-out predictions would not. For the
+Gaussian family `pervar = true` and `disp_group` are rejected as well.
 
 Only `Normal`, `Poisson`, `Binomial`, `NegativeBinomial`, `Beta`, `Gamma` and
 `Exponential` can be scored; any other `family` throws an `ArgumentError`.
 
-Returns a [`CVResult`](@ref) containing out-of-sample log-likelihood, MSE,
+Returns a [`CVResult`](@ref) containing the out-of-sample plug-in log-density
+(at an estimated latent score, not integrated over it; for a held-out species at
+the mean intercept, with no latent term), MSE,
 Dunn–Smyth randomized quantile residuals, predictions, and per-fold metrics.
 
 # Examples
@@ -403,6 +417,8 @@ function cv_gllvm(Y::AbstractMatrix;
                   N = nothing,
                   kwargs...)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "cv_gllvm")
     K_actual = num_lv === nothing ? K : num_lv
     k_folds >= 2 || throw(ArgumentError("k_folds must be ≥ 2; got $k_folds"))
 
@@ -427,10 +443,31 @@ function cv_gllvm(Y::AbstractMatrix;
     haskey(kwargs, :offset) && throw(ArgumentError(
         "cv_gllvm does not support `offset`: the fold fits would use it but the held-out " *
         "predictions would not, which inflates CV error (#772)."))
+    # Same for a latent-variable predictor and a row effect: the scoring below reads only β, Λ,
+    # the link and the dispersion of each fold fit, so the site scores would be centred at 0
+    # instead of `X_lv * alpha_lv` and the row effect would be left out of every held-out mean.
+    get(kwargs, :X_lv, nothing) === nothing || throw(ArgumentError(
+        "cv_gllvm does not support `X_lv`: the fold fits would use it but the held-out " *
+        "predictions would not (the site scores are centred at 0, not at X_lv * alpha_lv), " *
+        "so the score does not describe the fitted model."))
+    get(kwargs, :row_eff, :none) === :none || throw(ArgumentError(
+        "cv_gllvm does not support `row_eff`: the fold fits would estimate a row effect but " *
+        "the held-out predictions would leave it out, so the score does not describe " *
+        "the fitted model."))
+    if family isa Normal
+        get(kwargs, :pervar, false) === false || throw(ArgumentError(
+            "cv_gllvm does not support `pervar = true`: the Gaussian fold fits and the " *
+            "held-out density use one shared residual SD."))
+        get(kwargs, :disp_group, nothing) === nothing || throw(ArgumentError(
+            "cv_gllvm does not support `disp_group` for the Gaussian family: the fold fits " *
+            "and the held-out density use one shared residual SD."))
+    end
 
     # A Gaussian fixed-effect design X (p×n×q) is subset alongside each fold's data.
     X = get(kwargs, :X, nothing)
-    fit_kw = Base.structdiff(values(kwargs), NamedTuple{(:X,)})
+    # `fit_kw` goes to the Gaussian fold fits, which are not routed through `fit_gllvm`; the
+    # dispatcher's keywords are checked above and only their neutral values reach this point.
+    fit_kw = Base.structdiff(values(kwargs), NamedTuple{(:X, :X_lv, :row_eff, :pervar, :disp_group)})
     if X !== nothing
         family isa Normal || throw(ArgumentError(
             "cv_gllvm supports a fixed-effect design X only for the Gaussian family"))

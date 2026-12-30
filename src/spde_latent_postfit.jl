@@ -99,6 +99,8 @@ predictor `η = β .+ Λ*(A·Û)'` (p×M); `type=:response` applies the inverse 
 give the fitted means (p×M).
 
 `Y` (p×M) and `locs` (M×2) must match the fit.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix;
                  type::Symbol = :response, α::Integer = 2,
@@ -109,7 +111,7 @@ function predict(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix;
     Z  = A * U                             # M×K
     η  = fit.β .+ fit.Λ * Z'              # p×M
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """
@@ -130,6 +132,8 @@ machine precision, because the same projector rows are produced.
 This is the headline "go beyond gllvm" capability: predictions at arbitrary
 spatial locations within (or near) the mesh by barycentric interpolation of the
 fitted Matérn field.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict_spatial(fit::SPDELatentFit,
                          Y::AbstractMatrix,
@@ -149,7 +153,7 @@ function predict_spatial(fit::SPDELatentFit,
     Z_new = A_new * U                     # M′×K
     η_new = fit.β .+ fit.Λ * Z_new'      # p×M′
     type === :link && return η_new
-    return linkinv.(Ref(fit.link), _clamp_eta.(η_new))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η_new))
 end
 
 # ---------------------------------------------------------------------------
