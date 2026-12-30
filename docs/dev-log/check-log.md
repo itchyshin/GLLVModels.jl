@@ -23654,3 +23654,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Both R runtimes and Julia verify conditional and marginal rootograms on complete and masked rank-one Poisson quadrature fits. The observed bins agree and independent count probabilities check expected frequencies in each engine. See after-task `2026-12-29-poisson-aghq-rootogram.md`.
 
 2026-12-29: The hurdle Poisson rank guide now verifies a keyed reshape from repeated long data. Both R builds and Julia preserve occurrences, positive counts, missing cells and held units. See after-task `2026-12-29-hurdle-repeated-long-layout.md`.
+
+2026-12-29: The ordinary Poisson quadrature fit now reports saved latent modes through getLV and extract_latent_scores. Both R builds returned the same tables. All 27 Julia checks passed and the largest aligned score gap was 1.99e-6. See after-task `2026-12-29-poisson-aghq-latent-scores.md`.

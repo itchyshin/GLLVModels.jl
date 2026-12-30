@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Poisson quadrature point scores (2026-12-29, local API parity lane).** Ordinary getLV and extract_latent_scores read saved unrotated unit modes. Both R builds and 27 Julia checks passed, including the zero mode for an unmeasured retained unit. See docs/dev-log/after-task/2026-12-29-poisson-aghq-latent-scores.md.
 - **Repeated hurdle guide layouts (2026-12-29, local API parity lane).** A checked reshape from long data preserves measurements and fold labels. Both R builds and the paired Julia run match the 198 observed outcomes and fold scores. See docs/dev-log/after-task/2026-12-29-hurdle-repeated-long-layout.md.
 - **Poisson quadrature rootograms (2026-12-29, local API parity lane).** Conditional and marginal expected bins match independent probability calculations on complete and masked rank-one fits. Both R builds and 82 Julia checks passed. See docs/dev-log/after-task/2026-12-29-poisson-aghq-rootogram.md.
 - **Poisson quadrature diagnostics (2026-12-29, local API parity lane).** Both R builds and 34 Julia checks verify conditional CDF bounds and Q–Q points under complete and retained missing responses. See docs/dev-log/after-task/2026-12-29-poisson-aghq-diagnostics.md.

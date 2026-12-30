@@ -115,6 +115,43 @@ function extract_latent_scores(object::WideGaussianFit; level = :unit, format::S
 end
 
 """
+    getLV(fit::PoissonFit; level=:unit, rotate=:none, se=false,
+          format=:native, unit_names=nothing)
+
+Return saved conditional unit modes from an ordinary Poisson quadrature fit.
+Use `format = :matrix` to add axis names and optional `unit_names` in fitted
+order. The observation tier is absent. Score standard errors and rotated
+reports are unavailable on this route.
+"""
+function getLV(fit::PoissonFit; level=:unit, rotate=:none, se::Bool=false,
+               format::Symbol=:native, unit_names=nothing)
+    _is_poisson_aghq(fit) || throw(ArgumentError(
+        "Supply the original response matrix as the second argument for a Laplace Poisson fit."))
+    format in (:native, :matrix) || throw(ArgumentError("Use format = :native or :matrix."))
+    unit_names === nothing || format === :matrix ||
+        throw(ArgumentError("unit_names requires format = :matrix."))
+    level in (:unit, "unit", :unit_obs, "unit_obs") ||
+        throw(ArgumentError("Use level = :unit or :unit_obs."))
+    rotate in (:none, "none") || throw(ArgumentError("Use rotate = :none on Poisson quadrature fits."))
+    level in (:unit_obs, "unit_obs") && return nothing
+    se && throw(ArgumentError("Poisson quadrature does not report latent-score standard errors."))
+    data = fit.integration.data
+    scores = getLV(fit, data.responses; rotate=false, mask=data.mask)
+    format === :native && return scores
+    labels = _bridge_prediction_names(unit_names, size(scores, 1), "unit")
+    return _GaussianNamedMatrix(scores, labels, Tuple("LV$j" for j in axes(scores, 2)))
+end
+
+"""
+    extract_latent_scores(fit::PoissonFit; level=:unit, format=:native, unit_names=nothing)
+
+Extract the saved, unrotated unit modes from a Poisson quadrature fit.
+"""
+function extract_latent_scores(fit::PoissonFit; level=:unit, format::Symbol=:native, unit_names=nothing)
+    return getLV(fit; level, format, unit_names)
+end
+
+"""
     extract_latent_scores(simulation; level = :unit, format = :native)
 
 Return the generating scores from `simulate_site_trait`. Use `:unit` for

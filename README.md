@@ -201,6 +201,8 @@ shows the same response-covariance choices for relationship matrices and pedigre
 The [reduced-rank example](docs/src/gllvmtmb-parity.md#relationship-latent-rank)
 shows fixed ranks and optional response-specific variances in both layouts.
 
+The [Poisson quadrature score guide](docs/src/postfit-extractors.md#poisson-quadrature-unit-scores)
+shows how to label saved unit modes.
 For fitted latent scores and loadings with separate unit and observation-record
 effects, see the [replicated Gaussian ordination example](docs/src/gllvmtmb-parity.md#replicated-gaussian-ordination)
 and the [variance and score covariance example](docs/src/gllvmtmb-parity.md#replicated-gaussian-variance).

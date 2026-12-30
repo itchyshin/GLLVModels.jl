@@ -26,6 +26,23 @@ data or use `K = 0` on the ordinary long formula. Comparing that fit
 with a model that adds its first latent term reports an LRT without a
 rank-test p-value.
 
+## [Poisson quadrature unit scores](@id poisson-quadrature-unit-scores)
+
+On an ordinary Poisson quadrature fit, `getLV(fit)` reads the fitted
+conditional modes in unit order. `extract_latent_scores(fit)` gives
+the same scores. To label a fit made from a response matrix, pass the
+original unit labels:
+
+```julia
+scores = getLV(fit; format = :matrix, unit_names = units)
+```
+
+The R fit already stores its unit labels, so `getLV(fit)` returns a
+named matrix. Compare unit labels and align loading signs before
+comparing scores across languages. A fully unmeasured retained unit
+has a zero mode. The quadrature fit supplies point modes and refuses
+a request for score standard errors.
+
 ## Tiers, and what "level" means
 
 The `level` keyword selects a source of variation, also called a **tier**.
