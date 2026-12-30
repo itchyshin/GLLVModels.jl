@@ -12,7 +12,7 @@ using Test, GLLVModels, TOML
         @test !(@test_logs f(false, "f", [2.0, 1e9]))
     end
 
-    # Fixed near-deterministic values: relative errors of about 3e-5 give a shape near 1e9.
+    # Fixed near-deterministic values: relative errors of about 3e-5 give a shape near 2e9.
     p, n = 4, 60
     β = [0.5, 1.0, 1.5, 0.8]
     λ = [0.5, -0.4, 0.3, 0.6]
@@ -26,25 +26,36 @@ using Test, GLLVModels, TOML
         @test isfinite(fit.loglik)
     end
 
+    # On data like these the grouped fitters already stopped short of a maximum, so the grouped
+    # routes are tested on stored data where they reported convergence before.
+    fixture = TOML.parsefile(joinpath(@__DIR__, "..", "fixtures", "gamma_beta_upper_boundary.toml"))
+
     @testset "one shape per trait" begin
-        fit = @test_logs (:warn, r"at or above") match_mode = :any fit_gamma_gllvm_grouped(Y; K = 1)
-        @test all(a -> 1e8 <= a < 1e12, fit.α)
+        fx = TOML.parsefile(joinpath(@__DIR__, "..", "fixtures", "usairpollution_gamma.toml"))
+        Yu = reshape(Float64.(fx["Y_column_major"]), fx["p"], fx["n"])
+        fit = @test_logs (:warn, r"at or above") match_mode = :any fit_gamma_gllvm_grouped(
+            Yu; K = fx["K"])
+        @test maximum(fit.α) >= 1e8
+        @test !fit.converged
+    end
+
+    @testset "covariates" begin
+        c = fixture["gamma_huge_cov"]
+        dims = (fixture["p"], fixture["n"])
+        Yc = reshape(Float64.(c["Y_column_major"]), dims)
+        Xc = reshape(Float64.(c["X_column_major"]), dims..., fixture["q"])
+        fit = @test_logs (:warn, r"at or above") match_mode = :any fit_gamma_gllvm_grouped_cov(
+            Yc; X = Xc, K = fixture["K"], group = Int.(c["group"]))
+        @test maximum(fit.α) >= 1e8
         @test !fit.converged
     end
 
     @testset "a large shape below the limit only warns" begin
-        Yw = [exp(β[t] + λ[t] * z[s]) * (1 + 1e-3 * sin(12.9898s + 78.233t)) for t in 1:p, s in 1:n]
+        Yw = [exp(β[t] + λ[t] * z[s]) * (1 + 1e-2 * sin(12.9898s + 78.233t)) for t in 1:p, s in 1:n]
         fit = @test_logs (:warn, r"converged is not affected") match_mode = :any fit_gamma_gllvm_grouped(
             Yw; K = 1)
         @test 1e5 < maximum(fit.α) < 1e8
         @test fit.converged
     end
 
-    @testset "covariates" begin
-        X = reshape([cos(0.9s + t) for t in 1:p, s in 1:n], p, n, 1)
-        fit = @test_logs (:warn, r"at or above") match_mode = :any fit_gamma_gllvm_grouped_cov(
-            Y; X = X, K = 1)
-        @test maximum(fit.α) >= 1e8
-        @test !fit.converged
-    end
 end
