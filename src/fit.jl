@@ -1219,16 +1219,17 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
 
     # #1163: the default start can walk to Λ_phy = 0, a stationary point of the
     # objective, far below a point with nonzero loadings. Restart from full
-    # lower-triangular loadings (0.5 on the response scale, then 0.5 on the σ_eps
-    # scale, which does not depend on the units) and keep a restart only when it
-    # is higher and finite. An explicit λ_phy_init is left as the caller set it.
+    # lower-triangular loadings, 1 and then 0.5 in σ_eps units (the scale of θ,
+    # so the starts do not move with the units of y), and keep a restart only
+    # when it is higher and finite. An explicit λ_phy_init is left as the caller
+    # set it.
     n_iter_dropped = 0   # runs not kept; `_gaussian_judge_stop!` counts the kept one
     if K_phy > 0 && !has_phy_unique && isnothing(λ_phy_init) && iterations > 0
         at = profile_recover(Optim.minimizer(res), y; spec = spec, X = X_fit,
                              Σ_phy = Σ_phy, profile_beta = do_profile_beta)
         if _gaussian_lambda_phy_at_boundary((Λ = at.Λ_B, Λ_phy = at.Λ_phy, σ_eps = at.σ_eps))
             unit_tril = pack_lambda([Float64(i >= k) for i in 1:p, k in 1:K_phy])
-            for amplitude in (0.5 / σ_e₀, 0.5)
+            for amplitude in (1.0, 0.5)
                 start = copy(params₀)
                 start[(end - rr_phy + 1):end] .= amplitude .* unit_tril
                 alt = _gaussian_continue(() -> Optim.optimize(nll, start, outer_optimizer,
