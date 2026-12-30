@@ -61,7 +61,7 @@ end
 
 """
     spatial_indep(Y, nodes, tris, locs; common=false, rho=1, family=Normal(),
-                  α=2, κ_init=1, τ_init=nothing, g_tol=1e-5, iterations=500) -> SPDEIndepFit
+                  α=2, κ_init=nothing, τ_init=nothing, g_tol=1e-5, iterations=500) -> SPDEIndepFit
     spatial_indep(term::Expr, Y, nodes, tris, locs; kwargs...) -> SPDEIndepFit
 
 !!! warning "Experimental"
@@ -93,6 +93,10 @@ term. A keyword passed as well must agree with the term. `rho` other than 1,
 an augmented LHS, and the pre-0.1.4 orientation `coords | trait` are refused.
 `d` is not an argument of this term.
 
+When not given, `κ` starts at `1 / extent` and `τ` at `extent^(α - 1)`, where `extent`
+is the largest side of the box around the mesh nodes and `locs`, so the fit does not
+depend on the unit of the coordinates.
+
 Check `fit.converged` before reading `κ` or `τ`. It is `false` when both stayed at
 their start and the fitted field did not change the log-likelihood. Rescale `Y` to a
 standard deviation near 1 and refit. If the rescaled fit still reports no field, the
@@ -103,7 +107,8 @@ function spatial_indep end
 function spatial_indep(Y::AbstractMatrix, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix;
         common::Bool = false, rho::Real = 1, family = Normal(),
-        α::Integer = 2, κ_init::Real = 1.0, τ_init::Union{Nothing,Real} = nothing,
+        α::Integer = 2, κ_init::Union{Nothing,Real} = nothing,
+        τ_init::Union{Nothing,Real} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500, kwargs...)
     _spatial_mode_reject_unknown(:spatial_indep, kwargs)
     rho == 1 || throw(ArgumentError(
@@ -231,13 +236,17 @@ end
 
 function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix;
-        common::Bool, α::Integer, κ_init::Real, τ_init::Union{Nothing,Real},
+        common::Bool, α::Integer, κ_init::Union{Nothing,Real},
+        τ_init::Union{Nothing,Real},
         g_tol::Real, iterations::Integer)
     p, M = size(Y)
     p >= 1 || throw(ArgumentError("spatial_indep needs at least one trait; got p = $p"))
     size(locs, 1) == M || throw(ArgumentError(
         "spatial_indep: locs must have one row per site (M = $M); got $(size(locs, 1))"))
-    κ_init > 0 || throw(ArgumentError("spatial_indep κ_init must be positive; got $κ_init"))
+    κ_init === nothing || κ_init > 0 || throw(ArgumentError(
+        "spatial_indep κ_init must be positive; got $κ_init"))
+    τ_init === nothing || τ_init > 0 || throw(ArgumentError(
+        "spatial_indep τ_init must be positive; got $τ_init"))
     _spde_check_start_scale("spatial_indep", "κ_init", κ_init)      # Inf passes `> 0`
     if τ_init !== nothing
         τ_init > 0 || throw(ArgumentError("spatial_indep τ_init must be positive; got $τ_init"))
@@ -252,14 +261,15 @@ function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
 
     Cdiag, G = spde_fem(nodes, tris)
     A = spde_projector(nodes, tris, locs)
-    _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, something(τ_init, 1.0), "spatial_indep")
+    _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, τ_init, "spatial_indep")
+    κ0 = _spde_default_start(nodes, locs, α, κ_init, τ_init)[1]
 
     nτ = common ? 1 : p
     β0 = vec(mean(Yv; dims = 2))
     σ20 = mean([var(@view Yv[t, :]) for t in 1:p])
     σ20 = σ20 > 0 ? float(σ20) : 1.0
-    τ0 = [_spde_tau_start(τ_init, κ_init, common ? σ20 : var(@view Yv[t, :])) for t in 1:nτ]
-    θ0 = vcat(β0, log.(τ0), log(float(κ_init)), log(σ20))
+    τ0 = [_spde_tau_start(τ_init, κ0, common ? σ20 : var(@view Yv[t, :])) for t in 1:nτ]
+    θ0 = vcat(β0, log.(τ0), log(κ0), log(σ20))
 
     function negll(θ)
         β = @view θ[1:p]
@@ -294,7 +304,7 @@ function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
     τ̂ = common ? fill(exp(logτ̂[1]), p) : exp.(logτ̂)
     κ̂ = exp(θ̂[p + nτ + 1])
     σ2̂ = exp(θ̂[p + nτ + 2])
-    ll, conv, it = _spde_fit_verdict(res, θ0)
+    ll, conv, it = _spde_kappa_ridge_verdict(res, θ0, κ̂, nodes, tris, "spatial_indep / spatial_scalar")
     if conv && _spde_no_field_at_start(θ̂, θ0, (p + 1):(p + nτ + 1), ll,
                                        _spde_iid_loglik(Yv .- β̂, σ2̂))
         conv = false                       # no τ and no κ left the no-field plateau

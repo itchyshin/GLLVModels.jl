@@ -68,6 +68,58 @@ _coevolution_blockna_nll(params, d_obs, A_H, A_P, K_HP, T::Int, T_H::Int, T_P::I
     first(_coevolution_blockna_profile(reshape(@view(params[1:(T * d)]), T, d),
                                        exp(2 * params[T * d + 1]), d_obs, A_H, A_P, K_HP, T_H, T_P))
 
+# A response block must be complete and finite: this fitter has no mask (the block-NA
+# structure is the two blocks themselves). `missing` used to surface as a `MethodError` from
+# `convert`, and NaN or Inf as LinearAlgebra's unnamed "matrix contains Infs or NaNs".
+function _coevolution_blockna_response(Y::AbstractMatrix, name::AbstractString)
+    bad = findall(ismissing, Y)
+    isempty(bad) || throw(ArgumentError(
+        "fit_coevolution_blockna does not accept `missing` in `$name`: $(length(bad)) " *
+        "missing cell(s), first at (row, column) = ($(bad[1][1]), $(bad[1][2])). " *
+        "Each block must be complete; drop the species or trait with the missing cell."))
+    bad = findall(y -> !(y isa Real && isfinite(y)), Y)
+    isempty(bad) || throw(ArgumentError(
+        "fit_coevolution_blockna: every cell of `$name` must be a finite number; $(length(bad)) " *
+        "cell(s) are not, first $(Y[bad[1]]) at (row, column) = ($(bad[1][1]), $(bad[1][2]))."))
+    return Missing <: eltype(Y) ? Matrix{nonmissingtype(eltype(Y))}(Y) : Y
+end
+
+# Finite and, unless `symmetric = false`, symmetric. The fitters read the upper triangle only,
+# so a matrix whose two triangles disagree would have half of it ignored. The tolerance (1e-3
+# of the largest entry) is for rounding: the inverse of a precision matrix computed in Float32
+# differs from its transpose by up to about 3e-5 and fits normally.
+function _coevolution_check_kernel_entries(A::AbstractMatrix, name::AbstractString,
+        caller::AbstractString; symmetric::Bool = true)
+    all(a -> a isa Real && isfinite(a), A) || throw(ArgumentError(
+        "$caller: every entry of `$name` must be a finite number."))
+    symmetric || return nothing
+    amax = maximum(abs, A; init = 0.0)
+    maximum(abs, A .- transpose(A); init = 0.0) <= 1e-3 * amax || throw(ArgumentError(
+        "$caller: `$name` must be symmetric."))
+    return nothing
+end
+
+# The three kernel blocks must be the blocks of one species covariance
+# K* = [A_H K_HP; K_HPᵀ A_P]. With a cross block that is too large for the two diagonal blocks
+# (say, multiplied by 3) no such covariance exists, yet the fit could come back with
+# `converged = true`. Only a clear violation is refused: a smallest eigenvalue below
+# -5e-3 times the largest. A kernel built with |rho| = 1 is singular, so rounding it to 6, 4
+# or 2 decimals makes that eigenvalue slightly negative (to about -3.5e-3 relative, 14
+# species), and such kernels can fit normally.
+function _coevolution_blockna_check_kernel(A_H::AbstractMatrix, A_P::AbstractMatrix,
+                                           K_HP::AbstractMatrix)
+    caller = "fit_coevolution_blockna"
+    _coevolution_check_kernel_entries(A_H, "A_H", caller)
+    _coevolution_check_kernel_entries(A_P, "A_P", caller)
+    _coevolution_check_kernel_entries(K_HP, "K_HP", caller; symmetric = false)
+    ev = eigvals(Symmetric(Matrix{Float64}([A_H K_HP; transpose(K_HP) A_P])))
+    ev[1] >= -5e-3 * ev[end] || throw(ArgumentError(
+        "$caller: `A_H`, `A_P` and `K_HP` are not blocks of one species covariance: " *
+        "[A_H K_HP; K_HPᵀ A_P] has eigenvalues from $(ev[1]) to $(ev[end]), and none may be " *
+        "negative. Take all three blocks from one `make_cross_kernel` result."))
+    return nothing
+end
+
 """
     fit_coevolution_blockna(Y_HH, Y_PP, A_H, A_P, K_HP; d, ...) -> NamedTuple
 
@@ -86,21 +138,25 @@ rounding when the likelihood is highest with no residual variance),
 `logLik` is the maximum-likelihood value with `μ` profiled out (not REML). The `T`
 means are not counted by any parameter count here (this fit reports none). Slice
 `Γ` from `Λ Λᵀ`.
+
+`Y_HH` and `Y_PP` must be complete and finite, `1 ≤ d ≤ T`, and the kernel blocks finite,
+with `A_H` and `A_P` symmetric and `[A_H K_HP; K_HPᵀ A_P]` a covariance matrix (no clearly
+negative eigenvalue; rounding is allowed for). Anything else is an `ArgumentError`.
 """
 function fit_coevolution_blockna(Y_HH::AbstractMatrix, Y_PP::AbstractMatrix,
                                  A_H::AbstractMatrix, A_P::AbstractMatrix,
                                  K_HP::AbstractMatrix; d::Integer,
                                  g_tol::Real = 1e-8, iterations::Integer = 1000)
-    _refuse_na_response("fit_coevolution_blockna", Y_HH; nan = true)
-    _refuse_na_response("fit_coevolution_blockna", Y_PP; nan = true)
-    Missing <: eltype(Y_HH) && (Y_HH = Matrix{nonmissingtype(eltype(Y_HH))}(Y_HH))
-    Missing <: eltype(Y_PP) && (Y_PP = Matrix{nonmissingtype(eltype(Y_PP))}(Y_PP))
+    Y_HH = _coevolution_blockna_response(Y_HH, "Y_HH")
+    Y_PP = _coevolution_blockna_response(Y_PP, "Y_PP")
     T_H, n_H = size(Y_HH)
     T_P, n_P = size(Y_PP)
     T = T_H + T_P
     (size(A_H) == (n_H, n_H) && size(A_P) == (n_P, n_P) && size(K_HP) == (n_H, n_P)) ||
         throw(ArgumentError("A_H/A_P/K_HP must be n_H×n_H / n_P×n_P / n_H×n_P."))
     d ≥ 1 || throw(ArgumentError("d must be ≥ 1."))
+    d ≤ T || throw(ArgumentError("d must be ≤ T = T_H + T_P = $T."))
+    _coevolution_blockna_check_kernel(A_H, A_P, K_HP)
 
     d_obs = vcat(vec(Y_HH), vec(Y_PP))
 

@@ -102,7 +102,7 @@ end
 # ---------------------------------------------------------------------------
 
 # A response whose variance is far above the field variance implied by the start
-# (1 / (4π κ² τ²) ≈ 0.08 at an explicit κ_init = τ_init = 1) puts the start on the
+# (1 / (4π κ² τ²) ≈ 0.08 at the default start) puts the start on the
 # "no field" plateau: the log-likelihood does not depend on (κ, τ) there, the gradient in
 # those two coordinates is below `g_tol`, and the optimiser fits the mean and the nugget,
 # leaves (κ, τ) where they started and stops. That fit was reported `converged = true`
@@ -153,10 +153,42 @@ _spde_stopped_at_cliff(res) =
 # put a non-finite coordinate in the start vector: the objective was infeasible there,
 # the optimiser never moved, and the fitters returned a fit object with loglik = -Inf
 # and no error. A negative start stopped inside `log` with a raw DomainError.
+_spde_check_start_scale(::AbstractString, ::AbstractString, ::Nothing) = nothing  # default
 function _spde_check_start_scale(caller::AbstractString, name::AbstractString, value::Real)
     (isfinite(value) && value > 0) || throw(ArgumentError(
         "$caller: $name must be finite and positive; got $value"))
     return nothing
+end
+
+# On weak-signal data the optimiser can follow the ridge κ → ∞ with τκ² fixed (independent
+# node effects) until the precision is about to overflow, where the finite-difference
+# gradient is zero. κ̂ beyond `_SPDE_KAPPA_RIDGE_FACTOR / h` (h the shortest mesh edge) means a
+# range far below one mesh edge: neither κ nor τ is estimated. The numbers are kept, the fit
+# is reported `converged = false`, and one warning names κ.
+const _SPDE_KAPPA_RIDGE_FACTOR = 1e3
+
+function _spde_min_edge(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer})
+    h = Inf
+    @inbounds for k in axes(tris, 1), (a, b) in ((1, 2), (2, 3), (3, 1))
+        i = tris[k, a]; j = tris[k, b]
+        d = hypot(nodes[i, 1] - nodes[j, 1], nodes[i, 2] - nodes[j, 2])
+        d > 0 && (h = min(h, d))
+    end
+    return h
+end
+
+function _spde_kappa_ridge_verdict(res, θ0, κ̂::Real, nodes, tris, caller::AbstractString)
+    ll, conv, it = _spde_fit_verdict(res, θ0)
+    h = _spde_min_edge(nodes, tris)
+    if isfinite(h) && κ̂ > _SPDE_KAPPA_RIDGE_FACTOR / h
+        @warn ("$caller: κ̂ = $(round(κ̂; sigdigits = 3)) is far beyond the mesh resolution " *
+               "(κ > $(round(_SPDE_KAPPA_RIDGE_FACTOR / h; sigdigits = 3)) = $(_SPDE_KAPPA_RIDGE_FACTOR)/h, " *
+               "shortest mesh edge h = $(round(h; sigdigits = 3))): the fitted range is far below one " *
+               "mesh edge, so κ and τ are not estimated (the likelihood runs along κ → ∞ with τκ² fixed). " *
+               "The fit is reported converged = false; its log-likelihood and mean structure are kept.")
+        conv = false
+    end
+    return (ll, conv, it)
 end
 
 """
@@ -169,7 +201,8 @@ marginal `loglik`, the optimiser `converged` flag and `iterations`, and the mesh
 
 `converged` is `false` when the optimiser reported success but `κ` and `τ` stayed at
 their start and the fitted field did not change the log-likelihood. Rescale `y`, or
-pass `τ_init = 1 / std(y)`, and refit before reading `κ` or `τ`.
+pass `τ_init = extent / std(y)` (`extent` as in [`fit_spde_gaussian`](@ref), α = 2),
+and refit before reading `κ` or `τ`.
 """
 struct SPDEGaussianFit
     κ::Float64
@@ -193,7 +226,7 @@ function Base.show(io::IO, f::SPDEGaussianFit)
 end
 
 """
-    fit_spde_gaussian(y, nodes, tris, locs; α = 2, κ_init = 1.0, τ_init = nothing,
+    fit_spde_gaussian(y, nodes, tris, locs; α = 2, κ_init = nothing, τ_init = nothing,
                       g_tol = 1e-5, iterations = 500) -> SPDEGaussianFit
 
 Maximum-likelihood fit of the Gaussian SPDE spatial-field model
@@ -210,9 +243,11 @@ each optimiser evaluation rebuilds only the sparse precision
 The parameter vector is `θ = [log κ, log τ, log σ², μ]` (the three positive scales
 on the log line, `μ` free). Optimisation is L-BFGS with a BackTracking line search
 and a finite-difference gradient (`autodiff = :finite`). Warm start: `κ` from
-`κ_init`; `τ` from `τ_init`, or, when `τ_init` is not given, the `τ` whose field
-variance is `0.5·var(y)` (`τ₀ = 1 / (κ_init·sqrt(2π·var(y)))`), so the start follows
-the units of `y`; `σ²₀ = 0.5·var(y)`; `μ₀ = mean(y)`. An explicit `τ_init` is an absolute value.
+`κ_init`; `τ` from `τ_init`; `σ²₀ = 0.5·var(y)`; `μ₀ = mean(y)`. When `κ_init` is not given,
+`κ` starts at `1 / extent`, where `extent` is the largest side of the box around the mesh nodes
+and `locs`, so the start does not depend on the unit of the coordinates. When `τ_init` is not
+given, `τ` starts where the field variance is `0.5·var(y)` (`τ₀ = 1 / (κ₀·sqrt(2π·var(y)))`), so
+the start also follows the units of `y`. An explicit value is taken as it is.
 
 Check `fit.converged` before reading `κ` or `τ`. It is `false` when both stayed at
 their start and the fitted field did not change the log-likelihood. Rescale `y` to a
@@ -221,7 +256,8 @@ data may contain no detectable spatial field.
 """
 function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix;
-        α::Integer = 2, κ_init::Real = 1.0, τ_init::Union{Nothing,Real} = nothing,
+        α::Integer = 2, κ_init::Union{Nothing,Real} = nothing,
+        τ_init::Union{Nothing,Real} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500)
 
     yv = collect(float.(y))
@@ -238,14 +274,15 @@ function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
     # Precompute the mesh-dependent pieces once.
     Cdiag, G = spde_fem(nodes, tris)
     A = spde_projector(nodes, tris, locs)
-    _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, something(τ_init, 1.0), "fit_spde_gaussian")
+    _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, τ_init, "fit_spde_gaussian")
+    κ0 = _spde_default_start(nodes, locs, α, κ_init, τ_init)[1]
 
     # Warm start on θ = [log κ, log τ, log σ², μ].
     σ20 = 0.5 * var(yv)
     σ20 = σ20 > 0 ? σ20 : 1.0
     μ0 = mean(yv)
-    τ0 = _spde_tau_start(τ_init, κ_init, var(yv))
-    θ0 = [log(float(κ_init)), log(τ0), log(σ20), μ0]
+    τ0 = _spde_tau_start(τ_init, κ0, var(yv))
+    θ0 = [log(κ0), log(τ0), log(σ20), μ0]
 
     function negll(θ)
         κ = exp(θ[1])
@@ -274,7 +311,7 @@ function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
     σ2̂ = exp(θ̂[3])
     μ̂ = θ̂[4]
 
-    ll, conv, it = _spde_fit_verdict(res, θ0)
+    ll, conv, it = _spde_kappa_ridge_verdict(res, θ0, κ̂, nodes, tris, "fit_spde_gaussian")
     if conv && _spde_no_field_at_start(θ̂, θ0, 1:2, ll, _spde_iid_loglik(yv .- μ̂, σ2̂))
         conv = false                       # (κ, τ) never left the no-field plateau
     end
