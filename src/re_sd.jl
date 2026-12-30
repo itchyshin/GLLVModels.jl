@@ -332,6 +332,44 @@ function latent_score_sd(fit::GammaFit, Y::AbstractMatrix{<:Real};
 end
 
 """
+    latent_score_sd(fit::GammaGroupedFit, Y; mask=nothing, offset=nothing, rotate=true) -> Matrix{Float64}
+
+As [`latent_score_sd(::GammaFit, ::AbstractMatrix)`](@ref) for a grouped-shape Gamma fit:
+trait `t` enters with its own shape `α[group[t]]`, at the same per-site modes as
+[`getLV`](@ref) and with the curvature `fit.hessian` records.
+"""
+function latent_score_sd(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real};
+                 mask = nothing, offset = nothing, rotate::Bool = true)
+    p = _grouped_fit_rows(fit, Y, "latent_score_sd")
+    off = _grouped_prediction_offset(fit, Y, offset, mask, "latent_score_sd")
+    _check_grouped_shapes("latent_score_sd", Y, fit.Λ, fit.β; mask = mask, offset = off)
+    n, K = size(Y, 2), size(fit.Λ, 2)
+    fams = [Gamma(fit.α[g], 1.0) for g in fit.group]
+    N1 = ones(Int, p, n)
+    R = rotate ? _svd_rotation(fit.Λ) : nothing
+    out = Matrix{Float64}(undef, n, K)
+    @inbounds for s in 1:n
+        y = view(Y, :, s)
+        mi = mask === nothing ? nothing : view(mask, :, s)
+        oi = off === nothing ? nothing : view(off, :, s)
+        z = _grouped_getLV_mode(fams, y, view(N1, :, s), fit.Λ, fit.β, fit.link;
+                                mask = mi, offset = oi)
+        η = _clamp_eta.(fit.β .+ (oi === nothing ? false : oi) .+ fit.Λ * z)
+        μ = _clamp_mu.(fams, linkinv.(Ref(fit.link), η))
+        me = mu_eta.(Ref(fit.link), η)
+        W = _gamma_grouped_laplace_weight.(Ref(fit.hessian), fams, μ, me, y, Ref(fit.link))
+        mi === nothing || (W = ifelse.(mi, W, 0.0))
+        Ainv = inv(Symmetric(fit.Λ' * (W .* fit.Λ) + I))
+        R === nothing || (Ainv = R' * Ainv * R)
+        for k in 1:K
+            d = Ainv[k, k]
+            out[s, k] = (isfinite(d) && d > 0) ? sqrt(d) : NaN
+        end
+    end
+    return out
+end
+
+"""
     latent_score_sd(fit::BetaFit, Y; mask=nothing, offset=nothing, rotate=true) -> Matrix{Float64}
 
 Laplace-approximate conditional SDs of the per-site latent scores at the
