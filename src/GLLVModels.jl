@@ -38,11 +38,13 @@ include("prior_table.jl")                # explicit adapter for supported coeffi
 include("fixed_effect_priors.jl")        # fixed_effect_priors + gllvmTMBcontrol prior fields
 include("phy_unique_modes.jl")           # mode search for the has_phy_unique scales (used by fit)
 include("fit.jl")
+include("gaussian_fit_verdict.jl")       # Gaussian fits at a limit: verdict and accessors (#1163, #1284)
 include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
 include("aireml.jl")          # AI-REML search used by fit_gaussian_reml(algorithm = :ai_reml)
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
+include("per_trait_random_slope.jl")      # per-trait diagonal Gaussian random slopes (diag_B_slope)
 include("twolevel.jl")                    # Gaussian two-level (between/within-individual) reduced-rank decomposition
 include("unit_latent_unique.jl")         # replicated unit-tier Gaussian latent(unit, unique=TRUE)
 include("simulate.jl")
@@ -132,6 +134,7 @@ include("families/ordered_beta.jl")       # ordered-beta (must precede fit_gllvm
 include("families/fit_gllvm.jl")         # unified fit_gllvm(Y; family) dispatcher
 include("families/zi_twin.jl")           # gllvmTMB zi_poisson/zi_nbinom2/zi_binomial twins (R semantics)
 include("none_dep.jl")                    # none × dep matrix fitter (K = p; no formula sugar)
+include("unit_tier_gaussian.jl")         # replicated unit-tier dep / indep Gaussian
 include("phylo_dep.jl")                   # phylo × dep matrix fitter (K_phy = p; no formula sugar)
 include("animal_dep.jl")                  # animal × dep matrix fitter (K_phy = p; no formula sugar)
 include("animal_latent.jl")               # animal × latent matrix fitter (K_phy = d; no formula sugar)
@@ -195,8 +198,9 @@ include("ordination_uncertainty.jl")      # per-site latent-score uncertainty (c
 
 # Confidence intervals
 include("confint.jl")                    # Wald
-include("gaussian_fit_verdict.jl")       # K_phy > 0 convergence / boundary gate (#1163)
 include("confint_profile.jl")            # profile likelihood
+include("calibrated_set.jl")              # experimental fixed-rank Gaussian set
+export calibrated_confset
 include("loading_profile_confirmatory_internal.jl")  # D3 confirmatory pins (not exported)
 include("confirmatory_lambda.jl")        # confirmatory_lambda / suggest_lambda_constraint(s)
 include("confint_bootstrap.jl")          # parametric bootstrap
@@ -250,6 +254,7 @@ include("population_predict_gate.jl")    # ArgumentError when predict(fit, desig
 include("bootstrap_sigma_r.jl")        # bootstrap_Sigma_r: pinned-R bootstrap_Sigma behaviour driver. AFTER extractors.jl, confint_derived.jl, twolevel.jl, precision_multivariate_fit.jl + destination_b_postfit.jl (PrecisionMultivariateFit tier :phy) and joint_phylo_grouped_fit.jl + joint_phylo_grouped_postfit.jl + joint_covariance_identification.jl (JointPhyloGroupedGaussianFit tier :phy).
 include("diagnostics.jl")                # check_gllvmTMB / gllvmTMB_diagnose / predictive_check / sanity_multi / compare_* / confint_inspect (core070 diagnostics/compare cluster)
 include("screen.jl")                     # screen_gllvmtmb / screen_control / screen_table (pre-fit binomial screen)
+include("formula_names.jl")              # coefficient and species names of formula fits (#1189)
 include("summary_table.jl")              # coef_table: tidy Wald inference table
 include("postfit_tables.jl")             # final missing-surface cluster (core070 §1): deviance, cross-rho profiles,
                                           # predict_cross_covariance, predict_missing, rotate_loadings, tidy, summary, imputed
@@ -260,7 +265,7 @@ include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussian
 include("temporal_methods.jl")           # extract_temporal and the temporal helper routes
 include("formula.jl")                    # @formula front-end (v1: fixed effects → engine)
 include("column_coef.jl")                # column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef
-include("gllvm_tmb_wide.jl")             # gllvm_tmb_wide: Gaussian default of R's gllvmTMB_wide
+include("gllvm_tmb_wide.jl")             # gllvm_tmb_wide (not exported): Gaussian default of R's gllvmTMB_wide
 include("bridge.jl")                      # R→Julia bridge_fit (JuliaCall flat contract); LAST
 include("bridge_precision_multivariate.jl") # explicit multivariate precision bridge candidate
 
@@ -312,6 +317,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_gaussian_structured,
        gaussian_reml_loglik, fit_gaussian_reml, GaussianREMLFit,
        fit_gaussian_random_slope, GaussianRandomSlopeFit, gaussian_grouped_intercept_loglik,
+       fit_per_trait_random_slope_gaussian, PerTraitRandomSlopeFit,
        fit_twolevel_gaussian, TwoLevelFit, twolevel_marginal_loglik,
        fit_latent_unique_unit_gaussian, UnitLatentUniqueGaussianFit,
        unit_latent_unique_marginal_loglik,
@@ -332,7 +338,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        slope_sd_ci, standard_errors,
        latent_score_sd, getREsd, bootstrap_Sigma, bootstrap_Sigma_r, BootstrapSigmaR, tmbprofile_wrapper, profile_targets, profile_curve_targets,
        profile_phylo_signal,
-       ppca_init, em_fa,
+       ppca_init, em_fa, convergence_status, boundary_params, heywood_traits,
        sigma_y_site, communality, correlation, phylo_signal, link_residual,
        extract_Sigma, extract_Sigma_B, extract_Sigma_W, extract_Sigma_table, extract_loadings, extract_rotated_loadings,
        extract_communality, extract_correlations, extract_cross_correlations,
@@ -423,6 +429,9 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fixed_effect_priors, FixedEffectPriorTable,
        gllvmTMBcontrol, GllvmTMBControl,
        fit_dep_gllvm,
+       fit_indep_gllvm,
+       unit_tier_gaussian_loglik,
+       UnitTierGaussianFit,
        fit_phylo_dep_gllvm,
        fit_phylo_latent_gllvm,
        fit_phylo_latent_poisson_gllvm, PhyloLatentPoissonFit,
@@ -432,7 +441,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_kernel_indep_gllvm,
        fit_kernel_dep_gllvm,
        fit_kernel_latent_gllvm,
-       fit_gllvm_cov, GllvmCovFit, gllvm, gllvm_tmb_wide, gllvmTMB_wide, @formula,
+       fit_gllvm_cov, GllvmCovFit, gllvm, @formula,
        fit_gllvm_speciescov, GllvmSpeciesCovFit,
        fit_fourthcorner_gllvm, FourthCornerFit,
        fit_roweffect_gllvm, RowEffectFit,

@@ -304,7 +304,8 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
         K = nothing, num_lv = nothing,
         link::Link = LogitLink(),
         β_init = nothing, γ_init = nothing,
-        g_tol::Real = 1e-5, iterations::Integer = 500)
+        g_tol::Real = 1e-5, iterations::Integer = 500,
+        _flag_empty::Bool = true)
     (K !== nothing && K != 0) && throw(ArgumentError(
         "fit_multinomial_gllvm: v1 is fixed-effects softmax only — no LV " *
         "(got K=$K). Leave K / num_lv unset. " *
@@ -355,6 +356,24 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
     # running off, test/fixtures/multinomial_separation.toml).
     conv, ll, _reason = _multinomial_verdict(Optim.converged(res), Optim.minimum(res),
                                              _multinomial_max_obs_nll(y, θ̂, X, ncat))
+    # A declared category with no observations has no finite maximum: its contrast runs to
+    # minus infinity (or the others' to plus infinity for an empty reference) and the stop is
+    # set by `g_tol`. Keep the numbers, report not converged, and name the category.
+    # `_flag_empty = false` is for bootstrap refits: a simulated data set that loses a rare
+    # category is kept there, as before, so the interval is not narrowed without a word.
+    empty_cats = _flag_empty ? [k for k in 1:ncat if !any(==(k), y)] : Int[]
+    if !isempty(empty_cats)
+        conv = false
+        declared = n_categories !== nothing
+        one = length(empty_cats) == 1
+        @warn string("fit_multinomial_gllvm: ", declared ? "declared " : "", one ? "category " : "categories ",
+            join(empty_cats, ", "), " of ", ncat, one ? " has" : " have",
+            " no observations, so ", one ? "its" : "their",
+            " coefficients have no finite maximum; their values are set by the optimiser's ",
+            "stopping rule, not by the data. Returning converged = false. ",
+            declared ? "Declare only categories that occur in the data." :
+                       "Recode y so that the categories run from 1 with none missing.")
+    end
     return MultinomialFit(collect(Float64, β̂), Matrix{Float64}(γ̂), ncat,
                           LogitLink(), ll, conv, Optim.iterations(res),
                           collect(Float64, θ̂))

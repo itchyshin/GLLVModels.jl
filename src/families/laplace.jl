@@ -175,7 +175,7 @@ function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         mask = nothing, offset = nothing, weights = nothing, link_clamp::Bool = true)
     p = size(Λ, 1)
     off = offset === nothing ? false : offset
-    η = _clamp_eta.(β .+ off .+ Λ * z)
+    η = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
     # `link_clamp = false`: the caller takes its score and value from the two-argument
     # `_clamp_mu` (covariates.jl), so under logit the merit must use that clamp as well.
     plain = !link_clamp && link isa LogitLink
@@ -282,7 +282,7 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
     restarted = false
     for _ in 1:maxiter
         mul!(Λz, Λ, z)
-        η  .= _clamp_eta.(β .+ off .+ Λz)
+        η  .= _clamp_eta.(Ref(link), β .+ off .+ Λz)
         if plain
             μ .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         else
@@ -503,7 +503,7 @@ function laplace_loglik_site(family, y::AbstractVector, n::AbstractVector,
     # Per-call buffers (written in place with the SAME broadcast / BLAS expressions
     # as before ⇒ bit-identical values and FP-operation order).
     Λz = Λ * z                                # Λ*z (one-shot; result reused below)
-    η  = _clamp_eta.(β .+ off .+ Λz)          # clamped linear predictor
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λz)         # clamped linear predictor
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))  # clamped mean
     me = mu_eta.(Ref(link), η)                # dμ/dη
     # Role (b): the log-det weight. The `:fisher` arm is the ORIGINAL expression,
@@ -572,6 +572,35 @@ function laplace_loglik_site(family, y::AbstractVector, n::AbstractVector,
     return ℓ - 0.5 * dot(z, z) - 0.5 * _laplace_logdet(A)
 end
 
+# Shape check for `marginal_loglik_laplace`. The site loop below takes column views
+# under `@inbounds`, so an `N`, `mask`, `offset` or `weights` with fewer columns than `Y`
+# (or a short `zs`) was read past its end: the value returned was garbage, with no error,
+# and a short `zs` could end the session with a segmentation fault. One with fewer rows
+# was read past the end of each column (`mask`, `weights`) or stretched over the traits
+# by broadcasting (`N`, `offset`, a length-1 `β`), and extra columns were ignored. Each
+# argument must have the shape the docstring gives it.
+function _laplace_check_shapes(Y::AbstractMatrix, N::AbstractMatrix, Λ::AbstractMatrix,
+        β::AbstractVector, mask, offset, weights, zs)
+    p, n = size(Y)
+    size(N) == (p, n) || throw(DimensionMismatch(
+        "marginal_loglik_laplace: N is $(size(N)); Y is $(size(Y)). `N` must have the shape of Y."))
+    size(Λ, 1) == p || throw(DimensionMismatch(
+        "marginal_loglik_laplace: Λ has $(size(Λ, 1)) rows; Y has $p (one row of Λ per trait)."))
+    length(β) == p || throw(DimensionMismatch(
+        "marginal_loglik_laplace: β has length $(length(β)); Y has $p rows (one intercept per trait)."))
+    for (name, a) in (("mask", mask), ("offset", offset), ("weights", weights))
+        a === nothing && continue
+        (a isa AbstractMatrix && size(a) == (p, n)) || throw(DimensionMismatch(
+            "marginal_loglik_laplace: $name is $(size(a)); Y is $(size(Y)). " *
+            "`$name` must have the shape of Y (traits × units)."))
+    end
+    if zs !== nothing
+        length(zs) == n || throw(DimensionMismatch(
+            "marginal_loglik_laplace: zs has $(length(zs)) entries; Y has $n columns (one mode per site)."))
+    end
+    return nothing
+end
+
 """
     marginal_loglik_laplace(family, Y, N, Λ, β, link; mask=nothing, offset=nothing, kwargs...) -> Float64
 
@@ -600,10 +629,14 @@ for bit.
 `zs` (optional `Vector` of length-K per-site modes, R8 shared mode solve): when
 given, threads `zs[i]` into site `i` as `laplace_loglik_site`'s `z_precomputed`,
 skipping that site's own Newton mode solve — see `laplace_loglik_site`.
+
+`N`, `mask`, `offset` and `weights` must each be p×n like `Y`, `Λ` must have p rows,
+`β` length p and `zs` length n; any other shape throws a `DimensionMismatch`.
 """
 function marginal_loglik_laplace(family, Y::AbstractMatrix, N::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, link::Link;
         mask = nothing, offset = nothing, weights = nothing, zs = nothing, kwargs...)
+    _laplace_check_shapes(Y, N, Λ, β, mask, offset, weights, zs)
     # A masked cell contributes nothing, but `0 * NaN` is NaN in the weighted curvature,
     # so the weight is zeroed there first (the unweighted path is untouched).
     if weights !== nothing && mask !== nothing
