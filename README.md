@@ -340,7 +340,7 @@ For an ordinary Poisson quadrature fit, `nobs(fit)`, `dof_residual(fit)` and
 [`fitted(fit)`](docs/src/postfit-tables.md#poisson-quadrature-training-predictions)
 to read the retained conditional means. The
 [quadrature interval example](docs/src/confidence-intervals.md#wald-intervals-for-poisson-quadrature)
-uses the same saved responses for inference.
+uses the same saved responses for intervals and covariance.
 
 ## Confidence intervals
 

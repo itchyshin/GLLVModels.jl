@@ -118,6 +118,26 @@ Julia returns a table of standard errors. R returns the fitted object
 with its standard-error report attached. The first coefficient is the
 first response's intercept on the log scale.
 
+### Covariance of the fitted intercepts
+
+After the standard-error step above in R, `vcov(fit)` gives the
+fixed-effect covariance. On the Julia quadrature fit, it computes the
+same block from the saved data. Use `corr = true` in Julia or
+`corr = TRUE` in R to read the corresponding correlation matrix.
+
+```julia
+covariance = vcov(fit; format = :matrix, response_names = responses_in_order)
+correlation = vcov(fit; corr = true)
+```
+
+```r
+covariance <- vcov(fit)
+correlation <- vcov(fit, corr = TRUE)
+```
+
+The Julia labels follow the fitted response order. Use `parm = nothing`
+to request the full Julia working-scale covariance, including loadings.
+
 ### Profile intervals from the saved fit
 
 Julia defaults to Wald. R defaults to profile and can compute these

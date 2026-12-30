@@ -2364,7 +2364,10 @@ Use `corr = true` for correlations among the selected estimates.
 function vcov(object::WideGaussianFit{GllvmFit}; parm = nothing, corr::Bool = false)
     selection = parm === :fixed ? ["beta[$i]" for i in eachindex(object.traits)] : parm
     covariance = vcov(object.fit, object.responses; X = object.design, parm = selection)
-    corr || return covariance
+    return corr ? _wald_covariance_correlations(covariance) : covariance
+end
+
+function _wald_covariance_correlations(covariance)
     variances = diag(covariance)
     valid = isfinite.(variances) .& (variances .> 0)
     result = fill(NaN, size(covariance))
@@ -2373,6 +2376,36 @@ function vcov(object::WideGaussianFit{GllvmFit}; parm = nothing, corr::Bool = fa
         result[i, i] = 1.0
     end
     return result
+end
+
+"""
+    vcov(fit::PoissonFit; parm = :fixed, corr = false, format = :native,
+         response_names = nothing)
+
+Read fixed-effect covariance from the saved responses and mask of an ordinary
+Poisson quadrature fit. Use `parm = nothing` for the full working-scale
+covariance, or use a native term selector. Set `corr = true` for correlations.
+For the fixed-effect block, use `format = :matrix` for named axes and pass
+`response_names` in fitted order to replace the default coefficient labels.
+"""
+function StatsAPI.vcov(fit::PoissonFit; parm = :fixed, corr::Bool = false,
+                       format::Symbol = :native, response_names = nothing)
+    _is_poisson_aghq(fit) || throw(ArgumentError(
+        "Supply the original responses in vcov(fit, Y) for a Laplace Poisson fit."))
+    format in (:native, :matrix) || throw(ArgumentError("Use format = :native or :matrix."))
+    if format === :matrix
+        parm === :fixed || throw(ArgumentError("The named covariance matrix requires parm = :fixed."))
+    else
+        response_names === nothing || throw(ArgumentError("response_names requires format = :matrix."))
+    end
+    data = fit.integration.data
+    selection = parm === :fixed ? :beta : parm
+    covariance = vcov(fit, data.responses; parm = selection, mask = data.mask)
+    values = corr ? _wald_covariance_correlations(covariance) : covariance
+    format === :native && return values
+    labels = response_names === nothing ? ["beta[$i]" for i in eachindex(fit.β)] :
+             _bridge_prediction_names(response_names, length(fit.β), "response")
+    return _GaussianNamedMatrix(values, labels, Tuple(labels))
 end
 
 dof(object::WideGaussianFit) = dof(object.fit)
