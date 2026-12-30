@@ -44,6 +44,24 @@ const _NW_1163 = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522993893
     @test !GLLVModels._gaussian_lambda_phy_at_boundary(r1s.pars)
     @test r1s.logLik + length(Y) * log(1000) ≈ r1.logLik atol = 1e-4
 
+    # Here the best point found has loadings of mixed sign: restarts from all-equal
+    # loadings stop 9 log-likelihood units below it and report convergence.
+    Y2 = 0.8 .* (cholesky(Symmetric(Σ)).L * randn(MersenneTwister(2), p)) .+
+         0.5 .* randn(MersenneTwister(12), p, 20)
+    mixed = fit_gaussian_gllvm(Y2; K = 1, K_phy = 1, Σ_phy = Σ,
+        λ_phy_init = 0.3 .* ones(p, 1))
+    @test h.logLik >= mixed.logLik - 1e-4
+
+    # The same at rank 2, where those restarts stop 44 units below.
+    Y7 = 1.5 .* (cholesky(Symmetric(Σ)).L * randn(MersenneTwister(7), p)) .+
+         0.5 .* randn(MersenneTwister(17), p, 20)
+    r2 = fit_gaussian_gllvm(Y7; K = 1, K_phy = 2, Σ_phy = Σ)
+    σ7 = GLLVModels.ppca_init(Y7, 1)[2]
+    tri = [Float64(i >= k) for i in 1:p, k in 1:2]
+    ref = fit_gaussian_gllvm(Y7; K = 1, K_phy = 2, Σ_phy = Σ,
+        λ_phy_init = σ7 .* [sum(view(Y7, i, :)) < 0 ? -2.0 : 2.0 for i in 1:p] .* tri)
+    @test r2.logLik >= ref.logLik - 1e-4
+
     # An explicit start is not restarted, and a stall there is still labelled.
     z = @test_logs (:warn, r"phylogenetic effect ended at zero \(Λ_phy\)") match_mode = :any fit_gaussian_gllvm(
         Y; K = 1, K_phy = p, Σ_phy = Σ, λ_phy_init = zeros(p, p))
@@ -69,7 +87,7 @@ end
                            GLLVModels.optimizer_info(fit).stages)
 
     f = fit_gaussian_gllvm(Y0; K = 1, K_phy = 1, Σ_phy = Σ)
-    @test length(restarts(f)) == 2
+    @test length(restarts(f)) == 4
     @test !any(s -> s.accepted, restarts(f))
     @test GLLVModels._gaussian_lambda_phy_at_boundary(f.pars)
     @test !f.converged
