@@ -334,7 +334,7 @@ end
 """
     latent_score_sd(fit::GammaGroupedFit, Y; mask=nothing, offset=nothing, rotate=true) -> Matrix{Float64}
 
-As [`latent_score_sd(::GammaFit, ::AbstractMatrix)`](@ref) for a grouped-shape Gamma fit:
+As [`latent_score_sd(::BinomialFit, ::AbstractMatrix)`](@ref), for a grouped-shape Gamma fit:
 trait `t` enters with its own shape `α[group[t]]`, at the same per-site modes as
 [`getLV`](@ref) and with the curvature `fit.hessian` records.
 """
