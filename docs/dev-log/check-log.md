@@ -23678,3 +23678,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: saved Poisson quadrature simulation. Two R builds returned byte-identical artifacts. All 44 focused Julia checks passed for conditional and marginal simulation, 1,950 numeric draws and 30 missing positions. The long fit reverses input order and retains an entirely unmeasured unit. See after-task `2026-12-29-poisson-aghq-seeded-simulation.md`.
 
 2026-12-29: replayed the published Poisson quadrature fitting and simulation blocks on wide and long data in pinned R, the R naming candidate and Julia. All 1,950 counts and 30 masks match after aligning marginal unit order and loading direction. The final runbook calls the exact-source guide runner. See after-task `2026-12-29-poisson-aghq-simulation-guide.md`.
+
+2026-12-29: integrated the exact owner-approved ridge-path display patch a931a8542. Two R builds gave identical report text. Julia passed 111 owner checks, 210 fitting and dispatch checks, and five paired display checks. The composed source preserves the rank-zero guard. See after-task `2026-12-29-ridge-display-owner-integration.md`.

@@ -72,11 +72,11 @@ Gaussian alias against the corresponding `indep(..., common = TRUE)` fit.
 
 ## Pinned keys and owner decisions
 
-The current local ledger has 1,431 scoped cases on 275 of the
+The current local ledger has 1,432 scoped cases on 276 of the
 284 pinned keys. Two cases have [approved R-only scope](r-only-study-printers.md).
-The nine remaining keys stay with existing work. They still require
+The eight remaining keys stay with existing work. They still require
 tested evidence before the final integrated run. The 29 December owner
-check found the same four PR heads. On the three drafts only the
+check found the same four PR heads. On the checked drafts only the
 guard ran. The slope PR still has a failed package shard.
 
 | Pinned R keys | Existing work | Required evidence |
@@ -84,8 +84,11 @@ guard ran. The slope PR still has a failed package shard.
 | `plot_Sigma_table`, `plot_Sigma_heatmap`, `plot_correlations` | [#2190](https://github.com/itchyshin/GLLVModels.jl/pull/2190), draft `41fa44e30` | The exact draft passes its row checks and has no image display method. The pinned R drawing reference now verifies the forest, Fisher-scale eye, heatmap and ellipse layers on a shared two-tier fixture. Julia drawing remains with the owner. See the [drawing reference](../../dev-log/after-task/2026-12-29-covariance-plot-drawing.md). |
 | `plot_anisotropy`, `plot_anisotropy2` | [#2110](https://github.com/itchyshin/GLLVModels.jl/pull/2110), draft `cf3052690`, held by D-394 | Both pinned R builds draw the same equal-axis circles from the saved mesh. The exact Julia draft matches the geometry at each fitted radius. The default drawing, fitted axis labels, and argument checks remain with #2110 under D-394. See the [isotropic-range drawing reference](../../dev-log/after-task/2026-12-29-anisotropy-drawing.md). |
 | `slope_sd_ci`, `print.gllvmTMB_slope_ci` | [#2065](https://github.com/itchyshin/GLLVModels.jl/pull/2065), open at `7722752fb` | The isolated owner run reproduces two parameter-recovery failures. A separate dense fit agrees on both likelihoods, and the pinned R slope intervals agree within 7.35e-6 on the SD scale. Ordinary Julia formula admission and the report contract still need the owner route. See the [diagnosis](../../dev-log/after-task/2026-12-29-slope-owner-diagnostic.md). |
-| `print.gllvmTMB_ridge_path` | [#2185](https://github.com/itchyshin/GLLVModels.jl/pull/2185), draft `a931a8542` | The exact display patch passed 326 checks in an isolated live-source copy. Local reuse awaits approval. The matrix rank-zero guard belongs to #2282. |
 | `aghq_psi_profile` | Existing local draft `2ebd3eacd` | Pinned R accepts wide and long nested fits and produces the draft's three grid rows and statuses when given the same above-floor focal variance. The ordinary Julia wide and long formulas now fit loadings-only AGHQ. The nested fit and its boundary behavior remain with the existing draft. See the [public admission check](../../dev-log/after-task/2026-12-29-aghq-public-admission.md). |
+
+The ridge printer uses the approved local reuse of the exact #2185
+patch. The [integration replay](../../dev-log/after-task/2026-12-29-ridge-display-owner-integration.md)
+checks the displayed classifications with the existing rank-zero fit fix.
 
 The current Julia main comparison and the source-hash index for live
 changes are recorded in the [baseline refresh](../../dev-log/after-task/2026-12-29-api-baseline-44c8331.md).

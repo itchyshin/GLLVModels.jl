@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Ridge-path display integration (2026-12-29, local API parity lane).** Shinichi approved the exact #2185 patch. All 326 Julia display and fit checks passed and the two R printers returned identical text. The strict inventory has eight assigned keys left. See docs/dev-log/after-task/2026-12-29-ridge-display-owner-integration.md.
 - **Poisson quadrature guide replay (2026-12-29, local API parity lane).** Published wide and long fitting and simulation examples ran in pinned R, the R naming candidate and Julia without R on its path. Seeded reports match 1,950 counts and 30 masks after matching marginal unit order. See docs/dev-log/after-task/2026-12-29-poisson-aghq-simulation-guide.md.
 - **Poisson quadrature simulation (2026-12-29, local API parity lane).** Ordinary simulate matches 1,950 seeded R counts and 30 masked positions for conditional and marginal draws on saved wide and long fits. See docs/dev-log/after-task/2026-12-29-poisson-aghq-seeded-simulation.md.
 - **Poisson quadrature covariance (2026-12-29, local API parity lane).** Ordinary vcov reads the marginal fixed-effect block from the saved fit. Both R builds and 38 focused Julia checks passed on named complete and masked fits. See docs/dev-log/after-task/2026-12-29-poisson-aghq-vcov.md.

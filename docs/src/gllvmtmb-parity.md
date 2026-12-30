@@ -10401,6 +10401,13 @@ long_path = ridge_path(
 println(wide_path.logLik_at_map[1:3:end])
 ```
 
+Use `print(wide_path)` in R or `display(wide_path)` in Julia to see
+the table and the per-response stability classification. A converged
+`Inf` fit gives a relative change from the largest finite scale.
+Otherwise the classification uses the last two finite scales when
+available. Use `GLLVModels.ridge_path_verdict(wide_path)` to read
+the classifications as data in Julia.
+
 In the report, `trait` carries the response name. Rows within a scale
 follow the wide formula's response order or the fitted long label
 order. Compare response-specific loadings by name. Julia also accepts

@@ -1,0 +1,10 @@
+tau,trait,max_loading,communality,logLik_at_map,convergence,fit_error
+1,b,0.5,1,-25.25,0,NA
+1,a,0.1,1,-25.25,0,NA
+1,z,NA,NA,NA,NA,Controlled failure
+2,b,1,1,-25.1,0,NA
+2,a,0.15,1,-25.1,0,NA
+2,z,NA,NA,NA,NA,Controlled failure
+Inf,b,1.4,1,-25,0,NA
+Inf,a,0.2,1,-25,1,NA
+Inf,z,0.1,1,-25,1,NA
