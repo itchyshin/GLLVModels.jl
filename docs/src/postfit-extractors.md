@@ -34,6 +34,9 @@ column per response. The long table has `unit`, `response`, and `value`
 columns, with one row for each unit and response.
 
 ```julia
+using GLLVModels
+using Distributions: Poisson
+
 wide_fit = gllvm(:(responses(t1, t2, t3) ~ 1 + latent(1 | unit, d = 1, unique = false)),
                  wide; unit = :unit, family = Poisson(), aghq = 15)
 long_fit = gllvm(@formula(value ~ 1), long; unit = :unit, response = :response,

@@ -23676,3 +23676,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Ordinary vcov now reports saved Poisson quadrature fixed-effect covariance and correlation. Both R builds and 38 focused Julia checks agree on the named response order and retained masks. See after-task `2026-12-29-poisson-aghq-vcov.md`.
 
 2026-12-29: saved Poisson quadrature simulation. Two R builds returned byte-identical artifacts. All 44 focused Julia checks passed for conditional and marginal simulation, 1,950 numeric draws and 30 missing positions. The long fit reverses input order and retains an entirely unmeasured unit. See after-task `2026-12-29-poisson-aghq-seeded-simulation.md`.
+
+2026-12-29: replayed the published Poisson quadrature fitting and simulation blocks on wide and long data in pinned R, the R naming candidate and Julia. All 1,950 counts and 30 masks match after aligning marginal unit order and loading direction. The final runbook calls the exact-source guide runner. See after-task `2026-12-29-poisson-aghq-simulation-guide.md`.
