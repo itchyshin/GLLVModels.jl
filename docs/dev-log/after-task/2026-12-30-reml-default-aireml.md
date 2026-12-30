@@ -39,7 +39,7 @@ A further 400 designs (trait scales differing by up to 10, 100 and 1,000, and 3 
 ## 5. Tests
 
 - Mac, Julia 1.13.5: the 20 test files that touch this fitter or the bridge's REML route pass, after the correction to `test_aireml_2172.jl`.
-- Full suite: running on Totoro at `61ed74ad9`, Julia 1.10 and 1.13, when this was written. The result had not been read. Later commits change help text, notes and one test only.
+- Full suite: on Totoro at `61ed74ad9`. Julia 1.10: all 8 parts pass. Julia 1.13: 6 of 8 pass; parts 2 and 6 fail 5 checks (`test_spdekappa_1215.jl`, `test_bridge_gaussian_offset.jl:73`). The same parts of `main` (`a5dfb3a09a`) on the same machine fail the same checks with the same values. Both files pass when run alone. Later commits change help text, notes and one test only.
 
 ## 6. Independent review
 
