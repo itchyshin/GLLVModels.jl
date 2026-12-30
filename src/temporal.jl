@@ -159,7 +159,7 @@ end
     TemporalComposition
 
 Internal record of the ordinary terms composed with the temporal source:
-the `B` (unit) and `W` (unit_obs) tiers, the `(1 | group)` random-intercept
+the `B` (unit) and `W` (`unit_obs`) tiers, the `(1 | group)` random-intercept
 group (`re_int`), per-row one-based level ids for each, the `unit` and
 `unit_obs` columns, the raw `structure` terms (for a refit), and
 `sigma_fixed`: the residual SD fixed by gllvmTMB's per-row suppression rule
@@ -448,10 +448,10 @@ end
     _temporal_composition(spec, structure, cols, y; unit, unit_obs) -> TemporalComposition
 
 Resolve the ordinary terms in `structure` against the `unit` (default: the
-temporal series column) and `unit_obs` columns, in R's check order: unit_obs
+temporal series column) and `unit_obs` columns, in R's check order: `unit_obs`
 nesting, the series/unit partition when a stable unit component is present,
-then the grouping of each term. Applies gllvmTMB's sigma_eps suppression
-rule: when a unit or unit_obs diagonal term is at the per-row level and the
+then the grouping of each term. Applies gllvmTMB's `sigma_eps` suppression
+rule: when a unit or `unit_obs` diagonal term is at the per-row level and the
 workflow is replicated, `sigma_eps` is fixed at `max(1e-3 sd(y), 1e-6)`.
 """
 function _temporal_composition(spec::TemporalSpec, structure, cols::NamedTuple,
@@ -501,6 +501,17 @@ function _temporal_composition(spec::TemporalSpec, structure, cols::NamedTuple,
             W === nothing || throw(ArgumentError("only one ordinary term per level is admitted beside a temporal source in GLLVModels.jl; found two at the unit_obs level ($(unit_obs))"))
             W = tier
         end
+    end
+    # `_temporal_level_ids` works on `string.(col)`, so a missing or NaN label became the level
+    # "missing" (or "NaN") and the unlabelled rows were pooled into one group. `series`,
+    # `trait` and `replicate` are already checked in `_parse_temporal_term`; these three were not.
+    for (what, name) in (("unit", unit_col), ("unit_obs", unit_obs), ("(1 | g) group", re_int))
+        name === nothing && continue
+        k = findfirst(_temporal_isna, cols[name])
+        k === nothing || throw(ArgumentError(
+            "the $what column `$(name)` has $(count(_temporal_isna, cols[name])) missing or NaN " *
+            "label(s), first at row $k. A row without a label belongs to no group; drop those " *
+            "rows or give them a label."))
     end
     unit_levels, unit_id = _temporal_level_ids(cols[unit_col])
     uo_levels, uo_id = unit_obs === nothing ? (String[], Int[]) : _temporal_level_ids(cols[unit_obs])

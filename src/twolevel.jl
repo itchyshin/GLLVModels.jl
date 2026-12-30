@@ -159,6 +159,18 @@ individual by the rotation trick on `Σ_i = I_{n_i} ⊗ Σ_W + J_{n_i} ⊗ Σ_B`
 function twolevel_marginal_loglik(y::AbstractMatrix, individual::AbstractVector,
         Λ_B::AbstractMatrix, σ²_B::AbstractVector,
         Λ_W::AbstractMatrix, σ²_W::AbstractVector)
+    p, ntot = size(y)
+    # `ind_idx` below indexes the columns of `y` by position in `individual`, so a
+    # shorter `individual` would silently leave the remaining columns out of the
+    # likelihood (and a longer one index past the end).
+    length(individual) == ntot ||
+        throw(DimensionMismatch("individual length must equal n_obs = $ntot"))
+    size(Λ_B, 1) == p && size(Λ_W, 1) == p ||
+        throw(DimensionMismatch("Λ_B and Λ_W must have one row per trait (p = $p)"))
+    length(σ²_B) == p && length(σ²_W) == p ||
+        throw(DimensionMismatch("σ²_B and σ²_W must have one entry per trait (p = $p)"))
+    all(>=(0), σ²_B) && all(>=(0), σ²_W) ||
+        throw(ArgumentError("σ²_B and σ²_W are variances and must be non-negative"))
     codes, _ = _code_grouping(individual)
     L = maximum(codes)
     ind_idx = [findall(==(g), codes) for g in 1:L]
@@ -228,8 +240,8 @@ end
     TwoLevelFit
 
 Result of [`fit_twolevel_gaussian`](@ref): between-individual loadings `Λ_B`
-(p×K_B) and per-trait between variances `σ²_B`; within-individual loadings `Λ_W`
-(p×K_W) and per-trait within variances `σ²_W`; the assembled per-level covariances
+(p×`K_B`) and per-trait between variances `σ²_B`; within-individual loadings `Λ_W`
+(p×`K_W`) and per-trait within variances `σ²_W`; the assembled per-level covariances
 `Σ_B = Λ_B Λ_Bᵀ + diag(σ²_B)` and `Σ_W = Λ_W Λ_Wᵀ + diag(σ²_W)`; number of
 individuals `nindiv`; maximised `loglik`; `converged`; `iterations`; and the pin
 matrices `lambda_constraint` (between) and `lambda_constraint_W` (within) the fit was
@@ -372,7 +384,7 @@ by a higher run. So a converged fit is never traded for an unconverged one, and
 set below 1000. `converged` and `iterations` describe the run that is returned. This
 costs up to four runs instead of one and does not prove a global maximum.
 
-If no individual is observed more than once, Σ_B and Σ_W are not separately
+If no individual is observed more than once, `Σ_B` and `Σ_W` are not separately
 identified (only their sum is): the fit keeps its numbers, returns
 `converged = false` and warns once.
 
@@ -393,7 +405,7 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
         σ²_B_init::Real = 0.5, σ²_W_init::Real = 0.5,
         g_tol::Real = 1e-8, iterations::Integer = _TWOLEVEL_ITERATIONS,
         lambda_constraint = nothing, lambda_constraint_W = nothing)
-    _refuse_na_response("fit_twolevel_gaussian", y)
+    _refuse_na_response("fit_twolevel_gaussian", y; nan = true)
     p, ntot = size(y)
     length(individual) == ntot ||
         throw(DimensionMismatch("individual length must equal n_obs = $ntot"))
@@ -433,7 +445,8 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
             Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)
             -_twolevel_loglik(z, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
                               profile_mean = center)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -519,7 +532,8 @@ function _twolevel_optimize_pinned(yf, ind_idx, p, K_B, K_W, L, pins;
             Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(full_from_red(θ_red), p, K_B, K_W)
             -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
                               profile_mean = center)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -761,14 +775,28 @@ function repeatability_wald_ci(fit::TwoLevelFit, y::AbstractMatrix,
     end
     H = try
         ForwardDiff.hessian(nll, θ̂)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         nothing
     end
+    # `pd` is the positive-definiteness of the observed information, as in
+    # `_tw_sigma_from_hessian_matrix` (src/confint_derived_wald.jl). An
+    # indefinite Hessian is still invertible, so "inv did not throw" is not
+    # that test: its inverse is not a covariance and can give a positive
+    # delta-method variance, i.e. a finite interval with no meaning.
     Σcov, pd = if H !== nothing && all(isfinite, H)
-        try
-            # pinned loadings are not parameters: invert the free block only
-            (_inv_free_block((H .+ H') ./ 2, _twolevel_pinned_indices(fit)), true)
-        catch
+        # Pinned loadings are not parameters: test and invert the free block only.
+        pinned = _twolevel_pinned_indices(fit)
+        free = setdiff(axes(H, 1), pinned)
+        Hs = (H .+ H') ./ 2
+        if isposdef(Symmetric(Hs[free, free]))
+            try
+                (_inv_free_block(Hs, pinned), true)
+            catch e
+                e isa InterruptException && rethrow()
+                (nothing, false)
+            end
+        else
             (nothing, false)
         end
     else
@@ -790,7 +818,8 @@ function repeatability_wald_ci(fit::TwoLevelFit, y::AbstractMatrix,
         end
         grad = try
             ForwardDiff.gradient(g, θ̂)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             nothing
         end
         if grad === nothing || !all(isfinite, grad)
@@ -876,7 +905,8 @@ function repeatability_bootstrap_ci(fit::TwoLevelFit, individual::AbstractVector
     R_hat = repeatability(fit)
     LB, LW = try
         (_psd_sqrt_factor(fit.Σ_B), _psd_sqrt_factor(fit.Σ_W))
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         # Σ_B / Σ_W is boundary-degenerate in a way even the PSD-safe
         # eigendecomposition cannot simulate from (e.g. non-finite entries).
         # Never abort the whole call — report the standard NaN-row convention.
@@ -897,7 +927,8 @@ function repeatability_bootstrap_ci(fit::TwoLevelFit, individual::AbstractVector
         rep = try
             fit_twolevel_gaussian(y_sim, individual; K_B = K_B, K_W = K_W,
                                   center = center, _twolevel_refit_pins(fit)...)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             nothing
         end
         (rep === nothing || !rep.converged) && continue
