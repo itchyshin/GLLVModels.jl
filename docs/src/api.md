@@ -295,6 +295,12 @@ ordiplot
 plot_Sigma_table
 plot_Sigma_heatmap
 plot_correlations
+latent_scores_plot_data
+loadings_plot_data
+biplot_plot_data
+latent_scores_figure
+loadings_figure
+biplot_figure
 ordination_uncertainty
 extract_latent_scores
 select_lv
