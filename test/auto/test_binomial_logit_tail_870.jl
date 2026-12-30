@@ -25,6 +25,24 @@ const _GMlt = GLLVModels
     @test isapprox(_GMlt.binomial_laplace_grad(Y, N, Λ, β), fd; atol = 1e-6)
 end
 
+@testset "Binomial logit: value and gradient agree on the positive tail (#870)" begin
+    # y = 0 at large positive η mirrors y = 1 at large negative η: one likelihood, so one
+    # value. There 1 − μ keeps few digits, so the value and score must come from η.
+    lk = _GMlt.LogitLink(); N = ones(Int, 3, 1)
+    Λ = reshape([2.5, 1.8, -1.6], 3, 1)
+    value(Y, θ) = _GMlt.binomial_marginal_loglik_laplace(Y, N, _GMlt.unpack_lambda(θ[4:end], 3, 1), θ[1:3], lk)
+    Y = reshape([1, 0, 1], 3, 1); Ym = 1 .- Y
+    for a in (20.0, 27.0, 28.0, 29.0)
+        β = [-a, 0.3, -0.2]
+        θm = [-β; _GMlt.pack_lambda(-Λ)]
+        @test isapprox(value(Ym, θm), value(Y, [β; _GMlt.pack_lambda(Λ)]); atol = 1e-10)
+        h = 1e-5
+        fd = [(value(Ym, [θm[j] + (j == i) * h for j in eachindex(θm)]) -
+               value(Ym, [θm[j] - (j == i) * h for j in eachindex(θm)])) / 2h for i in eachindex(θm)]
+        @test isapprox(_GMlt.binomial_laplace_grad(Ym, N, -Λ, -β), fd; atol = 1e-6)
+    end
+end
+
 @testset "Binomial logit: covariate route keeps one clamp for score, value and merit (#870)" begin
     # This route still takes its score and value from the two-argument clamp. A mode search
     # whose merit used the core's unclamped density returned -Inf for this site.
