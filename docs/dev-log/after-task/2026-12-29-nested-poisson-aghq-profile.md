@@ -53,3 +53,5 @@ Check the original numerical optimizer result, the active-boundary refit, and th
 ## 12. Cross-Product Coverage
 
 The verified public route is rank-one nested Poisson in ordinary Julia and pinned R, using equivalent complete wide and long formulas. The R recording command is included in the recorder header. No R package code changed.
+
+This paired profile evidence does NOT cover higher ranks, case weights, missing responses, or long-format offsets.
