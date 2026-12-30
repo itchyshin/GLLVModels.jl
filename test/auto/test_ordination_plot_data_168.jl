@@ -48,7 +48,56 @@ using GLLVModels, Test, Random
               0.9 * maximum(abs, o.sites[:, [1, 3]]) / maximum(abs, o.species[:, [1, 3]])
     end
 
+    @testset "rotate = false" begin
+        raw = ordiplot(fit, Y; rotate = false)
+        Sc = raw.sites .- sum(raw.sites; dims = 1) ./ n
+        share = vec(sum(abs2, Sc; dims = 1)) ./ sum(abs2, Sc)
+        # The case only bites if the sorted singular values differ from the columns.
+        @test !isapprox(share, raw.axis_prop; atol = 1e-3)
+
+        s = latent_scores_plot_data(fit, Y; rotate = false)
+        @test [r.score for r in s.data if r.axis == 2] ≈ raw.sites[:, 2]
+        @test s.meta.axis_prop ≈ share
+        @test s.meta.rotate == false
+
+        b = biplot_plot_data(fit, Y; axes = (2, 3), rotate = false)
+        @test [r.x for r in b.data.sites] ≈ raw.sites[:, 2]
+        @test [r.y for r in b.data.species] ≈ raw.species[:, 3]
+        @test collect(b.meta.axis_prop) ≈ share[[2, 3]]
+        @test b.meta.rotate == false
+    end
+
+    @testset "labels, forwarded keywords, arrow fallback" begin
+        labels = ["s$i" for i in 1:n]
+        b = biplot_plot_data(fit, Y; site_labels = labels,
+                             species_labels = ["t$t" for t in 1:p])
+        @test [r.label for r in b.data.sites] == labels
+        @test [r.label for r in b.data.species] == ["t$t" for t in 1:p]
+
+        # `mask` must reach `getLV`: hiding cells changes the scores.
+        mask = trues(p, n)
+        mask[1, 1:10] .= false
+        om = ordiplot(fit, Y; mask = mask)
+        @test !isapprox(om.sites, o.sites; atol = 1e-6)
+        s = latent_scores_plot_data(fit, Y; mask = mask)
+        @test [r.score for r in s.data if r.axis == 1] ≈ om.sites[:, 1]
+        l = loadings_plot_data(fit, Y; mask = mask)
+        @test [r.loading for r in l.data if r.axis == 1] ≈ om.species[:, 1]
+        bm = biplot_plot_data(fit, Y; mask = mask)
+        @test [r.x for r in bm.data.sites] ≈ om.sites[:, 1]
+
+        # All scores zero: no usable ratio, so the arrows are left unscaled.
+        flat = biplot_plot_data(fit, zeros(p, n); rotate = false)
+        @test all(r -> r.x == 0 && r.y == 0, flat.data.sites)
+        @test flat.meta.arrow_scale == 1.0
+    end
+
     @testset "bad input" begin
+        @test_throws ArgumentError biplot_plot_data(fit, Y; trait_names = ["a"])
+        @test_throws ArgumentError loadings_plot_data(fit, Y; species_labels = ["t$t" for t in 1:p])
+        for f in (latent_scores_plot_data, loadings_plot_data, biplot_plot_data)
+            @test_throws ArgumentError f(fit, Y; biplot = false)
+        end
         @test_throws ArgumentError biplot_plot_data(fit, Y; axes = (1, 4))
         @test_throws ArgumentError biplot_plot_data(fit, Y; axes = (2, 2))
         @test_throws ArgumentError biplot_plot_data(fit, Y; species_labels = ["a"])
