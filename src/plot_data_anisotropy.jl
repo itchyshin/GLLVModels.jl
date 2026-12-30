@@ -80,36 +80,51 @@ function Base.show(io::IO, ::MIME"text/plain", figure::_IsotropicRangeFigure)
 end
 
 function Base.show(io::IO, ::MIME"image/svg+xml", figure::_IsotropicRangeFigure)
-    width, height = 650, 460
-    cx, cy, radius = 325, 235, 135
+    width, height = 692, 454
+    cx, cy, radius = 266, 247, 132
     dx(x) = cx + radius * (x / figure.range)
     dy(y) = cy - radius * (y / figure.range)
     row = first(figure.data)
-    caption = Printf.@sprintf("Practical range = sqrt(8) / kappa = %.4g", figure.range)
     points = join(("$(dx(r.x)),$(dy(r.y))" for r in figure.data), " ")
-    stroke = figure.base_style ? "#2B2B2B" : "#0072B2"
-    dash = figure.base_style ? "2 4" : "none"
-    labels = map((-figure.range, 0.0, figure.range)) do value
-        text = Printf.@sprintf("%.3g", value)
-        """<text x="$(dx(value))" y="392" text-anchor="middle">$text</text>
-           <text x="170" y="$(dy(value))" text-anchor="end" dominant-baseline="middle">$text</text>"""
-    end
+    stroke = figure.base_style ? "#334155" : "#0072B2"
+    dash = figure.base_style ? "3 4" : "none"
+    range_label = Printf.@sprintf("%.4g", figure.range)
+    kappa_label = Printf.@sprintf("%.4g", figure.kappa)
     println(io, """
     <svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height"
       viewBox="0 0 $width $height" role="img" aria-label="Isotropic spatial range">
-      <title>Isotropic spatial range</title><rect width="$width" height="$height" fill="white"/>
-      <g fill="#2B2B2B" font-family="sans-serif" font-size="13">
-      <text x="32" y="31" font-size="20" font-weight="bold">Isotropic spatial range</text>
-      <text x="32" y="56">Equal axes reflect H = I. Anisotropy is not estimated.</text>
+      <title>Isotropic spatial range</title>
+      <rect width="$width" height="$height" fill="white"/>
+      <g fill="#162437" font-family="system-ui, sans-serif" font-size="13">
+      <text x="32" y="36" font-size="23" font-weight="650">Isotropic spatial range</text>
+      <text x="33" y="60" fill="#475569">Equal coordinate scales · one fitted range in every direction</text>
       <g class="anisotropy-panel" data-origin-x="$cx" data-origin-y="$cy" data-radius="$radius">
-        <line class="anisotropy-zero-x" x1="$cx" x2="$cx" y1="83" y2="387" stroke="#B3B3B3" stroke-dasharray="$dash"/>
-        <line class="anisotropy-zero-y" x1="173" x2="477" y1="$cy" y2="$cy" stroke="#B3B3B3" stroke-dasharray="$dash"/>
-        <polyline class="anisotropy-range" points="$points" fill="none" stroke="$stroke" stroke-width="2"/>
-      </g>
-      $(join(labels, "\n"))
-      <text class="anisotropy-x-label" x="$cx" y="412" text-anchor="middle">$(_xml_label(row.axis_x))</text>
-      <text class="anisotropy-y-label" x="105" y="$cy" text-anchor="middle" transform="rotate(-90 105 $cy)">$(_xml_label(row.axis_y))</text>
-      <text x="32" y="443" fill="#555555">$caption</text>
+        <rect x="112" y="93" width="308" height="308" rx="5" fill="#F8FAFC" stroke="#DCE5EE"/>""")
+    for i in (-1, -0.5, 0.5, 1)
+        x, y = cx + radius * i, cy - radius * i
+        println(io, """<path d="M$x 93 V401 M112 $y H420" fill="none" stroke="#DCE5EE"/>""")
+    end
+    println(io, """
+        <line class="anisotropy-zero-x" x1="$cx" x2="$cx" y1="93" y2="401" stroke="#8DA2B6" stroke-dasharray="$dash"/>
+        <line class="anisotropy-zero-y" x1="112" x2="420" y1="$cy" y2="$cy" stroke="#8DA2B6" stroke-dasharray="$dash"/>
+        <polyline class="anisotropy-range" points="$points" fill="#0072B2" fill-opacity="0.04" stroke="$stroke" stroke-width="2.3"/>
+      </g>""")
+    for value in (-figure.range, 0.0, figure.range)
+        text = Printf.@sprintf("%.3g", value)
+        println(io, """<text x="$(dx(value))" y="419" text-anchor="middle" fill="#475569">$text</text>
+          <text x="101" y="$(dy(value))" text-anchor="end" dominant-baseline="middle" fill="#475569">$text</text>""")
+    end
+    println(io, """
+      <text class="anisotropy-x-label" x="$cx" y="442" text-anchor="middle">$(_xml_label(row.axis_x))</text>
+      <text class="anisotropy-y-label" x="51" y="$cy" text-anchor="middle" transform="rotate(-90 51 $cy)">$(_xml_label(row.axis_y))</text>
+      <line x1="462" x2="462" y1="109" y2="356" stroke="#DCE5EE"/>
+      <text x="483" y="124" fill="#475569">Practical range</text>
+      <text x="482" y="159" font-size="29" font-weight="650">$range_label</text>
+      <text x="483" y="188" fill="#475569">κ = $kappa_label</text>
+      <line x1="483" x2="507" y1="231" y2="231" stroke="$stroke" stroke-width="2.3"/>
+      <text x="518" y="235">Fitted range</text>
+      <text x="483" y="294" fill="#475569">Model assumption: H = I</text>
+      <text x="483" y="317" fill="#475569">Anisotropy is not estimated.</text>
       </g>
     </svg>""")
 end

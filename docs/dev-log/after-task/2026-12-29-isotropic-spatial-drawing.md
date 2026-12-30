@@ -30,6 +30,10 @@ fits in both styles. The maximum normalized vertex difference from
 pinned R was 3.67e-15. The independently fitted ranges differed by
 2.78e-7 and 8.34e-6. Both R reference builds gave the same comparison.
 
+The fitted-range label and value now sit alongside a square plotting
+panel. The improved layout also passed all 74 checks, including the
+pinned coordinate comparison.
+
 ## 6. Tests of the Tests
 
 The SVG comparator reads the displayed pixel geometry and verifies
