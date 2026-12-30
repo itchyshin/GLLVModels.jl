@@ -25,6 +25,10 @@ _clamp_eta(η) = clamp(η, -_ETA_CLAMP, _ETA_CLAMP)
 _clamp_eta(::IdentityLink, η) = η
 _clamp_eta(::Link, η) = _clamp_eta(η)
 
+# The Laplace core's μ clamp, with the link in hand. A family may skip the clamp for a link
+# whose μ cannot leave the domain once η is clamped (Binomial logit).
+_clamp_mu(family, μ, ::Link) = _clamp_mu(family, μ)
+
 # log det of the K×K Laplace curvature `Λ'WΛ + I`. With K = 0 the matrix is 0×0 and its log
 # det is 0, but Julia 1.12's `logdet(::Symmetric)` throws on an empty matrix (1.10 returns
 # 0.0); the fitters' `catch` then turned every K = 0 evaluation into the failure sentinel.
@@ -172,7 +176,7 @@ function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
     p = size(Λ, 1)
     off = offset === nothing ? false : offset
     η = _clamp_eta.(β .+ off .+ Λ * z)
-    μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+    μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
     q = -0.5 * dot(z, z)
     if weights === nothing
         @inbounds for t in 1:p
@@ -272,7 +276,7 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
     for _ in 1:maxiter
         mul!(Λz, Λ, z)
         η  .= _clamp_eta.(β .+ off .+ Λz)
-        μ  .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+        μ  .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
         me .= mu_eta.(Ref(link), η)
         s  .= _glm_score_eta.(Ref(family), μ, n, me, y, Ref(link), η)
         W  .= _laplace_mode_step_weight.(Ref(family), μ, n, me, y, Ref(link), η)
@@ -486,7 +490,7 @@ function laplace_loglik_site(family, y::AbstractVector, n::AbstractVector,
     # as before ⇒ bit-identical values and FP-operation order).
     Λz = Λ * z                                # Λ*z (one-shot; result reused below)
     η  = _clamp_eta.(β .+ off .+ Λz)          # clamped linear predictor
-    μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))  # clamped mean
+    μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))  # clamped mean
     me = mu_eta.(Ref(link), η)                # dμ/dη
     # Role (b): the log-det weight. The `:fisher` arm is the ORIGINAL expression,
     # verbatim, so the default path is bit-for-bit unchanged. Trait-true families
