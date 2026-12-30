@@ -452,7 +452,8 @@ temporal series column) and `unit_obs` columns, in R's check order: `unit_obs`
 nesting, the series/unit partition when a stable unit component is present,
 then the grouping of each term. Applies gllvmTMB's `sigma_eps` suppression
 rule: when a unit or `unit_obs` diagonal term is at the per-row level and the
-workflow is replicated, `sigma_eps` is fixed at `max(1e-3 sd(y), 1e-6)`.
+workflow is replicated, `sigma_eps` is fixed at `max(1e-3 s, 1e-6)`, `s` the
+smallest within-trait SD of `y`.
 """
 function _temporal_composition(spec::TemporalSpec, structure, cols::NamedTuple,
         y::AbstractVector; unit=nothing, unit_obs=nothing)
@@ -520,9 +521,9 @@ function _temporal_composition(spec::TemporalSpec, structure, cols::NamedTuple,
         length(unique(zip(spec.trait_id, ids))) == n
     sigma_fixed = nothing
     if (per_row(W, uo_id) || per_row(B, unit_id)) && spec.workflow !== :unreplicated
-        sigma_fixed = max(1e-3 * std(y), 1e-6)
+        sigma_fixed = _sigma_eps_pin(y, spec.trait_id)
         level_lab = per_row(W, uo_id) ? unit_obs : unit_col
-        @info "Auto-suppressing `sigma_eps`: `indep(0 + trait | $(level_lab))` is at the per-row level, so it already absorbs the observation residual. Fixed at $(round(sigma_fixed; sigdigits=3)) (~1/1000 of sd(y)) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by the per-row diagonal term."
+        @info "Auto-suppressing `sigma_eps`: `indep(0 + trait | $(level_lab))` is at the per-row level, so it already absorbs the observation residual. Fixed at $(round(sigma_fixed; sigdigits=3)) (~1/1000 of the smallest within-trait SD) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by the per-row diagonal term."
     end
     return TemporalComposition(B, W, re_int, unit_col, unit_obs, unit_levels, unit_id,
         uo_levels, uo_id, re_id, sigma_fixed, terms)
