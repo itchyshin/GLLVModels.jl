@@ -192,7 +192,65 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions, SparseArrays
                              leaf_names = ["A", "B", "C"])
         phy_newick = augmented_phy("((A:0.1,B:0.2):0.3,C:0.5);")
         @test phy_edges.n_total == phy_newick.n_total
+        @test phy_edges.leaf_indices == [1, 2, 3]
         @test Matrix(phy_edges.Q_topology) ≈ Matrix(phy_newick.Q_topology)
+    end
+
+    # CCE-18 G05: an internal node numbered below a tip must not be selected
+    # as a leaf. Tips are the childless nodes, sorted by node id.
+    @testset "make_phy tip ids follow childless nodes" begin
+        # Ultrametric. Node 2 is internal and numbered below tip 4.
+        #         5
+        #      0.5/ \1.0
+        #        2   4
+        #     0.5/ \0.5
+        #       1   3
+        edges = [(5, 2, 0.5), (2, 1, 0.5), (2, 3, 0.5), (5, 4, 1.0)]
+        phy = make_phy(edges, 3)
+        @test phy.root_index == 5
+        @test phy.leaf_indices == [1, 3, 4]
+        @test phy.leaf_names == ["L1", "L3", "L4"]
+        Σ = sigma_phy_dense(phy; σ²_phy = 1.0)
+        # Row order is the sorted tip ids [1, 3, 4].
+        @test Σ[1, 1] ≈ 1.0 atol = 1e-12
+        @test Σ[2, 2] ≈ 1.0 atol = 1e-12
+        @test Σ[3, 3] ≈ 1.0 atol = 1e-12
+        @test Σ[1, 2] ≈ 0.5 atol = 1e-12   # tips 1 and 3
+        @test Σ[1, 3] ≈ 0.0 atol = 1e-12   # tips 1 and 4
+        @test Σ[2, 3] ≈ 0.0 atol = 1e-12   # tips 3 and 4
+        @test issymmetric(Σ)
+
+        phy_named = make_phy(edges, 3; leaf_names = ["tip1", "tip3", "tip4"])
+        @test phy_named.leaf_indices == [1, 3, 4]
+        @test phy_named.leaf_names == ["tip1", "tip3", "tip4"]
+
+        # Same topology already leaves-first: tip ids stay 1:n_leaves and the
+        # covariance, in that order, matches the derived-tip matrix above.
+        edges_lf = [(5, 4, 0.5), (4, 1, 0.5), (4, 2, 0.5), (5, 3, 1.0)]
+        phy_lf = make_phy(edges_lf, 3)
+        @test phy_lf.leaf_indices == [1, 2, 3]
+        @test phy_lf.leaf_names == ["L1", "L2", "L3"]
+        @test sigma_phy_dense(phy_lf; σ²_phy = 1.0) ≈ Σ atol = 1e-12
+
+        err_names = try
+            make_phy(edges, 3; leaf_names = ["only"])
+            nothing
+        catch e
+            e
+        end
+        @test err_names isa ErrorException
+        @test occursin("leaf_names", err_names.msg)
+
+        # n_total matches 2*n_leaves-1, but four nodes have no children.
+        star = [(5, 1, 0.5), (5, 2, 0.5), (5, 3, 0.5), (5, 4, 0.5)]
+        err_count = try
+            make_phy(star, 3)
+            nothing
+        catch e
+            e
+        end
+        @test err_count isa ErrorException
+        @test occursin("tips", err_count.msg)
     end
 
     # --- Phylo transport S2: correlation::Bool + ultrametric gate --------

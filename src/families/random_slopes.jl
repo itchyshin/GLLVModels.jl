@@ -153,6 +153,11 @@ function fit_poisson_random_slope(Y::AbstractMatrix{<:Real}, grouping::AbstractV
         throw(DimensionMismatch("grouping and Z rows must be n=$n"))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1; got $K"))
     σ_b_init > 0 || throw(ArgumentError("σ_b_init must be positive (Σ_b is fit on the log-Cholesky scale)"))
+    # A NaN, Inf or fractional count stopped at `Integer.(Y)` with an `InexactError` that does
+    # not name the data; a negative count, or a NaN / Inf in `Z`, made the objective the 1e12
+    # guard value everywhere, so the fit came back `loglik = -Inf, converged = false` unexplained.
+    _check_response_support(:count, Y, nothing; caller = "fit_poisson_random_slope")
+    _check_finite_covariates(Z, "fit_poisson_random_slope"; name = "Z")
     codes, _ = _code_grouping(grouping)
     L = maximum(codes)
     group_idx = [findall(==(g), codes) for g in 1:L]
@@ -191,7 +196,8 @@ function fit_poisson_random_slope(Y::AbstractMatrix{<:Real}, grouping::AbstractV
             _, Lb = _unpack_chol_cov(θ[(p + rr + 1):(p + rr + nc)], q)
             -random_slope_marginal_loglik_laplace(Poisson(), Yc, N1, Zf, Λ, β, Lb, group_idx;
                                                   link = link, maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
