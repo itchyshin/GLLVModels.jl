@@ -486,7 +486,7 @@ end
 _default_hessian(::StudentTFamily, ::IdentityLink) = :observed
 
 """
-    fit_studentt_gllvm(Y; K, nu=nothing, link=IdentityLink(), σ_init=nothing, nu_init=nothing, …) -> StudentTFit
+    fit_studentt_gllvm(Y; K, n_init=1, nu=nothing, link=IdentityLink(), σ_init=nothing, nu_init=nothing, …) -> StudentTFit
 
 Fit a Student-t GLLVM by L-BFGS over `[β; vec(Λ); log σ; log(ν-1)]` on the Laplace
 marginal (`studentt_marginal_loglik_laplace`). When `nu === nothing` (default),
@@ -517,7 +517,8 @@ sites or fewer or data of exact low rank, so do not trust a very small `σ` ther
 A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 
 `n_init` (default `1`, a single call of the fit described above) fits from `n_init` starts and
-returns the one with the highest log-likelihood. Start 1 is the usual start (or your `Λ_init`);
+returns the best one by the ranking given below, which is not always the one with the highest
+log-likelihood. With several starts, only the warnings of the returned fit are shown. Start 1 is the usual start (or your `Λ_init`);
 starts `2:n_init` use lower-triangular random loadings from fixed seeds, `0.3` times the
 root-mean-square of the row-centred response, so the result is reproducible and the global random
 stream is untouched. A start
@@ -533,14 +534,54 @@ single default start can end several log-likelihood units low (#1153). More star
 the global maximum. Fit time is roughly `n_init` times the single-start time.
 """
 function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    # An unknown keyword is reported against this function, not the single-start one.
+    all(in(_STUDENTT_KEYWORDS), keys(kwargs)) || throw(MethodError(Core.kwcall,
+        ((; K, n_init, kwargs...), fit_studentt_gllvm, Y), Base.get_world_counter()))
     n_init >= 1 || throw(ArgumentError("fit_studentt_gllvm: n_init must be at least 1; got $n_init"))
     # Called only after start 1 has validated the inputs (the response is not read before that).
     function spread()
         s = norm(Y .- mean(Y; dims = 2)) / sqrt(length(Y))
         return isfinite(s) && s > 0 ? s : 1.0
     end
-    return _best_of_starts(_fit_studentt_gllvm_start, Y, K, n_init, kwargs;
-                           better = (a, b) -> _studentt_better_start(a, b, Y), loading_scale = spread)
+    n_init == 1 && return _fit_studentt_gllvm_start(Y; K = K, kwargs...)
+    return _log_chosen_start_only(_fit_studentt_gllvm_start) do fitter
+        _best_of_starts(fitter, Y, K, n_init, kwargs;
+                        better = (a, b) -> _studentt_better_start(a, b, Y), loading_scale = spread)
+    end
+end
+
+# The keywords of `_fit_studentt_gllvm_start` other than `K`.
+const _STUDENTT_KEYWORDS = (:mask, :nu, :link, :hessian, :disp_group, :β_init, :Λ_init, :σ_init,
+                            :nu_init, :g_tol, :iterations, :newton_maxiter, :newton_tol)
+
+# A logger that keeps the messages the `parent` logger would take.
+struct _HeldLogger{L <: Base.CoreLogging.AbstractLogger} <: Base.CoreLogging.AbstractLogger
+    parent::L
+    records::Vector{Any}
+end
+Base.CoreLogging.min_enabled_level(l::_HeldLogger) = Base.CoreLogging.min_enabled_level(l.parent)
+Base.CoreLogging.shouldlog(l::_HeldLogger, args...) = Base.CoreLogging.shouldlog(l.parent, args...)
+Base.CoreLogging.catch_exceptions(l::_HeldLogger) = Base.CoreLogging.catch_exceptions(l.parent)
+Base.CoreLogging.handle_message(l::_HeldLogger, args...; kwargs...) =
+    (push!(l.records, (args, values(kwargs))); nothing)
+
+# `search` is given `fitter` with its log messages held back, and returns one of the fits made
+# by it. Only the messages of that fit are passed on: a warning from a discarded start says
+# nothing about the result.
+function _log_chosen_start_only(search, fitter)
+    parent = Base.CoreLogging.current_logger()
+    held = IdDict{Any, Vector{Any}}()
+    function quiet(Y; kwargs...)
+        logger = _HeldLogger(parent, Any[])
+        fit = Base.CoreLogging.with_logger(() -> fitter(Y; kwargs...), logger)
+        held[fit] = logger.records
+        return fit
+    end
+    best = search(quiet)
+    for (args, kwargs) in held[best]
+        Base.CoreLogging.handle_message(parent, args...; kwargs...)
+    end
+    return best
 end
 
 # The same, after putting a run-away start below every other: it can have the highest

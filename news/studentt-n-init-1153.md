@@ -8,3 +8,4 @@
   with `converged = false`), is chosen over any other, even one with a higher log-likelihood.
   When no start converges, the start with the highest log-likelihood is kept, and it can have a σ
   close to zero (above the 0.001 threshold); do not read its estimates.
+  With several starts, only the warnings of the returned fit are shown.

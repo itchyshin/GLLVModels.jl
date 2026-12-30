@@ -2,7 +2,7 @@
 # maximum while reporting converged = true. With the shared scale (disp_group = :shared)
 # the seed-2 draw of the issue ends near -234.36; random loading starts reach about -229.2 or higher.
 # `n_init` (opt-in, default 1) keeps the best of several starts.
-using Test, DelimitedFiles, GLLVModels
+using Test, DelimitedFiles, GLLVModels, Logging
 
 @testset "Student-t n_init (#1153)" begin
     Y = readdlm(joinpath(@__DIR__, "..", "fixtures", "studentt_default_start_1153", "Y.csv"), ',', Float64)
@@ -61,8 +61,42 @@ end
          0.0 -1.15 0.0 0.0 -0.6 0.0 0.0 0.0 0.0 0.0 0.22 -0.79 0.0 0.88 0.0 1.81
          -1.14 0.54 -1.23 1.15 0.0 -0.35 0.0 -1.54 -0.54 -0.9 -0.14 0.0 0.0 0.0 1.16 0.0
          0.0 0.02 0.0 0.0 0.0 -0.58 0.35 0.0 0.21 0.0 0.37 0.51 0.0 0.0 0.0 0.24]
-    fit = fit_studentt_gllvm(Z; K = 1, n_init = 6)
+    logger = Test.TestLogger(min_level = Logging.Warn)
+    fit = with_logger(() -> fit_studentt_gllvm(Z; K = 1, n_init = 6), logger)
     @test !GLLVModels._studentt_runaway(fit, Z)
+    # Only the warnings of the returned fit are shown: at most one about an unsettled scale,
+    # and it names that fit's σ.
+    scale = [string(r.message) for r in logger.logs if occursin("did not settle", string(r.message))]
+    @test length(scale) <= 1
+    @test all(m -> occursin("σ = $(fit.σ)", m), scale)
+end
+
+@testset "Student-t n_init shows the warnings of the returned start only" begin
+    starts = [(; id = 1, ll = 1.0), (; id = 2, ll = 3.0), (; id = 3, ll = 2.0)]
+    fitter(Y; s) = (@warn "start $(starts[s].id)"; starts[s])
+    search(f) = argmax(c -> c.ll, [f(nothing; s = s) for s in 1:3])
+    best = @test_logs (:warn, "start 2") GLLVModels._log_chosen_start_only(search, fitter)
+    @test best.id == 2
+end
+
+@testset "Student-t unknown keyword names the public function" begin
+    Y = [1.0 2.0 4.0 3.0; 10.0 30.0 20.0 40.0]
+    for n_init in (1, 2)
+        err = try
+            fit_studentt_gllvm(Y; K = 1, n_init, disp_grup = :species)
+            nothing
+        catch e
+            e
+        end
+        @test err isa MethodError
+        msg = sprint(showerror, err)
+        @test occursin("fit_studentt_gllvm", msg)
+        @test occursin("disp_grup", msg)
+        @test !occursin("_fit_studentt_gllvm_start(", first(split(msg, "Closest candidates")))
+    end
+    # The list of accepted keywords is that of the single-start fitter.
+    start = only(methods(GLLVModels._fit_studentt_gllvm_start))
+    @test sort(collect(GLLVModels._STUDENTT_KEYWORDS)) == sort(filter(!=(:K), Base.kwarg_decl(start)))
 end
 
 # One start converges (about -75.60). Another, unconverged, has a higher log-likelihood (about

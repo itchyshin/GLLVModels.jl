@@ -52,8 +52,9 @@ iterations. `converged = true` alone is not the go-ahead to read the results:
 it means the optimizer stopped at a stationary point, not that it found the
 global maximum. For non-Gaussian fits with `K ≥ 2`, refit from several starts
 (`n_init` is available on the Poisson, NB2, Student-t and grouped Beta, Gamma, NB1 and Tweedie
-Laplace routes; check the fitter docstring for other families) and keep the highest log-likelihood
-before reading loadings or comparing AIC. Standardising responses to a common scale helps the Gaussian path.
+Laplace routes; check the fitter docstring for other families). On most routes `n_init` keeps the
+highest log-likelihood among the converged starts; the NB2, Gamma and Student-t rules differ, so read
+the docstring. Do this before reading loadings or comparing AIC. Standardising responses to a common scale helps the Gaussian path.
 
 ## One species (`p = 1`) with `K ≥ 1`
 

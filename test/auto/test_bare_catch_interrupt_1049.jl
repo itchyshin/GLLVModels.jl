@@ -68,4 +68,19 @@ const FILES_1049 = [
         M = InterruptingSolve1049()
         @test_throws InterruptException GLLVModels._safe_solve_xs(M, [1.0, 1.0])
     end
+
+    @testset "behaviour: a further interrupt does not leave workers running" begin
+        gate = Channel{Nothing}(1)
+        worker = @async take!(gate)
+        caller = @async GLLVModels._drain_tasks([worker])
+        yield()
+        for _ in 1:2
+            istaskdone(caller) || schedule(caller, InterruptException(); error = true)
+            yield()
+        end
+        @test !istaskdone(caller)
+        put!(gate, nothing)
+        wait(caller)
+        @test istaskdone(worker)
+    end
 end
