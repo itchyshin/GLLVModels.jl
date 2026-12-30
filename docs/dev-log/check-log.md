@@ -23666,3 +23666,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Ordinary fitted and predict read the Poisson quadrature training grid on both layouts. Both pinned R builds and 80 focused Julia checks passed on complete and masked responses. See after-task `2026-12-29-poisson-aghq-fitted.md`.
 
 2026-12-29: Ordinary Wald interval and standard-error calls reuse the fitted Poisson quadrature inputs. Both pinned R builds and 33 focused Julia assertions passed on complete and masked fits. See after-task `2026-12-29-poisson-aghq-wald.md`.
+
+2026-12-29: Ordinary fixed-effect profile intervals now reuse the fitted Poisson quadrature inputs. Both pinned R builds and independent likelihood integration check the endpoint behavior. See after-task `2026-12-29-poisson-aghq-fixed-profile.md`.

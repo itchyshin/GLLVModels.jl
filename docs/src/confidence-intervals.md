@@ -116,8 +116,27 @@ intervals <- confint(fit, parm = "b_fix[1]", method = "wald", level = 0.90)
 
 Julia returns a table of standard errors. R returns the fitted object
 with its standard-error report attached. The first coefficient is the
-first response's intercept on the log scale. Julia requires the original
-response matrix for an explicit profile or bootstrap interval on this fit.
+first response's intercept on the log scale.
+
+### Profile intervals from the saved fit
+
+Julia defaults to Wald. R defaults to profile and can compute these
+bounds even if the fit skipped standard errors. Request profile
+explicitly in Julia. Both calls below use the fitted quadrature model.
+
+```julia
+profile = confint(fit; parm = "beta[1]", method = :profile, level = 0.90)
+```
+
+```r
+profile <- confint(fit, parm = "b_fix[1]", method = "profile", level = 0.90)
+```
+
+The engines can report slightly different endpoints. On the checked
+fits, the profile based on independent integration brackets the same
+coefficient, with minor differences from both packages' reported
+bounds. Supply the original response matrix for a bootstrap interval
+in Julia.
 
 ## Wald reports for the R Julia engine
 

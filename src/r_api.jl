@@ -1503,18 +1503,18 @@ end
 """
     confint(fit::PoissonFit; y = nothing, method = :wald, kwargs...)
 
-Compute Wald intervals on the saved responses and mask of an ordinary
-Poisson quadrature fit. This uses the fitted quadrature objective.
-Supply `y` to use the explicit-data interval method, including profile
-and bootstrap intervals.
+Compute Wald or profile intervals on the saved responses and mask of an
+ordinary Poisson quadrature fit. These use the fitted quadrature objective.
+Wald is the default. Supply `y` for an explicit-data call or for bootstrap
+intervals.
 """
 function confint(fit::PoissonFit; y::Union{Nothing,AbstractMatrix} = nothing,
                  method = :wald, rule::Symbol = :native, mask = nothing, kwargs...)
     if y === nothing
         _is_poisson_aghq(fit) || throw(ArgumentError(
             "Supply the original response matrix as y for this Poisson fit."))
-        (method === :wald && rule === :native) || throw(ArgumentError(
-            "The saved Poisson quadrature interval uses native Wald inference. Supply y for other methods."))
+        (method in (:wald, :profile) && rule === :native) || throw(ArgumentError(
+            "Saved Poisson quadrature intervals support native Wald and profile methods. Supply y for other methods."))
         mask === nothing || throw(ArgumentError("Supply y to set an explicit mask."))
         data = fit.integration.data
         y, mask = data.responses, data.mask
