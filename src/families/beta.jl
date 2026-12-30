@@ -127,7 +127,7 @@ struct BetaFit
 end
 # Before the `variational` field (11 positional args): not a variational fit.
 BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
-    BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, false)
+    BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing, false)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian) =

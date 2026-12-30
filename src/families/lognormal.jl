@@ -47,7 +47,6 @@ function lognormal_marginal_loglik(Y::AbstractMatrix, Λ::AbstractMatrix,
     R = Z .- β
     gauss = gaussian_marginal_loglik(R, Λ, float(σ); kwargs...)
     return gauss - sum(Z)
-    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
 
 # Alias for Identity / Laplace-family naming consistency (closed-form, not Laplace).
@@ -74,7 +73,12 @@ struct LognormalFit
     iterations::Int
     theta_packed::Vector{Float64}
     offset::Union{Nothing, Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (9 positional args).
+LognormalFit(β, Λ, σ, link, loglik, converged, iterations, theta_packed, offset) =
+    LognormalFit(β, Λ, σ, link, loglik, converged, iterations, theta_packed, offset, nothing)
 
 # Pre-offset compat tier (8 positional args): no stored training offset.
 LognormalFit(β, Λ, σ, link, loglik, converged, iterations, theta_packed) =
@@ -213,5 +217,5 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     end
     return _with_n_sites(LognormalFit(collect(float.(β̂)), Λ̂, σ̂, LogLink(), ll,
                         conv, gfit.n_iter, θ,
-                        offset === nothing ? nothing : Matrix{Float64}(offset)), Y; mask = mask)
+                        offset === nothing ? nothing : Matrix{Float64}(offset)), Y)
 end

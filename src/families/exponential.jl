@@ -123,7 +123,7 @@ struct ExponentialFit
 end
 # Before the `variational` field (8 positional args): not a variational fit.
 ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset) =
-    ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, false)
+    ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, nothing, false)
 
 # Pre-offset compat tier (7 positional args): no stored training offset.
 ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian) =

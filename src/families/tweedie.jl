@@ -17,7 +17,6 @@
 struct TweedieED
     φ::Float64
     p::Float64
-    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
 
 _clamp_mu(::TweedieED, μ) = max(μ, 1e-12)
@@ -325,18 +324,24 @@ struct TweedieFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (10 positional args).
+TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian::Symbol,
+           offset::Union{Nothing,AbstractMatrix}) =
+    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian, offset, nothing)
 
 # Pre-offset compat tier (9 positional args): no stored training offset.
 TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian::Symbol) =
-    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian, nothing)
+    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian, nothing, nothing)
 
 # Positional compatibility constructor (2026-08-28): every pre-existing
 # construction site builds a default-curvature fit; the `hessian` field
 # records the objective identity so `confint`/bootstrap can rebuild THE
 # SAME objective instead of guessing (the audit's confint-consistency class).
 TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations) =
-    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, _default_hessian(TweedieED(1.0, 1.5), link), nothing)
+    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, _default_hessian(TweedieED(1.0, 1.5), link), nothing, nothing)
 
 function Base.show(io::IO, f::TweedieFit)
     pp, K = size(f.Λ)

@@ -80,14 +80,14 @@ struct PoissonFit
 end
 # Before the `variational` field (15 positional args): not a variational fit.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, weights, optimizer_info, trait_mean_response) =
-    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, weights, optimizer_info, trait_mean_response, nothing, false)
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, weights, optimizer_info, trait_mean_response, nothing, nothing, false)
 
 # Per-trait mean fitted response at the training data, kept on the fit so that
 # `extract_Sigma(fit)` works without `Y`. It is a report only: if it cannot be computed the
 # fit stores `nothing` and is otherwise unchanged.
 function _poisson_trait_mean_response(β, Λ, link, Y, offset, alpha_lv, hessian, weights, mask)
     tmp = PoissonFit(β, Λ, link, 0.0, true, 0, alpha_lv, Float64[], hessian,
-                     nothing, offset, weights, nothing, nothing, nothing, false)
+                     nothing, offset, weights, nothing, nothing, nothing, nothing, false)
     try
         μ̄ = _trait_mean_fitted(tmp, Integer.(_sanitize_unobserved(Y, mask, 0)); mask = mask)
         return all(isfinite, μ̄) ? μ̄ : nothing
@@ -101,7 +101,7 @@ end
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
            integration, offset, weights, optimizer_info) =
     PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed,
-               hessian, integration, offset, weights, optimizer_info, nothing, nothing, false)
+               hessian, integration, offset, weights, optimizer_info, nothing, nothing, nothing, false)
 
 # Compat tiers. Positional order: ..., optimizer_info, obs_mask, trait_mean_response,
 # n_sites, variational (`variational` stays last: `_mark_variational` relies on it).
@@ -118,11 +118,11 @@ PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, 
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
            integration, offset, weights) =
     PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed,
-               hessian, integration, offset, weights, nothing, nothing, nothing, false)
+               hessian, integration, offset, weights, nothing, nothing, nothing, nothing, false)
 
 # Pre-weights compat tier (11 positional args): an unweighted fit.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset) =
-    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, nothing, nothing, nothing, false)
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, nothing, nothing, nothing, nothing, nothing, false)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration) =
