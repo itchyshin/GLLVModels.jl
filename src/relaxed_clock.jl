@@ -147,13 +147,13 @@ Generative recipe (the edge-incidence model, simulated forward):
   * root state = `root_value` (a constant offset; BM is identified only up to
     this, matching `Q · 1 = 0`);
   * for each edge e (pre-order, parent before child) draw the increment
-        δ_e ~ N(0, σ²_e_true[e] · ℓ_e),  x_child = x_parent + δ_e;
-  * leaf observation y[t, r] = x_leaf(t) + ε,  ε ~ N(0, σ²_eps).
+        `δ_e ~ N(0, σ²_e_true[e] · ℓ_e),  x_child = x_parent + δ_e`;
+  * leaf observation y[t, r] = `x_leaf(t)` + ε,  ε ~ N(0, `σ²_eps`).
 
 Returns
   * `y`       :: p × n_rep leaf observations;
-  * `x_nodes` :: n_nodes × n_rep latent node states (truth, incl. internals);
-  * `δ_true`  :: n_edges × n_rep realised increments (truth).
+  * `x_nodes` :: `n_nodes` × `n_rep` latent node states (truth, incl. internals);
+  * `δ_true`  :: `n_edges` × `n_rep` realised increments (truth).
 """
 function simulate_relaxed_bm(phy::EdgePhy, σ²_e_true::AbstractVector,
                              σ²_eps::Real, n_rep::Integer;
@@ -236,11 +236,11 @@ E-step on the edge-incidence substrate. Given per-branch rates `σ²_e`, noise
                  statistic): `Σ_r (conditional-mean δ)² + n_rep · Var_post(δ_e)`.
   * `recon`   :: Σ over (t, r) of `E[(y[t,r] − x_leaf)²]` — the σ²_eps update
                  residual (reconstruction sum of squares incl. posterior var).
-  * `μ_nodes` :: n_nodes × n_rep posterior mean node states (root pinned to its
+  * `μ_nodes` :: `n_nodes` × `n_rep` posterior mean node states (root pinned to its
                  posterior mean; reported for diagnostics / BLUP of states).
 
 All operations go through Q = B W Bᵀ (sparse). The per-edge posterior
-variance Var_post(δ_e) = (Bᵀ P⁻¹ B)[e,e] where P is the conditioned posterior
+variance `Var_post(δ_e)` = (Bᵀ P⁻¹ B)[e,e] where P is the conditioned posterior
 precision; we obtain the needed diagonal via a selected solve (dense inverse
 of the conditioned precision — fine at the prototype scale; the O(p) Takahashi
 selected inverse is the production swap, identical to the §5.4 note).
@@ -379,7 +379,7 @@ Result of `fit_relaxed_clock`. Fields:
   * `tau2_boundary` – `true` when the free-τ² update ended clamped at
                    `τ²_floor` (rate dispersion within sampling noise of a single
                    rate). A pinned `fix_τ²` is never a boundary.
-  * `sigma_eps_boundary` – `true` when the free-σ²_eps update ended clamped at
+  * `sigma_eps_boundary` – `true` when the free-`σ²_eps` update ended clamped at
                    its data-relative floor (`1e-8 * mean(y.^2)`). A pinned
                    `fix_σ²_eps` is never a boundary.
 
@@ -444,24 +444,31 @@ end
                       τ²_floor=1e-4, fix_τ²=nothing, μ_init=nothing) -> RelaxedClockFit
 
 Empirical-Bayes fit of the relaxed-clock per-branch rate model on the edge-
-incidence substrate. `y` is p × n_rep leaf data (n_rep i.i.d. BM realisations
-sharing the per-branch rates). Estimates the hyperparameters (μ, τ², σ²_eps)
-and returns shrinkage estimates of every per-branch rate σ²_e.
+incidence substrate. `y` is p × `n_rep` leaf data (`n_rep` i.i.d. BM realisations
+sharing the per-branch rates). Estimates the hyperparameters (μ, τ², `σ²_eps`)
+and returns shrinkage estimates of every per-branch rate `σ²_e`.
 
 `fix_τ²` pins the prior variance (sweep this to study how recovery degrades
 as the prior tightens, τ² → 0, vs. relaxes, τ² → ∞). `fix_σ²_eps` pins the
 observation-noise variance (useful when measurement error is known/estimated
-separately — at small `n_rep` the per-branch BM variance and σ²_eps are weakly
-separable, so pinning σ²_eps isolates the rate-recovery question). `τ²_floor`
-guards the free-τ² path; the free-σ²_eps path is floored at `1e-8 * mean(y.^2)`.
+separately — at small `n_rep` the per-branch BM variance and `σ²_eps` are weakly
+separable, so pinning `σ²_eps` isolates the rate-recovery question). `τ²_floor`
+guards the free-τ² path; the free-`σ²_eps` path is floored at `1e-8 * mean(y.^2)`.
 If either free parameter exits clamped at its floor, the corresponding
 `tau2_boundary` / `sigma_eps_boundary` field of the result is `true` and
 `converged` is `false` (pinned parameters are never boundaries). The coordinate ascent alternates E-step (node-state
 posterior via Q = B W Bᵀ), per-edge rate shrinkage, and hyperparameter updates.
 
+`fix_τ²`, `fix_σ²_eps` and `σ²_eps_init` are variances and must be positive (`fix_τ² = Inf`,
+no shrinkage, is allowed; the others must be finite). `τ²_floor` must be finite and not
+negative, and `μ_init` must be finite. Anything else is an `ArgumentError`. `τ²_floor = 0`
+means no floor: if the τ² estimate then falls to 0 the fit is all `NaN`, with
+`converged = false` and no error. `τ²_floor` and `σ²_eps_init` are used, and checked, only
+when τ² and `σ²_eps` are estimated, not when `fix_τ²` or `fix_σ²_eps` is given.
+
 The free-τ² update is **moment-matching / REML-style**: the dispersion of the
 per-edge log-rate modes equals the prior variance plus the per-edge sampling
-variance, so τ² = max(Var(ρ̂_e) − mean per-edge data variance, floor). This is
+variance, so τ² = max(Var(`ρ̂_e`) − mean per-edge data variance, floor). This is
 far less prone to the boundary-collapse pathology of the naive EM variance
 update (which drives τ² → 0 whenever per-edge information is weak); it
 collapses toward 0 ONLY when the observed dispersion is genuinely within
@@ -486,6 +493,22 @@ function fit_relaxed_clock(phy::EdgePhy, y::AbstractMatrix;
                             "$(count(!isfinite, y)) cell(s), first at (row, column) = $first_bad; " *
                             "this fitter takes complete finite responses"))
     end
+    n_rep ≥ 1 || throw(ArgumentError(
+        "fit_relaxed_clock: y must have at least one replicate column; got size $(size(y))"))
+    # Variance controls. A zero or NaN value used to run all `max_iter` iterations and
+    # return an all-NaN fit (`converged = false`, no error); a negative one surfaced as a
+    # `DomainError` from `log` or a `PosDefException` from the E-step Cholesky.
+    (fix_τ² === nothing || fix_τ² > 0) || throw(ArgumentError(
+        "fit_relaxed_clock: fix_τ² must be positive (the prior variance of the log-rates); got $fix_τ²"))
+    (fix_σ²_eps === nothing || (isfinite(fix_σ²_eps) && fix_σ²_eps > 0)) || throw(ArgumentError(
+        "fit_relaxed_clock: fix_σ²_eps must be positive and finite (the observation-noise variance); got $fix_σ²_eps"))
+    (fix_σ²_eps !== nothing || σ²_eps_init === nothing ||
+     (isfinite(σ²_eps_init) && σ²_eps_init > 0)) || throw(ArgumentError(
+        "fit_relaxed_clock: σ²_eps_init must be positive and finite; got $σ²_eps_init"))
+    (μ_init === nothing || isfinite(μ_init)) || throw(ArgumentError(
+        "fit_relaxed_clock: μ_init must be finite (the starting mean log-rate); got $μ_init"))
+    (fix_τ² !== nothing || (isfinite(τ²_floor) && τ²_floor >= 0)) || throw(ArgumentError(
+        "fit_relaxed_clock: τ²_floor must be finite and not negative; got $τ²_floor"))
     cm = _cond_map(phy)
     df = float(n_rep)
     ℓ = phy.branch_lengths

@@ -65,3 +65,45 @@ using GLLVModels,Test,Distributions,LinearAlgebra
   @test_throws ArgumentError q.adapt([NaN,.2])
  end
 end
+
+@testset "Rank-two Bernoulli total gradient" begin
+    G = GLLVModels
+    Y = [0. 0 1 0 0 0; 1 0 1 0 0 0; 0 0 0 0 0 1; 0 1 0 1 0 0]
+    L = [2.8 0.; 1.7 -2.1; -1.4 2.3; 1.8 1.9]
+    beta = [-2.6, 0.4, -2.3, -0.8]
+    theta = vcat(beta, G.pack_lambda(L))
+    offset = zeros(size(Y))
+    offset[1, 1] = -10  # near the tail, with nontrivial node movement
+    offset[2, 1] = 10
+    for k in (4, 5, 11)
+        q = G.aghq_binomial_problem(Y, 2; k, offset)
+        # Keep this derivative check in the smooth branch at high order.
+        theta = vcat(beta, G.pack_lambda(k == 11 ? 0.7L : L))
+        cache = q.adapt(theta)
+        value, gradient = G._aghq_logit2_value_gradient(q, theta, cache)
+        f(x) = q.objective(x, q.adapt(x))
+        numeric = map(eachindex(theta)) do j
+            delta = zeros(length(theta))
+            delta[j] = 1e-4
+            (f(theta + delta) - f(theta - delta)) / (2e-4)
+        end
+        @test abs(value - f(theta)) < 1e-9
+        @test maximum(abs, gradient - numeric) < 1e-6
+    end
+
+    rare = hcat(Y, zeros(4, 24))
+    rare_offset = hcat(offset, fill(-5., 4, 24))
+    q = G.aghq_binomial_problem(rare, 2; k=5, offset=rare_offset)
+    _, gradient = G._aghq_logit2_value_gradient(q, theta, q.adapt(theta))
+    step = 1e-4 .* cos.(eachindex(theta))
+    fp = q.objective(theta + step, q.adapt(theta + step))
+    fm = q.objective(theta - step, q.adapt(theta - step))
+    @test abs(sum(gradient .* cos.(eachindex(theta))) - (fp - fm) / 2e-4) < 1e-6
+
+    offset = ifelse.(isone.(Y), 45., -45.)
+    saturated = G.aghq_binomial_problem(Y, 2; k=5, offset)
+    cache = saturated.adapt(theta)
+    @test isfinite(saturated.objective(theta, cache))
+    @test isnothing(G._aghq_logit2_value_gradient(saturated, theta, cache))
+    @test isnothing(G._aghq_logit2_direct(theta, saturated, G._aghq_controls((;))))
+end

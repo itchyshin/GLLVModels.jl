@@ -325,6 +325,9 @@ end
 
 # One confirmatory grid-point refit (J1 Gaussian). When `require_paste` (default),
 # calls `_d3_loading_profile_stage1_require_paste!` before running the optimiser.
+# Returns `(logLik, ok)`, where `ok` needs a finite objective AND the optimiser's own
+# convergence verdict: a refit that stopped at the iteration cap is not a profile
+# point (gllvmTMB's `loading_profile()` returns `NA` for one, `R/loading-profile.R`).
 function _confirmatory_profile_refit_lambda_pin(
     fit::GllvmFit,
     y::AbstractMatrix,
@@ -340,9 +343,9 @@ function _confirmatory_profile_refit_lambda_pin(
     require_paste && _d3_loading_profile_stage1_require_paste!()
     fixes = _confirmatory_lambda_pin_theta_fixes(
         fit, M_user, profile_i, profile_k, profile_c)
-    ll, ok, _ = _profile_refit_with_multi_fixed(
+    ll, finite, _, converged = _profile_refit_with_multi_fixed(
         fit, fixes, y; X = X, Σ_phy = Σ_phy, kwargs...)
-    return (ll, ok)
+    return (ll, finite && converged)
 end
 
 # Stage 1 fit-time `lambda_constraint`: given an already-fitted ordinary J1
@@ -420,6 +423,9 @@ function _fit_confirmatory_lambda_constraint(
     u = _derived_unpack(θ_full, spec)
     pars = merge(base.pars, (σ_eps = u.σ_eps, Λ = u.Λ_B, θ_packed = θ_full,
                               lambda_constraint = M_norm))
+    # The pinned refit above maximises the unpenalised likelihood, so a `loading_ridge`
+    # recorded on `base` does not describe these estimates.
+    haskey(pars, :loading_ridge) && (pars = merge(pars, (loading_ridge = Inf,)))
     return GllvmFit(base.model, pars, ll, base.n_iter, converged, base.optim_result,
                      base.cputime, base.integration)
 end

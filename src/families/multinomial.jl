@@ -13,10 +13,12 @@
 """
     Multinomial()
 
-Marker for unordered categorical (twin `multinomial()`, family_id 16).
+Marker for unordered categorical (twin `multinomial()`, `family_id` 16).
 Not `Categorical` / `categorical()` (missing-predictor imputation) and not
 `Distributions.Multinomial` (count vectors). Support `y ∈ {1, …, K}` with
-`K ≥ 3` (`K = 2` is binomial-logit). v1 is fixed-effects softmax only.
+`K ≥ 3` (`K = 2` is binomial-logit). The fixed-effect fitter has no latent
+variables. One shared site factor is the separate EXPERIMENTAL
+[`fit_multinomial_gllvm_latent`](@ref).
 """
 struct Multinomial end
 
@@ -96,8 +98,9 @@ function _multinomial_int_y(y::AbstractVector, n_categories)
     yi = Vector{Int}(undef, n)
     ymax = 0
     @inbounds for i in 1:n
-        (y[i] isa Real && isfinite(y[i]) && y[i] == round(y[i])) || throw(ArgumentError(
-            "multinomial requires y ∈ {1, …, K}, integer category codes; found y=$(y[i])"))
+        (y[i] isa Real && isfinite(y[i]) && y[i] == round(y[i]) && abs(y[i]) < 1e15) ||
+            throw(ArgumentError(
+                "multinomial requires y ∈ {1, …, K}, integer category codes; found y=$(y[i])"))
         v = Int(y[i])
         v < 1 && throw(ArgumentError(
             "multinomial requires y ∈ {1, …, K}; found y=$v"))
@@ -293,20 +296,24 @@ Fit a one-trait unordered-categorical softmax (twin fid 16) by L-BFGS over
 the packed FE vector `[β_contrast; γ_contrast]` of length `(K−1)(1+p)`.
 `Y` is a `1×n` integer category matrix (or length-`n` vector, or `K×n`
 one-hot). `X` is `n×p` site covariates (no intercept column). `K ≥ 3`;
-`K = 2` redirects to binomial-logit. No latent variables (v1).
+`K = 2` redirects to binomial-logit. This fitter has no latent variables;
+d = 1 Laplace is [`fit_multinomial_gllvm_latent`](@ref).
 """
 function fit_multinomial_gllvm(Y::AbstractVecOrMat;
         X = nothing, n_categories = nothing,
         K = nothing, num_lv = nothing,
         link::Link = LogitLink(),
         β_init = nothing, γ_init = nothing,
-        g_tol::Real = 1e-5, iterations::Integer = 500)
+        g_tol::Real = 1e-5, iterations::Integer = 500,
+        _flag_empty::Bool = true)
     (K !== nothing && K != 0) && throw(ArgumentError(
         "fit_multinomial_gllvm: v1 is fixed-effects softmax only — no LV " *
-        "(got K=$K). Leave K / num_lv unset."))
+        "(got K=$K). Leave K / num_lv unset. " *
+        "d = 1 Laplace with a site id is fit_multinomial_gllvm_latent."))
     (num_lv !== nothing && num_lv != 0) && throw(ArgumentError(
         "fit_multinomial_gllvm: v1 is fixed-effects softmax only — no LV " *
-        "(got num_lv=$num_lv). Leave K / num_lv unset."))
+        "(got num_lv=$num_lv). Leave K / num_lv unset. " *
+        "d = 1 Laplace with a site id is fit_multinomial_gllvm_latent."))
     link isa LogitLink || throw(ArgumentError(
         "fit_multinomial_gllvm: only LogitLink is supported (twin multinomial)"))
     y, ncat = _multinomial_response(Y; n_categories = n_categories)
@@ -326,11 +333,15 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
     size(γ0) == (ncat - 1, p) || throw(DimensionMismatch(
         "γ_init size $(size(γ0)) ≠ ((K-1)×p) = ($(ncat - 1), $p)"))
     θ0 = p == 0 ? collect(β0) : vcat(β0, vec(permutedims(γ0)))
-    Ymat = Y isa AbstractMatrix ? Y : reshape(y, 1, n)
+    # The objective works on the parsed 1×n category row, never on `Y` again: an
+    # n×1 column `Y` with n == K would otherwise be re-read as a one-hot candidate
+    # once `n_categories = K` is supplied, fail, and score every evaluation 1e12.
+    Ymat = reshape(y, 1, n)
     function negll(θ)
         v = try
             -multinomial_loglik(Ymat, θ; X = X, n_categories = ncat)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -345,6 +356,24 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
     # running off, test/fixtures/multinomial_separation.toml).
     conv, ll, _reason = _multinomial_verdict(Optim.converged(res), Optim.minimum(res),
                                              _multinomial_max_obs_nll(y, θ̂, X, ncat))
+    # A declared category with no observations has no finite maximum: its contrast runs to
+    # minus infinity (or the others' to plus infinity for an empty reference) and the stop is
+    # set by `g_tol`. Keep the numbers, report not converged, and name the category.
+    # `_flag_empty = false` is for bootstrap refits: a simulated data set that loses a rare
+    # category is kept there, as before, so the interval is not narrowed without a word.
+    empty_cats = _flag_empty ? [k for k in 1:ncat if !any(==(k), y)] : Int[]
+    if !isempty(empty_cats)
+        conv = false
+        declared = n_categories !== nothing
+        one = length(empty_cats) == 1
+        @warn string("fit_multinomial_gllvm: ", declared ? "declared " : "", one ? "category " : "categories ",
+            join(empty_cats, ", "), " of ", ncat, one ? " has" : " have",
+            " no observations, so ", one ? "its" : "their",
+            " coefficients have no finite maximum; their values are set by the optimiser's ",
+            "stopping rule, not by the data. Returning converged = false. ",
+            declared ? "Declare only categories that occur in the data." :
+                       "Recode y so that the categories run from 1 with none missing.")
+    end
     return MultinomialFit(collect(Float64, β̂), Matrix{Float64}(γ̂), ncat,
                           LogitLink(), ll, conv, Optim.iterations(res),
                           collect(Float64, θ̂))

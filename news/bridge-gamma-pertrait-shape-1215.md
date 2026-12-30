@@ -1,0 +1,1 @@
+- **`bridge_fit(family = "gamma")` without `X` fits one shape per trait, as gllvmTMB (Q-F16B-1).** The no-X Gamma route used one shape for all traits; gllvmTMB (`engine = "tmb"`) fits one per trait, as the Gamma + X, NB2 and Beta bridge routes already do. `df`, `dispersion_group` and `dispersion_group_id` now carry the per-trait shapes. The `X_lv` route keeps one shared shape.

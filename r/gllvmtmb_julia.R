@@ -45,6 +45,19 @@
 #   still needs a dedicated live pervar check.
 # ---------------------------------------------------------------------------------
 
+# Pre-fit guard for NB1 + row effects (refs #1271). Kept above the JuliaConnectoR
+# load so it can be tested without starting Julia. gllvm_julia() calls this after
+# the family is looked up and before the link check or any fit.
+.check_nb1_row_eff <- function(family, row.eff) {
+  if (identical(family, "negative.binomial1") && !identical(row.eff, "none")) {
+    stop("family 'negative.binomial1' (NB1) with row.eff = '", row.eff, "' is not supported: ",
+         "GLLVModels.jl has no NB1 row-effect fitter, and this bridge would fit NB2 instead. ",
+         "Use row.eff = 'none' with NB1, or family = 'negative.binomial' to keep the row effect.",
+         call. = FALSE)
+  }
+  invisible(NULL)
+}
+
 library(JuliaConnectoR)
 
 # Reuse the low-level wrappers + the .gllvm() module handle if gllvmjl.R is present.
@@ -140,28 +153,36 @@ if (!exists(".jl_value", mode = "function")) {
 # Source of truth: docs/src/gllvmtmb-parity.md, table "R bridge: parameterization map".
 # Returns a list(name=<gllvm name>, value=<numeric, possibly vector>).
 # ---------------------------------------------------------------------------------
+# Read a dispersion field from a Julia fit. Row-effect fits (RowEffectFit,
+# RowRandomFit) have no `r` / `φ` / `α` field: they store the value in `dispersion`.
+.disp_field <- function(julia_fit, field) {
+  v <- tryCatch(julia_fit[[field]], error = function(e) NULL)
+  if (is.null(v)) v <- julia_fit[["dispersion"]]
+  as.numeric(.jl_value(v))
+}
+
 .convert_dispersion <- function(disp_kind, julia_fit, grouped) {
   switch(disp_kind,
     # NB2: gllvm phi (Var = mu + mu^2 * phi); Julia r (size, Var = mu + mu^2/r).
     # Bridge rule: phi = 1 / r  (also applies to ZINB / Hurdle-NB / grouped-NB).
     nb2 = {
-      r <- if (grouped) as.numeric(.jl_value(julia_fit$r_group)) else as.numeric(.jl_value(julia_fit$r))
+      r <- if (grouped) as.numeric(.jl_value(julia_fit$r_group)) else .disp_field(julia_fit, "r")
       list(name = "phi", value = 1 / r)                       # r = 1/phi  <=>  phi = 1/r
     },
     # NB1: gllvm phi (Var = mu + mu*phi); Julia phi (Var = mu*(1+phi)). Identity map.
     nb1 = {
-      v <- if (grouped) as.numeric(.jl_value(julia_fit[["φ"]])) else as.numeric(.jl_value(julia_fit[["φ"]]))
+      v <- if (grouped) as.numeric(.jl_value(julia_fit[["φ"]])) else .disp_field(julia_fit, "φ")
       list(name = "phi", value = v)                           # identity (maps 1:1)
     },
     # Gamma: gllvm phi == SHAPE (Var = mu^2/phi); Julia alpha == shape (Var = mu^2/alpha).
     # Relabel only, no inversion.
     gamma = {
-      a <- if (grouped) as.numeric(.jl_value(julia_fit[["α"]])) else as.numeric(.jl_value(julia_fit[["α"]]))
+      a <- .disp_field(julia_fit, "α")
       list(name = "phi", value = a)                           # relabel alpha -> phi
     },
     # Beta: precision phi identical in both. Identity.
     beta = {
-      v <- if (grouped) as.numeric(.jl_value(julia_fit[["φ"]])) else as.numeric(.jl_value(julia_fit[["φ"]]))
+      v <- if (grouped) as.numeric(.jl_value(julia_fit[["φ"]])) else .disp_field(julia_fit, "φ")
       list(name = "phi", value = v)                           # identity
     },
     # Tweedie: power and phi both identity; we also surface the power.
@@ -228,6 +249,7 @@ gllvm_julia <- function(y, X = NULL, family = "negative.binomial", num.lv = 2L,
     stop(sprintf("family '%s' not supported by the bridge (supported: %s)",
                  family, paste(names(.family_map), collapse = ", ")))
   fmap <- .family_map[[family]]
+  .check_nb1_row_eff(family, row.eff)
   link <- if (is.null(link)) .default_link(family) else link
   if (!link %in% names(.link_map))
     stop(sprintf("link '%s' not supported (supported: %s)",
@@ -269,7 +291,9 @@ gllvm_julia <- function(y, X = NULL, family = "negative.binomial", num.lv = 2L,
   fit <- .dispatch_fit(G, family, fmap, Y, K, jl_family, jl_link, method,
                        Nt, row.eff, per_species, shared, p_init, ...)
 
-  grouped <- per_species  # per-species routed through the grouped fitter
+  # per-species routed through the grouped fitter; row-effect fits take the row fitters
+  # first (see .dispatch_fit), so they never carry the grouped fields (r_group, ...).
+  grouped <- per_species && row.eff == "none"
   disp <- .convert_dispersion(fmap$disp, fit, grouped)
 
   # Loadings (p x K), scores (n x K), intercepts, logLik via the engine accessors.
