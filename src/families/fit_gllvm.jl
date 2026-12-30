@@ -204,16 +204,22 @@ end
 for _f in (:fit_precision_multivariate, :fit_joint_phylo_grouped_gaussian)
     @eval function $_f(Y::AbstractMatrix{<:Union{Missing, Real}}, phy::PrecisionPhy; kwargs...)
         _refuse_mask_route($(string(_f)), nothing, Y)
-        return $_f(convert(Matrix{nonmissingtype(eltype(Y))}, Y), phy; kwargs...)
+        Yc = convert(Matrix{nonmissingtype(eltype(Y))}, Y)
+        _refuse_na_response($(string(_f)), Yc; nan = true)
+        return $_f(Yc, phy; kwargs...)
     end
 end
 
 # `fit_precision_multivariate` takes no `mask` keyword. Its source file is byte-pinned by frozen
-# receipts (`test_destination_b_phylo_uncertainty.jl`), so the refusal for a mask is a method
-# here and the fitter's own file is untouched. It covers a dense real `Y`; any other matrix type
-# with a `mask` still ends in the fitter's own `MethodError`.
-function fit_precision_multivariate(Y::Matrix{<:Real}, phy::PrecisionPhy; mask = nothing, kwargs...)
+# receipts (`test_destination_b_phylo_uncertainty.jl`), so the refusal for a mask, and the one that
+# names the first NaN or Inf cell (#1147), is a method here and the fitter's own file is untouched.
+# `PrecisionPhy{<:Real}` makes this method more specific than the fitter's own for every real matrix
+# type (transposed, view and sparse included). The builders return `PrecisionPhy{Float64}`; one
+# filled by hand with another real type is converted by the fitter and has to come here too.
+function fit_precision_multivariate(Y::AbstractMatrix{<:Real}, phy::PrecisionPhy{<:Real};
+                                    mask = nothing, kwargs...)
     _refuse_mask_route("fit_precision_multivariate", mask)
+    _refuse_na_response("fit_precision_multivariate", Y; nan = true)
     return invoke(fit_precision_multivariate, Tuple{AbstractMatrix{<:Real}, PrecisionPhy},
                   Y, phy; kwargs...)
 end
@@ -318,7 +324,8 @@ end
 _refuse_weights(caller::AbstractString, what::AbstractString) = throw(ArgumentError(
     "$caller: weights are not supported for $what; remove the weights keyword. " *
     "Observation weights are available on the Poisson Laplace route " *
-    "(fit_gllvm(Y; family = Poisson(), K, weights)) only."))
+    "(fit_gllvm(Y; family = Poisson(), K, weights)) and in fit_gaussian_pervar_gllvm(Y; K, " *
+    "fixed_residual_sd, weights) only."))
 
 # The one route that takes weights is the default Poisson Laplace fit. Everything else is
 # refused here, naming what blocks it, so no route silently ignores weights and none hits a
@@ -373,6 +380,7 @@ function _fit_gllvm_per_column(Y, family::AbstractVector; K, num_lv, row_eff, di
         K = num_lv
     end
     K === nothing && throw(ArgumentError("fit_gllvm: K (or num_lv) is required"))
+    _check_K_argument(K, "fit_gllvm")
     kw = NamedTuple(kwargs)
     # `offset = nothing` means no offset, as on the single-family routes.
     haskey(kw, :offset) && kw.offset === nothing &&
@@ -385,10 +393,11 @@ end
 # keyword. `K = 0` is a valid GLM fit and is not touched here; `K > p` keeps the
 # range message of the fitter (`_check_lambda_rank`). A negative Gaussian `K` is left to
 # the Gaussian fitter, whose message already states its own range (`1:p`). Multinomial
-# refuses any `K` other than 0 with its own message, which says why, so it is skipped too.
+# refuses any `K` other than 0 with its own message, which says why, so it is skipped too,
+# except for a `Bool`: `false == 0`, so `K = false` would pass that gate.
 function _check_K_argument(K, caller::AbstractString; family = nothing)
     K === nothing && return nothing
-    family isa Multinomial && return nothing
+    family isa Multinomial && !(K isa Bool) && return nothing
     K isa Integer && !(K isa Bool) || throw(ArgumentError(
         "$caller: K must be a non-negative integer (got K = $K of type $(typeof(K)))"))
     (K >= 0 || family isa Normal) || throw(ArgumentError(
@@ -434,6 +443,7 @@ Nested and other family routes reject explicit selection.
 - `CensoredPoisson()` → [`fit_censored_poisson_gllvm`](@ref) — right-censored Poisson
 - `Lognormal()` → [`fit_lognormal_gllvm`](@ref) — one-part lognormal (twin fid 3)
 - `TruncatedNegBin2()` → [`fit_truncated_nbinom2_gllvm`](@ref) — zero-truncated NB2 (shared `r`)
+- `TruncatedNegBin1()` → [`fit_truncated_nbinom1_gllvm`](@ref) — zero-truncated NB1 (shared `φ`)
 - `NegativeBinomial()` → [`fit_nb_gllvm`](@ref) with one shared `r` (default since
   #615); per-species `r` (gllvmTMB's estimand) via `disp_group = :species`
 - `Beta()`     → [`fit_beta_gllvm_grouped`](@ref) with per-species `φ`
@@ -478,8 +488,9 @@ Nested and other family routes reject explicit selection.
   This is the opposite of `StudentTFamily(ν)` (structural pin) and of Ordinal's
   `τ₁ = 0` pin.
 - `Multinomial()` → [`fit_multinomial_gllvm`](@ref) — fixed-effect softmax
-  (twin fid 16; v1, no LV). `K` / `num_lv` must be omitted or 0. Not a
-  capability-table admit; ledger stays `missing`.
+  (twin fid 16; v1, no LV). `K` / `num_lv` must be omitted or 0. A separate
+  EXPERIMENTAL d = 1 Laplace route is [`fit_multinomial_gllvm_latent`](@ref).
+  Not a capability-table admit; ledger stays `missing`.
 - `GeneralizedPoisson1(α)` → [`fit_gp1_gllvm`](@ref) — Laplace marginal (GP-1 counts, signed dispersion)
 - `ZIB(N)` → [`fit_zib_gllvm`](@ref) — zero-inflated binomial (Julia-forward). Unlike the
   other markers, `ZIB` carries the shared trials count, so `N` travels on the family
@@ -488,7 +499,9 @@ Nested and other family routes reject explicit selection.
 `K` is the latent dimension; the gllvm-style alias `num_lv` is accepted as a synonym
 for `K` (gllvm uses `num.lv`). On the default family route you may omit `K`: the
 dispatcher then sweeps `K = 1:Kmax` through [`select_lv`](@ref) (failed, unconverged,
-and runaway fits are skipped) and returns the chosen fit. `Kmax` defaults to
+and runaway fits are skipped) and returns the chosen fit. A finished fit at a limit of the
+model, for example with a species that has only zeros, can be chosen; it then has
+`converged = false`. `Kmax` defaults to
 `min(5, p - 1)` when omitted; it cannot be combined with an explicit `K`. Estimating
 `K` is unavailable with `row_eff` or `pervar` (pass `K` or call `select_lv` directly).
 Family-specific keyword arguments (`link`, `N`, `Σ_phy`, …) pass through to the
@@ -506,7 +519,17 @@ experimental twin of those two R control fields. `priors` is forwarded to the
 table above. `fixed_effect_priors` (see [`fixed_effect_priors`](@ref))
 converts each finite-SD row into that table. `family = Normal()` still
 requires `K = 0` and no covariates. `family = Binomial()` uses the Binomial
-Laplace prior route, including `K = 0`. A coefficient that is not a response
+Laplace prior route, including `K = 0`. The same binomial intercept priors also
+run under an eligible loadings-only `aghq` node count (for example `aghq = 9`).
+This AGHQ route is EXPERIMENTAL. The penalty is added outside the quadrature, and
+`loglik` is then the unpenalised AGHQ marginal at that point, compared only with the
+same node count. It was checked against one gllvmTMB fit (three traits, `K = 1`, logit):
+the log-likelihood, the penalised objective, the loadings, the standard errors and two of
+the three intercepts agree within 1e-4 relative. The third intercept, near zero (-0.02),
+differs by 5.4e-6, more than the 3.0e-6 the check allows there, and is not compared. A request that would retain Laplace (`aghq = 1`, `K = 0`, an
+unsupported link, or a declined automatic rule) throws; omit `aghq` for the
+Laplace prior route. Other families still refuse priors together with AGHQ.
+A coefficient that is not a response
 intercept is resolved only when the design names it, which for a shared slope
 is the formula path [`gllvm`](@ref) (`@formula(y ~ 1 + x)`); this dispatcher
 still rejects `X` on a prior-table fit. `loglik` is still the unpenalized
@@ -550,9 +573,17 @@ only `Normal()` takes one.
 
 `weights` multiplies each observed cell's conditional log-density by its weight, as
 gllvmTMB's `weights` argument does (a weight of 0 drops the cell; fractional weights are
-allowed). The fit then maximises a weighted objective; the fit's `loglik` field holds it,
-and `loglikelihood` / `aic` / `bic` / `confint` refuse a weighted fit, as gllvmTMB's
-`logLik()` does for non-unit weights. Accepted:
+allowed). The weight enters inside the Laplace marginal over each site's latent scores, so
+its meaning depends on `K`. With `K = 0` there is no latent term: integer site weights on
+a column-stacked duplicate design match repeating each site that many times, and scaling
+every weight by a constant `c` scales the fit's `loglik` by `c`. With `K ≥ 1` the weight
+multiplies the conditional log-density inside the integral over `z`, so integer weights are
+**not** frequency weights (one weighted site is not the same as stacking that unit `w`
+times), and a constant weight does **not** scale `loglik` by that constant. The fit then
+maximises this weighted objective; the fit's `loglik` field holds it. `loglikelihood`, `aic` and `bic` refuse a fit with weights other than 0 and 1, because that
+objective is not a log-likelihood. With weights that are all exactly 0 or 1 they return
+values, and `bic(fit, Y)` counts the weight-1 cells only. `confint` and `latent_score_sd`
+refuse every weighted fit. Accepted:
 
 - `nothing` (the default): unweighted, bit-identical to a call without the keyword;
 - a real scalar, applied to every cell;
@@ -588,7 +619,9 @@ the plain-call behaviour when they are at their defaults (regression safe):
   - `:fixed`  → [`fit_roweffect_gllvm`](@ref) — per-site fixed intercept `ρ_s`.
   - `:random` → [`fit_row_random_gllvm`](@ref) — per-site random intercept `ρ_s ~ N(0, σ_row²)`.
 
-- `disp_group` — grouped / species-specific dispersion (gllvm's `disp.group`).
+- `disp_group` — grouped / species-specific dispersion (gllvm's `disp.group`). A vector
+  of group ids may be integers or whole-valued reals (`Float64[1, 1, 2]`); a fractional or
+  non-finite id is an `ArgumentError`.
   For `Beta`, `NB1`, and `BetaBinom`, `disp_group = nothing` is coerced to `:species`
   (per-trait φ, matching gllvmTMB). For `NegativeBinomial`, `disp_group = nothing` fits
   one shared `r` ([`fit_nb_gllvm`](@ref); maintainer decision 2026-10-01, #615); pass
@@ -639,8 +672,8 @@ Use `phylo_rank` (default one), `phylo_mode` (default `:barelowrank`) and
 `PrecisionMultivariateFit`; with grouping it returns a
 `JointPhyloGroupedGaussianFit` from one joint marginal likelihood. The first
 joint ordinary-term scope is `mode=:indep, common=false`. Precision-only fitting
-accepts `residual_mode=:trait` (default) or `:shared`; joint grouping retains
-trait-specific observation residual variances. Phylogenetic scale is fixed
+and joint grouping both accept `residual_mode=:trait` (default, one residual
+variance per trait) or `:shared` (one for all traits). Phylogenetic scale is fixed
 at one and is not separately estimated alongside free trait loadings. Precision
 options without `phylo`, non-Gaussian families and the legacy shortcuts below
 are rejected. Native scaling and public R bridge admission are unchanged.
@@ -669,6 +702,8 @@ fit_gllvm(Y; family = DeltaLogNormal(), K = 2)                    # two-part: oc
 fit_gllvm(Y; family = DeltaGamma(), K = 2)                        # two-part: occurrence × Gamma
 fit_gllvm(Y; family = Normal(), K = 2, pervar = true)             # per-species variance
 ```
+
+With `family = Normal()`, a `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers (and `missing`) is narrowed to its concrete type; a cell that is not a number is an `ArgumentError` naming the cell.
 """
 function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    num_lv = nothing, row_eff::Symbol = :none,
@@ -678,9 +713,13 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    phylo=nothing, phylo_rank=nothing, phylo_mode=nothing,
                    species_id=nothing, Kmax=nothing, weights=nothing,
                    priors=nothing, response_names=nothing, kwargs...)
+    Y = _ordinary_response(Y; caller = "fit_gllvm")
     _check_nonempty_Y(Y, "fit_gllvm")
+    family isa Normal && (Y = _narrow_loose_response(Y, "fit_gllvm"; allow_missing = true))
     priors, response_names, kwargs = _apply_gllvm_tmb_control(
         priors, response_names, kwargs; p=size(Y, 1), family=family)
+    family isa Binomial && _validate_binomial_family_trials(
+        family, Y; N = get(kwargs, :N, nothing), mask = get(kwargs, :mask, nothing), caller = "fit_gllvm")
     if priors !== nothing
         K !== nothing && num_lv !== nothing && K != num_lv && throw(ArgumentError(
             "fit_gllvm: K=$K and num_lv=$num_lv disagree; pass only one"))
@@ -698,10 +737,18 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
         (haskey(kwargs, :X) || haskey(kwargs, :X_lv) || haskey(kwargs, :offset) ||
          haskey(kwargs, :mask)) && throw(ArgumentError(
             "fit_gllvm prior tables require complete intercept-only responses without X, X_lv, offset, or mask"))
-        _aghq_request(get(kwargs, :aghq, false)) === :off || throw(ArgumentError(
-            "fit_gllvm prior tables are not supported with AGHQ"))
         response_names === nothing || length(response_names) == size(Y, 1) || throw(ArgumentError(
             "response_names must contain one name for each response row"))
+        if _aghq_request(get(kwargs, :aghq, false)) !== :off
+            (family isa Binomial && selected_k >= 1) || throw(ArgumentError(
+                "fit_gllvm prior tables are not supported with AGHQ"))
+            allowed = (:link, :iterations, :newton_maxiter, :newton_tol, :g_tol,
+                       :aghq, :aghq_control)
+            unsupported = filter(k -> !(k in allowed), keys(kwargs))
+            isempty(unsupported) || throw(ArgumentError(
+                "fit_gllvm: the Binomial prior-table route does not accept: $(join(string.(unsupported), ", "))"))
+            return _fit_binomial_gllvm_aghq_priors(Y, priors, response_names, selected_k, kwargs)
+        end
         if family isa Binomial
             allowed = (:link, :iterations, :newton_maxiter, :newton_tol, :g_tol)
             unsupported = filter(k -> !(k in allowed), keys(kwargs))
@@ -847,7 +894,8 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
 
     # --- K omitted: estimate it (lane auto-d-20260926; docs/design/74). -------
     # Sweep K = 1:Kmax through `select_lv` (guarded: failed, unconverged,
-    # non-monotone and runaway fits are never chosen) and return the chosen fit.
+    # non-monotone and runaway fits are never chosen; a finished fit at a limit of the model
+    # can be, #1464) and return the chosen fit.
     # Multinomial v1 has no latent variables, so it keeps its own K-free route.
     Kmax === nothing || K === nothing || throw(ArgumentError(
         "fit_gllvm: Kmax is used only when K is omitted (K is estimated); got K=$K and Kmax=$Kmax"))
@@ -902,7 +950,8 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
             "fit_gllvm: Multinomial v1 is fixed-effects softmax only — pervar is not supported"))
         (K !== nothing && K != 0) && throw(ArgumentError(
             "fit_gllvm: Multinomial v1 is fixed-effects softmax only — no LV " *
-            "(got K=$K). Leave K / num_lv unset."))
+            "(got K=$K). Leave K / num_lv unset. " *
+            "d = 1 Laplace with a site id is fit_multinomial_gllvm_latent."))
         return fit_multinomial_gllvm(Y; kwargs...)
     end
 
@@ -962,11 +1011,11 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
         p = size(Y, 1)
         group = if disp_group === :species
             collect(1:p)
-        elseif disp_group isa AbstractVector{<:Integer}
-            collect(disp_group)
+        elseif disp_group isa AbstractVector{<:Real}
+            collect(_whole_ids(disp_group, "disp_group"))
         else
             throw(ArgumentError(
-                "fit_gllvm: disp_group must be :species or a length-p Int vector " *
+                "fit_gllvm: disp_group must be :species or a length-p vector of whole-number ids " *
                 "(got $(typeof(disp_group)))"))
         end
         return _fit_gllvm_grouped(family, Y; K = K, group = group, kwargs...)
@@ -987,7 +1036,9 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
 end
 
 _fit_gllvm(::Normal,   Y::AbstractMatrix; kwargs...) = _fit_gaussian_trait_intercepts(Y; kwargs...)
-_fit_gllvm(::Binomial, Y::AbstractMatrix; kwargs...) = fit_binomial_gllvm(Y; kwargs...)
+function _fit_gllvm(family::Binomial, Y::AbstractMatrix; N = nothing, kwargs...)
+    return fit_binomial_gllvm(Y; N = N, kwargs...)
+end
 _fit_gllvm(::Poisson,  Y::AbstractMatrix; kwargs...) = fit_poisson_gllvm(Y; kwargs...)
 _fit_gllvm(::TruncatedPoisson, Y::AbstractMatrix; kwargs...) =
     fit_truncated_poisson_gllvm(Y; kwargs...)
@@ -997,6 +1048,8 @@ _fit_gllvm(::Lognormal, Y::AbstractMatrix; kwargs...) =
     fit_lognormal_gllvm(Y; kwargs...)
 _fit_gllvm(::TruncatedNegBin2, Y::AbstractMatrix; kwargs...) =
     fit_truncated_nbinom2_gllvm(Y; kwargs...)
+_fit_gllvm(::TruncatedNegBin1, Y::AbstractMatrix; kwargs...) =
+    fit_truncated_nbinom1_gllvm(Y; kwargs...)
 _fit_gllvm(::NegativeBinomial, Y::AbstractMatrix; kwargs...) = fit_nb_gllvm(Y; kwargs...)
 _fit_gllvm(::Beta,     Y::AbstractMatrix; kwargs...) = fit_beta_gllvm(Y; kwargs...)
 # `aghq` / `aghq_control` are peeled here so the Laplace fitter's keyword set is
@@ -1089,7 +1142,7 @@ _fit_gllvm(::Multinomial, Y::AbstractMatrix; kwargs...) =
 # Clear error for families not yet implemented.
 _fit_gllvm(family, Y::AbstractMatrix; kwargs...) = throw(ArgumentError(
     "fit_gllvm: family $(nameof(typeof(family))) is not implemented yet " *
-    "(available: Normal, Binomial, Poisson, TruncatedPoisson, CensoredPoisson, TruncatedNegBin2, Lognormal, Multinomial, NegativeBinomial, NB1, Beta, BetaBinom, Ordinal, Gamma, Exponential, TweedieED, StudentTFamily, DeltaLogNormal, DeltaGamma, HurdlePoisson, HurdleNB, BetaHurdle, COMPoisson, OrderedBeta, GeneralizedPoisson1, ZIPoisson, ZINegBin, ZIB)"))
+    "(available: Normal, Binomial, Poisson, TruncatedPoisson, CensoredPoisson, TruncatedNegBin2, TruncatedNegBin1, Lognormal, Multinomial, NegativeBinomial, NB1, Beta, BetaBinom, Ordinal, Gamma, Exponential, TweedieED, StudentTFamily, DeltaLogNormal, DeltaGamma, HurdlePoisson, HurdleNB, BetaHurdle, COMPoisson, OrderedBeta, GeneralizedPoisson1, ZIPoisson, ZINegBin, ZIB)"))
 
 # --- grouped-dispersion routing keyed on the family marker. ------------------
 function _fit_gllvm_grouped(::TruncatedNegBin2, Y::AbstractMatrix; group, kwargs...)

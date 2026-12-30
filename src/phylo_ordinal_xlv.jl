@@ -56,7 +56,7 @@ function _phylo_ordinal_xlv_logpost(Y, Lambda, alpha_lv, tau,
         for k in 1:K
             eta_ts += Lambda[t, k] * eps[s, k]
         end
-        q += log(max(_ord_prob(Int(Y[t, s]), _clamp_eta(eta_ts), tau, link), 1e-12))
+        q += _ord_logprob(Int(Y[t, s]), _clamp_eta(eta_ts), tau, link)
     end
     return q
 end
@@ -370,24 +370,28 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
         end
         return isfinite(v) ? v : 1e12
     end
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    theta_hat = Optim.minimizer(res)
+    fit = _phylo_xlv_search(nll, theta0, (1, q_lv * K, init_theta_rr(p, K));
+                            g_tol = g_tol, iterations = iterations)
+    theta_hat = fit.theta
     Lambda_hat, alpha_hat, tau_hat, sigma2_hat =
         _phylo_ordinal_xlv_unpack_packed(theta_hat, p, K, q_lv, C)
     boundary = _ordinal_boundary_params(Lambda_hat, tau_hat, Y, C, nothing;
                                         sigma2_phy = sigma2_hat)
+    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+    res = Optim.optimize(nll, theta_hat, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
+                         autodiff = :finite)
     diagnostics = _ordinal_fd_diagnostics(res, nll, g_tol; boundary_params = boundary)
-    loglik, _, iterations = _fit_verdict(Optim.minimum(res),
-        diagnostics.status === :converged, Optim.iterations(res))
-    converged = diagnostics.status === :converged && isfinite(loglik)
+    loglik, conv_fd, iterations = _ordinal_fd_verdict(res, nll, g_tol;
+                                                      boundary_params = boundary)
+    gate = _phylo_zero_variance_verdict("_fit_phylo_ordinal_xlv", sigma2_hat, phy,
+        loglik, conv_fd, Optim.g_residual(res))
+    reason = gate.convergence.status === :boundary ? :boundary : fit.reason
     return (Lambda = Matrix(Lambda_hat), alpha_lv = Matrix(alpha_hat),
             tau = Vector{Float64}(tau_hat), C = C, sigma2_phy = sigma2_hat,
-            loglik = loglik, converged = converged,
-            iterations = iterations, theta_packed = collect(theta_hat),
-            status = diagnostics.status)
+            loglik = loglik,
+            converged = gate.converged, iterations = iterations,
+            theta_packed = theta_hat, stop_reason = reason, starts = fit.starts,
+            convergence = gate.convergence, status = diagnostics.status)
 end
 
 function _phylo_ordinal_xlv_profile_indices(indices, nb::Integer)

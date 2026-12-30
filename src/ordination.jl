@@ -41,10 +41,16 @@ This principal site-score rotation differs from the loading SVD used by
 `rotate=true`. For biplots, pair `sites` with `species` from this call—not with
 [`getLoadings`](@ref).
 
-`Y` (the `p×n` response matrix) must match what was passed to the fitting call — the
-fit does not store the data. Any other keyword (`X`, `N`, `X_lv`, `mask`, ...) is
-forwarded to `getLV`, so pass the same design the fit used: a `GllvmFit` with fixed
-effects needs `X = X`, a binomial fit with trials needs `N = N`. A `GllvmFit` that
+`Y` is the `p×n` response matrix; the fit does not store the data. Its traits (rows) must be
+those of the fit, in the same order; another number of traits is an error. Another number of
+sites (columns) is accepted: the scores are then those of the sites in `Y`, computed at the
+fitted parameters, and the rotation is taken from those sites. Pass the training `Y` for the
+ordination of the training sites. Fits that keep a value for every training site, for example
+observation weights or a row effect, can refuse other sites.
+
+Any other keyword (`X`, `N`, `X_lv`, `mask`, ...) is forwarded to `getLV`, so pass the same
+design the fit used: a `GllvmFit` with fixed effects needs `X = X`, a binomial fit with
+trials needs `N = N`. An argument that varies by site must have the sites of `Y`. A `GllvmFit` that
 estimated `β` but does not retain its design throws when `X` is omitted, rather
 than returning scores computed at a zero mean.
 """
@@ -56,7 +62,10 @@ function ordination(fit, Y; rotate::Bool = true, kwargs...)
         return (sites = S, species = L, rotation = Matrix{Float64}(I, K, K))
     end
     Sc = S .- mean(S; dims = 1)
-    R = Matrix(svd(Sc).V)                   # K×K right singular vectors (principal axes)
+    # With fewer sites than axes (n < K) the thin SVD returns a K×n V, which would drop
+    # K - n axes and break `sites * species' == S * L'`, so take the full SVD there. For
+    # n >= K the thin V is already K×K, and the full SVD would also build an n×n matrix.
+    R = Matrix(svd(Sc; full = size(Sc, 1) < K).V)   # K×K right singular vectors (principal axes)
     return (sites = S * R, species = L * R, rotation = R)
 end
 
@@ -85,8 +94,10 @@ like. Returns a `NamedTuple` with fields:
                      `axis_prop = s.^2 ./ sum(s.^2)`). These are the "% variance per
                      axis" figures conventionally printed on ordination-axis labels.
 
-`Y` (the `p×n` response matrix) must match what was passed to the fitting call — the
-fit does not store the data. With `rotate=true` (default) the canonical PRINCIPAL
+`Y` is the `p×n` response matrix; the fit does not store the data. Its traits (rows) must be
+those of the fit; another number of sites (columns) is accepted and gives the coordinates of
+the sites in `Y`, as described for [`ordination`](@ref). An argument that varies by site must
+have the sites of `Y`. With `rotate=true` (default) the canonical PRINCIPAL
 rotation is applied (see [`ordination`](@ref)); other keywords (`X`, `N`, ...) are
 forwarded to `ordination`.
 
@@ -132,6 +143,9 @@ function ordiplot(fit, Y; rotate::Bool = true, biplot::Bool = true,
     # centred site scores (the "% variance per axis" shown on ordination plots).
     Sc = S .- mean(S; dims = 1)
     s = svd(Sc).S
+    # With fewer sites than axes (n < K) the SVD has only n singular values; the
+    # remaining K - n axes carry no site variance, so pad with zeros to length K.
+    s = vcat(s, zeros(K - length(s)))
     tot = sum(abs2, s)
     axis_prop = tot > 0 ? (s .^ 2) ./ tot : fill(1.0 / K, K)
 
