@@ -84,7 +84,7 @@ end
     wide = permutedims(Y)
     wv = [0.4 + 0.1 * s for s in 1:n]
     wrapped = gllvm_tmb_wide(wide; d = 1, weights = wv)
-    c = max(1e-3 * std(vec(wide)), 1e-6)
+    c = max(1e-3 * minimum(std(col) for col in eachcol(wide)), 1e-6)
     direct = fit_gaussian_pervar_gllvm(Y; K = 1, fixed_residual_sd = c, weights = wv)
     @test wrapped.loglik == direct.loglik
     @test wrapped.β == direct.β
