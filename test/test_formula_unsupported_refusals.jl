@@ -40,4 +40,24 @@ using GLLVModels, Test, Random, Distributions, StatsModels
         @test err isa ArgumentError
         @test occursin("scale", err.msg) && occursin("compute the transformed column", err.msg)
     end
+
+    @testset "function term inside an interaction" begin
+        x2 = x1 .+ 5.0; x3 = randn(rng, n); st = (x1 = x1, x2 = x2, x3 = x3)
+        for f in (@formula(y ~ 1 + (scale(x1) & x2)), @formula(y ~ 1 + (x2 & scale(x1))),
+                  @formula(y ~ 1 + (scale(x1) & x2 & x3)), @formula(y ~ 1 + (x3 & x2 & scale(x1))))
+            err = msg(() -> gllvm(f, Yg, st; K = 1))
+            @test err isa ArgumentError
+            @test occursin("scale", err.msg) && occursin("compute the transformed column", err.msg)
+        end
+        # the per-trait-variance route and a term nested in another function name it too
+        for (f, kw) in ((@formula(y ~ 1 + scale(x1)), (pervar = true,)),
+                        (@formula(y ~ 1 + (scale(x1) & x2)), (pervar = true,)),
+                        (@formula(y ~ 1 + abs(scale(x1))), NamedTuple()))
+            err = msg(() -> gllvm(f, Yg, st; K = 1, kw...))
+            @test err isa ArgumentError
+            @test occursin("scale", err.msg) && occursin("compute the transformed column", err.msg)
+        end
+        # a supported function term inside an interaction still fits
+        @test gllvm(@formula(y ~ 1 + (log(x2) & x3)), Yg, st; K = 1) isa GLLVModels.AnyGllvmFit
+    end
 end

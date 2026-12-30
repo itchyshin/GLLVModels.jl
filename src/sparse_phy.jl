@@ -45,7 +45,7 @@ Fields
 ------
 * `n_leaves::Int`               – number of tip species (p).
 * `n_total::Int`                – 2p − 1, leaves + internal ancestor nodes.
-* `Q_topology::SparseMatrixCSC` – (n_total × n_total) topology contribution
+* `Q_topology::SparseMatrixCSC` – (`n_total` × `n_total`) topology contribution
   to the sparse precision. The actual phylogenetic precision is
   `Q_topology / σ²_phy`. About 8p non-zeros.
 * `leaf_indices::Vector{Int}`   – maps a leaf k ∈ 1:p to its row/col in the
@@ -285,7 +285,7 @@ Keyword arguments
   common root-to-tip height, mirroring `phylo-tree-precision.R:140-146`;
   raises `GJL-GATE-PHYLO-NONULTRAMETRIC` otherwise) and rescales
   `Q_topology` to the unit-height correlation form R's fit path always
-  uses. σ²_phy fitted under `correlation = true` is `height` times the
+  uses. `σ²_phy` fitted under `correlation = true` is `height` times the
   σ²_phy fitted under `correlation = false` for the same actual model —
   the estimand differs, not the log-likelihood. Default `false` keeps
   every existing native caller's behaviour bit-identical.
@@ -341,6 +341,9 @@ function augmented_phy(newick::AbstractString; correlation::Bool = false)
             error("tree is not binary (an internal node has $(n_children[i]) " *
                   "children; every internal node must have exactly two)")
     end
+    p >= 2 ||
+        throw(ArgumentError("augmented_phy: the tree must have at least two tips; " *
+                            "got $p tip$(p == 1 ? "" : "s")"))
     _check_unique_tip_names(leaf_names)
 
     perm = Vector{Int}(undef, n_total)   # perm[new_idx] = old_idx
@@ -402,9 +405,14 @@ end
              root_index::Integer = -1, correlation::Bool = false) :: AugmentedPhy{Float64}
 
 Convenience constructor: build an `AugmentedPhy` from a list of edges
-`(parent_id, child_id, branch_length)` with integer node ids 1..n_total
-(leaves first, internals last is the recommended convention but not
-required).
+`(parent_id, child_id, branch_length)` with integer node ids `1:n_total`.
+
+Tips are the nodes that never appear as a parent (nodes with no children),
+sorted by ascending node id. Leaves-first numbering (tips `1:n_leaves`,
+internals after) is recommended and then `leaf_indices == 1:n_leaves`, but
+it is not required. `leaf_names`, when given, must have length `n_leaves`
+and line up with that sorted tip order. The default name of each tip is
+`L` followed by its node id, so a leaves-first tree is still `L1` … `Lp`.
 
 If `root_index < 0` it is auto-detected as the unique node that is not a
 child in any edge.
@@ -450,9 +458,22 @@ function make_phy(edges::AbstractVector, n_leaves::Integer;
         push!(I, c_i); push!(J, p_i); push!(V, -inv_b)
     end
     Q = sparse(I, J, V, n_total, n_total)
-    leaf_idx = collect(1:n_leaves)        # convention: leaves are 1:p
+    # Tips are nodes with no children. Ascending node id keeps `1:n_leaves`
+    # when the caller already numbered leaves first.
+    is_parent = falses(n_total)
+    for (p_i, _, _) in edges
+        is_parent[p_i] = true
+    end
+    leaf_idx = sort!(findall(.!is_parent))
+    length(leaf_idx) == n_leaves ||
+        error("edge list has $(length(leaf_idx)) tips (nodes with no children) " *
+              "but n_leaves = $n_leaves")
+    if leaf_names !== nothing && length(leaf_names) != n_leaves
+        error("leaf_names has length $(length(leaf_names)); expected $n_leaves " *
+              "(one name per derived tip, in ascending node-id order)")
+    end
     names = leaf_names === nothing ?
-        ["L$(t)" for t in 1:n_leaves] : collect(String.(leaf_names))
+        ["L$(id)" for id in leaf_idx] : collect(String.(leaf_names))
     raw = AugmentedPhy{Float64}(n_leaves, n_total, Q, leaf_idx, names,
                                 branch_lengths, Int(root_index))
     return _apply_phy_correlation(raw; correlation = correlation)
@@ -475,6 +496,8 @@ function sigma_phy_dense(phy::AugmentedPhy; σ²_phy::Real = 1.0)
     keep = setdiff(1:phy.n_total, [phy.root_index])
     Q_cond = Matrix(phy.Q_topology[keep, keep])
     Σ_full = inv(Symmetric(Q_cond))
+    # Row order follows `phy.leaf_indices` (for `make_phy`: childless nodes,
+    # sorted by node id), not a hardcoded `1:n_leaves` slice of `Q`.
     leaf_pos = [findfirst(==(phy.leaf_indices[t]), keep) for t in 1:p]
     return σ²_phy .* Σ_full[leaf_pos, leaf_pos]
 end

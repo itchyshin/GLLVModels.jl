@@ -1,0 +1,1 @@
+- **`select_lv`: `weights` raises an `ArgumentError` at once (refs #2043).** It used to fit K = 1 and then stop with the `aic` error for weighted fits, which does not say what to change. The message now says that weights are not supported when `select_lv` chooses K, and to call `fit_gllvm` with a chosen `K` instead.

@@ -18,10 +18,17 @@
 
 using LinearAlgebra
 
+# Second moments (`y * y'`, `y .^ 2`) of an integer matrix are evaluated in
+# `eltype(y)`, so a narrow integer type wraps around without an error:
+# `Int8(100) * Int8(100) == 16`. Integer responses are therefore widened to
+# Float64 before any moment is taken. Other element types pass through unchanged.
+_float_moment_input(y::AbstractMatrix) = y
+_float_moment_input(y::AbstractMatrix{<:Integer}) = Matrix{Float64}(y)
+
 """
     ppca_init(y::AbstractMatrix, K::Integer; lower_tri::Bool = true) -> (Λ, σ_eps)
 
-Closed-form PPCA initialisation. `y` is (p, n_sites). Returns `Λ` (p × K)
+Closed-form PPCA initialisation. `y` is (p, `n_sites`). Returns `Λ` (p × K)
 and `σ_eps` (positive scalar).
 
 Implements the maximum-likelihood estimator of Tipping & Bishop (1999,
@@ -29,10 +36,10 @@ eqs. 8-11) for the model `y ~ N(0, Λ Λ' + σ² I)`. Let S = y y' / n,
 with eigendecomposition S = U Λ_S U' and eigenvalues sorted in
 descending order. Then
 
-  σ̂² = (1/(p - K)) Σ_{k=K+1}^p Λ_S[k]
-  Λ̂  = U_K (Λ_S[1:K] - σ̂² I)^{1/2}
+  σ̂² = (1/(p - K)) `Σ_{k=K+1}^p Λ_S[k]`
+  Λ̂  = `U_K (Λ_S[1:K] - σ̂² I)^{1/2}`
 
-where U_K is the leading p × K block of U. Negative residual eigenvalues
+where `U_K` is the leading p × K block of U. Negative residual eigenvalues
 (Λ_S[k] < σ̂² for k ≤ K) are floored at zero, matching the standard
 PPCA convention.
 
@@ -48,6 +55,7 @@ function ppca_init(y::AbstractMatrix, K::Integer; lower_tri::Bool = true)
     p, n = size(y)
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1"))
     K < p || throw(ArgumentError("PPCA requires K < p; got K=$K, p=$p"))
+    y = _float_moment_input(y)
 
     # Sample covariance (ML estimator uses n, not n - 1)
     S = (y * y') ./ n              # p × p

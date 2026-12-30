@@ -43,6 +43,12 @@ _default_hessian(::TweedieED, ::LogLink) = :observed
 _glm_obs_weight(f::TweedieED, μ, n, me, y, link::LogLink, η) =
     μ^(1.0 - f.p) * ((2.0 - f.p) * μ + (f.p - 1.0) * y) / f.φ
 
+# Largest number of terms summed on either side of the mode term. The number needed grows
+# like sqrt(j) with j the index of the largest term, so a fixed 5000 cut the sum short at
+# small φ and the density came out too low (refs #1177). Below φ of about 1e-9 the upper
+# bound of 400000 still cuts it. Shared with the ForwardDiff copy in aghq_tweedie.jl.
+_tweedie_series_cap(j::Integer) = clamp(ceil(Int, 10 * sqrt(float(j)) + 100), 5000, 400_000)
+
 # log a(y, φ, p): the μ-free Dunn–Smyth normalising series (1 < p < 2, y > 0).
 #   α = (2-p)/(1-p)  (α < 0 here)
 #   logW_j = j·[ -α·log y + α·log(p-1) - (1-α)·log φ - log(2-p) ]
@@ -78,7 +84,7 @@ function _tweedie_logA(y::Float64, φ::Float64, p::Float64)
         end
     end
     drop = 37.0
-    cap = 5000
+    cap = _tweedie_series_cap(j0)
     s = 1.0                                # sum of exp(logW_j - w0), mode term = 1
     j = j0 + 1
     while j <= j0 + cap
@@ -97,6 +103,13 @@ function _tweedie_logA(y::Float64, φ::Float64, p::Float64)
     return -log(y) + w0 + log(s)
 end
 
+# The normalising series `_tweedie_logA` is written for Float64. `float(y)` keeps a
+# Float32 or BigFloat as it is, so a Float32 response reached that helper and raised a
+# MethodError, which the fitters' guard turned into loglik = -Inf. Plain real numbers
+# are therefore taken to Float64; anything else (a dual number in μ) is left alone.
+_tweedie_f64(x::Union{AbstractFloat, Integer, Rational, AbstractIrrational}) = Float64(x)
+_tweedie_f64(x::Real) = float(x)
+
 """
     tweedie_logpdf(y, μ, φ, p) -> Float64
 
@@ -106,7 +119,7 @@ and `Var = φ μ^p`. Handles the exact point mass at `y = 0` and the positive
 continuous part (the latter via the μ-free normalising series `log a(y,φ,p)`).
 """
 function tweedie_logpdf(y::Real, μ::Real, φ::Real, p::Real)
-    y = float(y); μ = float(μ); φ = float(φ); p = float(p)
+    y = _tweedie_f64(y); μ = _tweedie_f64(μ); φ = _tweedie_f64(φ); p = _tweedie_f64(p)
     μ = max(μ, 1e-12)
     if y == 0.0
         # series term is 0, log a(0) = 0
@@ -123,9 +136,9 @@ _glm_logpdf(f::TweedieED, μ, n, y) = tweedie_logpdf(y, μ, f.φ, f.p)
     tweedie_cdf(y, μ, φ, p) -> Float64
 
 Tweedie (compound Poisson–Gamma, `1 < p < 2`) CDF `P(Y ≤ y)` for `y ≥ 0`: the exact
-atom `P(Y = 0) = exp(−μ^{2−p}/(φ(2−p)))` plus, for `y > 0`, the integral of the
-positive continuous density (`exp(tweedie_logpdf)`) over `(0, y]` by composite
-Simpson quadrature. Used by the Dunn–Smyth residual.
+atom `P(Y = 0) = exp(−μ^{2−p}/(φ(2−p)))` plus, for `y > 0`, the positive-part mass
+`P(0 < Y ≤ y)` from the compound Poisson–Gamma representation (a Poisson-weighted sum
+of Gamma CDFs). Used by the Dunn–Smyth residual.
 """
 function tweedie_cdf(y::Real, μ::Real, φ::Real, p::Real)
     y = float(y); μ = float(μ); φ = float(φ); p = float(p)
@@ -134,20 +147,65 @@ function tweedie_cdf(y::Real, μ::Real, φ::Real, p::Real)
     return clamp(F0 + _tweedie_cdf_pos(y, μ, φ, p), 0.0, 1.0)
 end
 
-# Integral of the positive-part Tweedie density over (0, y] by composite Simpson's
-# rule (the density is smooth and bounded on (0, y]; the `m`-point grid is ample for
-# the residual PIT). The 0 endpoint is finite (the density → 0 there) but evaluated
-# at a tiny ε to avoid log(0).
+# Positive-part mass P(0 < Y ≤ y). A Tweedie variable with 1 < p < 2 is a Poisson(λ) sum
+# of independent Gamma(shape a, scale γ) jumps,
+#   λ = μ^(2−p) / (φ (2−p)),   a = (2−p)/(p−1),   γ = φ (p−1) μ^(p−1)      (λ a γ = μ),
+# so  P(0 < Y ≤ y) = Σ_{N ≥ 1} Poisson(N; λ) · P(Gamma(N a, γ) ≤ y).
+# The summand has a single peak in N: climb to it from a guess, then add terms on both
+# sides until they are exp(−45) of the peak. Every term is a probability, so nothing
+# cancels and nothing depends on a grid in y.
+#
+# This replaces a 200-point composite Simpson rule over (0, y]. That rule was wrong
+# whenever the density was narrow against the grid step y/200 (it returned 1.4e-6 at
+# y = 1000, μ = 1, φ = 0.1, p = 1.5, where the CDF is 1 to 14 digits) and whenever
+# p > 1.5, where the jump shape a is below 1 and the density is unbounded at 0 (0.093
+# at y = 0.02, μ = 3, φ = 1, p = 1.6, where the CDF is 0.0272).
 function _tweedie_cdf_pos(y::Float64, μ::Float64, φ::Float64, p::Float64)
-    m = 200                                   # even → m+1 grid points
-    h = y / m
-    ε = 1e-12 * y
-    f(t) = exp(tweedie_logpdf(max(t, ε), μ, φ, p))
-    s = f(0.0) + f(y)
-    @inbounds for i in 1:(m - 1)
-        s += (isodd(i) ? 4.0 : 2.0) * f(i * h)
+    μ = max(μ, 1e-12)                          # as in `tweedie_logpdf`
+    λ = μ^(2.0 - p) / (φ * (2.0 - p))
+    a = (2.0 - p) / (p - 1.0)
+    x = y / (φ * (p - 1.0) * μ^(p - 1.0))      # y on the unit-scale Gamma axis
+    (isfinite(λ) && λ > 0 && x > 0) || return 0.0
+    logλ = log(λ)
+    @inline logterm(N) = N * logλ - λ - loggamma(N + 1.0) + logcdf(Gamma(N * a, 1.0), x)
+
+    # Start near the smaller of the Poisson mode and the largest N whose Gamma mean is
+    # below y, then climb to the peak of the summand.
+    N0 = max(1, round(Int, min(λ, x / a, 1.0e15)))
+    w0 = logterm(N0)
+    while true
+        wu = logterm(N0 + 1)
+        if wu > w0
+            N0 += 1; w0 = wu
+        elseif N0 > 1
+            wd = logterm(N0 - 1)
+            if wd > w0
+                N0 -= 1; w0 = wd
+            else
+                break
+            end
+        else
+            break
+        end
     end
-    return s * h / 3.0
+    isfinite(w0) || return 0.0                 # every term underflows: no mass below y
+    drop = 45.0
+    s = 1.0                                    # Σ exp(logterm − w0), peak term = 1
+    N = N0 + 1
+    while true
+        d = logterm(N) - w0
+        d > -drop || break                     # also stops on a NaN term
+        s += exp(d)
+        N += 1
+    end
+    N = N0 - 1
+    while N >= 1
+        d = logterm(N) - w0
+        d > -drop || break
+        s += exp(d)
+        N -= 1
+    end
+    return min(exp(w0) * s, 1.0)
 end
 
 """
@@ -252,7 +310,8 @@ end
 Result of [`fit_tweedie_gllvm`](@ref): intercepts `β` (length p), loadings `Λ`
 (p×K), the estimated dispersion `φ` and power `p ∈ (1,2)` (`Var = φ μ^p`), the
 `link`, the maximised Laplace `loglik`, the optimiser `converged` flag, and
-`iterations`.
+`iterations`. `offset` is the p×n training offset the fit was made with (`nothing` when
+it had none).
 """
 struct TweedieFit
     β::Vector{Float64}
@@ -264,14 +323,19 @@ struct TweedieFit
     converged::Bool
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
+    offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
 end
+
+# Pre-offset compat tier (9 positional args): no stored training offset.
+TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian::Symbol) =
+    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian, nothing)
 
 # Positional compatibility constructor (2026-08-28): every pre-existing
 # construction site builds a default-curvature fit; the `hessian` field
 # records the objective identity so `confint`/bootstrap can rebuild THE
 # SAME objective instead of guessing (the audit's confint-consistency class).
 TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations) =
-    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, _default_hessian(TweedieED(1.0, 1.5), link))
+    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, _default_hessian(TweedieED(1.0, 1.5), link), nothing)
 
 function Base.show(io::IO, f::TweedieFit)
     pp, K = size(f.Λ)
@@ -301,7 +365,7 @@ _laplace_mode_step_weight(f::TweedieED, μ, n, me, y, link::LogLink, η) =
     max(_glm_obs_weight(f, μ, n, me, y, link, η), _glm_weight(f, μ, n, me))
 
 """
-    fit_tweedie_gllvm(Y; K, link=LogLink(), φ_init=1.0, p_init=1.5, …) -> TweedieFit
+    fit_tweedie_gllvm(Y; K, link=LogLink(), φ_init=1.0, p_init=1.5, offset=nothing, …) -> TweedieFit
 
 Fit a Tweedie GLLVM by L-BFGS over `[β; pack_lambda(Λ); log φ; ξ]` on the Laplace
 marginal (`tweedie_marginal_loglik_laplace`), jointly estimating the dispersion
@@ -319,6 +383,13 @@ relative to the objective's scale (see `_tweedie_verdict`). A fit that fails any
 of these reports `converged = false` rather than advertising a stalled,
 boundary, or unevaluable point as a maximum.
 
+`offset` is a known additive term in `η = β + offset + Λz` (for example log-exposure),
+normalised as in [`fit_gllvm`](@ref) (a scalar, a p×n matrix, a 1×n or p×1 matrix, or a
+length-p vector). `β` is the offset-free intercept, so a constant offset `c` is absorbed:
+the fit with `offset + c` has the same log-likelihood and loadings and intercepts shifted
+by `-c`. The fit keeps its training offset in `fit.offset`. `offset = nothing` is the
+fit made without one.
+
 Missing data: pass a `mask` (p×n Bool, `false` = unobserved) or simply include
 `missing` entries in `Y` — either way the masked cells are dropped from the
 marginal *and* from the warm start, so the fit depends only on the observed cells
@@ -331,12 +402,18 @@ matches TMB/`gllvmTMB`. Omitting it is exactly the default-path behaviour.
 """
 function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
         link::Link = LogLink(), φ_init::Real = 1.0, p_init::Real = 1.5, mask = nothing,
+        offset = nothing,
         hessian::Symbol = _default_hessian(TweedieED(1.0, 1.5), link),
         β_init = nothing, Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_tweedie_gllvm")
     _check_response_support(:nonneg_real, Y, _resolve_obs_mask(mask, Y); caller = "fit_tweedie_gllvm")
+    _check_count_laplace_links(link, "fit_tweedie_gllvm", "Tweedie";
+        allow_identity = true, allow_inverse = true)
     p_sp, n = size(Y)
+    offset = _normalize_offset(offset, p_sp, n; Y = Y, mask = mask,
+                               caller = "fit_tweedie_gllvm")
     rr = rr_theta_len(p_sp, K)
     hessian in (:fisher, :observed) || throw(ArgumentError(
         "fit_tweedie_gllvm: hessian must be :fisher or :observed; got :$hessian"))
@@ -347,9 +424,10 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
     Yc = float.(_sanitize_unobserved(Y, msk, 0))
 
     Zemp = log.(Yc .+ _tweedie_log_offset(Yc, msk))
+    offset === nothing || (Zemp .-= offset)           # offset (η = β + offset + Λz)
     _mask_warmstart!(Zemp, msk)
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
-         _rescue_beta_init(collect(float.(β_init)), Zemp, nothing; mask = msk,
+         _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = msk,
                            guarded = _eta_cap_guarded(link), caller = "fit_tweedie_gllvm")   # #874
     Λ0 = if Λ_init === nothing
         Zc = Zemp .- β0
@@ -363,8 +441,13 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
-    logφ0 = log(float(φ_init))
-    ξ0 = log((float(p_init) - 1.0) / (2.0 - float(p_init)))   # logit(p_init - 1)
+    _check_dispersion_init(φ_init, "φ_init", "fit_tweedie_gllvm")
+    _check_dispersion_init(p_init, "p_init", "fit_tweedie_gllvm"; lo = 1.0, hi = 2.0)
+    # Float64 start: a BigFloat or BigInt `φ_init` / `p_init` made the whole parameter vector
+    # BigFloat, every objective call then failed into the penalty, and the fit came back
+    # `converged = true` at the penalty value.
+    logφ0 = Float64(log(float(φ_init)))
+    ξ0 = Float64(log((float(p_init) - 1.0) / (2.0 - float(p_init))))   # logit(p_init - 1)
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0, ξ0)
     function negll(θ)
@@ -373,14 +456,15 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
         φ = exp(θ[p_sp + rr + 1])
         ξ = θ[p_sp + rr + 2]
         pw = 1.0 + 1.0 / (1.0 + exp(-ξ))
-        _eta_cap_guarded(link) && _eta_above_clamp(β, nothing; mask = msk) &&
+        _eta_cap_guarded(link) && _eta_above_clamp(β, offset; mask = msk) &&
             return _TWEEDIE_FAIL_PENALTY   # #869: η-clamp plateau
         v = try
             -tweedie_marginal_loglik_laplace(Yc, Λ, β, φ, pw;
                                              hessian = hessian,
-                                             mask = msk, link = link,
+                                             mask = msk, link = link, offset = offset,
                                              maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return _TWEEDIE_FAIL_PENALTY
         end
         return isfinite(v) ? v : _TWEEDIE_FAIL_PENALTY
@@ -404,6 +488,7 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
         @warn "fit_tweedie_gllvm: the power ran to the boundary of (1, 2) \
                (p̂ = $(p̂), φ̂ = $(φ̂)); the fit is flagged as not converged."
     end
-    conv = _eta_cap_verdict(conv, link, β̂, nothing; mask = msk, caller = "fit_tweedie_gllvm")
-    return TweedieFit(β̂, Λ̂, φ̂, p̂, link, loglik, conv, Optim.iterations(res), hessian)
+    conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_tweedie_gllvm")
+    return TweedieFit(β̂, Λ̂, φ̂, p̂, link, loglik, conv, Optim.iterations(res), hessian,
+                      _stored_offset(offset))
 end

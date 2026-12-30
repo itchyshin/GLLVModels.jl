@@ -5,9 +5,10 @@
 #   y[t,s] ~ family(link⁻¹(η[t,s])),  η[t,s] = β_t + b_x x_s + (Λ z_s)_t,  z_s ~ N(0,I_K)
 # Supported families: Poisson/log and Binomial/logit (canonical, where the Fisher and
 # observed Hessian weights coincide), plus the dispersion families NegativeBinomial/log,
-# Gamma/log, and Beta/logit (Track T2). For the dispersion families the implicit step
-# uses the OBSERVED Hessian weight W_obs = −∂s/∂η while the log-det uses the Fisher
-# weight W_F — exactly the split in src/laplace_grad.jl.
+# Gamma/log, and Beta/logit (Track T2). The mode, the implicit step, and the Laplace
+# log-det all use the OBSERVED weight W_obs = −∂²ℓ/∂η². TMB's Laplace differentiates
+# the coded joint negative log-density, so the determinant is the observed Hessian
+# H_obs = P + B' W_obs B, not the Fisher information. Canonical links have W_obs == W_F.
 #
 # Per site:
 #   • x_s OBSERVED  — fold b_x x_s into the offset, Laplace over z (reuse the primal
@@ -17,9 +18,8 @@
 #       with the rank-1 bordered Hessian
 #         H = [ Λ'WΛ+I        b_x Λ'W ;
 #               b_x (Λ'W)'  b_x²Σ_t W_t + 1/σ_x² ],
-#       built with W_obs for the (z,x) mode + implicit step and with W_F for the
-#       marginal's log-det,
-#       marginal  ℓ(ẑ,x̂) − ½ẑ'ẑ − ½(x̂−μ_x)²/σ_x² − ½log σ_x² − ½logdet(H_F).
+#       built with W_obs for the (z,x) mode, the implicit step, and the log-det,
+#       marginal  ℓ(ẑ,x̂) − ½ẑ'ẑ − ½(x̂−μ_x)²/σ_x² − ½log σ_x² − ½logdet(H_obs).
 #       (The (2π) constants cancel as in the K-dim code; limits to the observed-
 #       at-μ_x value as σ_x→0. Verified vs 2-D Gauss–Hermite quadrature.)
 #
@@ -31,12 +31,12 @@
 using LinearAlgebra
 
 # AD-friendly (μ, score, observed Hessian weight, Fisher weight) for each family.
-# The bordered (z, x) Newton mode and the implicit dẑ/dθ step use the OBSERVED
-# weight W_obs (= −∂s/∂η), the only correct Hessian off the canonical link; the
-# log-det term uses the Fisher weight W_F (matching the standalone marginal's
-# logdet). For the canonical families the two coincide (W_obs == W_F), so this
-# generalises the earlier `_xs_glm` returning a single weight. See laplace_grad.jl
-# for the same observed-weight / Fisher-weight split (issue #65, NB/Gamma/Beta).
+# The bordered (z, x) Newton mode, the implicit dẑ/dθ step, and the marginal
+# log-det all use W_obs (= −∂²ℓ/∂η²). The Fisher weight is still returned for
+# diagnostics; it is not the Laplace determinant. Canonical links have
+# W_obs == W_F. Beta's observed weight in the log-det is the dual-aware analytic
+# curvature (`_xs_observed_logdet_weight`); the third slot stays the primal
+# Newton weight.
 _xs_glm(::Poisson, ::LogLink, η, n, y) = (μ = exp.(η); W = μ; (μ, y .- μ, W, W))
 function _xs_glm(::Binomial, ::LogitLink, η, n, y)
     μ = 1 ./ (1 .+ exp.(-η))
@@ -61,9 +61,10 @@ function _xs_glm(f::Gamma, ::LogLink, η, n, y)
     WF = fill(α, length(μ))
     return (μ, s, Wobs, WF)
 end
-# Beta (logit, precision φ): Ferrari & Cribari-Neto score; W_obs = −∂s/∂η via a 1-D
-# AD-derivative of the scalar score (digamma/trigamma terms, exact, low-risk); the
-# log-det uses the Fisher weight φ²[ψ′(μφ)+ψ′((1−μ)φ)] me². (Mirrors laplace_grad.jl.)
+# Beta (logit, precision φ): Ferrari & Cribari-Neto score. The Newton weight is a
+# primal 1-D derivative of the scalar score (the bracket vanishes at the mode).
+# The log-det uses the dual-aware observed curvature
+# φ²ν me² − φ(y*−μ*) me (1−2μ), the same expression as laplace_grad.jl.
 _beta_xs_score_scalar(η, φ, y) = begin
     μ = 1 / (1 + exp(-η)); me = μ * (1 - μ)
     ystar = log(y) - log1p(-y)
@@ -78,7 +79,11 @@ function _xs_glm(f::Beta, ::LogitLink, η, n, y)
     μstar = digamma.(μ .* φ) .- digamma.((1 .- μ) .* φ)
     s = φ .* (ystar .- μstar) .* me
     ηv = ForwardDiff.value.(η); φv = ForwardDiff.value(φ)
-    Wobs = [-ForwardDiff.derivative(η_ -> _beta_xs_score_scalar(η_, φv, y[t]), ηv[t]) for t in eachindex(y)]
+    # A Hessian brings nested duals. There a weight with one level stripped gives wrong second
+    # derivatives, so it keeps both. Values and gradients use the primal weight, as before.
+    Wobs = promote_type(eltype(ηv), typeof(φv)) <: ForwardDiff.Dual ?
+        _xs_observed_logdet_weight(f, LogitLink(), η, n, y, nothing) :
+        [-ForwardDiff.derivative(η_ -> _beta_xs_score_scalar(η_, φv, y[t]), ηv[t]) for t in eachindex(y)]
     νF = trigamma.(μ .* φ) .+ trigamma.((1 .- μ) .* φ)
     WF = φ .^ 2 .* νF .* me .^ 2
     return (μ, s, Wobs, WF)
@@ -117,12 +122,148 @@ _mi_primal_family(f::Gamma) = Gamma(ForwardDiff.value(f.α), 1.0; check_args = f
 _mi_primal_family(f::Beta) = Beta(ForwardDiff.value(f.α), 1.0; check_args = false)
 _mi_primal_family(f) = f
 
-# Primal augmented (z, x) Newton mode (Float64; called on primal parameter values).
+# Step length for one augmented Newton step. `η0` is the linear predictor at the current
+# point (before the clamp), `dη` the change the full step makes in it, and `logpost(t)` the
+# log-posterior at the point a step of length `t` reaches.
+#
+# The full step is kept whenever it stays inside the η clamp, so an ordinary solve takes
+# the same iterates as before. A step that leaves the clamp is an overshoot (a site far
+# above its mean at z = 0 asks for a step of several hundred): every η is then evaluated
+# at the clamp, where the next steps are all about -1 in η, and 100 iterations cannot walk
+# back. Such a step is halved until it is inside the clamp and does not lower the
+# log-posterior. If the current point is already outside the clamp, or no shorter step
+# qualifies, the full step is taken as before.
+function _mi_newton_step(η0::AbstractVector, dη::AbstractVector, logpost)
+    inside(η) = all(e -> abs(e) <= _ETA_CLAMP, η)
+    (inside(η0 .+ dη) || !inside(η0)) && return 1.0
+    q0 = logpost(0.0)
+    step = 1.0
+    for _ in 1:60
+        step /= 2
+        inside(η0 .+ step .* dη) || continue
+        q1 = logpost(step)
+        isfinite(q1) && (!isfinite(q0) || q1 >= q0) && return step
+    end
+    return 1.0
+end
+
+# A Hessian built from non-negative weights is positive definite; Beta's observed weight can
+# be negative, and then it need not be.
+_mi_isposdef(H) = all(isfinite, H) && issuccess(cholesky(Symmetric(H); check = false))
+
+# Second search for the joint mode of u = (z, x_missing), shared by `_mode_xs` and
+# `_mode_mi`. They call it only when a negative observed weight was met and the plain Newton
+# search did not end at a point with a positive definite Hessian: for Beta that search can
+# stop at a saddle, or cycle. Sites it solves never come here, so their modes are unchanged
+# bit for bit, and families whose weights cannot be negative never come here at all.
+#
+# η = η0 + D u, u ~ N(m, P⁻¹). The step uses the observed Hessian where that is positive
+# definite. Elsewhere the Fisher weight replaces each weight that is not positive, so the
+# step is an ascent direction. Every step is halved until the log-posterior does not fall.
+# Only a point with a positive definite Hessian ends the search:
+# near a stationary point that is no maximum, the step follows the direction of negative
+# curvature instead. The mode found is a local one, as in the first search. The search starts
+# at the prior mean `m`; `_mi_beta_restarts` passes other starts as `u0`.
+function _mi_mode_rescue(family, y, n, D::AbstractMatrix, η0::AbstractVector, link,
+                         m::AbstractVector, P::AbstractMatrix;
+                         maxiter::Integer = 200, tol::Real = 1e-9, u0::AbstractVector = m)
+    logpost(u) = begin
+        μ = first(_xs_glm(family, link, _clamp_eta.(η0 .+ D * u), n, y))
+        _xs_logker_sum(family, μ, n, y) - 0.5 * dot(u .- m, P * (u .- m))
+    end
+    u = u0
+    q0 = logpost(u)
+    isfinite(q0) || return u
+    for _ in 1:maxiter
+        _, s, Wobs, WF = _xs_glm(family, link, _clamp_eta.(η0 .+ D * u), n, y)
+        g = D' * s .- P * (u .- m)
+        H = D' * (Wobs .* D) .+ P
+        (all(isfinite, H) && all(isfinite, g)) || break
+        pd = _mi_isposdef(H)
+        Hstep = pd ? H : D' * (ifelse.(Wobs .> 0, Wobs, WF) .* D) .+ P
+        Δ = _safe_solve(Hstep, g)
+        (Δ === nothing || !all(isfinite, Δ)) && break
+        if !pd && maximum(abs, Δ) < 1e-3
+            v = eigen(Symmetric(ForwardDiff.value.(H))).vectors[:, 1]
+            Δ = dot(v, g) < 0 ? -v : v
+        end
+        slack = pd ? 1e-12 * (1 + abs(q0)) : zero(q0)   # rounding must not reject the last steps
+        step = 1.0
+        accepted = false
+        for _ in 1:60
+            ut = u .+ step .* Δ
+            q1 = logpost(ut)
+            if isfinite(q1) && q1 >= q0 - slack
+                u, q0 = ut, q1
+                accepted = true
+                break
+            end
+            step /= 2
+        end
+        accepted || break
+        pd && maximum(abs, Δ) < tol && break
+    end
+    return u
+end
+
+# Further searches on a Beta site where the first one met a negative observed weight (refs
+# #2103). The log-posterior of such a site can have two modes, and the one the first search ends
+# at can be the lower. `u` is the first result. The starts are ±2 prior standard deviations along
+# each coordinate of u = (z, x_missing), for a mode that differs mainly in one of them, and the
+# two opposite corners, for a mode where all of them move together. They go straight to the damped
+# search above, because plain Newton steps can cycle where a weight is negative.
+# A new point is kept only when it is a proper mode with a log-posterior higher by more than
+# rounding, so a site with one mode keeps `u` to the last bit.
+# A line-search step of the fit can reach a predictor variance so small or so large that `P` is not
+# finite or not positive definite. `u` is then returned as it is, and so is a `u` whose
+# log-posterior is not finite: the site value is not finite there and the optimiser steps back.
+function _mi_beta_restarts(family, y, n, D::AbstractMatrix, η0::AbstractVector, link,
+                           m::AbstractVector, P::AbstractMatrix, u::AbstractVector)
+    function logpost_and_pd(v)
+        μ, _, Wobs, _ = _xs_glm(family, link, _clamp_eta.(η0 .+ D * v), n, y)
+        lp = _xs_logker_sum(family, μ, n, y) - 0.5 * dot(v .- m, P * (v .- m))
+        return lp, isfinite(lp) && _mi_isposdef(D' * (Wobs .* D) .+ P)
+    end
+    _mi_isposdef(P) || return u
+    q, pd = logpost_and_pd(u)
+    sd = sqrt.(diag(inv(cholesky(Symmetric(P)))))
+    (isfinite(q) && all(isfinite, sd)) || return u
+    d = length(m)
+    starts = [m .+ s .* sd .* (1:d .== i) for i in 1:d for s in (-2, 2)]
+    d > 1 && push!(starts, m .- 2 .* sd, m .+ 2 .* sd)
+    for u0 in starts
+        v = _mi_mode_rescue(family, y, n, D, η0, link, m, P; u0 = u0)
+        qv, pdv = logpost_and_pd(v)
+        if pdv && (!pd || qv > q + 1e-10 * (1 + abs(q)))
+            u, q, pd = v, qv, true
+        end
+    end
+    return u
+end
+
+# Primal augmented (z, x) Newton mode (Float64; called on primal parameter values). A Beta site
+# where this search meets a negative observed weight is searched again from other starts
+# (`_mi_beta_restarts`). With weights that stay positive a site costs one search, and a second
+# mode is not looked for.
 function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real;
                   maxiter::Integer = 100, tol::Real = 1e-9)
+    z, x, negative = _mode_xs_first(family, y, n, Λ, β, link, b_x, μ_x, σ_x2;
+                                    maxiter = maxiter, tol = tol)
+    (family isa Beta && negative) || return z, x
+    K = size(Λ, 2)
+    u = _mi_beta_restarts(family, y, n, hcat(Λ, fill(b_x, length(β))), β, link,
+                          vcat(zeros(K), μ_x), Matrix(Diagonal(vcat(ones(K), 1 / σ_x2))), vcat(z, x))
+    return u[1:K], u[K + 1]
+end
+
+# The search from the prior mean. Returns `(z, x, negative)`; `negative` says that a negative
+# observed weight was met on the way.
+function _mode_xs_first(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real;
+                        maxiter::Integer = 100, tol::Real = 1e-9)
     K = size(Λ, 2)
     z = zeros(K)
     x = float(μ_x)
+    negative = false      # a negative observed weight was met
     for _ in 1:maxiter
         η = _clamp_eta.(β .+ b_x * x .+ Λ * z)
         μ, s, Wobs, _ = _xs_glm(family, link, η, n, y)
@@ -133,14 +274,27 @@ function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real
         dd = b_x^2 * sum(Wobs) + 1 / σ_x2
         H = [A c; c' dd]
         rhs = vcat(gz, gx)
+        negative = negative || any(w -> w < 0, Wobs)
         (all(isfinite, H) && all(isfinite, rhs)) || break   # non-finite weights ⇒ stop
         Δ = _safe_solve(H, rhs)                              # nothing on singular/failed
         (Δ === nothing || !all(isfinite, Δ)) && break
-        z = z .+ Δ[1:K]
-        x = x + Δ[K + 1]
-        maximum(abs, Δ) < tol && break
+        Δz = Δ[1:K]; Δx = Δ[K + 1]
+        step = _mi_newton_step(β .+ b_x * x .+ Λ * z, b_x * Δx .+ Λ * Δz, t -> begin
+            zt = z .+ t .* Δz; xt = x + t * Δx
+            μt = first(_xs_glm(family, link, _clamp_eta.(β .+ b_x * xt .+ Λ * zt), n, y))
+            _xs_logker_sum(family, μt, n, y) - 0.5 * dot(zt, zt) - 0.5 * (xt - μ_x)^2 / σ_x2
+        end)
+        z = z .+ step .* Δz
+        x = x + step * Δx
+        if maximum(abs, Δ) < tol
+            (!negative || _mi_isposdef(H)) && return z, x, negative
+            break                                            # a stationary point, not a mode
+        end
     end
-    return z, x
+    negative || return z, x, false
+    u = _mi_mode_rescue(family, y, n, hcat(Λ, fill(b_x, length(β))), β, link,
+                        vcat(zeros(K), μ_x), Matrix(Diagonal(vcat(ones(K), 1 / σ_x2))))
+    return u[1:K], u[K + 1], true
 end
 
 # Safe linear solve for the differentiable (possibly Dual) augmented system: returns a
@@ -169,6 +323,77 @@ function _safe_logdet_xs(M)
     end
 end
 
+# Log-det weight. The third `_xs_glm` slot is already the dual-aware observed
+# curvature for every family except Beta, whose slot is a primal Newton weight.
+_xs_observed_logdet_weight(family, link, η, n, y, Wobs) = Wobs
+function _xs_observed_logdet_weight(f::Beta, ::LogitLink, η, _n, y, _Wobs)
+    φ = f.α
+    μ = 1 ./ (1 .+ exp.(-η))
+    me = μ .* (1 .- μ)
+    ystar = log.(y) .- log1p.(-y)
+    μstar = digamma.(μ .* φ) .- digamma.((1 .- μ) .* φ)
+    ν = trigamma.(μ .* φ) .+ trigamma.((1 .- μ) .* φ)
+    return φ .^ 2 .* ν .* me .^ 2 .- φ .* (ystar .- μstar) .* me .* (1 .- 2 .* μ)
+end
+
+# logdet of a Laplace precision assembled from observed weights `W`.
+# Nonnegative weights keep it SPD, so that path is `_safe_logdet_xs` and stays
+# bit-identical for canonical links. A negative observed weight is not clamped
+# (Student-t / Beta can be genuinely negative). If the assembled precision is
+# then not PD, return −Inf as a marker; the site value is then −Inf, as in
+# `laplace_loglik_site`, which `_xs_half_logdet` sees to.
+function _xs_laplace_logdet(H, W)
+    if any(w -> w < zero(w), W)
+        return _xs_logdet_require_pd(H)
+    end
+    return _safe_logdet_xs(H)
+end
+function _xs_logdet_require_pd(H)
+    proto = size(H, 1) == 0 ? zero(eltype(H)) : H[1, 1]
+    all(isfinite, H) || return oftype(proto, NaN)
+    F = try
+        cholesky(Symmetric(H); check = false)
+    catch
+        return oftype(proto, -Inf)
+    end
+    issuccess(F) || return oftype(proto, -Inf)
+    return try
+        logdet(F)
+    catch
+        oftype(proto, NaN)
+    end
+end
+
+# ½ logdet H as SUBTRACTED from the site log-likelihood. A precision that is not PD is
+# no Laplace mode: the term is +Inf there, so the site log-likelihood is −Inf. (Using
+# the −Inf marker itself would score that point as infinitely good.)
+function _xs_half_logdet(H, W)
+    ld = _xs_laplace_logdet(H, W)
+    return ld == -Inf ? oftype(ld, Inf) : 0.5 * ld
+end
+
+# One family marker per trait: the opt-in `disp_group` route of `fit_gllvm_mi`. Each piece
+# is the one-dispersion piece above applied trait by trait, so the marginal below is shared.
+struct _MiTraitDisp{V<:AbstractVector}
+    fams::V
+end
+_MiTraitDisp(base, disp::AbstractVector) = _MiTraitDisp([_mi_with_disp(base, d) for d in disp])
+_mi_primal_family(f::_MiTraitDisp) = _MiTraitDisp([_mi_primal_family(g) for g in f.fams])
+function _xs_glm(f::_MiTraitDisp, link, η, n, y)
+    parts = [_xs_glm(f.fams[t], link, η[t:t], n[t:t], y[t:t]) for t in eachindex(f.fams)]
+    return ntuple(i -> reduce(vcat, [q[i] for q in parts]), 4)
+end
+_xs_observed_logdet_weight(f::_MiTraitDisp, link, η, n, y, Wobs) =
+    reduce(vcat, [_xs_observed_logdet_weight(f.fams[t], link, η[t:t], n[t:t], y[t:t], Wobs[t:t])
+                  for t in eachindex(f.fams)])
+_xs_logker_sum(f::_MiTraitDisp, μ, n, y) =
+    sum(_xs_logker_sum(f.fams[t], μ[t:t], n[t:t], y[t:t]) for t in eachindex(f.fams))
+
+# Mode over z for an observed x. The per-trait form is the grouped fitters' own search.
+_mode_z_xs(family, y, n, Λ, β, link, off) = _laplace_mode(family, y, n, Λ, β, link; offset = off)
+_mode_z_xs(f::_MiTraitDisp, y, n, Λ, β, link, off) =
+    _grouped_getLV_mode(f.fams, y, n, Λ, β, link; offset = off)
+
 # Differentiable per-site marginal with the site-predictor x_s (observed or missing).
 # β, Λ, b_x, μ_x, σ_x2 may carry duals; the mode is primal (no dual leakage).
 function _site_xs_diffable(family, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
@@ -181,18 +406,19 @@ function _site_xs_diffable(family, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
     famv = _mi_primal_family(family)            # primal-dispersion family for mode solves
 
     if x_obs !== nothing
-        ẑ = _laplace_mode(famv, y, n, Λv, βv, link; offset = bxv * x_obs)
+        ẑ = _mode_z_xs(famv, y, n, Λv, βv, link, bxv * x_obs)
         off = b_x * x_obs
         η = _clamp_eta.(β .+ off .+ Λ * ẑ)
         μ, s, Wobs, _ = _xs_glm(family, link, η, n, y)
         A = Λ' * (Wobs .* Λ) + I             # observed weight ⇒ implicit dẑ/dθ
         z = ẑ .+ _safe_solve_xs(A, Λ' * s .- ẑ)
         ηz = _clamp_eta.(β .+ off .+ Λ * z)
-        μz, _, _, WFz = _xs_glm(family, link, ηz, n, y)
-        Az = Λ' * (WFz .* Λ) + I             # Fisher weight ⇒ logdet
+        μz, _, Wobsz, _ = _xs_glm(family, link, ηz, n, y)
+        Wobsz = _xs_observed_logdet_weight(family, link, ηz, n, y, Wobsz)
+        Az = Λ' * (Wobsz .* Λ) + I           # observed weight ⇒ logdet
         ℓ = _xs_logker_sum(family, μz, n, y)
         lpx = -0.5 * log(2π) - 0.5 * log(σ_x2) - 0.5 * (x_obs - μ_x)^2 / σ_x2
-        return ℓ - 0.5 * dot(z, z) - 0.5 * _safe_logdet_xs(Az) + lpx
+        return ℓ - 0.5 * dot(z, z) - _xs_half_logdet(Az, Wobsz) + lpx
     else
         ẑ, x̂ = _mode_xs(famv, y, n, Λv, βv, link, bxv, mxv, sx2v)
         η = _clamp_eta.(β .+ b_x * x̂ .+ Λ * ẑ)
@@ -207,14 +433,15 @@ function _site_xs_diffable(family, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
         z = ẑ .+ Δ[1:K]
         x = x̂ + Δ[K + 1]
         ηz = _clamp_eta.(β .+ b_x * x .+ Λ * z)
-        μz, _, _, WFz = _xs_glm(family, link, ηz, n, y)
-        Az = Λ' * (WFz .* Λ) + I             # Fisher weight ⇒ logdet
-        cz = b_x .* (Λ' * WFz)
-        ddz = b_x^2 * sum(WFz) + 1 / σ_x2
+        μz, _, Wobsz, _ = _xs_glm(family, link, ηz, n, y)
+        Wobsz = _xs_observed_logdet_weight(family, link, ηz, n, y, Wobsz)
+        Az = Λ' * (Wobsz .* Λ) + I           # observed weight ⇒ logdet
+        cz = b_x .* (Λ' * Wobsz)
+        ddz = b_x^2 * sum(Wobsz) + 1 / σ_x2
         Hz = [Az cz; cz' ddz]
         ℓ = _xs_logker_sum(family, μz, n, y)
         return ℓ - 0.5 * dot(z, z) - 0.5 * (x - μ_x)^2 / σ_x2 -
-               0.5 * log(σ_x2) - 0.5 * _safe_logdet_xs(Hz)
+               0.5 * log(σ_x2) - _xs_half_logdet(Hz, Wobsz)
     end
 end
 
@@ -222,6 +449,7 @@ _xs_supported(family, link) =
     (family isa Poisson && link isa LogLink) || (family isa Binomial && link isa LogitLink) ||
     (family isa NegativeBinomial && link isa LogLink) || (family isa Gamma && link isa LogLink) ||
     (family isa Beta && link isa LogitLink)
+_xs_supported(f::_MiTraitDisp, link) = all(g -> _xs_supported(g, link), f.fams)
 
 """
     laplace_loglik_site_xs(family, y, n, Λ, β, link; x_obs, b_x, μ_x, σ_x2) -> Float64
@@ -310,8 +538,22 @@ function _mi_init_lambda(family, Y, N, β0, K)
     return E.vectors[:, idx] .* sqrt.(max.(E.values[idx], 1e-2))'
 end
 
+# Group number of each trait for `disp_group`; `nothing` for one shared dispersion.
+function _mi_group_index(disp_group, p::Integer)
+    disp_group === :shared && return nothing
+    disp_group === :species && return collect(1:p)
+    disp_group isa AbstractVector{<:Integer} || throw(ArgumentError(
+        "fit_gllvm_mi: disp_group must be :shared, :species, or a vector of $p integers; " *
+        "got $(repr(disp_group))"))
+    length(disp_group) == p || throw(ArgumentError(
+        "fit_gllvm_mi: disp_group has length $(length(disp_group)); expected one entry for " *
+        "each of the $p traits"))
+    labels = sort(unique(disp_group))
+    return Int[findfirst(==(g), labels) for g in disp_group]
+end
+
 """
-    fit_gllvm_mi(family, Y, x; K, N=nothing, link=canonical, ...) -> NamedTuple
+    fit_gllvm_mi(family, Y, x; K, N=nothing, link=canonical, disp_group=:shared, ...) -> NamedTuple
 
 Fit a non-Gaussian GLLVM with one site-level continuous predictor `x` (length
 `n`, entries may be `missing`/`NaN`), where the missing `x_s` are integrated out
@@ -323,6 +565,24 @@ dispersion `r`/`α`/`φ` is estimated jointly). `Y` is `p × n`; `N` is the `p �
 trial-count matrix for Binomial (`ones` for the others). The predictor enters with a
 single broadcast slope `b_x` and predictor model `x ~ N(μ_x, σ_x²)`.
 
+EXPERIMENTAL: `disp_group` (families with a dispersion only). `:shared`, the default, estimates
+one dispersion. `:species` estimates one per trait, as gllvmTMB does. A vector of `p` integers
+gives traits with the same number one common dispersion. `dispersion` is then a vector in
+trait order. Poisson and Binomial have no dispersion and accept only `:shared`.
+
+With `:species`, the NB2, Gamma and Beta fits were compared with gllvmTMB: estimates, standard
+errors and log-likelihood agree within 1e-4 relative. There is one exception, by design of the
+model and not of either program. When a trait's counts are no more variable than Poisson
+counts, its NB2 size has no finite estimate: the likelihood stays flat as the size grows, and
+each program stops at its own large number. In the comparison data this is trait 1, with size
+7.9e13 here and 1.1e8 in gllvmTMB, and so also a different standard error of its logarithm;
+the two log-likelihoods differ by 3e-8. Read such a size as "Poisson". In a second NB2 data
+set, where every size is finite, all sizes and their standard errors agree.
+
+```julia
+fit_gllvm_mi(NegativeBinomial(), Y, x; K = 1, disp_group = :species)
+```
+
 Returns a NamedTuple with `β`, `Λ` (`p × K`), `b_x`, `μ_x`, `σ_x`, `dispersion`
 (`nothing` for canonical families), `logLik`, `converged`, `n_missing`. Optimised
 with L-BFGS over the AD-clean marginal.
@@ -330,18 +590,29 @@ with L-BFGS over the AD-clean marginal.
 function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
                       N::Union{Nothing,AbstractMatrix} = nothing,
                       link = _mi_canonical_link(family),
-                      g_tol::Real = 1e-8, iterations::Integer = 1000)
+                      g_tol::Real = 1e-8, iterations::Integer = 1000,
+                      disp_group = :shared)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_gllvm_mi")
     length(x) == n || throw(ArgumentError("length(x) = $(length(x)) must equal n = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
+    K ≤ p || throw(ArgumentError(
+        "fit_gllvm_mi: K must be at most the number of traits p (got K = $K, p = $p)."))
     _xs_supported(family, link) || throw(ArgumentError(
         "fit_gllvm_mi: supports Poisson()/NegativeBinomial()/Gamma() + LogLink and " *
         "Binomial()/Beta() + LogitLink."))
+    has_disp = _mi_has_dispersion(family)
+    group = _mi_group_index(disp_group, p)
+    group === nothing || has_disp || throw(ArgumentError(
+        "fit_gllvm_mi: disp_group = $(repr(disp_group)) needs a family with a dispersion " *
+        "(NegativeBinomial, Gamma or Beta); $(nameof(typeof(family))) has none"))
     Nm = N === nothing ? ones(Int, p, n) : N
     _check_family_response_support(family, Y, nothing; caller = "fit_gllvm_mi", N = Nm)
 
     isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
     any(isobs) || throw(ArgumentError("x has no observed values."))
+    _check_mi_x_values("fit_gllvm_mi", x, s -> "x[$s]")
     xo = Float64[Float64(x[i]) for i in findall(isobs)]
     μ_x0 = Statistics.mean(xo)
     σ_x0 = max(Statistics.std(xo), 1e-2)
@@ -358,9 +629,9 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
     end
     Λ0 = _mi_init_lambda(family, Y, Nm, β0, K)
 
-    has_disp = _mi_has_dispersion(family)
     base = p + p * K
-    θ0 = has_disp ? vcat(β0, vec(Λ0), 0.0, μ_x0, log(σ_x0^2), _mi_logdisp0(family)) :
+    ndisp = group === nothing ? 1 : maximum(group)
+    θ0 = has_disp ? vcat(β0, vec(Λ0), 0.0, μ_x0, log(σ_x0^2), fill(_mi_logdisp0(family), ndisp)) :
                     vcat(β0, vec(Λ0), 0.0, μ_x0, log(σ_x0^2))
     function negll(θ)
         β = θ[1:p]
@@ -368,7 +639,9 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
         bx = θ[base + 1]
         mx = θ[base + 2]
         sx2 = exp(θ[base + 3])
-        fam = has_disp ? _mi_with_disp(family, exp(θ[base + 4])) : family
+        fam = !has_disp ? family :
+              group === nothing ? _mi_with_disp(family, exp(θ[base + 4])) :
+              _MiTraitDisp(family, exp.(θ[(base + 4):end])[group])
         return -marginal_loglik_laplace_xs(fam, Y, Nm, Λ, β, link;
                                            x = x, b_x = bx, μ_x = mx, σ_x2 = sx2)
     end
@@ -386,7 +659,8 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
     b_x = θ[base + 1]
     μ_x = θ[base + 2]
     σ_x = exp(0.5 * θ[base + 3])
-    dispersion = has_disp ? exp(θ[base + 4]) : nothing
+    dispersion = !has_disp ? nothing :
+                 group === nothing ? exp(θ[base + 4]) : exp.(θ[(base + 4):end])[group]
     return (β = β, Λ = Λ, b_x = b_x, μ_x = μ_x, σ_x = σ_x, dispersion = dispersion,
             logLik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
             n_missing = count(!, isobs))

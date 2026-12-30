@@ -51,8 +51,8 @@ the `converged` flag — if it is `false`, try a different start or more
 iterations. `converged = true` alone is not the go-ahead to read the results:
 it means the optimizer stopped at a stationary point, not that it found the
 global maximum. For non-Gaussian fits with `K ≥ 2`, refit from several starts
-(`n_init` is available on the Poisson and NB2 Laplace routes; check the fitter
-docstring for other families) and keep the highest log-likelihood
+(`n_init` is available on the Poisson, NB2 and grouped Beta, Gamma, NB1 and Tweedie
+Laplace routes; check the fitter docstring for other families) and keep the highest log-likelihood
 before reading loadings or comparing AIC. Standardising responses to a common scale helps the Gaussian path.
 
 ## One species (`p = 1`) with `K ≥ 1`
