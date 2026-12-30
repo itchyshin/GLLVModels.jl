@@ -46,6 +46,8 @@ The [recorded cover example](docs/src/gllvmtmb-parity.md#paired-tab-cover)
 fits `tab` and `zi_tab` with fixed effects in R and Julia, using wide and long data.
 The [unit covariance bootstrap](docs/src/gllvmtmb-parity.md#paired-bootstrap-sigma)
 shows the Gaussian covariance, correlation and communality report.
+The [covariance figure guide](docs/src/covariance-correlation.md#draw-the-fitted-covariance)
+shows how to inspect both layouts with interval, heatmap, and ellipse views.
 The [phylogenetic profile example](docs/src/gllvmtmb-parity.md#paired-phylo-diagonal-profile)
 fits both layouts and draws the likelihood-ratio curve and interval for the
 diagonal phylogenetic share.

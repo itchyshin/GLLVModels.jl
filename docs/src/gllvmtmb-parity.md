@@ -10415,6 +10415,10 @@ an explicit vector of unit weights on complete tables. The
 [absolute loading and likelihood report](se-profile-machinery.md#formula-loading-ridge)
 describes the difference between the formula and matrix calls.
 
+The [covariance figure guide](covariance-correlation.md#draw-the-fitted-covariance)
+pairs the three plotting calls. Julia keeps access to the same plotted rows
+while providing SVG display.
+
 ### [Compare paired phylogenetic covariances](@id paired-two-psi-comparisons)
 
 Fit a Gaussian `phylo_latent(..., unique = true)` model on the

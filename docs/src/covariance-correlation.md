@@ -50,7 +50,7 @@ long = (;
     response = repeat(axes(Y, 1), size(Y, 2)),
     unit = repeat(axes(Y, 2); inner = size(Y, 1)),
 )
-fit_long = gllvm(@formula(value ~ 0), long; response = :response, unit = :unit, K)
+fit_long = gllvm(@formula(value ~ 0), long; response = :response, unit = :unit, K, keep_data = true)
 ```
 
 
@@ -75,6 +75,32 @@ environmental conditions, shared history, sampling effects, and biological
 interactions. Its sign alone is not proof of competition, facilitation, or a
 trait trade-off. Those interpretations need additional biological evidence
 and an appropriate study design.
+
+## Draw the fitted covariance
+
+Use the same plot calls after fitting either a wide or a long Gaussian
+table. The heatmap shows point estimates. The interval and confidence-eye
+views also show supplied bounds. Point estimates without displayed
+intervals remain visible.
+
+```julia
+covariance = plot_Sigma_table(fit)
+heatmap = plot_Sigma_heatmap(fit_long)
+correlations = plot_correlations(fit_long; tier = :all, style = :ellipse)
+open(io -> show(io, MIME"image/svg+xml"(), correlations), "correlations.svg", "w")
+```
+
+```r
+covariance <- plot_Sigma_table(fit)
+heatmap <- plot_Sigma_heatmap(fit_long)
+correlations <- plot_correlations(fit_long, tier = "all", style = "ellipse")
+```
+
+Julia exposes the plotted rows as `correlations.data`. Use `format = :data`
+to get the rows and metadata as a named tuple. Use `keep_data = true`
+on the long Julia fit to retain its response names, or pass
+`trait_names` explicitly. In either language, pass an existing
+interval table to draw bounds obtained separately from the fit.
 
 ## When you need `unique`
 
