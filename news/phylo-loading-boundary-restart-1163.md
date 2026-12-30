@@ -4,3 +4,6 @@
   lower-triangular loadings, and the higher point is kept, so such fits can report a
   different, higher log-likelihood than before. Fits with an explicit `λ_phy_init`, with
   `has_phy_unique = true` or with `X_lv` are unchanged.
+  The restarts do not search every point: a restarted fit can still be a local optimum
+  and report `converged = true`, so compare a few `λ_phy_init` values when the
+  phylogenetic loadings matter.

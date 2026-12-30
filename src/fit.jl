@@ -549,6 +549,14 @@ Optional predictor-informed latent-score mean (C1, ordinary Gaussian unit tier):
   `confint_lv_effects` currently rejects them until a separate interval
   derivation lands.
 
+With `K_phy > 0`, a fit from the default start that ends with the phylogenetic
+loadings `Λ_phy` at zero is restarted twice from lower-triangular loadings, and a
+restart is kept only if its log-likelihood is higher. An explicit `λ_phy_init`,
+`has_phy_unique = true`, `X_lv` and `iterations = 0` are not restarted. The
+restarts do not search every point: a fit, restarted or not, can be a local
+optimum and still report `converged = true`. Compare a few `λ_phy_init` values
+when the phylogenetic loadings matter.
+
 The fit's `pars` NamedTuple always contains
 `(σ_eps, Λ, β, β_fixed, alpha_lv, Λ_W, σ²_B, σ²_W, Λ_phy, σ_phy, θ_packed, n_sites)` where
 `n_sites` is the training site count `n` (number of columns of `Y`),
