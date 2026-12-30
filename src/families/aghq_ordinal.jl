@@ -139,7 +139,9 @@ plus `theta_packed` (`β`, packed `Λ`, cutpoint log-increments) and `integratio
 (`AGHQFitInfo`) recording the actual route (`:aghq`, or `:laplace` with a reason when the
 request was declined). `loglik` is the AGHQ log likelihood when
 `integration.actual === :aghq`. Point estimates only: `predict`/`confint`/`simulate` have
-no AGHQ route for this type.
+no AGHQ route for this type. `gradient_norm` is `NaN` for a genuine AGHQ fit (the AGHQ outer
+gradient is not recorded; see `integration.mode_gradient` for the inner-mode gradient) and is
+carried over from the Laplace fit when the request was declined.
 """
 struct OrdinalPerTraitAGHQFit
     Λ::Matrix{Float64}
@@ -153,7 +155,11 @@ struct OrdinalPerTraitAGHQFit
     theta_packed::Vector{Float64}
     hessian::Symbol
     integration::AGHQFitInfo
+    gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
 end
+# Before `gradient_norm` (11 positional arguments): not recorded.
+OrdinalPerTraitAGHQFit(Λ,β,τ,C,link,loglik,converged,iterations,theta_packed,hessian,integration)=
+    OrdinalPerTraitAGHQFit(Λ,β,τ,C,link,loglik,converged,iterations,theta_packed,hessian,integration,NaN)
 function Base.show(io::IO, f::OrdinalPerTraitAGHQFit)
     p, K = size(f.Λ)
     print(io, "OrdinalPerTraitAGHQFit(p=", p, ", K=", K, ", C=", f.C,
@@ -186,11 +192,13 @@ stationarity. `aghq_control` is as for Poisson. `hessian` must be `:observed`. T
 `offset` for ordinal fits.
 
 Laplace retention follows [`fit_poisson_gllvm`](@ref) (an unmoved, unconverged run returns the Laplace
-fit), and this fitter adds a second rule: a run that moved but stopped on `:adaptation_failed` or
+fit), and this fitter, like the Poisson and NB2 AGHQ fitters, adds a second rule: a run that moved but stopped on `:adaptation_failed` or
 `:optimizer_failed` before converging is also discarded when the Laplace fit converged, with a
-warning giving both log-likelihoods. The other AGHQ fitters keep a moved point in that case; the
-asymmetry rests on one fixture and the siblings are unexamined. `_adapt_hook` is an internal test
+warning giving both log-likelihoods. The Binomial, Gaussian, Tweedie and Delta-Gamma AGHQ fitters
+keep a moved point in that case; they are unexamined. `_adapt_hook` is an internal test
 seam (default `identity`), not public API.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_ordinal_gllvm_pertrait_aghq(Y::AbstractMatrix{<:Integer};K::Integer,aghq=:auto,aghq_control=(;),_adapt_hook=identity,kwargs...)
     request=_aghq_request(aghq);request===:off && throw(ArgumentError("fit_ordinal_gllvm_pertrait_aghq needs aghq != false; call fit_ordinal_gllvm_pertrait"))
@@ -238,7 +246,7 @@ function fit_ordinal_gllvm_pertrait_aghq(Y::AbstractMatrix{<:Integer};K::Integer
         return _ordinal_with_integration(base,info)
     end
     # Moved but stopped on a failure before converging: retain a converged Laplace fit
-    # (rule 2 in aghq_outer.jl, _aghq_failure_stop; ordinal only).
+    # (rule 2 in aghq_outer.jl, _aghq_failure_stop; NB2 and Poisson follow it too).
     if _aghq_failure_stop(selected) && base.converged
         @warn "AGHQ stopped on a failure before converging; retained Laplace" requested=request reason=selected.stop_reason aghq_loglik=-selected.objective laplace_loglik=base.loglik
         info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
@@ -253,10 +261,10 @@ function fit_ordinal_gllvm_pertrait_aghq(Y::AbstractMatrix{<:Integer};K::Integer
     Λaghq=unpack_lambda(t[p+1:p+rr],p,K);_warn_runaway_loadings(Λaghq,"Ordinal")
     return OrdinalPerTraitAGHQFit(Λaghq,copy(t[1:p]),
         _unpack_cutpoints_pertrait(t[p+rr+1:end],problem.C),copy(problem.C),link,-selected.objective,
-        selected.converged,selected.passes,copy(t),:observed,info)
+        selected.converged,selected.passes,copy(t),:observed,info,NaN)
 end
 _ordinal_with_integration(f::OrdinalPerTraitFit,i)=OrdinalPerTraitAGHQFit(f.Λ,f.β,f.τ,f.C,f.link,
-    f.loglik,f.converged,f.iterations,vcat(f.β,pack_lambda(f.Λ),_ord_psi_from_tau(f.τ,f.C)),:observed,i)
+    f.loglik,f.converged,f.iterations,vcat(f.β,pack_lambda(f.Λ),_ord_psi_from_tau(f.τ,f.C)),:observed,i,f.gradient_norm)
 
 # Integer-valued float codes: convert once, then run the integer method (#1191).
 function fit_ordinal_gllvm_pertrait_aghq(Y::AbstractMatrix{<:AbstractFloat}; kwargs...)

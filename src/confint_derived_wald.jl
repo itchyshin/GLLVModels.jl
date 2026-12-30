@@ -206,6 +206,8 @@ end
 function _tw_sigma_from_hessian(fit::GllvmFit, y::AbstractMatrix,
                                 X::Union{Nothing, AbstractArray{<:Real, 3}},
                                 Σ_phy::Union{Nothing, AbstractMatrix})
+    # One gate for every derived-quantity Wald interval (`loading_ci`, `*_wald_ci`).
+    _check_unpenalised_gaussian(fit, "A derived-quantity Wald interval (loading_ci, *_wald_ci)")
     if _has_gaussian_record(fit)
         covariance=_gaussian_record_vcov(fit,y;X=X,Σ_phy=Σ_phy)
         return all(isfinite,covariance) ? (covariance,true) : (nothing,false)
@@ -214,7 +216,8 @@ function _tw_sigma_from_hessian(fit::GllvmFit, y::AbstractMatrix,
     nll = _confint_reconstruct_nll(fit, y, X, Σ_phy)
     H = try
         ForwardDiff.hessian(nll, θ̂)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return (nothing, false)
     end
     # `lambda_constraint` pins are not parameters (#794): invert the free block and
@@ -238,7 +241,8 @@ function _tw_sigma_from_hessian_matrix(H::AbstractMatrix)
     isposdef(Hs) || return (nothing, false)
     Σ = try
         inv(Hs)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return (nothing, false)
     end
     return (Matrix(Σ), true)
@@ -342,7 +346,8 @@ function transformed_wald_ci_derived(fit::GllvmFit, derived_fn_packed::Function;
     hg = θ -> h(derived_fn_packed(θ))
     grad = try
         ForwardDiff.gradient(hg, θ̂)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return merge(failed, (; pd_hessian = true))
     end
     (all(isfinite, grad)) || return merge(failed, (; pd_hessian = true))
@@ -380,7 +385,8 @@ function _transformed_wald_ci_with_sigma(θ̂::AbstractVector, derived_fn_packed
     hg = θ -> h(derived_fn_packed(θ))
     grad = try
         ForwardDiff.gradient(hg, θ̂)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return merge(failed, (; pd_hessian = true))
     end
     (all(isfinite, grad)) || return merge(failed, (; pd_hessian = true))
@@ -409,6 +415,7 @@ function _phylo_signal_wald_ci_all(fit::GllvmFit;
         "_phylo_signal_wald_ci_all requires the data matrix `y` " *
         "(the same matrix passed to fit_gaussian_gllvm)"))
     spec = _derived_spec(fit)
+    _derived_check_sigma_phy(Σ_phy, spec.p, "phylo_signal_wald_ci")
     diag_Σphy = Σ_phy === nothing ? nothing : diag(Σ_phy)
     θ̂ = fit.pars.θ_packed
     h2 = phylo_signal(fit; Σ_phy = Σ_phy)
@@ -515,6 +522,7 @@ function phylo_signal_wald_ci(fit::GllvmFit, t::Integer;
                               Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
     _derived_check_trait(fit, t, "phylo_signal_wald_ci")
     spec = _derived_spec(fit)
+    _derived_check_sigma_phy(Σ_phy, spec.p, "phylo_signal_wald_ci")
     diag_Σphy = Σ_phy === nothing ? nothing : diag(Σ_phy)
     f = _make_phylo_signal_closure(spec, t; diag_Σphy = diag_Σphy)
     return transformed_wald_ci_derived(fit, f; transform = :logit,
@@ -827,7 +835,7 @@ random-intercept SD; further columns are random-slope SDs.
 
 Bounds are guaranteed positive via the `exp(log θ̂ ± z·SE_log)`
 transformed-Wald convention this repo uses for every other SD parameter
-(σ_eps in `confint.jl`, σ_B/σ_W in `confint.jl`). The observed information
+(`σ_eps` in `confint.jl`, `σ_B`/`σ_W` in `confint.jl`). The observed information
 is the ForwardDiff Hessian of the packed grouped-slope NLL reconstructed
 from `y`, `grouping`, `Z` at `fit`'s converged
 `[vec(Λ); log σ_eps; logCholesky(Σ_b)]` — the same objective
@@ -883,7 +891,8 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
 
     H = try
         ForwardDiff.hessian(nll, θ̂)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         nothing
     end
     Σcov, pd = H === nothing ? (nothing, false) : _tw_sigma_from_hessian_matrix(H)
@@ -943,7 +952,7 @@ end
 """
     bootstrap_Sigma(fit::GllvmFit; level=:unit, n_boot=500, conf=0.95,
                     seed=0, y=nothing, n_sites=nothing, X=nothing,
-                    Σ_phy=nothing, verbose=false)
+                    Σ_phy=nothing, verbose=false, what=nothing, r_compat=false)
         -> NamedTuple
 
 Parametric bootstrap percentile CIs for every entry of `sigma_y_site(fit)`
@@ -951,7 +960,7 @@ Parametric bootstrap percentile CIs for every entry of `sigma_y_site(fit)`
 `bootstrap_ci_derived` (src/confint_derived.jl) applied entrywise.
 
 `level = :unit` is the only value accepted: GLLVModels.jl computes one
-site-level `Σ_y` per fit (`sigma_y_site`), not R's separate unit / unit_obs
+site-level `Σ_y` per fit (`sigma_y_site`), not R's separate unit / `unit_obs`
 / phy tiers, so `level` is kept for interface parity with R's
 `bootstrap_Sigma(level = ...)` and validated rather than silently ignored.
 
@@ -976,21 +985,53 @@ driver covers only the `Sigma` entries at the single `:unit` tier GLLVModels.jl
 has. The other summaries are already independently reachable via
 `bootstrap_ci_derived(fit, fb -> communality(fb; denominator = :site)[t]; ...)` /
 `bootstrap_ci_derived(fit, fb -> correlation(fb)[i,j]; ...)`; a unified
-multi-summary table matching R's return shape is not yet available.
+multi-summary table matching R's return shape comes from `r_compat = true`.
+
+`r_compat = true` hands the call to [`bootstrap_Sigma_r`](@ref): its return shape, and
+R's defaults for whatever is not given (`n_boot = 999`, every `level` and every `what`, no
+fixed `seed`). Its other options, such as `keep_draws` and `n_cores`, can then be passed too.
+`verbose` sets its `progress`. Without `r_compat`, `what` may only be `:Sigma`, which changes
+nothing; any other value is an `ArgumentError`.
 """
 function bootstrap_Sigma(fit::GllvmFit;
-                         level::Symbol = :unit,
-                         n_boot::Integer = 500,
+                         level::Union{Nothing, Symbol, AbstractString, AbstractVector, Tuple} = nothing,
+                         n_boot::Union{Nothing, Integer} = nothing,
                          conf::Real = 0.95,
-                         seed::Integer = 0,
+                         seed::Union{Nothing, Integer} = nothing,
                          y::Union{Nothing, AbstractMatrix} = nothing,
                          n_sites::Union{Nothing, Integer} = nothing,
                          X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                          Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                         verbose::Bool = false)
-    level === :unit || throw(ArgumentError(
+                         verbose::Bool = false,
+                         what = nothing,
+                         r_compat::Bool = false,
+                         r_kwargs...)
+    if r_compat
+        return bootstrap_Sigma_r(fit;
+                                 n_boot = n_boot === nothing ? 999 : n_boot,
+                                 level = level === nothing ? _BSIG_LEVELS_ALL : level,
+                                 what = what === nothing ? _BSIG_WHAT_ALL : what,
+                                 conf = conf, seed = seed, progress = verbose,
+                                 y = y, n_sites = n_sites, X = X, Σ_phy = Σ_phy,
+                                 r_kwargs...)
+    end
+    # Without `r_compat` this function bootstraps Sigma only, with its own defaults and
+    # return shape; `what` must not switch to the R form on its own.
+    what === nothing || (what isa Union{Symbol, AbstractString} && Symbol(what) === :Sigma) ||
+        throw(ArgumentError(
+            "bootstrap_Sigma: what = $(repr(what)) needs r_compat = true, which also uses R's " *
+            "defaults and return shape (see bootstrap_Sigma_r); without it only :Sigma is available"))
+    isempty(r_kwargs) || throw(ArgumentError(
+        "bootstrap_Sigma: unknown keyword(s) " * join(string.(keys(r_kwargs)), ", ") *
+        "; pass r_compat = true to use the options of bootstrap_Sigma_r"))
+    lvl_sym = level === nothing ? :unit : level isa Union{Symbol, AbstractString} ? Symbol(level) :
+              throw(ArgumentError(
+                  "bootstrap_Sigma without r_compat = true supports level = :unit only; got $(repr(level))"))
+    lvl_sym === :unit || throw(ArgumentError(
         "bootstrap_Sigma currently supports level = :unit only " *
-        "(GLLVModels.jl computes one site-level Σ_y tier); got :$level"))
+        "(GLLVModels.jl computes one site-level Σ_y tier); got :$lvl_sym"))
+    n_boot_eff = n_boot === nothing ? 500 : n_boot
+    seed_eff = seed === nothing ? 0 : seed
     p = fit.model.p
 
     ii = Int[]; jj = Int[]
@@ -999,7 +1040,7 @@ function bootstrap_Sigma(fit::GllvmFit;
 
     for j in 1:p, i in 1:j
         r = bootstrap_ci_derived(fit, fb -> sigma_y_site(fb)[i, j];
-                                 n_boot = n_boot, level = conf, seed = seed,
+                                 n_boot = n_boot_eff, level = conf, seed = seed_eff,
                                  y = y, n_sites = n_sites, X = X, Σ_phy = Σ_phy,
                                  verbose = verbose)
         push!(ii, i); push!(jj, j)

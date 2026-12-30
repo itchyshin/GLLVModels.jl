@@ -58,13 +58,34 @@ function _mesh_extract_xy(cols, xy_cols::Vector{String})
     return loc
 end
 
+# What to pass instead of a refused code. For the national UTM grids whose code ends in the
+# zone number (GDA94 283##, GDA2020 78##, NAD83 269##, ETRS89 258##) name the WGS84 code of
+# that zone; for any other code, say that `nothing` picks one from the data.
+function _utm_code_hint(epsg::Integer)
+    family, zone = fldmod(epsg, 100)
+    code = if family in (283, 78) && 46 <= zone <= 59
+        32700 + zone
+    elseif (family == 269 && 1 <= zone <= 23) || (family == 258 && 28 <= zone <= 38)
+        32600 + zone
+    else
+        return "`utm_crs = nothing` picks the WGS84 UTM code from the coordinates"
+    end
+    return "Pass utm_crs = $code, the WGS84 code of the same zone"
+end
+
 # WGS84 UTM forward transform (EPSG 326## north / 327## south). Matches sf::st_transform for tests.
 # Kruger n-series to sixth order (Karney 2011), the transverse Mercator PROJ uses for UTM,
 # so it agrees with R's add_utm_columns() at any distance from the central meridian.
 function _utm_forward_wgs84(lon::Real, lat::Real, epsg::Integer; units::Symbol)
+    # Only the WGS84 UTM codes are implemented. Any other code (NAD83 UTM 269##, Web
+    # Mercator 3857, 4326, ...) used to be read as `epsg % 100` in the southern
+    # hemisphere and returned coordinates in the wrong zone or 10 000 km off.
+    (32601 ≤ epsg ≤ 32660 || 32701 ≤ epsg ≤ 32760) || throw(ArgumentError(
+        "utm_crs must be a WGS84 UTM EPSG code (32601 to 32660 north, 32701 to 32760 south); " *
+        "got $epsg. Other coordinate reference systems are not implemented in this Julia port. " *
+        _utm_code_hint(epsg)))
     zone = epsg % 100
-    northern = 32600 ≤ epsg < 32700
-    1 ≤ zone ≤ 60 || throw(ArgumentError("invalid UTM EPSG $epsg"))
+    northern = epsg < 32700
     λ = deg2rad(float(lon))
     φ = deg2rad(float(lat))
     a = 6378137.0
@@ -174,6 +195,9 @@ function add_utm_columns(
     cols, cnames = _mesh_validate_colnames(dat, ll_vec, "ll_names")
     any(n -> n in cnames, utm_vec) &&
         throw(ArgumentError("choose utm_names that are not already present in dat"))
+    (utm_crs === nothing || (utm_crs isa Real && !(utm_crs isa Bool) && isinteger(utm_crs))) ||
+        throw(ArgumentError("utm_crs must be an integer WGS84 UTM EPSG code " *
+                            "(32601 to 32660 north, 32701 to 32760 south) or nothing; got $(repr(utm_crs))"))
     epsg = utm_crs === nothing ? Int(get_crs(dat, ll_vec)) : Int(utm_crs)
     loc = _mesh_extract_xy(cols, ll_vec)
     X = Vector{Float64}(undef, size(loc, 1))
@@ -190,16 +214,26 @@ function add_utm_columns(
     return (; pairs(out)...)
 end
 
+# Row index of the first occurrence of each distinct coordinate pair, in row order.
+# `+ 0.0` maps -0.0 to 0.0, so the two zeros count as one coordinate.
+_mesh_distinct_rows(loc_xy::Matrix{Float64}) =
+    unique(i -> (loc_xy[i, 1] + 0.0, loc_xy[i, 2] + 0.0), 1:size(loc_xy, 1))
+
 function _kmeans_centres(loc_xy::Matrix{Float64}, k::Int, seed::Integer)
     n = size(loc_xy, 1)
     k ≥ 1 || throw(ArgumentError("need at least one centre"))
     rng = MersenneTwister(seed)
-    idx = unique!(randperm(rng, n)[1:min(k, n)])
-    while length(idx) < k
-        push!(idx, rand(rng, 1:n))
-        unique!(idx)
-    end
-    centres = loc_xy[idx[1:k], :]
+    # Start centres come from the distinct coordinate rows, as R's stats::kmeans
+    # draws them. Drawing from all rows gave two identical start centres whenever
+    # the draw hit a repeated coordinate (long data repeats every site once per
+    # trait), and the second of them then owned no point: "empty k-means cluster".
+    # With no repeated row this is the same draw as before.
+    rows = _mesh_distinct_rows(loc_xy)
+    k ≤ length(rows) || throw(ArgumentError(
+        "k-means needs at least as many distinct coordinate rows as centres; " *
+        "got $(length(rows)) distinct rows for $k centres"))
+    idx = rows[randperm(rng, length(rows))[1:k]]
+    centres = loc_xy[idx, :]
     for _ in 1:100
         assign = Vector{Int}(undef, n)
         for i in 1:n
@@ -327,7 +361,12 @@ function make_mesh(
         n_knots === nothing && throw(ArgumentError("n_knots is required for type = :kmeans"))
         k = Int(n_knots)
         k ≥ 1 || throw(ArgumentError("n_knots must be a positive integer"))
-        centres = _kmeans_centres(loc_xy, min(k, size(loc_xy, 1) - 1), seed)
+        # R: n_centres <- min(n_knots, nrow(unique(loc_xy)) - 1L)
+        n_distinct = length(_mesh_distinct_rows(loc_xy))
+        n_distinct ≥ 2 || throw(ArgumentError(
+            "k-means mesh construction needs at least two distinct coordinate rows; " *
+            "check xy_cols for duplicated coordinates, or use type = :cutoff"))
+        centres = _kmeans_centres(loc_xy, min(k, n_distinct - 1), seed)
         # Lattice over the data and the centres together (R bounds the mesh by the data),
         # so every observation is inside the mesh whatever n_knots is.
         nodes, tris = spde_mesh_grid(vcat(loc_xy, centres); nx = 15, ny = 15, pad = 0.2)
@@ -343,25 +382,24 @@ function make_mesh(
         span > 0 || throw(ArgumentError("cutoff_search needs coordinates spanning two dimensions"))
         # Coarse-to-fine so a feasible lattice is found before any oversized candidate.
         for c in reverse(exp.(range(log(span * 1e-6), log(span * 2); length = 40)))
-            feasible = try
+            # Compare candidates by their dimensions; only the chosen lattice is built.
+            dims = try
                 _cutoff_lattice_dims(loc_xy, c)
-                true
             catch err
                 err isa ArgumentError || rethrow()
-                false
+                continue
             end
-            feasible || continue
-            nodes, tris = _grid_mesh_for_cutoff(loc_xy, c)
-            n = size(nodes, 1)
+            n = prod(dims)
             dist = abs(n - target)
             if dist < best_dist
                 best_dist = dist
-                best = (nodes, tris)
+                best = dims
             end
             dist == 0 && break
         end
         best === nothing && throw(ArgumentError("could not construct a valid mesh during cutoff_search"))
-        nodes, tris = best
+        nx, ny = best
+        nodes, tris = spde_mesh_grid(loc_xy; nx, ny, pad = 0.1)
         return _wrap_mesh(loc_xy, xy_vec, nodes, tris)
     else
         throw(ArgumentError("type must be :cutoff, :kmeans, or :cutoff_search"))

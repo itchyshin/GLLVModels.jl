@@ -352,6 +352,8 @@ In-sample fitted values at the quadratic conditional mode `ẑ` (see [`getLV`](@
 `type=:link` returns the linear predictor `η = β + Λ ẑ + D ẑ²`; `type=:response`
 applies the inverse link to the (clamped) `η`. `N` is as in [`getLV`](@ref): it
 defaults to the trial counts stored in the fit.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix} = nothing)
@@ -448,10 +450,13 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_quadratic_gllvm", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_quadratic_gllvm")
     rr = rr_theta_len(p, K)
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
+    _refuse_identity_link("fit_quadratic_gllvm", family, link)
     _check_family_response_support(family, Y, nothing; caller = "fit_quadratic_gllvm", N = N)
     pK = p * K
 
@@ -478,7 +483,8 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
             fam = _cov_family(family, disp)
             -quadratic_marginal_loglik_laplace(fam, Y, Nm, Λ, D, β, lk;
                                                maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -491,6 +497,8 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     D̂ = reshape(θ̂[(p + rr + 1):(p + rr + pK)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + rr + pK + 1]) : NaN
+    # The linear check goes first: a stop that the stationarity rule refuses is still checked,
+    # and a check that cannot be done is still reported (refs #1244).
     loglik, conv, iters = _fit_verdict(res)
     if conv
         nested_ll = try
@@ -506,6 +514,8 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
         conv = _quadratic_veto_converged_below_nested(loglik, nested_ll, conv,
                                                       _quadratic_nested_slack(g_tol))
     end
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    conv && (conv = _fit_verdict(res, negll)[2])
     # Binomial trial counts are kept so `getLV` / `predict` can default to them.
     Nstore = (N !== nothing && family isa Binomial &&
               all(x -> x isa Real && isfinite(x) && x == round(x), N)) ? Matrix{Int}(N) : nothing
