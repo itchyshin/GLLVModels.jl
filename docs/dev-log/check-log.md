@@ -23668,3 +23668,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Ordinary Wald interval and standard-error calls reuse the fitted Poisson quadrature inputs. Both pinned R builds and 33 focused Julia assertions passed on complete and masked fits. See after-task `2026-12-29-poisson-aghq-wald.md`.
 
 2026-12-29: Ordinary fixed-effect profile intervals now reuse the fitted Poisson quadrature inputs. Both pinned R builds and independent likelihood integration check the endpoint behavior. See after-task `2026-12-29-poisson-aghq-fixed-profile.md`.
+
+2026-12-29: The rank-zero Gaussian shared-slope guide now has both layout calls in both languages. The clean examples count the same measured outcomes and return the same fitted model. See after-task `2026-12-29-gaussian-wide-shared-slope-guide.md`.

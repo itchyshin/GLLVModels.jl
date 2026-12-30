@@ -1878,12 +1878,12 @@ and withholds a p-value for this step.
 
 ### Fit a Gaussian model with no latent term
 
-The long formulas below fit one intercept per response, a common slope
-and a shared residual standard deviation in both languages. A missing
-measurement in one response leaves the unit's other measurements in the fit.
-R also supports the same model in wide data with `shared(x)`. Julia's
-wide intercept-only example is in [Predict missing Gaussian response
-cells](@ref predict-missing-gaussian-response-cells).
+These formulas fit one intercept per response, a common slope and a
+shared residual standard deviation. A missing measurement in one
+response leaves the unit's other measurements in the fit. Use long data
+with one measurement per row, or start with a wide table and mask the
+same response cells. In the wide Julia call, pass the response matrix
+and the unit-level predictor table separately.
 
 ```r
 library(gllvmTMB)
@@ -1932,6 +1932,18 @@ fit_wide <- gllvmTMB(
 )
 fixed_wide <- tidy(fit_wide, effects = "fixed")
 ```
+
+```julia
+wide = (; unit = data.id, a = data.a, b = data.b, c = data.c, x = sin.(data.id ./ 5))
+Y_wide = Matrix{Union{Missing,Float64}}(permutedims(hcat(wide.a, wide.b, wide.c)))
+Y_wide[[1, 3], wide.unit .% 6 .== 0] .= missing
+fit_wide = gllvm(@formula(value ~ 1 + x), Y_wide, (; x = wide.x); K = 0)
+fixed_wide = coef(fit_wide)
+```
+
+The Julia wide coefficient vector follows the rows of `Y_wide`: the
+three response intercepts come first and the common slope comes last.
+`nobs(fit_wide, Y_wide)` counts the measured cells.
 
 ### [Check Gaussian residuals by response](@id check-gaussian-residuals-by-response)
 
