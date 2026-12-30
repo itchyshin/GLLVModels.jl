@@ -9,10 +9,14 @@ function _check_log_rows(ct, ci, idx)
     @test ct.estimate == ci.estimate
     @test all(isfinite, ci.se[idx])
     @test ct.std_error[idx] ≈ ci.estimate[idx] .* ci.se[idx] rtol = 1e-12
-    @test ct.z[idx] ≈ 1 ./ ci.se[idx] rtol = 1e-12
-    @test ct.pvalue[idx] ≈ 2 .* ccdf.(Normal(), abs.(ct.z[idx])) rtol = 1e-12
+    # A positive parameter has no test against zero.
+    @test all(isnan, ct.z[idx]) && all(isnan, ct.pvalue[idx])
     other = setdiff(eachindex(ci.se), idx)
     @test isequal(ct.std_error[other], ci.se[other])
+    fin = filter(i -> isfinite(ci.se[i]) && ci.se[i] > 0, other)
+    @test !isempty(fin)
+    @test ct.z[fin] ≈ ci.estimate[fin] ./ ci.se[fin] rtol = 1e-12
+    @test ct.pvalue[fin] ≈ 2 .* ccdf.(Normal(), abs.(ct.z[fin])) rtol = 1e-12
     # The bounds are formed on the log scale and are not touched.
     @test isequal(ct.lower, ci.lower) && isequal(ct.upper, ci.upper)
 end

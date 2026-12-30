@@ -578,6 +578,10 @@ coef_table(fp, Y; parm = "beta", level = 0.90)
 Any extra keywords flow through to `confint`, so `X = X` (covariate fits) and
 `N = N` (Binomial) work unchanged.
 
+A dispersion or standard deviation is positive, so zero is not a value to test it
+against: its row has `NaN` for `z` and `pvalue`, and its `std_error` is on the
+natural scale of `estimate`.
+
 Gaussian response-column coefficients use a different table. `column_coef`
 parses an IID bar, `fit_gaussian_column_coef` maximises the marginal
 likelihood, and `column_coef(fit)` returns `term`, `Estimate`, `Std.Err`, and
