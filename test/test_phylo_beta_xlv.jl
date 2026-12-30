@@ -180,8 +180,8 @@ end
         phi_init = phi, sigma2_phy_init = sigma2,
         iterations = 500, g_tol = 1e-5,
         newton_maxiter = 80, newton_tol = 1e-9)
-    # After merging main, this canary stalls at σ²_phy ≈ 0 (LR-routing check,
-    # not a variance-recovery check). #1645 reports that stall as a boundary.
+    # This canary stalls at σ²_phy ≈ 0 (LR-routing check, not variance recovery).
+    # #1645 reports that stall as a boundary fit.
     @test !fit.converged
     @test fit.convergence.status === :boundary
     @test fit.convergence.boundary_params == ["σ²_phy"]

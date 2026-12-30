@@ -139,10 +139,14 @@ end
     q_lv = 1
     X_lv = reshape(collect(range(-1.0, 1.0; length = n)), n, q_lv)
     beta = log.([8.0, 7.5, 7.0, 6.5, 7.2, 6.8])
-    Lambda = reshape([0.22, -0.18, 0.20, -0.16, 0.14, -0.12], p, K)
+    # The innovations follow the model, N(0, 1), and the loadings are large enough to show
+    # above Poisson noise. With `0.08 .* randn` and loadings near 0.2 the likelihood has no
+    # interior maximum: Lambda -> 0 with alpha_lv -> Inf at a fixed product, so
+    # `fit.converged` could only be true by accident (refs #2026).
+    Lambda = reshape([0.66, -0.54, 0.60, -0.48, 0.42, -0.36], p, K)
     alpha_lv = reshape([0.45], q_lv, K)
     sigma2 = 0.35
-    epsilon = 0.08 .* randn(n, K)
+    epsilon = randn(n, K)
     Z_truth = X_lv * alpha_lv + epsilon
     eta = beta .+ Lambda * transpose(Z_truth)
     Y = max.(0, round.(Int, exp.(eta)))
@@ -156,10 +160,12 @@ end
         iterations = 250, g_tol = 1e-5,
         newton_maxiter = 120, newton_tol = 1e-10)
     # The point fit stalls at σ²_phy ≈ 0 (this canary is an LR-routing check,
-    # not a variance-recovery check). #1645 reports that stall as a boundary.
+    # not a variance-recovery check). σ²_phy underflows (about 1e-308), where the objective
+    # can no longer be differenced, so the gradient test (#1215) may speak before the zero
+    # check (#1645). Either way the fit is not converged.
     @test !fit.converged
-    @test fit.convergence.status === :boundary
-    @test fit.convergence.boundary_params == ["σ²_phy"]
+    @test fit.convergence.status in (:boundary, :not_converged)
+    @test GLLVModels._phylo_variance_at_zero(fit.sigma2_phy, phy)
     @test isfinite(fit.loglik)
     @test fit.sigma2_phy > 0
 

@@ -1,41 +1,44 @@
 using GLLVModels, Test, Random, LinearAlgebra
 using Distributions: Poisson
 
-# Issue #1645. On origin/main a Poisson phylo GLM with no phylogenetic signal
-# returned converged = true at σ²_phy ~ 1e-13, and PhyloGLMFit had no
-# convergence record. The same scale-relative rule now labels that stall
-# :boundary. The helper tests do not fit; the Poisson block is the issue repro.
+# Issue #1645: a Poisson phylogenetic fit to data with no phylogenetic signal ended at
+# σ²_phy near 1e-13 with converged = true. It is now a boundary, and the numbers are kept.
 
 const _NB1645_NEWICK = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.3252299389332):0.3939704613692,((t6:0.2460238332159,t8:0.2460238332159):0.3551003455321,(t10:0.2887053781474,t7:0.2887053781474):0.3124188006006):0.1180762215544):0.5662927102775):0.5165334328704,t3:1.8020265434503):0.5102632290564,((t9:0.5005865681419,t2:0.5005865681419):0.5126771867901,t1:1.0132637549321):1.2990260175747):0.3904911086323,t4:2.7027808811391);"
 
 @testset "non-Gaussian phylo σ²_phy / Λ boundary (#1645)" begin
-    @testset "scale-relative rule" begin
-        @test GLLVModels._nongauss_phylo_variance_at_boundary(2.1e-13)
-        @test GLLVModels._nongauss_phylo_variance_at_boundary(0.0)
-        @test !GLLVModels._nongauss_phylo_variance_at_boundary(1e-4)
-        @test !GLLVModels._nongauss_phylo_variance_at_boundary(0.5)
-        @test GLLVModels._nongauss_phylo_variance_at_boundary(1e-4; scale = 1e6)
-        @test !GLLVModels._nongauss_phylo_variance_at_boundary(-0.1)
-        @test !GLLVModels._nongauss_phylo_variance_at_boundary(NaN)
+    @testset "the rule" begin
+        newick = "((A:0.3,B:0.3):0.7,(C:0.5,D:0.5):0.5);"          # height 1
+        phy = augmented_phy(newick)
+        zero_var = GLLVModels._phylo_variance_at_zero
+        @test zero_var(2.1e-13, phy)
+        @test zero_var(0.0, phy)
+        @test !zero_var(1e-4, phy)
+        @test !zero_var(0.5, phy)
+        @test !zero_var(-0.1, phy)
+        @test !zero_var(NaN, phy)
+        # The height of the tree counts, not σ²_phy alone: a tree in years needs a small rate.
+        years = augmented_phy("((A:3e7,B:3e7):7e7,(C:5e7,D:5e7):5e7);")
+        @test !zero_var(1e-8, years)                                # a variance of 1 at the tips
+        @test zero_var(1e-15, years)
+        # A Normal response is compared with its residual variance.
+        @test !zero_var(1e-9, phy; reference = 1e-8)
+        @test zero_var(1e-2, phy; reference = 1e6)
 
-        boundary = GLLVModels._nongauss_phylo_sigma2_convergence(2.1e-13, -12.0, true, 1e-8)
+        verdict(v, conv) = GLLVModels._phylo_zero_variance_verdict("f", v, phy, -12.0, conv, 1e-8)
+        boundary = @test_logs (:warn, r"f: the phylogenetic variance ended at zero") verdict(2.1e-13, true)
         @test !boundary.converged
         @test boundary.convergence.status === :boundary
         @test boundary.convergence.boundary_params == ["σ²_phy"]
-        @test boundary.convergence.boundary_check_available
-
-        interior = GLLVModels._nongauss_phylo_sigma2_convergence(0.4, -12.0, true, 1e-8)
+        @test boundary.convergence.logLik == -12.0
+        interior = @test_logs verdict(0.4, true)
         @test interior.converged
         @test interior.convergence.status === :converged
         @test isempty(interior.convergence.boundary_params)
-
-        stalled = GLLVModels._nongauss_phylo_sigma2_convergence(2.1e-13, -12.0, false, 1.0)
+        stalled = @test_logs verdict(2.1e-13, false)
         @test !stalled.converged
         @test stalled.convergence.status === :not_converged
         @test isempty(stalled.convergence.boundary_params)
-
-        @test GLLVModels._nongauss_phylo_loading_at_boundary([1e-12, 1e-12])
-        @test !GLLVModels._nongauss_phylo_loading_at_boundary([0.5, 0.2])
     end
 
     @testset "eight-argument PhyloGLMFit still builds" begin
@@ -49,9 +52,9 @@ const _NB1645_NEWICK = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522
         phy = augmented_phy(_NB1645_NEWICK)
         p = phy.n_leaves
         Y = Float64.(rand(MersenneTwister(1), Poisson(3.0), p, 20))
-        f = fit_phylo_glm(Y, phy; family = Poisson())
-        @test GLLVModels._nongauss_phylo_variance_at_boundary(f.σ²_phy;
-            scale = GLLVModels._nongauss_phylo_reference_scale(f.β))
+        f = @test_logs (:warn, r"fit_phylo_glm: the phylogenetic variance ended at zero") match_mode = :any fit_phylo_glm(
+            Y, phy; family = Poisson())
+        @test GLLVModels._phylo_variance_at_zero(f.σ²_phy, phy)
         @test !f.converged
         @test f.convergence.status === :boundary
         @test f.convergence.boundary_params == ["σ²_phy"]
@@ -94,15 +97,11 @@ const _NB1645_NEWICK = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522
         Y = Float64.(rand(MersenneTwister(2), Poisson(2.0), p, n))
         fit = GLLVModels._fit_phylo_poisson_xlv(Y, phy; K = 1, X_lv = X_lv,
             sigma2_phy_init = 1e-16, iterations = 1)
-        @test hasproperty(fit, :convergence)
         @test fit.convergence.boundary_check_available
-        if GLLVModels._nongauss_phylo_variance_at_boundary(fit.sigma2_phy;
-                scale = GLLVModels._nongauss_phylo_reference_scale(fit.beta))
-            @test !fit.converged
-            @test fit.convergence.status in (:boundary, :not_converged)
-            if fit.convergence.status === :boundary
-                @test fit.convergence.boundary_params == ["σ²_phy"]
-            end
-        end
+        # One iteration is not a finished search: that reason comes before the boundary.
+        @test !fit.converged
+        @test fit.convergence.status in (:boundary, :not_converged)
+        @test fit.convergence.boundary_params ==
+              (fit.convergence.status === :boundary ? ["σ²_phy"] : String[])
     end
 end

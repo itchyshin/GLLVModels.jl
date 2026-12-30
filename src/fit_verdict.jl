@@ -337,85 +337,369 @@ function _fit_objective_verdict(θ̂::AbstractVector, optimizer_finished::Bool,
     return diagnostics.logLik, diagnostics.status === :converged, Int(iterations)
 end
 
+# Largest absolute gradient of the optimiser's objective at the returned optimum
+# (`Optim.g_residual`), stored as `gradient_norm` on fit types. `Inf` when it is not finite or the
+# search ended on the failure sentinel, whose flat plateau has gradient 0 and would look like a
+# perfect optimum; the fit types use `NaN` for "not recorded". It never feeds `converged`.
+function _fit_gradient_norm(res)
+    g = Float64(Optim.g_residual(res))
+    return isfinite(g) && !_nll_failed(Optim.minimum(res)) ? g : Inf
+end
+
 function _fit_verdict(nll::Real, converged::Bool, iterations::Integer)
     _nll_failed(nll) && return (-Inf, false, Int(iterations))
     return (-Float64(nll), converged, Int(iterations))
 end
 
-# Scale-relative phylogenetic-scale boundary (#1645).
+# An all-zero `Λ_init` (K >= 1) is a stationary point of every latent-variable objective:
+# each site's mode stays at 0, so the gradient with respect to the loadings is exactly 0 and
+# the optimiser stops at once with `Optim.converged = true` (Poisson, Binomial and GP-1
+# measured: loglik -633.40 against -592.07 from the default start, and so on). The numbers
+# are kept; the fit is reported as not converged, with one warning that names `Λ_init`.
+# Only fires when the caller supplied the zero start AND every fitted loading is exactly 0,
+# so a default start, or a zero start the optimiser moved off, is untouched.
+function _zero_lambda_init_verdict(conv::Bool, Λ_init, Λ̂::AbstractMatrix; caller::AbstractString)
+    (Λ_init === nothing || isempty(Λ̂)) && return conv
+    (all(iszero, Λ_init) && all(iszero, Λ̂)) || return conv
+    @warn string(caller, ": the supplied Λ_init is all zeros and the fit ended with every loading ",
+        "exactly zero. Zero loadings are a stationary point (the gradient with respect to the ",
+        "loadings is zero there), so the optimiser stopped at its start. Returning converged = ",
+        "false; pass a non-zero Λ_init (for example 0.01 in every entry) or leave Λ_init unset.")
+    return false
+end
+
+# ---------------------------------------------------------------------------------------
+# Is the stopping point a real optimum?  Maths: docs/dev-log/decisions/
+# convergence-verdict-stationarity.md.
 #
-# The Gaussian GLLVM rule (#1634, not on this tree) flags ‖Λ_phy‖ < 1e-6 * scale
-# as :boundary. Non-Gaussian phylo routes do not pack Λ_phy. A phylogenetic
-# random intercept carries the same scale in σ²_phy, and phylo_latent carries it
-# in the loading matrix (σ²_phy is fixed at 1). The tolerance is the same 1e-6.
-# `scale` is a positive reference (mean square of the intercepts for a variance,
-# residual SD for a loading) and is floored at 1, matching max(1, ·) in the
-# Gaussian rule. Curvature is not re-measured here: pd_hessian stays false.
-const _NONGAUSS_PHYLO_ZERO_TOL = 1e-6
+# `Optim.converged` is true when the search stopped because `x` or the objective no longer
+# changed, whatever the gradient is. A line search that cannot move therefore reads as
+# convergence. The test below asks the scale-free question instead: how far below `f(x)`
+# can the objective still be taken? That attainable decrease is `g' H^-1 g / 2`, the
+# gradient measured against the curvature, and it is compared with a tolerance in
+# log-likelihood units and with the rounding error of the objective itself.
 
-function _nongauss_phylo_reference_scale(x)
-    x === nothing && return 1.0
-    vals = x isa Number ? Float64[x] : vec(Float64.(x))
-    finite = Float64[]
-    for v in vals
-        isfinite(v) && push!(finite, v)
+# Largest attainable decrease, in log-likelihood units, that still counts as an optimum.
+# A decrease `D` puts every estimate within `sqrt(2D)` standard errors of the optimum, so
+# 1e-3 means within 0.045 standard errors.
+const _STATIONARITY_ETA = 1e-3
+
+# A decrease below `kappa` times the measured rounding error of the objective cannot be
+# told from rounding and also counts as an optimum.
+const _STATIONARITY_KAPPA = 100.0
+
+# The rounding term never lifts the threshold above this. A larger change under a move of
+# a few units in the last place is a jump in the objective, not rounding, and a jump next
+# to `x` must not hide a better point.
+const _STATIONARITY_MAX_FLOOR = 1e-2
+
+function _stationarity_value(objective, x)
+    v = try
+        objective(x)
+    catch err
+        err isa InterruptException && rethrow()
+        NaN
     end
-    isempty(finite) && return 1.0
-    return max(1.0, sum(abs2, finite) / length(finite))
+    return v isa Real ? Float64(v) : NaN
 end
 
-function _nongauss_phylo_variance_at_boundary(σ²_phy::Real; scale::Real = 1.0)
+"""
+    _fit_stationarity(objective, x; eta, kappa, full = false) -> NamedTuple
+
+Test whether `x` is a minimum of `objective`, using objective values only.
+
+The largest decrease found near `x` is compared with
+`threshold = max(eta, min(kappa * noise, 1e-2))`. `noise` is the measured rounding error of the
+objective at `x`: the largest of `16 eps() max(1, |f|)`, the change when `x` moves by a
+few units in the last place, and the change when `x` is evaluated a second time.
+
+Each coordinate is probed at `x - h` and `x + h`. The parabola through the three values
+has its lowest point `c1^2 / (8 c2)` below `f(x)`, where `c1 = f(x+h) - f(x-h)` and
+`c2 = f(x+h) - 2 f(x) + f(x-h)`; that is `g_i^2 / (2 H_ii)`, and the step cancels. A joint
+step follows and, when the slopes that are left could matter, up to six conjugate
+directions for valleys that run across the axes. The verdict uses the decrease that was
+actually found, so `stationary = false` always comes with a point `x_better` whose
+objective is lower than `f(x)` by more than `threshold`. `stationary = true` means that no
+such point was found, not that there is none.
+
+Returns `(stationary, decrease, threshold, noise, x_better, evaluations)`. The search
+stops at the first point that is low enough unless `full = true`. The last evaluation is
+at `x`. Cost: about four to ten evaluations per parameter, and at most ten more per
+parameter plus thirty when conjugate directions are tried.
+"""
+function _fit_stationarity(objective, x::AbstractVector; eta::Real = _STATIONARITY_ETA,
+        kappa::Real = _STATIONARITY_KAPPA, full::Bool = false)
+    x0 = collect(Float64, x)
+    d = length(x0)
+    evaluations = Ref(0)
+    value(z) = (evaluations[] += 1; _stationarity_value(objective, z))
+    f0 = value(x0)
+    _nll_failed(f0) && return (stationary = false, decrease = NaN, threshold = NaN,
+        noise = NaN, x_better = x0, evaluations = evaluations[])
+    u = eps(Float64)
+    # Rounding error of the objective at x.
+    noise = 16 * u * max(1.0, abs(f0))
+    for j in 1:4
+        z = [x0[i] * (1 + (isodd((i - 1) ÷ j) ? -2 : 2) * j * u) for i in 1:d]
+        v = value(z)
+        _nll_failed(v) || (noise = max(noise, abs(v - f0)))
+    end
+    v = value(x0)
+    _nll_failed(v) || (noise = max(noise, abs(v - f0)))
+    threshold = max(Float64(eta), min(Float64(kappa) * noise, _STATIONARITY_MAX_FLOOR))
+    # The second difference aimed for: a move of about 0.01 standard errors, and well
+    # clear of the rounding error.
+    target = max(1e-4, 1e3 * noise)
+    clear = 10 * noise
+    best = f0
+    x_better = copy(x0)
+    low_enough() = !full && f0 - best > threshold
+    unit = zeros(d)     # one standard error of each coordinate, the others held fixed
+    slope = zeros(d)    # the gradient in those units
+    move = zeros(d)
+    z = copy(x0)
+    for i in 1:d
+        low_enough() && break
+        scale = max(1.0, abs(x0[i]))
+        h = cbrt(u) * scale
+        h_used = h
+        fp = NaN; fm = NaN; c1 = NaN; c2 = NaN
+        away = 0.0
+        for stage in 1:4
+            z[i] = x0[i] + h; fp_try = value(z)
+            z[i] = x0[i] - h; fm_try = value(z)
+            z[i] = x0[i]
+            if _nll_failed(fp_try) || _nll_failed(fm_try)
+                # A probe point is in a failure region: note the other side when it is
+                # lower, and come closer.
+                if away == 0
+                    !_nll_failed(fp_try) && fp_try < f0 && (away = h)
+                    !_nll_failed(fm_try) && fm_try < f0 && (away = -h)
+                end
+                h /= 30
+                continue
+            end
+            fp = fp_try; fm = fm_try; h_used = h
+            fp < best && (best = fp; x_better = copy(x0); x_better[i] = x0[i] + h)
+            fm < best && (best = fm; x_better = copy(x0); x_better[i] = x0[i] - h)
+            c1 = fp - fm
+            c2 = fp - 2 * f0 + fm
+            if c2 > clear
+                if c2 < target / 30 && h < scale
+                    h = min(h * sqrt(target / c2), h * 1e3, scale)
+                elseif c2 > target * 30
+                    h = max(h * sqrt(target / c2), h / 1e3)
+                else
+                    break
+                end
+            else
+                h < scale || break
+                h = min(h * 100, scale)
+            end
+        end
+        # Next to a failure region the pairs are too short to show what is to be gained:
+        # walk along this coordinate, away from the region, while the objective falls.
+        last = f0
+        while away != 0 && abs(away) <= scale && !low_enough()
+            z[i] = x0[i] + away; v = value(z); z[i] = x0[i]
+            (_nll_failed(v) || v >= last) && break
+            last = v
+            v < best && (best = v; x_better = copy(x0); x_better[i] = x0[i] + away)
+            away *= 4
+        end
+        isfinite(c1) || continue
+        if c2 > clear
+            unit[i] = h_used / sqrt(c2)
+            slope[i] = c1 / (2 * h_used) * unit[i]
+            lowest = -h_used * c1 / (2 * c2)
+            move[i] = clamp(lowest, -10 * h_used, 10 * h_used)
+            # Confirm the lowest point of the parabola when it could matter: the point
+            # itself, however far it is, then the shorter move.
+            for m in (lowest, move[i])
+                (c1^2 / (8 * c2) > threshold / 4 && !low_enough()) || break
+                z[i] = x0[i] + m; fc = value(z); z[i] = x0[i]
+                if !_nll_failed(fc) && fc < best
+                    best = fc; x_better = copy(x0); x_better[i] = x0[i] + m
+                end
+            end
+        elseif min(fp, fm) < f0
+            # Flat or concave along this coordinate: the lower end is the move.
+            move[i] = fp < fm ? h_used : -h_used
+        end
+    end
+    # Joint step: every coordinate to the lowest point of its own parabola.
+    if !low_enough() && any(!iszero, move)
+        whole = NaN
+        for t in (1.0, 0.5, 0.25, 0.1)
+            zz = x0 .+ t .* move
+            v = value(zz)
+            t == 1.0 && (whole = v)
+            (!_nll_failed(v) && v < best) && (best = v; x_better = zz)
+            low_enough() && break
+        end
+        # A valley that runs across the axes, or a stop next to a failure region: the
+        # coordinate moves are far too short. Keep going the same way while the objective
+        # keeps falling, without leaving the range of the coordinate probes.
+        reach = minimum(max(1.0, abs(x0[i])) / abs(move[i]) for i in 1:d if move[i] != 0)
+        t = 1.0
+        last = whole
+        while !low_enough() && !_nll_failed(last) && last < f0 && 4 * t <= reach
+            t *= 4
+            zz = x0 .+ t .* move
+            v = value(zz)
+            (_nll_failed(v) || v >= last) && break
+            last = v
+            v < best && (best = v; x_better = zz)
+        end
+    end
+    # Conjugate directions, every coordinate in its own standard errors. A valley that runs
+    # across the axes, such as the one between the intercepts and the slope of an uncentred
+    # covariate, hides a large decrease behind small slopes, and the steps above show little
+    # of it. At an optimum no slope is left and this is skipped.
+    here = copy(x0)
+    f_here = f0
+    dir = -slope
+    small = sqrt(target)
+    rounds = sum(abs2, slope) / 2 > threshold / 1000 ? 6 : 0
+    for round in 1:rounds
+        along = dot(slope, dir)
+        (along < 0 && !low_enough()) || break
+        # The lowest point along `dir`, from the slope and one more value.
+        t = small / norm(dir)
+        v = value(here .+ t .* unit .* dir)
+        _nll_failed(v) && break
+        bend = 2 * (v - f_here - along * t) / t^2
+        step = bend > 0 ? -along / bend : 1 / norm(dir)
+        f_next = f_here
+        for part in (1.0, 0.25, 0.05, 0.01)
+            zz = here .+ (part * step) .* unit .* dir
+            v = value(zz)
+            (!_nll_failed(v) && v < f_here) && (f_next = v; here = zz; break)
+        end
+        f_next < f_here || break
+        f_here = f_next
+        f_here < best && (best = f_here; x_better = copy(here))
+        (low_enough() || round == rounds) && break
+        previous = slope
+        slope = zeros(d)
+        z .= here
+        for i in 1:d
+            unit[i] > 0 || continue
+            z[i] = here[i] + small * unit[i]; fp = value(z)
+            z[i] = here[i] - small * unit[i]; fm = value(z)
+            z[i] = here[i]
+            _nll_failed(fp) || _nll_failed(fm) || (slope[i] = (fp - fm) / (2 * small))
+        end
+        dir = -slope .+ max(0.0, dot(slope, slope .- previous) / sum(abs2, previous)) .* dir
+    end
+    # A lower value has to be seen twice, and the search ends at x.
+    if best < f0
+        v = value(x_better)
+        best = _nll_failed(v) ? f0 : max(best, v)
+    end
+    v = value(x0)
+    base = _nll_failed(v) ? f0 : min(f0, v)
+    decrease = max(base - best, 0.0)
+    decrease > 0 || (x_better = x0)
+    return (stationary = decrease <= threshold, decrease = decrease, threshold = threshold,
+        noise = noise, x_better = x_better, evaluations = evaluations[])
+end
+
+"""
+    _fit_verdict(res, objective; eta, kappa) -> (loglik, converged, iterations)
+
+The shared convergence rule for a fitter that passes the objective it minimised:
+
+    converged = Optim.converged(res)
+                and the objective is not the failure sentinel
+                and (the optimiser met its gradient test
+                     or the stopping point passes `_fit_stationarity`).
+
+A fit that stopped on its gradient test is not examined and costs nothing extra. Only a
+stop on "no change" or "small change" in `x` or in the objective is tested. Estimates,
+log-likelihood and iteration count are never changed.
+"""
+function _fit_verdict(res, objective; eta::Real = _STATIONARITY_ETA,
+        kappa::Real = _STATIONARITY_KAPPA)
+    loglik, converged, iterations = _fit_verdict(res)
+    (converged && !Optim.g_converged(res)) || return (loglik, converged, iterations)
+    x = Optim.minimizer(res)
+    x isa AbstractVector || return (loglik, converged, iterations)
+    stationary = _fit_stationarity(objective, x; eta = eta, kappa = kappa).stationary
+    return (loglik, stationary, iterations)
+end
+
+# Finished at a limit, or not finished? Both give `converged = false`, and most result types
+# do not say which it was. `select_lv` has to know: a finished fit at a limit of the model has a
+# log-likelihood that can be compared, a failed search has not. The rules that judge a limit
+# call `_note_fit_at_limit` when they turn a good verdict into `false`; `_with_limit_note` runs
+# a fit and returns it with that note. A limit at which the likelihood itself has no upper bound
+# (constant responses) leaves no note.
+const _LIMIT_NOTE_KEY = :GLLVModels_fit_at_limit
+
+function _note_fit_at_limit()
+    note = get(task_local_storage(), _LIMIT_NOTE_KEY, nothing)
+    note === nothing || (note[] = true)
+    return nothing
+end
+
+function _with_limit_note(run_fit)
+    note = Ref(false)
+    fit = task_local_storage(run_fit, _LIMIT_NOTE_KEY, note)
+    return fit, note[]
+end
+
+# Whether a likelihood with no residual variance left for the traits in the rows of `R` still has
+# an upper bound. `R` holds their responses minus the fitted mean, on the scale of the linear
+# predictor. It has one when no row is constant and no row is a combination of the others: the
+# latent variables then carry all the variance of these traits. Otherwise the fitted covariance
+# is singular and the likelihood grows without limit. Unobserved cells are zero in `R`.
+# `size_y` is the size of each trait's own values, against which a constant row is judged.
+function _zero_residual_bounded(R::AbstractMatrix, size_y::AbstractVector)
+    all(isfinite, R) || return false
+    len = vec(sqrt.(sum(abs2, R; dims = 2)))
+    any(len .<= 1e-10 .* max.(size_y, floatmin(Float64))) && return false
+    return rank(R ./ len; rtol = 1e-8) == size(R, 1)
+end
+
+# Dispersion-bound honesty. Responses with no or almost no spread (constant, or one site) leave a
+# dispersion parameter nothing to describe: the likelihood rises without bound as a Gamma
+# shape, a Beta precision or a lognormal log-scale sigma runs to its edge, and the
+# optimiser's zero-length last step reads as converged. `value` is the estimate on its own
+# scale; `runaway` says whether it has passed `bound`. The estimate and the log-likelihood
+# are returned as they are; only the verdict changes, with one warning naming the parameter.
+function _disp_bound_verdict(conv::Bool, caller::AbstractString, name::AbstractString,
+                             value::Real, bound::Real, runaway::Bool)
+    conv && runaway || return conv
+    @warn "$caller: the dispersion estimate $name = $(value) ran past the bound $(bound) (the responses show no or almost no spread for it to describe, for example constant responses), so the likelihood has no maximum and the reported loglik is not one. The fit is reported as not converged."
+    return false
+end
+
+# A phylogenetic variance that ended at zero (#1645). The species effects of a non-Gaussian fit
+# are on the link scale, so their standard deviation at the tips, sqrt(σ² × tree height), is
+# read as it is; below 1e-3 the effect counts as zero. For a Normal response it is compared
+# with the residual standard deviation instead (`reference` is the residual variance).
+const _PHYLO_ZERO_VARIANCE = 1e-6
+
+function _phylo_variance_at_zero(σ²_phy::Real, phy; reference::Real = 1.0)
     isfinite(σ²_phy) && σ²_phy >= 0 || return false
-    sc = max(1.0, isfinite(scale) ? abs(Float64(scale)) : 1.0)
-    return Float64(σ²_phy) < _NONGAUSS_PHYLO_ZERO_TOL * sc
+    height = mean(_phylo_root_to_tip_heights(phy)[phy.leaf_indices])
+    return σ²_phy * height < _PHYLO_ZERO_VARIANCE * reference
 end
 
-function _nongauss_phylo_loading_scale(residual)
-    residual === nothing && return 1.0
-    vals = residual isa Number ? Float64[residual] : vec(Float64.(residual))
-    finite = Float64[]
-    for v in vals
-        isfinite(v) && v >= 0 && push!(finite, v)
-    end
-    isempty(finite) && return 1.0
-    return max(1.0, sqrt(sum(finite) / length(finite)))
-end
-
-function _nongauss_phylo_loading_at_boundary(Λ; scale::Real = 1.0)
-    Λ === nothing && return false
-    sc = max(1.0, isfinite(scale) ? abs(Float64(scale)) : 1.0)
-    nrm = norm(Λ)
-    return isfinite(nrm) && nrm < _NONGAUSS_PHYLO_ZERO_TOL * sc
-end
-
-# Status order matches the Gaussian phylo verdict: a non-finite objective is
-# :degenerate, a route that did not already accept the point is :not_converged,
-# and only an accepted point sitting on the phylogenetic scale is :boundary.
-# `pre_boundary_converged` is that route's own flag (sentinel screen, and the
-# xlv stall test where the route has one). This gate does not replace it.
-function _nongauss_phylo_fit_convergence(loglik::Real, pre_boundary_converged::Bool,
-        gres::Real; at_boundary::Bool, boundary_param::AbstractString = "σ²_phy")
-    finite_ll = isfinite(loglik)
-    obj = finite_ll ? Float64(loglik) : -Inf
-    rel = (finite_ll && isfinite(gres)) ? abs(Float64(gres)) / max(1.0, abs(obj)) : Inf
-    status = if !finite_ll
-        :degenerate
-    elseif !pre_boundary_converged
-        :not_converged
-    elseif at_boundary
-        :boundary
-    else
-        :converged
-    end
-    boundary = status === :boundary ? String[boundary_param] : String[]
-    return FitConvergence(status, pre_boundary_converged, rel, rel, false, false,
-        obj, obj, 0.0, false, String[], :ml, true, boundary)
-end
-
-function _nongauss_phylo_sigma2_convergence(σ²_phy::Real, loglik::Real,
-        pre_boundary_converged::Bool, gres::Real; scale::Real = 1.0)
-    at = _nongauss_phylo_variance_at_boundary(σ²_phy; scale = scale)
-    convergence = _nongauss_phylo_fit_convergence(loglik, pre_boundary_converged, gres;
-        at_boundary = at, boundary_param = "σ²_phy")
-    return (converged = convergence.status === :converged, convergence = convergence)
+# Verdict of a phylogenetic fit with one variance `σ²_phy`. `converged` is the fitter's own
+# verdict on the stop. When that is good but the variance ended at zero, the numbers are kept,
+# `converged` becomes false and one warning says so. Curvature is not measured here.
+function _phylo_zero_variance_verdict(caller::AbstractString, σ²_phy::Real, phy, loglik::Real,
+        converged::Bool, gres::Real; reference::Real = 1.0)
+    at_zero = converged && _phylo_variance_at_zero(σ²_phy, phy; reference = reference)
+    at_zero && @warn string(caller, ": the phylogenetic variance ended at zero (σ²_phy = ",
+        round(σ²_phy; sigdigits = 3), "), so this is the model without the phylogenetic ",
+        "effect. The estimates are kept and the fit is reported as not converged ",
+        "(convergence.status = :boundary).")
+    status = at_zero ? :boundary : converged ? :converged : :not_converged
+    rel = isfinite(gres) && isfinite(loglik) ? abs(gres) / max(1.0, abs(loglik)) : Inf
+    record = FitConvergence(status, converged, rel, rel, false, false, Float64(loglik),
+        Float64(loglik), 0.0, false, String[], :ml, true, at_zero ? ["σ²_phy"] : String[])
+    return (converged = status === :converged, convergence = record)
 end

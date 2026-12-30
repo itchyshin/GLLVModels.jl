@@ -1,0 +1,2 @@
+- **EXPERIMENTAL: `fit_dep_gllvm(Y, unit)` and `fit_indep_gllvm(Y, unit)` fit repeated Gaussian observations per unit (refs #1649).**
+  They estimate a full (`dep`) or a diagonal (`indep`) trait covariance between units and one observation SD, with standard errors, `confint`, `aic` and `bic`. They match gllvmTMB's `dep(0 + trait | unit)` and `indep(0 + trait | unit)` on a balanced and an unbalanced data set. `fit_dep_gllvm(Y)` without `unit` is unchanged. `unit_tier_gaussian_loglik` evaluates the likelihood at values you supply.

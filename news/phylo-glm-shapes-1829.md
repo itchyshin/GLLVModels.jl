@@ -1,0 +1,1 @@
+- **`fit_phylo_glm` and `phylo_glm_marginal_loglik` check the shapes of `N` and `β`, and `fit_phylo_glm` checks `σ²_phy_init`.** A short `N` or `β` was read past its end. **Behaviour change:** an `N` with more columns than `Y` gave the same fit as the correctly sized one before and is now refused with an `ArgumentError`.

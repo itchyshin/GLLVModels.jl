@@ -188,8 +188,9 @@ end
 
 # Trees whose very short branches make `height / edge_length` entries too large
 # to store in `Float64` without rounding in `Q`: the analytic `log_det` shipped
-# with the bundle is still the right target, but `precision_logdet_check` no
-# longer agrees with it within `_PRECISION_FIT_LOGDET_TOL` (issue #1218).
+# with the bundle is still the right target, but the recomputed value differs
+# from it by more than an admitted fit may carry, 1e-4 (issue #1218; the limit
+# below that grows with the tree, see `_precision_logdet_agrees`).
 # Called by the Gaussian fitter only: the Poisson fitter shares the builder
 # above but does not use `log_det` and fits such trees.
 @noinline function _phylo_latent_tree_precision_float64_gate(phy::PrecisionPhy, tree)
@@ -200,13 +201,13 @@ end
         _phylo_latent_refuse("could not verify the tree precision log-determinant.",
             "GJL-GATE-PRECISION-FIT-LOGDET")
     end
-    abs_diff <= _PRECISION_FIT_LOGDET_TOL && return
+    _precision_logdet_agrees(phy.Q, abs_diff) && return
     F = cholesky(Symmetric(phy.Q); check = false)
     issuccess(F) ||
         _phylo_latent_refuse("tree branch lengths do not yield a positive-definite " *
             "augmented precision.", "GJL-GATE-PRECISION-FIT-PD")
     min_branch = minimum(_phylo_latent_tree_edges(tree).edge_length)
-    tol = _PRECISION_FIT_LOGDET_TOL
+    tol = _PRECISION_FIT_LOGDET_MAX_TOL
     throw(ArgumentError("GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64: shortest branch " *
         "length is $(min_branch); the augmented phylogenetic precision cannot be " *
         "stored in Float64 accurately enough for its log-determinant (recomputed " *
@@ -361,7 +362,9 @@ requires it. L-BFGS can stall a hair short of the optimum with the gradient
 just above `g_tol` (where it stalls depends on the platform's BLAS); from such
 a stall the fitter takes at most three Newton steps on the finite-difference
 Hessian, accepting only positive-definite descent steps, and refits from the
-polished point under the same `g_tol`. On the A15 receipt (100 species, 5
+polished point under the same `g_tol`. A step that changes the objective by
+less than it can resolve (a rise of at most `1000 * eps() * max(1, |nll|)`)
+is accepted when it lowers the largest gradient entry. On the A15 receipt (100 species, 5
 replicates, 20 traits, `d = 2`, objective about 7372) L-BFGS alone stops at
 gradient `2e-4`; after the polish the fit reports `converged = true` with
 gradient `6e-6` and matches R's logLik to `3e-13`. A fit that is genuinely not
@@ -372,9 +375,9 @@ decrement `g' H^-1 g / 2` at most `1000 * eps() * max(1, |nll|)`, and
 `max |gradient| <= 100 * max(g_tol, 1e-5)`) is reported `converged = true` with
 `stopping_reason = :rounding_floor` only when the stored `gradient_norm` is
 already `<= g_tol` (#822). The fitter never reports `converged = true` when
-`gradient_norm > g_tol`. A fit whose phylogenetic loading norm is below
-`1e-6 * max(1, rms residual SD)` is a scale-boundary stall: `converged` is
-false and `stopping_reason` is `:boundary`. Returns a
+`gradient_norm > g_tol`. When the phylogenetic loadings end at zero, next to the
+residual standard deviation, the estimates are kept, a warning says so,
+`converged` is `false` and `stopping_reason` is `:boundary`. Returns a
 [`PrecisionMultivariateFit`](@ref) with `residual_mode = :shared`; use
 `extract_Sigma(fit; level = :phy)` and [`extract_phylo_signal`](@ref).
 """
@@ -555,13 +558,25 @@ const _PHYLO_LATENT_POLISH_STEPS = 3
 # recomputes every diagnostic and applies the unchanged `g_tol` gate. The
 # convergence criterion is not relaxed; a fit that is genuinely away from a
 # stationary point stays `converged = false`.
-function _phylo_latent_newton_polish(fit::PrecisionMultivariateFit, run, g_tol::Real)
-    (fit.converged || fit.stopping_reason !== :gradient_not_converged ||
-        !isfinite(fit.loglik)) && return fit
-    objective = theta -> _precision_multivariate_nll(fit.response, fit.phy, theta;
-        rank = fit.rank, mode = fit.mode, residual_mode = fit.residual_mode,
-        species_id = fit.species_id, mean_design = fit.mean_design)
-    theta = copy(fit.parameters)
+#
+# At such a stall the step can be worth less than the objective can resolve:
+# on the 50-species tree fit (Julia 1.13, AVX-512 OpenBLAS kernel, one BLAS
+# thread) the Newton decrement is 1.5e-13 while the computed objective at the
+# Newton point is 4.0e-13 (28 rounding units) HIGHER, although the largest
+# gradient entry falls from 1.15e-5 to 1.7e-7. Comparing the two objective
+# values there ranks rounding noise, and the step was refused. So a candidate
+# whose objective is higher by no more than the rounding band
+# `_PHYLO_LATENT_FLOOR_ULPS * eps() * max(1, |nll|)` is accepted when it
+# strictly lowers the largest finite-difference gradient entry. A rise above
+# the band is refused as before, and so is a step inside the band that does
+# not lower the gradient.
+_phylo_latent_rounding_band(value::Real) =
+    _PHYLO_LATENT_FLOOR_ULPS * eps(Float64) * max(1.0, abs(value))
+
+# The Newton steps of the polish on a plain objective. Returns the polished
+# point and whether any step was accepted.
+function _phylo_latent_polish_steps(objective, theta0::AbstractVector, g_tol::Real)
+    theta = copy(theta0)
     value = objective(theta)
     gradient = similar(theta)
     _pmv_fd_gradient!(gradient, objective, theta)
@@ -574,13 +589,37 @@ function _phylo_latent_newton_polish(fit::PrecisionMultivariateFit, run, g_tol::
         issuccess(F) || break
         candidate = theta .- (F \ gradient)
         candidate_value = objective(candidate)
-        (_pmv_valid_objective(candidate_value) && candidate_value <= value) || break
-        theta, value, moved = candidate, candidate_value, true
-        _pmv_fd_gradient!(gradient, objective, theta)
+        _pmv_valid_objective(candidate_value) || break
+        if candidate_value <= value
+            theta, value, moved = candidate, candidate_value, true
+            _pmv_fd_gradient!(gradient, objective, theta)
+        else
+            candidate_value - value <= _phylo_latent_rounding_band(value) || break
+            candidate_gradient = similar(theta)
+            _pmv_fd_gradient!(candidate_gradient, objective, candidate)
+            (all(isfinite, candidate_gradient) &&
+                maximum(abs, candidate_gradient) < maximum(abs, gradient)) || break
+            theta, value, gradient, moved = candidate, candidate_value, candidate_gradient, true
+        end
     end
+    return theta, moved
+end
+
+function _phylo_latent_newton_polish(fit::PrecisionMultivariateFit, run, g_tol::Real)
+    (fit.converged || fit.stopping_reason !== :gradient_not_converged ||
+        !isfinite(fit.loglik)) && return fit
+    objective = theta -> _precision_multivariate_nll(fit.response, fit.phy, theta;
+        rank = fit.rank, mode = fit.mode, residual_mode = fit.residual_mode,
+        species_id = fit.species_id, mean_design = fit.mean_design)
+    theta, moved = _phylo_latent_polish_steps(objective, fit.parameters, g_tol)
     moved || return fit
     polished = run(theta)
-    return isfinite(polished.loglik) && polished.loglik >= fit.loglik ? polished : fit
+    isfinite(polished.loglik) || return fit
+    polished.loglik >= fit.loglik && return polished
+    # Lower only inside the rounding band: keep the refit when it converged
+    # with a smaller gradient, since the two log-likelihoods cannot be ranked.
+    return polished.converged && polished.gradient_norm < fit.gradient_norm &&
+        fit.loglik - polished.loglik <= _phylo_latent_rounding_band(fit.loglik) ? polished : fit
 end
 
 # Rounding-floor acceptance (#822). On some fits (DEP, d = 4, 120 tips; the
@@ -648,13 +687,15 @@ function _phylo_latent_accept_rounding_floor(fit::PrecisionMultivariateFit, g_to
         fit.coefficient_names, fit.residual_mode, fit.parameter_labels)
 end
 
-# Relabel an accepted phylo-latent fit whose loadings have collapsed (#1645).
-# The precision-multivariate struct is left unchanged; the status rides on the
-# existing `stopping_reason`. A fit the optimiser did not accept is untouched.
+# Phylogenetic loadings that ended at zero (#1645). The numbers are kept; the status goes in
+# `stopping_reason`. A fit that was already not converged is left alone.
 function _phylo_latent_apply_loading_boundary(fit::PrecisionMultivariateFit)
-    scale = _nongauss_phylo_loading_scale(fit.residual_variance)
-    _nongauss_phylo_loading_at_boundary(fit.loading; scale = scale) || return fit
     fit.converged || return fit
+    residual_sd = sqrt(mean(fit.residual_variance))
+    norm(fit.loading) < _GAUSSIAN_PHY_ZERO_TOL * residual_sd || return fit
+    @warn string("fit_phylo_latent_gllvm: the phylogenetic loadings ended at zero, so this is ",
+        "the model without them. The estimates are kept and the fit is reported as not ",
+        "converged (stopping_reason = :boundary).")
     return PrecisionMultivariateFit(fit.beta, fit.loading, fit.phylo_unique_variance,
         fit.residual_variance, fit.mode, fit.rank, fit.phy, fit.species_id,
         fit.parameters, fit.loglik, false, fit.gradient_norm, fit.hessian_min_eigenvalue,
