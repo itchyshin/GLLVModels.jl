@@ -1,6 +1,5 @@
-# An explicit start κ_init = τ_init = 1 of fit_spde_gaussian and spatial_indep /
-# spatial_scalar is absolute (field variance about 0.08; it was also the default before the
-# default τ start followed var(y)). A response whose
+# A start of κ_init = τ_init = 1 (the default until #1220, given here by hand) puts the
+# field variance at about 0.08. A response whose
 # variance is far above that puts the start on the "no field" plateau: the likelihood is
 # flat in (κ, τ), so the optimiser fits the mean and the nugget, leaves (κ, τ) at the
 # start and stops. On main that fit carried converged = true, tens of log-likelihood
@@ -25,7 +24,7 @@ using GLLVModels, Test, Random, LinearAlgebra, SparseArrays, Statistics
     @test abs(log(base.κ)) > 1e-2 || abs(log(base.τ)) > 1e-2      # the fit moved
 
     @testset "fit_spde_gaussian, response scale $s" for s in (1e4, 1e6)
-        f = fit_spde_gaussian(s .* y, nodes, tris, locs; τ_init = 1.0)
+        f = fit_spde_gaussian(s .* y, nodes, tris, locs; κ_init = 1, τ_init = 1)
         # (κ, τ) stay at the start and the field is absent from the fitted law ...
         @test isapprox(f.κ, 1.0; rtol = 1e-4) && isapprox(f.τ, 1.0; rtol = 1e-4)
         @test f.loglik + M * log(s) < base.loglik - 10       # far below the optimum
@@ -53,7 +52,7 @@ using GLLVModels, Test, Random, LinearAlgebra, SparseArrays, Statistics
         b = spatial_indep(Y, nodes, tris, locs)
         @test b.converged
         for fit in (spatial_indep, spatial_scalar)
-            f = fit(1e4 .* Y, nodes, tris, locs; τ_init = 1.0)
+            f = fit(1e4 .* Y, nodes, tris, locs; κ_init = 1, τ_init = 1)
             @test isapprox(f.κ, 1.0; rtol = 1e-4) && all(t -> isapprox(t, 1.0; rtol = 1e-4), f.τ)
             @test !f.converged                                   # true on main
             @test isfinite(f.loglik)

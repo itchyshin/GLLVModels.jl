@@ -76,6 +76,7 @@ decision for the PR that measures it, not something this tool does.
 - `test/fixtures/gen_data_twins_2_p1.R`
 - `test/fixtures/gen_data_twins_p1.R`
 - `test/fixtures/gen_diagnostics_p1.R`
+- `test/fixtures/gen_gllvm_tmb_wide_gauss_p10.R`
 - `test/fixtures/gen_mc_simulate_p1.R`
 - `test/fixtures/gen_namespace_gaussian_w1_p1.R`
 - `test/fixtures/gen_namespace_numeric_p1.R`
@@ -92,6 +93,8 @@ decision for the PR that measures it, not something this tool does.
 - `test/fixtures/gen_weights_twins_p1.R`
 - `test/fixtures/gen_zi_p1.R`
 - `test/fixtures/gen_zi_p1_julia_params.jl`
+- `test/fixtures/gllvm_tmb_wide_gauss_p10.csv`
+- `test/fixtures/gllvm_tmb_wide_gauss_p10.toml`
 - `test/fixtures/isdm/admission_p1.toml`
 - `test/fixtures/isdm/cloglog_grid_p1.csv`
 - `test/fixtures/isdm/export_admission_twins_p1.R`
