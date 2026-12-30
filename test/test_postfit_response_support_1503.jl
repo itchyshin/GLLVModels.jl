@@ -34,12 +34,17 @@ using GLLVModels: predict, fitted, residuals
         M0 = trues(4, 20); M0[2, :] .= false
         @test all(isfinite, predict(fit, Y; mask = M0))
 
-        # Trials: Y above 1 needs N, and N must have the size of Y.
+        # Trials: N must have the size of Y.
         N = fill(5, 4, 20)
         Y5 = rand(0:5, 4, 20)
         fit5 = fit_binomial_gllvm(Y5; K = 1, N = N, iterations = 120)
         @test all(isfinite, predict(fit5, Y5; N = N))
-        err = errof(() -> predict(fit5, Y5))
+        # The fit remembers its trials (#1475), so the training N need not be given again.
+        @test predict(fit5, Y5) == predict(fit5, Y5; N = N)
+        # A fit that holds no trials still asks for them.
+        bare = GLLVModels.BinomialFit(
+            (k === :trials ? nothing : getfield(fit5, k) for k in fieldnames(typeof(fit5)))...)
+        err = errof(() -> predict(bare, Y5))
         @test err isa ArgumentError && occursin("pass them to `predict` as `N`", err.msg)
         @test !occursin("as `N`", errof(() -> predict(fit5, Y5 .+ 9; N = N)).msg)
         for Nbad in (N[:, 1:19], N[1:3, :])

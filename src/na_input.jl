@@ -17,7 +17,8 @@ function _refuse_na_response(caller::AbstractString, Y::AbstractMatrix; nan::Boo
             "derives a mask from `missing`."))
     end
     # The values decide, not the eltype: a `Matrix{Real}` can hold a NaN too.
-    if nan && any(x -> x isa Real && !isfinite(x), Y)
+    # Integers are always finite, and an integer matrix is not read here.
+    if nan && !(nonmissingtype(eltype(Y)) <: Integer) && any(x -> x isa Real && !isfinite(x), Y)
         for (kind, test) in (("NaN", isnan), ("Inf", isinf))
             bad = findall(x -> x isa Real && test(x), Y)
             isempty(bad) || throw(ArgumentError("$caller does not accept $kind in `Y`: $(length(bad)) $kind cell(s), " *

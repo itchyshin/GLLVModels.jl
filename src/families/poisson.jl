@@ -47,9 +47,17 @@ the AGHQ post-fit route uses.
 `weights` is the p×n observation-weight matrix a weighted Laplace fit was made with
 (`nothing` for an unweighted fit; unobserved cells hold 0). The `loglik` field then
 holds the maximised weighted objective (gllvmTMB's `-fit\$opt\$objective`); as gllvmTMB's
-`logLik()` does for non-unit weights, `loglikelihood`, `aic`, `bic`, `confint` and
-`latent_score_sd` refuse a weighted fit, since a weighted objective is not an ordinary
-likelihood. [`getLV`](@ref) and [`predict`](@ref) use the weighted modes on the training data.
+`logLik()` does for non-unit weights, `loglikelihood`, `aic` and `bic` refuse such a fit, since
+a weighted objective is not an ordinary likelihood. The exception is a fit whose weights are
+all exactly 0 or 1: they only choose which cells enter, so these three return values, and
+`bic(fit, Y)` counts the weight-1 cells only. [`nobs`](@ref) still counts every observed cell.
+`confint` and `latent_score_sd` refuse every weighted fit. [`getLV`](@ref) and
+[`predict`](@ref) use the weighted modes on the training data.
+`trait_mean_response` is the length-p vector of mean fitted counts at the training data (over
+the observed cells), which `extract_Sigma(fit)` uses when `Y` is not passed. It is `nothing`
+for AGHQ, variational and hand-built fits.
+`variational` is `true` for a fit from [`fit_poisson_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct PoissonFit
     β::Vector{Float64}
@@ -66,13 +74,44 @@ struct PoissonFit
     weights::Union{Nothing,Matrix{Float64}}  # observation weights (p×n); `nothing` = unweighted
     optimizer_info::Union{Nothing,OptimizerRecord}
     obs_mask::Union{Nothing,Matrix{Bool}}    # training mask; `nothing` = complete response
+    trait_mean_response::Union{Nothing,Vector{Float64}}  # per-trait μ̂ for link_residual="auto" without Y
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
+end
+# Before the `variational` field (14 positional args): not a variational fit.
+PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, weights, optimizer_info, trait_mean_response) =
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, weights, optimizer_info, trait_mean_response, false)
+
+# Per-trait mean fitted response at the training data, kept on the fit so that
+# `extract_Sigma(fit)` works without `Y`. It is a report only: if it cannot be computed the
+# fit stores `nothing` and is otherwise unchanged.
+function _poisson_trait_mean_response(β, Λ, link, Y, offset, alpha_lv, hessian, weights, mask)
+    tmp = PoissonFit(β, Λ, link, 0.0, true, 0, alpha_lv, Float64[], hessian,
+                     nothing, offset, weights, nothing, nothing, nothing)
+    try
+        μ̄ = _trait_mean_fitted(tmp, Integer.(_sanitize_unobserved(Y, mask, 0)); mask = mask)
+        return all(isfinite, μ̄) ? μ̄ : nothing
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
 end
 
-# Preserve the most recent full positional constructor (13 arguments).
+# The full positional constructor before `trait_mean_response` (13 arguments).
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
            integration, offset, weights, optimizer_info) =
     PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed,
                hessian, integration, offset, weights, optimizer_info, nothing)
+
+# Compat tiers. Positional order: ..., optimizer_info, obs_mask, trait_mean_response,
+# variational (`variational` stays last: `_mark_variational` relies on it).
+PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
+           integration, offset, weights, optimizer_info, obs_mask::Union{Nothing,AbstractMatrix{Bool}}) =
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
+           integration, offset, weights, optimizer_info, obs_mask, nothing, false)
+PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
+           integration, offset, weights, optimizer_info, obs_mask, trait_mean_response) =
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
+           integration, offset, weights, optimizer_info, obs_mask, trait_mean_response, false)
 
 # Pre-obs_mask compat tier (12 positional args).
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
@@ -82,7 +121,7 @@ PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, 
 
 # Pre-weights compat tier (11 positional args): an unweighted fit.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset) =
-    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, nothing, nothing)
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, nothing, nothing, nothing)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration) =
@@ -106,7 +145,7 @@ function Base.show(io::IO, f::PoissonFit)
     p, K = size(f.Λ)
     print(io, "PoissonFit(p=", p, ", K=", K, ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.integration===nothing ? "" : ", "*string(f.integration.actual)*"(k="*string(f.integration.k)*")",
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
@@ -299,6 +338,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     # NA handling: derive the observation mask (explicit `mask`, else from `missing`)
     # and a sanitized count matrix with a safe placeholder in the masked cells.
     msk = _resolve_obs_mask(mask, Y)
+    msk_obs = msk      # mask and `missing` only: a weight-0 cell stays observed for `nobs` (#1598)
     # Observation weights (p×n, 0 at unobserved cells) multiply each cell's conditional
     # log-density, as gllvmTMB's `weights` do. Not threaded through the X_lv objective.
     if weights !== nothing
@@ -579,11 +619,13 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                        Λ_init, Λ̂; caller = "fit_poisson_gllvm"),
                    verdict[3])
         _warn_runaway_loadings(Λ̂, "Poisson")
+        μ̂_trait = _poisson_trait_mean_response(β̂, Λ̂, link, Y, _stored_offset(offset), alpha_hat, hessian, nothing, msk)
         return PoissonFit(β̂, Λ̂, link, verdict...,
                           alpha_hat, collect(Float64, θ̂), hessian, nothing, _stored_offset(offset), nothing,
                           _optimizer_record(optimizer, stages; controls = controls,
                               derivative = derivative_route, actual = actual_optimizer),
-                          _stored_obs_mask(msk))
+                          _stored_obs_mask(msk_obs),
+                          μ̂_trait)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
@@ -596,10 +638,12 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                        Λ_init, Λ̂; caller = "fit_poisson_gllvm"),
                    verdict[3])
         _warn_runaway_loadings(Λ̂, "Poisson")
+        μ̂_trait = _poisson_trait_mean_response(β̂, Λ̂, link, Y, _stored_offset(offset), nothing, hessian, weights, msk)
         return PoissonFit(β̂, Λ̂, link, verdict..., nothing, Float64[], hessian,
                           nothing, _stored_offset(offset), weights,
                           _optimizer_record(optimizer, stages; controls = controls,
                               derivative = derivative_route, actual = actual_optimizer),
-                          _stored_obs_mask(msk))
+                          _stored_obs_mask(msk_obs),
+                          μ̂_trait)
     end
 end
