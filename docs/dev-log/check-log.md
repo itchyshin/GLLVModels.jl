@@ -23693,3 +23693,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: the same integrated run found 19 omitted keywords in the public prediction, residual and simulation help signatures. The signatures now follow their methods. The existing test passed 398 keyword checks and 134 mask, offset and signature checks.
 
 2026-12-29: the final shard exposed an old Poisson interval test that still refused the now-supported keyword response matrix. The updated test passed five assertions covering both response spellings, the missing-response error, and a 90% coefficient interval.
+
+2026-12-29: Documenter stopped on two authored help entries missing from the API reference. The manual now lists the ridge path verdict and retained long Gaussian covariance comparison. The strict site and rendered-code audits will verify this documentation-only follow-up.

@@ -287,6 +287,7 @@ shows the two layouts.
 ```@docs
 ridge_path
 GllvmRidgePath
+GLLVModels.ridge_path_verdict(::GllvmRidgePath)
 ```
 
 ### Discrete & Count Response Fitters
@@ -579,6 +580,7 @@ The [paired residual variance example](gllvmtmb-parity.md#paired-residual-split)
 ```@docs
 extract_Sigma_table(::GLLVModels._SigmaTableFit)
 compare_Sigma_table(::GLLVModels._SigmaTableFit, ::AbstractMatrix)
+compare_Sigma_table(::GLLVModels._RetainedGaussianPerVarFit, ::AbstractMatrix)
 extract_Sigma_table(::GLLVModels._SpatialGaussianFormulaFit)
 compare_Sigma_table(::GLLVModels._SpatialGaussianFormulaFit, ::AbstractMatrix)
 extract_correlations(::GLLVModels._SpatialGaussianFormulaFit)
