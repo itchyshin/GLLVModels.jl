@@ -37,6 +37,13 @@ const _NW_1163 = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522993893
     fs = fit_phylo_dep_gllvm(1000 .* Y, phy)
     @test fs.logLik + length(Y) * log(1000) >= g.logLik - 1e-4
 
+    # The restart starts do not depend on the units, at rank 1 too.
+    r1 = fit_gaussian_gllvm(Y; K = 1, K_phy = 1, Σ_phy = Σ)
+    r1s = fit_gaussian_gllvm(1000 .* Y; K = 1, K_phy = 1, Σ_phy = Σ)
+    @test r1.logLik > f0.logLik + 20
+    @test !GLLVModels._gaussian_lambda_phy_at_boundary(r1s.pars)
+    @test r1s.logLik + length(Y) * log(1000) ≈ r1.logLik atol = 1e-4
+
     # An explicit start is not restarted, and a stall there is still labelled.
     z = fit_gaussian_gllvm(Y; K = 1, K_phy = p, Σ_phy = Σ, λ_phy_init = zeros(p, p))
     @test GLLVModels._gaussian_lambda_phy_at_boundary(z.pars)
