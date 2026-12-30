@@ -1981,6 +1981,11 @@ singularity, so there is no interior maximum to report (gllvmTMB's `zi_poisson()
 also fails there; #1006). `hessian = :fisher` gives a converged Fisher-weight Laplace
 fit, whose `loglik` is on that different surface.
 
+With `hessian = :observed` and `K ≥ 1` the fit is also run from the warm start of the
+`zi_poisson()` route, and that optimum is kept when it is more than 1e-4 higher in
+log-likelihood and clear of the breakdown guard (#739). The extra run makes the fit,
+and each bootstrap refit, slower.
+
 A species with no non-zero count has no finite intercept estimate: the fit keeps its
 numbers, warns, and is reported `converged = false` (#1464).
 

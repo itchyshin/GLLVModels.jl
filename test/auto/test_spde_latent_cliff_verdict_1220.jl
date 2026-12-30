@@ -18,4 +18,11 @@ using GLLVModels, Test, Random
     # Either the fit reaches the unit-scale optimum or it says that it did not converge.
     @test !small.converged || small.loglik > ref.loglik - 1
     @test isfinite(small.loglik)
+
+    # With the default start a very small response scale stops the same way, so the
+    # warning has to point at the response and not only at the coordinates.
+    tiny = @test_logs (:warn, r"rescale it to a standard deviation near 1") match_mode = :any begin
+        fit_spde_latent_gllvm(Y .* 1e-6, nodes, tris, pts; family = GLLVModels.Normal(), K = 1)
+    end
+    @test !tiny.converged
 end

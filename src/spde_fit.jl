@@ -134,8 +134,9 @@ function _spde_fit_verdict(res, θ0)
     if conv && _spde_stopped_at_cliff(res)
         conv = false
         @warn "SPDE fit: the optimiser stopped with a large gradient, far from a stationary " *
-              "point, so it is reported as not converged. Rescale the coordinates to an " *
-              "extent near 1, or change `κ_init` / `τ_init`, and refit."
+              "point, so it is reported as not converged. For a continuous response, " *
+              "rescale it to a standard deviation near 1; check that any explicit " *
+              "`κ_init` / `τ_init` suit the coordinate units; then refit."
     end
     return (ll, conv, it)
 end
