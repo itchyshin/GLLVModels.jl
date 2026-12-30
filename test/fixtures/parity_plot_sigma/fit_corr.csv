@@ -1,0 +1,16 @@
+"tier","trait_i","trait_j","correlation","lower","upper","method","interval_status",".estimate",".lower",".upper",".has_interval",".draw_interval",".facet",".pair_label",".sign",".row_key",".y",".has_confidence_eye",".has_uncertainty_display"
+"unit","t4","t5",-0.023472984335587,NA,NA,"none","none",-0.023472984335587,NA,NA,FALSE,FALSE,"unit","t4 - t5","negative","1__t4 - t5",15,FALSE,FALSE
+"unit","t2","t5",0.0584825146061786,NA,NA,"none","none",0.0584825146061786,NA,NA,FALSE,FALSE,"unit","t2 - t5","positive","2__t2 - t5",14,FALSE,FALSE
+"unit","t3","t4",0.0729760530613719,NA,NA,"none","none",0.0729760530613719,NA,NA,FALSE,FALSE,"unit","t3 - t4","positive","3__t3 - t4",13,FALSE,FALSE
+"unit","t5","t6",0.106464587775135,NA,NA,"none","none",0.106464587775135,NA,NA,FALSE,FALSE,"unit","t5 - t6","positive","4__t5 - t6",12,FALSE,FALSE
+"unit","t2","t3",0.154411739892304,NA,NA,"none","none",0.154411739892304,NA,NA,FALSE,FALSE,"unit","t2 - t3","positive","5__t2 - t3",11,FALSE,FALSE
+"unit","t3","t6",0.201787740131992,NA,NA,"none","none",0.201787740131992,NA,NA,FALSE,FALSE,"unit","t3 - t6","positive","6__t3 - t6",10,FALSE,FALSE
+"unit","t1","t5",0.641916056033288,NA,NA,"none","none",0.641916056033288,NA,NA,FALSE,FALSE,"unit","t1 - t5","positive","7__t1 - t5",9,FALSE,FALSE
+"unit","t1","t3",0.712819831975473,NA,NA,"none","none",0.712819831975473,NA,NA,FALSE,FALSE,"unit","t1 - t3","positive","8__t1 - t3",8,FALSE,FALSE
+"unit","t1","t4",0.751495965554005,NA,NA,"none","none",0.751495965554005,NA,NA,FALSE,FALSE,"unit","t1 - t4","positive","9__t1 - t4",7,FALSE,FALSE
+"unit","t1","t2",0.803003397874304,NA,NA,"none","none",0.803003397874304,NA,NA,FALSE,FALSE,"unit","t1 - t2","positive","10__t1 - t2",6,FALSE,FALSE
+"unit","t1","t6",0.830758278332437,NA,NA,"none","none",0.830758278332437,NA,NA,FALSE,FALSE,"unit","t1 - t6","positive","11__t1 - t6",5,FALSE,FALSE
+"unit","t4","t6",0.991543490569982,NA,NA,"none","none",0.991543490569982,NA,NA,FALSE,FALSE,"unit","t4 - t6","positive","12__t4 - t6",4,FALSE,FALSE
+"unit","t3","t5",0.995345933682157,NA,NA,"none","none",0.995345933682157,NA,NA,FALSE,FALSE,"unit","t3 - t5","positive","13__t3 - t5",3,FALSE,FALSE
+"unit","t2","t4",0.996640616993269,NA,NA,"none","none",0.996640616993269,NA,NA,FALSE,FALSE,"unit","t2 - t4","positive","14__t2 - t4",2,FALSE,FALSE
+"unit","t2","t6",0.998840972180063,NA,NA,"none","none",0.998840972180063,NA,NA,FALSE,FALSE,"unit","t2 - t6","positive","15__t2 - t6",1,FALSE,FALSE

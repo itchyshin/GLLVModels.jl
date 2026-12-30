@@ -61,22 +61,41 @@ end
 # when it is no worse by 1e-6 and either converged or strictly better. A converged run,
 # or one on the failure sentinel, is returned unchanged. `run(alg, θ)` re-runs the
 # caller's objective. Returns `(θ, nll, converged, iterations)`.
-function _bfgs_continuation(run, res; stage_callback = nothing)
+function _bfgs_continuation(run, res; stage_callback = nothing,
+                            conv_test = Optim.converged)
     θ = Optim.minimizer(res)
     f0 = Optim.minimum(res)
-    conv = Optim.converged(res)
+    conv = conv_test(res)
     iters = Optim.iterations(res)
     (conv || _nll_failed(f0)) && return (θ, f0, conv, iters)
     method = _COV_BFGS()
     trial = run(method, copy(θ))
     f1 = Optim.minimum(trial)
-    c1 = Optim.converged(trial)
+    c1 = conv_test(trial)
     accepted = f1 <= f0 + 1e-6 && (c1 || f1 < f0)
     stage_callback === nothing || stage_callback(:legacy_bfgs_continuation, method, trial; accepted = accepted)
     if accepted
         return (Optim.minimizer(trial), f1, c1, iters + Optim.iterations(trial))
     end
     return (θ, f0, conv, iters)
+end
+
+# Size checks shared by the `*_laplace_grad` entry points. Their per-site loops take
+# `view(mask, :, s)` / `view(N, :, s)` under `@inbounds`, so a `mask` or `N` with fewer
+# columns than `Y` was read out of bounds and returned a finite but wrong gradient, and
+# a `β` longer than `size(Λ, 1)` shifted the packed `[β; pack_lambda(Λ)]` layout.
+function _laplace_grad_check_dims(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector;
+                                  N = nothing, mask = nothing)
+    p = size(Λ, 1)
+    size(Y, 1) == p ||
+        throw(ArgumentError("Y first dim ($(size(Y, 1))) must equal size(Λ, 1) ($p)"))
+    length(β) == p ||
+        throw(ArgumentError("β length ($(length(β))) must equal size(Λ, 1) ($p)"))
+    N === nothing || size(N) == size(Y) ||
+        throw(ArgumentError("N size $(size(N)) must equal size(Y) $(size(Y))"))
+    mask === nothing || size(mask) == size(Y) ||
+        throw(ArgumentError("mask size $(size(mask)) must equal size(Y) $(size(Y))"))
+    return nothing
 end
 
 # R6 (allocation-free per-site kernel, S6 item 3): scratch buffers for
@@ -261,6 +280,7 @@ Newton solve per site. A length mismatch falls back to hoisting fresh.
 """
 function poisson_laplace_grad(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector;
                               mask = nothing, gcfg = nothing, ẑs = nothing)
+    _laplace_grad_check_dims(Y, Λ, β; mask = mask)
     p, K = size(Λ)
     rr = rr_theta_len(p, K)
     θ̂ = vcat(float.(β), pack_lambda(Λ))
@@ -295,7 +315,8 @@ function poisson_laplace_grad(Y::AbstractMatrix, Λ::AbstractMatrix, β::Abstrac
     if gcfg !== nothing
         g = try
             ForwardDiff.gradient(marg, θ̂, gcfg)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             ForwardDiff.gradient(marg, θ̂)
         end
         return g
@@ -368,6 +389,7 @@ Finite-difference-verified; the default gradient of `fit_nb_gllvm`
 """
 function nb_laplace_grad(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector, r::Real;
                          mask = nothing)
+    _laplace_grad_check_dims(Y, Λ, β; mask = mask)
     p, K = size(Λ)
     rr = rr_theta_len(p, K)
     θ̂ = vcat(float.(β), pack_lambda(Λ), log(float(r)))
@@ -442,6 +464,7 @@ Finite-difference-verified; the default gradient of `fit_gamma_gllvm` (`gradient
 """
 function gamma_laplace_grad(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector, α::Real;
                             mask = nothing)
+    _laplace_grad_check_dims(Y, Λ, β; mask = mask)
     p, K = size(Λ)
     rr = rr_theta_len(p, K)
     θ̂ = vcat(float.(β), pack_lambda(Λ), log(float(α)))
@@ -483,6 +506,7 @@ function _beta_site_diffable(y::AbstractVector, Λ::AbstractMatrix, β::Abstract
     φ = exp(logφ)
     Λv = ForwardDiff.value.(Λ); βv = ForwardDiff.value.(β); φv = ForwardDiff.value(φ)
     ẑ = _laplace_mode(Beta(φv, 1.0), y, ones(Int, p), Λv, βv, LogitLink(); mask = mask)
+    y = _clamp_y.(Ref(Beta(φv, 1.0)), y)          # the objective's own y clamp (beta.jl), so this gradient follows it
 
     # Concrete observed-Hessian weights via AD-derivative of the scalar score.
     ηc = _clamp_eta.(βv .+ Λv * ẑ)
@@ -537,6 +561,7 @@ Finite-difference-verified; the default gradient of `fit_beta_gllvm` (`gradient 
 """
 function beta_laplace_grad(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector, φ::Real;
                            mask = nothing)
+    _laplace_grad_check_dims(Y, Λ, β; mask = mask)
     p, K = size(Λ)
     rr = rr_theta_len(p, K)
     θ̂ = vcat(float.(β), pack_lambda(Λ), log(float(φ)))
@@ -606,6 +631,7 @@ Finite-difference-verified; the default gradient of `fit_binomial_gllvm`
 """
 function binomial_laplace_grad(Y::AbstractMatrix, N::AbstractMatrix,
                                Λ::AbstractMatrix, β::AbstractVector; mask = nothing)
+    _laplace_grad_check_dims(Y, Λ, β; N = N, mask = mask)
     p, K = size(Λ)
     rr = rr_theta_len(p, K)
     θ̂ = vcat(float.(β), pack_lambda(Λ))

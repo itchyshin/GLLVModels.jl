@@ -72,3 +72,23 @@ Generated values only. No gllvmTMB source is copied into this fixture.
 | Comparator | `abs(a-b) <= 1e-6 + 1e-4*max(abs(a), abs(b))` on the marginal log-likelihood evaluated at the reported `(beta, theta, psi)` |
 
 `known_sigma_eps = 0` selects the dense paired-kernel Gaussian marginal. `V` is added on the observed cells with no `1e-8` ridge. `sigma_eps` is 0. Four of the six `psi` entries are on the boundary 0; `pdHess` is still true. A two-trait draw (seed 151, 8 species, `K_tip = I`) converged with `pdHess = FALSE` and was not written.
+
+## known_v_latent_fixture.toml
+
+Generated values only. No gllvmTMB source is copied into this fixture.
+
+| Item | Value |
+| --- | --- |
+| Tool | `Rscript test/fixtures/parity_miss_meta_V/generate_known_v_latent_fixture.R` |
+| Host | Totoro, generated 2026-12-21 |
+| R | 4.6.1 (2026-06-24) |
+| gllvmTMB | 0.8.0, installed library `/home/snakagaw/R/lib` (no checkout SHA recorded) |
+| TMB | 1.9.25 |
+| Threads | `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `TMB::openmp(1)` |
+| Seeds | 141 `unique_d1_diag` (30 studies x 3 traits, diagonal `V`); 142 `loadings_d1_block` (`block_V`, `rho_within = 0.35`); 143 `unique_d2_block` (40 x 5, `d = 2`, `rho_within = 0.3`); 144 `loadings_d1_missing` (30 x 3, 10 rows dropped, diagonal `V`); 145 `unique_d1_cov_block` (30 x 3, row covariate `x` with true slope 0, `rho_within = 0.35`); 146 `unique_d1_replicated` (20 x 3, two rows per (study, trait) cell, diagonal `V`) |
+| Calls | `value ~ 0 + trait [+ x] + latent(0 + trait \| study, d = d[, unique = FALSE]) + meta_V(V = V)`, `known_V = V`, `family = gaussian()`, `REML = FALSE`, `estimator = "ml"`, `trait = "trait"`, `unit = "study"` |
+| Control | `gllvmTMBcontrol(n_init = 1, init_jitter = 0, optimizer = "nlminb", integration = "laplace", aghq = FALSE, se = TRUE)` |
+| Output | `known_v_latent_fixture.toml`, SHA-256 `58d164bed83be01776e7b565ff016468095cf7ef2a11e30f6d566b8447859f77` |
+| Comparator | `abs(a-b) <= 1e-6 + 1e-4*max(abs(a), abs(b))` |
+
+`LLt` is `Lambda_B %*% t(Lambda_B)` from the TMB report (rotation invariant). `psi` is `sd_B^2` when `unique = TRUE` and 0 otherwise. `sigma2` is `sigma_eps^2` from the report. With `unique = TRUE` and one row per (study, trait) cell, gllvmTMB fixes `sigma_eps = max(1e-3 sd(y), 1e-6)` (message "Auto-suppressing sigma_eps") and `sigma_estimated = false`. `unique_d2_block` has `psi[2]` on the zero boundary (1.4e-8); `pdHess` is still true. `unique_d1_replicated` has replicated cells, so `sigma_eps` is estimated next to `psi`. `V` is stored as its nonzero lower triangle (`V_i`, `V_j`, `V_x`, one-based) to keep the file small; the test rebuilds the dense matrix without calling the Julia `block_V`. The `sigma_eps` rule was checked in the installed 0.8.0 itself (deparsed `gllvmTMB:::gllvmTMB_multi_fit`, the `per_row_diag_B` test with `small_eps = max(0.001*sd(y), 1e-6)`), and 0.8.0 `latent()` has `unique = TRUE` as its default argument (its warning says the default changed in 0.2.0). A tighter `nlminb` `rel.tol` (1e-12 or 1e-14) ends in "singular convergence (7)" on seed 145, so the default control is kept.

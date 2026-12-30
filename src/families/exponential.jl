@@ -106,6 +106,8 @@ Result of [`fit_exponential_gllvm`](@ref): intercepts `β` (length p), loadings 
 and `iterations`. (No dispersion — the Exponential has `Var = μ²` fixed.)
 `offset` is the p×n training offset the fit was made with (`nothing` when it had none);
 [`predict`](@ref), [`getLV`](@ref) and `residuals` use it by default.
+`variational` is `true` for a fit from [`fit_exponential_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct ExponentialFit
     β::Vector{Float64}
@@ -116,7 +118,11 @@ struct ExponentialFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+# Before the `variational` field (8 positional args): not a variational fit.
+ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset) =
+    ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, false)
 
 # Pre-offset compat tier (7 positional args): no stored training offset.
 ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian) =
@@ -132,7 +138,7 @@ ExponentialFit(β, Λ, link, loglik, converged, iterations) =
 function Base.show(io::IO, f::ExponentialFit)
     p, K = size(f.Λ)
     print(io, "ExponentialFit(p=", p, ", K=", K, ", link=", nameof(typeof(f.link)),
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
@@ -154,6 +160,8 @@ function fit_exponential_gllvm(Y::AbstractMatrix; K::Integer,
         β_init = nothing, Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_exponential_gllvm")
+    _refuse_identity_link("fit_exponential_gllvm", Exponential(), link)
     _check_response_support(:positive, Y, _resolve_obs_mask(mask, Y); caller = "fit_exponential_gllvm")
     # Validated up front: the objective below wraps its body in a try/catch that turns
     # any throw into a large penalty, which would launder a typo'd symbol into a
@@ -168,11 +176,27 @@ function fit_exponential_gllvm(Y::AbstractMatrix; K::Integer,
     msk = _resolve_obs_mask(mask, Y)                  # NA handling
     Yc  = _sanitize_unobserved(Y, msk, 1.0)                   # positive placeholder
 
-    Zemp = log.(max.(Yc, 1e-6))
+    # Warm-start floor per trait. The floor used to be an absolute 1e-6: a trait whose responses
+    # are all below it (small units) got a constant start, and when that held for every trait
+    # the start was Λ = 0, a stationary point, so the fit came back at the K = 0 solution with
+    # `converged = true`. The floor is now 1e-6 times the trait's mean observed response when
+    # that mean is below 1 (unchanged otherwise).
+    ylo = map(1:p) do t
+        s = 0.0; c = 0
+        for i in 1:n
+            (msk === nothing || msk[t, i]) || continue
+            s += float(Yc[t, i]); c += 1
+        end
+        m = c > 0 ? s / c : 1.0
+        (isfinite(m) && 0 < m < 1) ? 1e-6 * m : 1e-6
+    end
+    Zemp = [log(max(Yc[t, i], ylo[t])) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)           # offset (η = β + offset + Λz)
     _mask_warmstart!(Zemp, msk)
+    # Start values are taken to Float64: `float.(x)` keeps a Float32 start as Float32, and
+    # with no Float64 dispersion entry in θ0 the whole optimisation then ran in Float32.
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
-         _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = msk,
+         _rescue_beta_init(collect(Float64, β_init), Zemp, offset; mask = msk,
                            guarded = _eta_cap_guarded(link), caller = "fit_exponential_gllvm")   # #874
     Λ0 = if Λ_init === nothing
         Zc = Zemp .- β0
@@ -184,7 +208,7 @@ function fit_exponential_gllvm(Y::AbstractMatrix; K::Integer,
         end
         L
     else
-        collect(float.(Λ_init))
+        collect(Float64, Λ_init)
     end
 
     θ0 = vcat(β0, pack_lambda(Λ0))
@@ -196,7 +220,8 @@ function fit_exponential_gllvm(Y::AbstractMatrix; K::Integer,
             -exponential_marginal_loglik_laplace(Yc, Λ, β; link = link, mask = msk,
                                                  offset = offset, hessian = hessian,
                                                  maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
