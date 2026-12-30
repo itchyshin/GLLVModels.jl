@@ -2083,7 +2083,7 @@ function predict(fit::PoissonFit; y::Union{Nothing,AbstractMatrix} = nothing,
             y, mask = data.responses, data.mask
         end
     else
-        y === nothing && throw(ArgumentError("Supply the original response matrix as y for a Laplace Poisson fit."))
+        y === nothing && throw(UndefKeywordError(:y))
         _check_bridge_poisson_postfit(fit)
     end
     values = predict(fit, y; type = scale, mask)
