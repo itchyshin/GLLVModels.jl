@@ -24,12 +24,13 @@ using Distributions: Poisson
         @test wald.scores == ord.scores
         @test wald.se.rownames == ord.row_id
         @test all(isfinite, wald.se)
-        for accessor in (modelframe, modelmatrix, terms)
+        for accessor in (modelframe, modelmatrix, GLLVModels.terms)
             @test_throws r"stores no formula or training data" accessor(fit; rule = :gllvmtmb_julia)
         end
         @test modelframe(fit; rule = :native) == modelframe(fit)
         @test modelmatrix(fit; rule = :native) == modelmatrix(fit)
-        @test sprint(show, terms(fit; rule = :native)) == sprint(show, terms(fit))
+        @test sprint(show, GLLVModels.terms(fit; rule = :native)) ==
+              sprint(show, GLLVModels.terms(fit))
         @test length(modelframe(fit).value) == nobs(fit)
         @test isempty(extract_cutpoints(fit; format = :r).tau_estimate)
         @test size(vcov(fit)) == (3, 3)
