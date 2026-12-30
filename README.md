@@ -101,6 +101,10 @@ GLLVModels.profile_ci(fit_shared, "sigma_eps"; y = y)                 # profile 
 GLLVModels.bootstrap_ci(fit_shared; y = y, n_boot = 20, seed = 42)    # parametric bootstrap; use 1000 or more for real work
 ```
 
+For complete Gaussian data with a known kernel and known observation variances,
+the experimental, opt-in `calibrated_confset` method builds confidence sets for
+covariance targets at supplied ranks. See the [confidence interval guide](docs/src/confidence-intervals.md#experimental-calibrated-confidence-sets).
+
 ## Prior-table adapter
 
 The Binomial covariate Laplace route accepts named Normal or Student-t priors

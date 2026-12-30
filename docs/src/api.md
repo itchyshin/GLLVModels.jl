@@ -340,6 +340,7 @@ confirmatory_lambda
 suggest_lambda_constraint
 suggest_lambda_constraints
 bootstrap_ci
+calibrated_confset
 transformed_wald_ci_derived
 correlation_wald_ci
 communality_wald_ci

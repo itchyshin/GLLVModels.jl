@@ -277,7 +277,8 @@ end
 # cannot be factorised, the fit before that solve is returned, not converged.
 # Returns the accepted result, its minimizer, the verdict and the iterations of all solves.
 function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
-                               g_tol, iterations, continue_stop::Bool = true)
+                               g_tol, iterations, continue_stop::Bool = true,
+                               require_gradient::Bool = false)
     params_hat = Optim.minimizer(res)
     n_iter_total = Optim.iterations(res)
     (Optim.converged(res) && blocks !== nothing) ||
@@ -286,6 +287,8 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
     stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks);
                                        diagonal_tol = continue_stop ? _GAUSSIAN_STOP_GAIN_FAST :
                                                       _GAUSSIAN_STOP_GAIN_TOL)
+    # The phylogenetic verdict also requires the fit-coordinate gradient test.
+    stop_ok &= !require_gradient || _masked_gaussian_g_met(res, g_tol)
     (stop_ok || !continue_stop) && return res, params_hat, stop_ok, n_iter_total
     polish_opts = Optim.Options(iterations = iterations, g_tol = g_tol,
                                 x_abstol = 0.0, f_reltol = 0.0, show_trace = false)
@@ -307,8 +310,10 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
         params_hat = Optim.minimizer(res)
         polished = true
     end
-    polished && ((stop_ok, scale) =
-        _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks)))
+    if polished
+        stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks))
+        stop_ok &= !require_gradient || _masked_gaussian_g_met(res, g_tol)
+    end
     # In scaled coordinates a gradient of at most sqrt(2 FAST / n) in every parameter puts
     # the diagonal gain at or below `_GAUSSIAN_STOP_GAIN_FAST`.
     scaled_g_tol = min(g_tol, sqrt(2 * _GAUSSIAN_STOP_GAIN_FAST / max(length(params_hat), 1)))
@@ -337,6 +342,7 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
         better || break
         params_hat, res = x, point
         stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks))
+        stop_ok &= !require_gradient || _masked_gaussian_g_met(res, g_tol)
     end
     return res, params_hat, stop_ok, n_iter_total
 end
@@ -1248,7 +1254,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
 
     res, params_hat, stop_ok, n_iter_total =
         _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
-                              g_tol = g_tol, iterations = iterations)
+                              g_tol = g_tol, iterations = iterations, require_gradient = K_phy > 0)
     n_iter_total += n_iter_dropped
     t1 = time()
 
