@@ -7,10 +7,11 @@
 # `missing` is, via `observed_mask`), so such a value is invalid input and must be
 # refused up front with an ArgumentError naming the value, its index and the support.
 #
+# The count fitters also refuse a value that is not a whole number (0.5, Inf; refs #1521).
 # What is deliberately NOT rejected here (bootstrap draws in the #504 verdict
 # slices rely on these failing softly, as a non-converged fit, not as a throw):
-# a half count 0.5 (count families), 1e300 (all), and N + 1 for ZIB. Those already
-# end on the fitter's failure verdict, so they are not silently mis-scored.
+# 1e300 (all, a whole number) and N + 1 for ZIB. Those already end on the fitter's
+# failure verdict, so they are not silently mis-scored.
 
 using GLLVModels, Test, Random
 
@@ -67,7 +68,10 @@ end
 
     @testset "$label: valid data still fits" for (label, fit, Y, bad) in entries
         f = fit(Y)
-        @test f.converged == true
+        # `Ycount` shows no overdispersion, so the three NB2 fits end with a size `r` that the
+        # data cannot estimate and say so (refs #2046); every other fit converges.
+        flat_size = label in ("fit_hurdle_nb_gllvm", "fit_zinb_gllvm", "fit_zinb_gllvm_cov")
+        @test f.converged == !flat_size
         @test isfinite(f.loglik)
     end
 
@@ -79,10 +83,29 @@ end
         @test_throws ArgumentError GM.fit_gllvm(B; family = BetaHurdle(), K)
     end
 
+    # Counts that are not whole numbers are refused by every count fitter (refs #1512, #1521).
+    @testset "$label refuses a count of $v" for (label, fit, Y, bad) in entries[1:8],
+                                                v in (0.5, 2.25, Inf)
+        B = copy(Y)
+        B[2, 3] = v
+        msg = _tp_argerr_msg(() -> fit(B))
+        @test occursin(label, msg)
+        @test occursin("[2, 3] = $v", msg)
+        @test occursin("counts must be whole numbers", msg)
+        @test !occursin("mask", msg) && !occursin("missing", msg)
+    end
+
+    @testset "fit_gllvm refuses non-integer counts: $(nameof(typeof(fam)))" for fam in
+            (GM.HurdlePoisson(), GM.HurdleNB(), ZIPoisson(), GM.ZINegBin())
+        B = copy(Ycount); B[1, 1] = 1.5
+        @test occursin("counts must be whole numbers",
+                       _tp_argerr_msg(() -> GM.fit_gllvm(B; family = fam, K)))
+    end
+
     # Soft-failure draws used by the #504 bootstrap-verdict tests stay soft:
     # no ArgumentError, the fitter returns its failure verdict instead.
     @testset "soft-failure draws are not newly rejected" begin
-        B = copy(Ycount); B[1, 1] = 0.5
+        B = copy(Ycount); B[1, 1] = 1e300
         f = GM.fit_zip_gllvm(B; K)
         @test !f.converged
         B = copy(Ybin); B[1, 1] = N + 1

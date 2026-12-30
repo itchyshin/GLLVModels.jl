@@ -254,6 +254,21 @@ function _phylo_poisson_xlv_nll_packed(theta::AbstractVector, Y::AbstractMatrix,
     return isfinite(ll) ? -ll : 1e12
 end
 
+# The objective `_fit_phylo_poisson_xlv` hands to Optim. An exception or non-finite value from a
+# trial step returns the sentinel, as for NB2 and binomial (#944); Ctrl-C is rethrown (#947).
+function _phylo_poisson_xlv_nll_guarded(theta::AbstractVector, Y::AbstractMatrix,
+        p::Integer, K::Integer, phy::AugmentedPhy, X_lv::AbstractMatrix;
+        q_lv::Integer, maxiter::Integer = 80, tol::Real = 1e-9)
+    v = try
+        _phylo_poisson_xlv_nll_packed(theta, Y, p, K, phy, X_lv;
+                                      q_lv = q_lv, maxiter = maxiter, tol = tol)
+    catch e
+        e isa InterruptException && rethrow()
+        return 1e12
+    end
+    return isfinite(v) ? v : 1e12
+end
+
 function _phylo_poisson_xlv_theta0(Y::AbstractMatrix, K::Integer,
         X_lv::AbstractMatrix; beta_init = nothing, Lambda_init = nothing,
         alpha_lv_init = nothing, sigma2_phy_init::Real = 0.5)
@@ -310,21 +325,24 @@ function _fit_phylo_poisson_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
                                        Lambda_init = Lambda_init,
                                        alpha_lv_init = alpha_lv_init,
                                        sigma2_phy_init = sigma2_phy_init)
-    nll = theta -> _phylo_poisson_xlv_nll_packed(theta, Y, p, K, phy, X_lv;
+    nll = theta -> _phylo_poisson_xlv_nll_guarded(theta, Y, p, K, phy, X_lv;
                                                  q_lv = q_lv,
                                                  maxiter = newton_maxiter,
                                                  tol = newton_tol)
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    theta_hat = Optim.minimizer(res)
+    fit = _phylo_xlv_search(nll, theta0, (p + 1, q_lv * K, init_theta_rr(p, K));
+                            g_tol = g_tol, iterations = iterations)
+    theta_hat = fit.theta
     beta_hat, Lambda_hat, alpha_hat, sigma2_hat =
         _phylo_poisson_xlv_unpack_packed(theta_hat, p, K, q_lv)
+    gate = _phylo_zero_variance_verdict("_fit_phylo_poisson_xlv", sigma2_hat, phy,
+        fit.loglik, fit.converged, fit.g_residual)
+    reason = gate.convergence.status === :boundary ? :boundary : fit.reason
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), sigma2_phy = sigma2_hat,
-            loglik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
-            iterations = Optim.iterations(res), theta_packed = collect(theta_hat))
+            loglik = fit.loglik,
+            converged = gate.converged, iterations = fit.iterations,
+            theta_packed = theta_hat, stop_reason = reason, starts = fit.starts,
+            convergence = gate.convergence)
 end
 
 function _phylo_poisson_xlv_profile_indices(indices, nb::Integer)
