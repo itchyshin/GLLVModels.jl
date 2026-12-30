@@ -6,6 +6,32 @@ admitted non-Gaussian CI rows. They quantify different approximations to
 uncertainty; none by itself guarantees calibrated coverage for a particular fit
 or data set.
 
+## Experimental calibrated confidence sets
+
+Use [`calibrated_confset`](@ref) for a complete Gaussian response matrix `Y`
+with rows for units and columns for traits. Supply a fixed-effect design `X`
+with the same unit order, a known unit kernel `K`, known observation
+variances `noise`, and the two model ranks. This method is opt-in.
+
+For example, if the first trait is body mass and your analysis supplies ranks
+`(2, 1)`, request its repeatability at unit kernel diagonal:
+
+```julia
+cs = calibrated_confset(Y, X, K, noise, 1;
+                        ranks = (2, 1), target = :repeatability,
+                        grid = range(0.0, 1.0; length = 41), seed = 1)
+cs.status
+cs.components
+```
+
+At each candidate, the method simulates from the constrained fit and calibrates
+the likelihood-ratio cutoff using the simulated refits. The result reports the
+retained grid components and candidate-level diagnostics. Repeatability is
+undefined when total variance is zero, and positive known noise makes one
+infeasible. Related targets include structured variance, communality, and
+correlation. Coverage after rank selection and coverage between grid points
+require separate validation.
+
 ## Non-Gaussian families — one entry point
 
 For a fitted non-Gaussian model, all three methods are reached through a single
