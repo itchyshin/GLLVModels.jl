@@ -304,7 +304,8 @@ total-variance “0.94 floor” claim (0.7.1: three Wald cells only; gap sheet
 (`gaussian_reml_loglik`, `fit_gaussian_reml`) + the bridge `reml=true` route +
 `test/test_reml.jl` (dense-oracle criterion at rtol 1e-8, FD gradient ≤ 1e-6,
 span-of-`X` invariance, recovery, bridge route). `fit_gaussian_reml`
-and the bridge search by AI-REML (#2172, `src/aireml.jl`); `algorithm = :lbfgs`
+and the bridge use the AI-REML route (#2172, `src/aireml.jl`), which has a
+closed form for trait intercepts alone, the bridge's design; `algorithm = :lbfgs`
 asks `fit_gaussian_reml` for the earlier search. Both maximise the same criterion. Twin admits a Gaussian-only
 REML pilot and non-Gaussian REML stays `rejected`; the `fit_gaussian_gllvm(reml
 = true)` profile engine and phylogenetic REML are **not** on `main` (feature

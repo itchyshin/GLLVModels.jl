@@ -29,7 +29,7 @@ using Test, GLLVModels, LinearAlgebra, Random
     @test closed.converged && closed.algorithm === :closed_form
     @test closed.reml_loglik ≈ search.reml_loglik atol = 1e-6
     bridge = bridge_fit(; y, family = "gaussian", d = K, options = Dict{String, Any}("reml" => true))
-    @test bridge.converged
+    @test bridge.converged && bridge.iterations == 0    # the closed form, so not L-BFGS
     @test bridge.loglik ≈ search.reml_loglik atol = 1e-6
     @test bridge.sigma_eps ≈ search.σ_eps rtol = 1e-4
 

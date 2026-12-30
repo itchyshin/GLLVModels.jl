@@ -295,10 +295,12 @@ find a local maximum; with few sites there can be several.
   information. If every trait has its own coefficients for the same site-level design (for
   example trait intercepts only), the optimum has a closed form and no search is run. If the
   search cannot finish, L-BFGS takes over and `fallback_used` records it; if that fails too,
-  or the likelihood has no maximum, `converged` is `false`. `g_tol` applies only to the
-  fallback; convergence means a predicted gain in log-likelihood of at most `1e-9`
-  (`1e-14` times the log-likelihood if that is larger) at a point that is not a saddle. Traits
-  on very different scales (a factor of 1000 or more) are slow and may not converge.
+  or the likelihood has no maximum, `converged` is `false`, and `reml_loglik` can then be
+  `-Inf` and `β` `NaN`. `iterations` limits both searches together, with at most 100 AI-REML
+  steps; the closed form ignores it. `g_tol` applies only to the fallback. Convergence means a
+  predicted gain in log-likelihood of at most `1e-9` (`1e-14` times the log-likelihood if that
+  is larger) at a point that is not a saddle. Traits on very different scales (a factor of 1000
+  or more) are slow and may not converge.
 - `:lbfgs`: L-BFGS with a HagerZhang line search and the analytic gradient.
 """
 function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask = nothing, K::Integer,

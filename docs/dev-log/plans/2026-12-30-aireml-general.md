@@ -1,6 +1,6 @@
 # AI-REML for every exactly Gaussian model: plan
 
-30 December 2026. Status: **waiting for Shinichi's approval. No package code is written.**
+30 December 2026. Status: **approved by Shinichi on 30 December 2026, with the three recommendations in section 7.**
 
 ```
 🎯 GOAL
