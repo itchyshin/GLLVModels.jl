@@ -195,6 +195,16 @@ function gamma_lv_nll_packed(params::AbstractVector, Y::AbstractMatrix,
                                           maxiter = maxiter, tol = tol)
 end
 
+# The shape limit for the one shared shape. Above the runaway bound `select_lv` gets no note.
+function _gamma_shared_limit(fit, Y, mask)
+    conv = _gamma_shape_limit_verdict(fit.converged, "fit_gamma_gllvm", [fit.α])
+    conv == fit.converged && return fit
+    fit.α <= _GROUPED_SHAPE_RUNAWAY &&
+        _note_grouped_runaway(fit, [fit.α], Y; mask = mask, group = ones(Int, size(Y, 1)),
+                              over = _gamma_shape_at_limit)
+    return _with_converged(fit, conv)
+end
+
 """
     fit_gamma_gllvm(Y; K, link=LogLink(), α_init=nothing, …) -> GammaFit
 
@@ -211,6 +221,9 @@ link-scale Y as loadings + `logα₀ = log(2.0)`.
 `:observed` joint — TMB's choice); the inner mode search is always
 Fisher-scored. Default: Gamma/log default `:observed` (2026-08-25 flip). Omitting it is exactly the pre-kwarg
 behaviour.
+
+A shape `α` of `1e8` or more (the limit gllvmTMB uses) is a boundary fit:
+`converged` is `false` and the estimates are kept.
 """
 function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         link::Link = LogLink(), mask = nothing, offset = nothing,
@@ -380,17 +393,17 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
         conv = _eta_cap_verdict(conv, link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
                                 mask = msk, caller = "fit_gamma_gllvm")
-        conv = _disp_bound_verdict(conv, "fit_gamma_gllvm", "shape α", α̂, 1e12, α̂ > 1e12)
-        return GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters,
+        fit = GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters,
                        alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset))
+        return _gamma_shared_limit(fit, Y, msk)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         α̂ = exp(θ̂[p + rr + 1])
         loglik, conv, iters = _fit_verdict(res)
         conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm")
-        conv = _disp_bound_verdict(conv, "fit_gamma_gllvm", "shape α", α̂, 1e12, α̂ > 1e12)
-        return GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters, nothing, Float64[], hessian,
-                        _stored_offset(offset))
+        fit = GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters, nothing, Float64[], hessian,
+                       _stored_offset(offset))
+        return _gamma_shared_limit(fit, Y, msk)
     end
 end
