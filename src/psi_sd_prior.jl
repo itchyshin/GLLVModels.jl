@@ -9,9 +9,16 @@ function _psi_sd_prior_input(rows)
 end
 
 function _resolve_psi_sd_priors(rows,sources,trait_names,p,q)
+    p isa Integer && !(p isa Bool) && 0 < p <= typemax(Int) ||
+        throw(ArgumentError("Psi SD priors require a positive integer response count"))
+    q isa Integer && !(q isa Bool) && 0 <= q <= typemax(Int) ||
+        throw(ArgumentError("Psi SD priors require a nonnegative integer coefficient count"))
+    p,q=Int(p),Int(q)
     trait_names === nothing && throw(ArgumentError("Psi SD priors require explicit trait_names"))
+    trait_names isa Union{AbstractVector,Tuple} ||
+        throw(ArgumentError("trait_names must be a vector or tuple of symbols or strings"))
     length(trait_names)==p || throw(ArgumentError("trait_names must have one name per response trait"))
-    all(t->(t isa Symbol || t isa AbstractString) && !isempty(String(t)),trait_names) ||
+    all(t->(t isa Symbol || t isa AbstractString) && !isempty(strip(String(t))),trait_names) ||
         throw(ArgumentError("trait_names must be nonempty symbols or strings"))
     traits=String.(trait_names)
     length(unique(traits))==p || throw(ArgumentError("trait_names must be unique"))
@@ -20,8 +27,28 @@ function _resolve_psi_sd_priors(rows,sources,trait_names,p,q)
     all(s->s.mode===:latent && s.rank==1 && s.unique && !s.common,sources) ||
         throw(ArgumentError("Psi SD priors currently require rank-one latent sources with unique=true and common=false"))
     isempty(sources) && throw(ArgumentError("Psi SD priors require at least one named latent source"))
+    # Each rank-one source contributes p loadings followed by p log SDs.
+    # Check the full layout without overflowing the intermediate product.
+    p <= div(div(typemax(Int)-q, length(sources)), 2) ||
+        throw(ArgumentError("Psi SD prior parameter indices exceed the Int range"))
+    source_names=Set{String}()
+    nobs_projected=size(first(sources).projection,1)
+    for source in sources
+        source.name isa Union{Symbol,AbstractString} && !isempty(strip(String(source.name))) ||
+            throw(ArgumentError("Psi SD prior sources must have nonempty names"))
+        name=String(source.name)
+        name in source_names && throw(ArgumentError("duplicate Psi SD source name `$name`"))
+        push!(source_names,name)
+        P,C=source.projection,source.covariance
+        nobs_projected>0 && size(P,1)==nobs_projected && size(P,2)>0 &&
+            size(C)==(size(P,2),size(P,2)) || throw(ArgumentError(
+                "Psi SD prior source projections and covariances must have compatible nonempty dimensions"))
+    end
     projected=[source.projection*source.covariance*source.projection' for source in sources]
-    patterns=hcat((vec(K)/norm(K) for K in projected)...)
+    norms=norm.(projected)
+    all(x->isfinite(x) && x>0,norms) || throw(ArgumentError(
+        "Psi SD prior projected kernels must have finite positive norms"))
+    patterns=hcat((vec(K)/s for (K,s) in zip(projected,norms))...)
     rank(patterns)==length(sources) || throw(ArgumentError(
         "Psi SD prior sources require linearly independent projected kernel patterns"))
     indices=Dict{Tuple{String,String},Int}()
@@ -53,10 +80,13 @@ function _resolve_psi_sd_priors(rows,sources,trait_names,p,q)
         end
         isfinite(a) && a>1 && isfinite(b) && b>0 ||
             throw(ArgumentError("Psi SD Gamma shape and rate must be finite representable Float64 values"))
+        mean_sd=a/b
+        isfinite(mean_sd) && mean_sd>0 || throw(ArgumentError(
+            "Psi SD Gamma mean must be positive and finite"))
         normalizer=loggamma(a)-a*log(b)
         isfinite(normalizer) || throw(ArgumentError("Psi SD Gamma normalizer is not finite"))
         push!(resolved,(target=:unique_variance,kernel=Symbol(target[1]),trait=Symbol(target[2]),
-            parameter_index=indices[target],distribution=:gamma,shape=a,rate=b,mean=a/b,
+            parameter_index=indices[target],distribution=:gamma,shape=a,rate=b,mean=mean_sd,
             measure=:natural_sd,jacobian=false,once_per_target=true,
             negative_log_normalizer=normalizer))
         push!(seen,target)

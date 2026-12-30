@@ -110,7 +110,10 @@ family raises a clear error listing what is currently available.
 **Phylogenetic GLM.** For a per-species phylogenetic random intercept under a
 non-Gaussian family, `fit_phylo_glm(Y, phy; family = …)` fits the augmented-state
 joint Laplace marginal (Poisson / NB / Binomial, with a dispersion parameter for
-the dispersion families) over the sparse phylogenetic precision.
+the dispersion families) over the sparse phylogenetic precision. Each species also
+has a free intercept, so `σ²_phy` is not identified in this layout and is usually
+estimated at or near zero (gllvmTMB does the same with a free intercept per
+species); see the tutorial's phylogenetic section.
 
 ## Family details
 
@@ -196,6 +199,13 @@ fit = fit_gllvm(Yc; family = Poisson(), K = 2)
 For count data (`Y` a `p × n` integer matrix). Uses a log link and a Laplace
 marginal. Poisson GLLVMs are a natural starting point for species-abundance
 matrices before considering overdispersion.
+
+On the Poisson Laplace route only, pass `weights` to multiply each observed cell's
+conditional log-density by its weight (see [`fit_gllvm`](@ref)). With `K = 0`, integer site
+weights match stacking duplicate sites, and a constant weight scales `loglik` by that
+constant. With `K ≥ 1` the weight is inside the latent integral, so integer weights are
+not frequency weights and a constant weight does not scale `loglik` by that constant (same
+convention as gllvmTMB).
 
 ### Zero-truncated Poisson — `TruncatedPoisson()`
 
@@ -544,7 +554,7 @@ For native `gllvmTMB` bridge parity, use `fit_ordinal_gllvm_pertrait()` (no-X)
 or `fit_ordinal_gllvm_pertrait_cov()` / `@formula`+X / bridge X (shared site-X):
 per-trait cutpoints with τ₁=0 fixed and K−2 free log-spacings, plus shared `γ`
 under X (twin API B). [`ordinal_logit()`](@ref) is the name-twin of
-gllvmTMB's `ordinal_logit()` (family_id 20, gllvmTMB ≥ 0.7.1): it fits the
+gllvmTMB's `ordinal_logit()` (`family_id` 20, gllvmTMB ≥ 0.7.1): it fits the
 identical model through this same per-trait route with `link = LogitLink()`,
 so it changes no numerics, but returns its own [`OrdinalLogit`](@ref) marker
 rather than `Ordinal()` itself, so the link stays pinned — `Ordinal()` carries
@@ -576,7 +586,7 @@ fit = fit_gllvm(Y; family = GLLVModels.Multinomial())        # same route; Y mus
 fit = fit_multinomial_gllvm(Y; X = X, n_categories = K) # + site covariates (n×p, no intercept column)
 ```
 
-Unordered categorical responses (twin `multinomial()`, family_id 16) via
+Unordered categorical responses (twin `multinomial()`, `family_id` 16) via
 fixed-effects baseline-category softmax: `η₁ ≡ 0`, `η_k = β_k + xᵀγ_k` for
 `k = 2,…,K`, `P(y=k) = softmax(η)_k`. **Unlike every other family in this
 table, `Y` here is one categorical trait, not a species-by-site matrix**:
@@ -608,8 +618,11 @@ packed vector is contrast-major, `[β₂…β_K; γ₂; …; γ_K]`, of length
 directly on `fit_multinomial_gllvm` and passes through `fit_gllvm`. The
 returned `MultinomialFit` carries `β` (length `K−1`), `γ` (`(K−1)×p`),
 `n_categories`, `link`, `loglik`, `converged`, `iterations`, and
-`theta_packed`; there are no loadings on that route. Multinomial fits have no Wald
-confidence-interval dispatch and no R-bridge route.
+`theta_packed`; there are no loadings on that route. After a fit, `predict`,
+`fitted`, `residuals`, and `simulate` work on the training data; `getLV(fit, Y)`
+returns an `n×0` score matrix because that route has no latent variables.
+Covariate `predict` and `residuals` need the training `X`. Multinomial fits have
+no Wald confidence-interval dispatch and no R-bridge route.
 
 One shared site factor is a separate **EXPERIMENTAL** fitter,
 [`fit_multinomial_gllvm_latent`](@ref). It is not selected by
@@ -635,8 +648,11 @@ site-factor fitter above is one Laplace factor and no covariates.
 ### Gamma — `Gamma()`
 
 For positive-continuous data with Var = μ²/α (constant coefficient of variation),
-the no-X public default remains shared-shape [`fit_gamma_gllvm`](@ref) /
-`fit_gllvm(...; family = Gamma())`. With shared site covariates, the public /
+`fit_gllvm(...; family = Gamma())` and [`fit_gamma_gllvm`](@ref) fit one shared shape.
+The formula call `gllvm(@formula(y ~ 1), ...; family = Gamma())` fits one shape per trait,
+as gllvmTMB does, so that it can be compared with `y ~ 1 + x`; add `disp_group = nothing`
+for one shared shape. With the identity or inverse link `y ~ 1` keeps one shared shape.
+With shared site covariates, the public /
 bridge default is [`fit_gamma_gllvm_grouped_cov`](@ref) (per-trait shape `α` +
 shared `γ`; twin API B) — including the [`gllvm`](@ref) `@formula` route with
 covariates. Shared-α + X remains the opt-in
@@ -648,6 +664,7 @@ report different `loglik`. Per-species shape without X is available via
 
 ```julia
 fit = fit_gllvm(Yp; family = Gamma(), K = 2)   # Yp > 0; shared α (no-X)
+fit1 = gllvm(@formula(y ~ 1), Yp, (temp = temp,); family = Gamma(), K = 2)   # one α per trait
 
 # +X: per-trait α (default) vs shared φ (opt-in)
 fit_trait  = fit_gamma_gllvm_grouped_cov(Yp; X = X, K = 2)   # length(fit_trait.α) == p
@@ -682,6 +699,14 @@ gllvm(@formula(y ~ 1 + temp), Yp, (temp = temp,); family = Gamma(), K = 2)  # sa
     `hessian = :fisher` restores the previous objective. Beta's and
     Student-t's observed curvature can be genuinely negative; the
     positive-definiteness guard at the Laplace assembly handles that case.
+
+    This holds for Beta with the **logit** link only. With the probit or cloglog link
+    [`fit_beta_gllvm`](@ref) uses the expected (Fisher) curvature, because no observed
+    weight is available for those links. In 8 simulated probit data sets that value was
+    0.7 to 3.6 log-likelihood units above the one R `gllvm` reports at the same
+    estimates, and the difference carries into AIC, BIC and likelihood-ratio values. So
+    do not compare such values with those of another package, or of a Beta fit with the
+    logit link.
 
 !!! note "Laplace curvature: NB2 uses the observed Hessian (changed 2026-08-27)"
     The shared-dispersion NB2 route (`fit_nb_gllvm`, and `fit_gllvm` when it
@@ -754,7 +779,7 @@ fit = fit_gllvm(Y; family = Lognormal(), K = 2)   # Y > 0; log link on E[log y] 
 fit = fit_lognormal_gllvm(Y; K = 2)               # same route, called directly
 ```
 
-A one-part lognormal GLLVM (twin `lognormal()`, family_id 3): `log(y) ~
+A one-part lognormal GLLVM (twin `lognormal()`, `family_id` 3): `log(y) ~
 Normal(η, σ²)` with `η = β + Λz`. On the log scale this is exactly the
 Gaussian GLLVM, so `fit_lognormal_gllvm` **reuses the closed-form Gaussian
 fitter** on `log(Y)` rather than a Laplace approximation: per-trait intercepts
@@ -860,6 +885,18 @@ on the family marker when using `fit_gllvm`; use the `nu` keyword on
 payload** — it is always estimated (returned as `fit.σ`), so `StudentTFamily(4.0)`
 and `StudentTFamily(4.0, 9.0)` give the same fit; seed it with `σ_init` on the
 named fitter instead.
+
+The identity link is the only one; any other `link` is an `ArgumentError`. With
+one site, or with many exactly equal responses in a trait (zeros, ratings,
+rounded data), the likelihood can rise without limit as `σ` goes to zero. A check
+after the search looks for this. If `σ` has not settled at a maximum, the fit
+gives a warning and `converged = false`, also when that `σ` looks ordinary. With
+many equal responses, a larger fixed `ν`, such as `StudentTFamily(4.0)`, can give
+the likelihood a maximum. A fit at a proper local maximum stays converged,
+although the likelihood can be higher at a `σ` near zero. The check does not find
+a run-away fit without equal responses, as can happen with `K + 1` sites or fewer
+or data of exact low rank, so do not trust a very small `σ` there even with
+`converged = true`.
 
 Student-t is a **no-X** surface: `fit_gllvm` and `gllvm(@formula(y ~ 1), …)` are
 admitted. Shared and per-species dispersion are supported; this does not
@@ -987,9 +1024,9 @@ Delta-Gamma is a **no-X** surface: same fence as Delta-lognormal (no +X,
 
 **`predictor` mode (2026-08-28):** same kwarg as Delta-lognormal above —
 [`fit_delta_gamma_gllvm`](@ref)'s `predictor::Symbol`, `:separate` (default)
-or `:shared` (twin-identity mode, `gllvmTMB.cpp:2831-2844`). DeltaGamma is
-the one two-part family whose observed count-part weight is implemented, so
-`hessian = :observed` vs `:fisher` genuinely differ under `:shared` too.
+or `:shared` (twin-identity mode, `gllvmTMB.cpp:2831-2844`). DeltaGamma has
+its own observed count-part weight, so `hessian = :observed` vs `:fisher`
+genuinely differ under `:shared` too.
 
 ### Beta-binomial — `BetaBinom()`
 
@@ -1122,10 +1159,15 @@ end
 
 The formula interface can build the same complete design. `y ~ 1 + site_x`
 includes one intercept per trait and a shared slope. `y ~ 0 + site_x` removes
-the intercepts; `y ~ 0` is a zero-mean model. Omitting the intercept marker
+the intercepts; `y ~ 0` is a zero-mean model. `y ~ site_x - 1` is refused,
+because Julia formulas read it as the covariate minus one. Omitting the intercept marker
 (`y ~ site_x`) includes trait intercepts. The same design is used with
 `pervar=true` and by the default shared-variance route. Complete long tables and
 categorical contrast choices use the same per-variance route.
+
+`predict(fit, Y)` returns the conditional Gaussian mean. On training-size `Y`
+the fit reuses the stored design, so a formula fit does not need `X` again.
+New sites need the matching `(p, n, q)` design when the model used one.
 
 ```@example pervar_design
 fit_formula = gllvm(@formula(y ~ 1 + site_x), Y, (site_x=site_x,);
@@ -1248,11 +1290,10 @@ fit = fit_gllvm(Y; family = OrderedBeta(0.0, 2.0, 3.0), K = 2)  # same — marke
 
 All two-part fitters (including the `_cov` variants) accept the
 `hessian = :observed | :fisher` curvature selector introduced for the one-part
-families. Honest scope: the observed count-part weight is currently implemented
-only for DeltaGamma, so for every other two-part family the two selectors
-produce the identical objective until their observed weights land (the recorded
-two-part curvature gap); the kwarg is exposed now as the measurement
-prerequisite for closing that gap.
+families. The two choices differ for DeltaGamma, ZIP and ZINB, which have an observed
+count-part weight. For DeltaLogNormal and HurdlePoisson the two curvatures are the same.
+For HurdleNB, BetaHurdle and ZIB they are not, but no observed weight is implemented yet,
+so both choices give the Fisher value.
 
 **Hurdle vs zero-inflated.** A *hurdle* model treats every zero as a
 non-occurrence and the positive part as a **zero-truncated** count. A
