@@ -174,6 +174,56 @@ function _bridge_onepart_options_allowlist(key::AbstractString, X, X_lv, offset)
     return allowed
 end
 
+# `options` must be a dictionary (or absent). `_bridge_get` returns the default for any
+# other container, which would silently drop every option the caller supplied.
+function _bridge_check_options_container(options)
+    (options === nothing || options isa AbstractDict) || throw(ArgumentError(
+        "bridge_fit: options must be a Dict (or nothing); got $(typeof(options)), " *
+        "whose entries would all be ignored"))
+    return nothing
+end
+
+# The univariate phylo-precision diagnostic hook reads only `y`, `phylo` and `family`.
+# Reject every other argument it would otherwise drop (the multivariate branch already
+# rejects the same set).
+function _bridge_reject_ignored_phylo_diagnostic(; d, X, X_lv, mask, N, trait_names,
+                                                 unit_names, options)
+    d == 1 || throw(ArgumentError(
+        "bridge_fit: the phylo precision diagnostic hook is univariate and ignores " *
+        "d (got d = $d); use phylo_model = \"multivariate\" for d != 1"))
+    for (nm, val) in (("X", X), ("X_lv", X_lv), ("mask", mask), ("N", N),
+                      ("trait_names", trait_names), ("unit_names", unit_names))
+        val === nothing || throw(ArgumentError(
+            "bridge_fit: the phylo precision diagnostic hook does not use $nm; " *
+            "it would be silently ignored"))
+    end
+    ci = lowercase(String(_bridge_get(options, "ci_method", "none")))
+    ci == "none" || throw(ArgumentError(
+        "bridge_fit: the phylo precision diagnostic hook does not compute " *
+        "confidence intervals (ci_method = \"$ci\" would be ignored)"))
+    _bridge_truthy(_bridge_get(options, "reml", false)) && throw(ArgumentError(
+        "bridge_fit: the phylo precision diagnostic hook does not use option " *
+        "\"reml\"; it would be silently ignored"))
+    for key in ("coef_fixed", "xcoef_fixed", "beta_fixed", "gamma_fixed")
+        _bridge_get(options, key, nothing) === nothing || throw(ArgumentError(
+            "bridge_fit: the phylo precision diagnostic hook does not use option " *
+            "\"$key\"; it would be silently ignored"))
+    end
+    return nothing
+end
+
+# `reml` is read only by the plain Gaussian no-X, no-X_lv route. Elsewhere it would be
+# dropped and an ML fit returned, so reject it.
+function _bridge_check_reml_route(options, family, X, X_lv, sources)
+    _bridge_truthy(_bridge_get(options, "reml", false)) || return nothing
+    ok = !(family isa AbstractVector) && X === nothing && X_lv === nothing &&
+         sources === nothing && _bridge_family_key(String(family)) == "gaussian"
+    ok || throw(ArgumentError(
+        "bridge_fit: reml = true is supported only for the one-part gaussian family " *
+        "without X, X_lv or sources; it would be silently ignored on this route"))
+    return nothing
+end
+
 # Truthy coercion for bridge option flags coming from R/JuliaCall, where a logical
 # may arrive as Bool `true`, integer `1`, or the string "true"/"TRUE".
 _bridge_truthy(v::Bool) = v
@@ -490,9 +540,9 @@ end
 # Gaussian fit (GllvmFit): the three native engines have distinct signatures, so
 # normalise each to a (term, estimate, lower, upper) table.
 #   - wald      → confint(fit; y, level)
-#   - profile   → loop profile_ci(fit, i; y, level) over the packed params,
-#                 borrowing the Wald estimate vector for ci_estimate (raw scale,
-#                 term-aligned by construction).
+#   - profile   → loop profile_ci(fit, i; y, level) over the packed params;
+#                 ci_estimate is the packed estimate on the raw scale, in the same
+#                 order (as `confint(...; method = :profile)` reports it).
 #   - bootstrap → bootstrap_ci(fit; y, n_boot, level, seed)
 # A GllvmFit with an empty packed vector (e.g. the REML synthetic fit) has no
 # observed-information / profile substrate — skip with a note rather than fake.
@@ -512,7 +562,10 @@ function _bridge_compute_ci_gaussian(fit::GllvmFit, ydata, method::AbstractStrin
         ci = bootstrap_ci(fit; y = ydata, n_boot = nboot, level = level, seed = seed, X = X)
         return _bridge_ci_from_native("bootstrap", level, ci)
     else  # profile
-        wald = confint(fit; y = ydata, level = level, X = X)  # term names + estimates
+        # Names and estimates come from the packed layout, not from a Wald table: `confint`
+        # refuses Wald intervals on a non-converged fit, and a profile needs none.
+        terms, kinds = _confint_all_term_names(fit)
+        est = Float64[k === :log_sd ? exp(θ) : θ for (k, θ) in zip(kinds, fit.pars.θ_packed)]
         lo = Float64[]; hi = Float64[]
         for i in 1:length(fit.pars.θ_packed)
             pc = profile_ci(fit, i; y = ydata, level = level, X = X)
@@ -521,8 +574,8 @@ function _bridge_compute_ci_gaussian(fit::GllvmFit, ydata, method::AbstractStrin
         return (
             ci_method      = "profile",
             ci_level       = Float64(level),
-            ci_param_names = Vector{String}(wald.term),
-            ci_estimate    = Vector{Float64}(wald.estimate),
+            ci_param_names = terms,
+            ci_estimate    = est,
             ci_lower       = lo,
             ci_upper       = hi,
             ci_note        = _bridge_ci_all_nan_note("profile", (lower = lo, upper = hi)),
@@ -590,7 +643,7 @@ never rounded.
 Confidence intervals are routed through `options` (all optional):
   - `"ci_method"` ∈ {`"none"` (default), `"wald"`, `"profile"`, `"bootstrap"`}.
     When not `"none"`, the returned tuple gains the `ci_*` keys documented in the
-    file header. These reuse the NATIVE confint / profile_ci / bootstrap_ci
+    file header. These reuse the NATIVE confint / `profile_ci` / `bootstrap_ci`
     engines on the fit object the bridge already produced (no CI math is
     re-implemented), so bounds are identical to the equivalent native call.
   - `"ci_level"` — nominal coverage (default `0.95`).
@@ -623,6 +676,7 @@ function bridge_fit(; y,
     (isfinite(d) && d == round(d)) || throw(ArgumentError(
         "bridge_fit: d must be an integer (got $d)"))
     d = Int(d)
+    _bridge_check_options_container(options)
     phylo_model = String(_bridge_get(options, "phylo_model", "diagnostic"))
     phylo_model in ("diagnostic", "multivariate") || throw(ArgumentError(
         "bridge_fit: phylo_model must be diagnostic or multivariate"))
@@ -639,9 +693,12 @@ function bridge_fit(; y,
         end
         _bridge_assert_options_allowed(options,
             Set(["phylo_model"]), "phylo precision (diagnostic)")
+        _bridge_reject_ignored_phylo_diagnostic(; d = d, X = X, X_lv = X_lv, mask = mask,
+            N = N, trait_names = trait_names, unit_names = unit_names, options = options)
         return _bridge_fit_phylo_precision(y, phylo; family = family, options = options)
     end
     family === nothing && throw(ArgumentError("bridge_fit: family is required"))
+    _bridge_check_reml_route(options, family, X, X_lv, sources)
     K = Int(d)
     K >= 0 || throw(ArgumentError("d must be a non-negative integer"))
     if sources !== nothing
@@ -893,11 +950,11 @@ The `ci_no_x_*` columns report that a native route exists for complete one-part
 no-covariate fits. The `ci_mask_*` columns are narrower: no-covariate one-part
 response-mask fits whose masked likelihood can also drive Wald/profile/bootstrap
 intervals. The `ci_x_*` columns are complete-response one-part fixed-effect-X
-fits. `predictor_informed_lv` marks complete-response one-part X_lv bridge
+fits. `predictor_informed_lv` marks complete-response one-part `X_lv` bridge
 routes for Gaussian, Poisson, NB2, Beta, Gamma, and binomial
-logit/probit/cloglog. It does not imply source-specific X_lv, mixed-family X_lv,
-response-mask X_lv, or profile/bootstrap X_lv intervals; Wald B_lv CI payloads
-for admitted X_lv fits are routed by `bridge_fit` but intentionally have no
+logit/probit/cloglog. It does not imply source-specific `X_lv`, mixed-family `X_lv`,
+response-mask `X_lv`, or profile/bootstrap `X_lv` intervals; Wald `B_lv` CI payloads
+for admitted `X_lv` fits are routed by `bridge_fit` but intentionally have no
 separate capability column. None of the CI groups imply mixed-family or
 R-bridge parity coverage. Use `status` and `notes` for public claim wording.
 """
@@ -984,7 +1041,7 @@ function bridge_capabilities()
                 f in _BRIDGE_MASK_CI_FAMILIES ?
                     "one-part reduced-rank bridge family; no-X, masked no-X, and complete-response fixed-effect-X Wald/profile/bootstrap CI payloads are routed; route support is narrower than full R-user parity" :
                 f == "gaussian" ?
-                    "one-part reduced-rank bridge family; missing-response masks are wired for the plain no-X point fit (trait means over observed cells; masked CIs, masked REML, masked X and masked X_lv remain follow-ups); a known offset is wired for the no-X and fixed-effect-X point fits (offset with CIs, REML or X_lv remains a follow-up); fixed-effect-X and predictor-informed latent-score X_lv routes are wired for complete-response point fits; X_lv Wald B_lv CI payloads are routed; profile/bootstrap X_lv CIs, mixed-family X_lv, and source-specific X_lv remain follow-ups; route support is narrower than full R-user parity" :
+                    "one-part reduced-rank bridge family; missing-response masks are wired for the plain no-X point fit (trait means estimated with the loadings; masked CIs, masked REML, masked X and masked X_lv remain follow-ups); a known offset is wired for the no-X and fixed-effect-X point fits (offset with CIs, REML or X_lv remains a follow-up); fixed-effect-X and predictor-informed latent-score X_lv routes are wired for complete-response point fits; X_lv Wald B_lv CI payloads are routed; profile/bootstrap X_lv CIs, mixed-family X_lv, and source-specific X_lv remain follow-ups; route support is narrower than full R-user parity" :
                     "one-part reduced-rank bridge family; route support is narrower than full R-user parity"
                 for f in onepart
             ],
@@ -1242,10 +1299,14 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 # Same empty-θ_packed guard as the CI skip above: NaN, not fabricated.
                 gradient_max = _bridge_gradient_max_gaussian(fit, Yc, nothing, nothing))
         end
-        # With a mask, trait means are taken over OBSERVED cells only and masked
-        # cells are zeroed after centring, so no masked value reaches the fit.
-        # With an offset the trait mean is that of the offset-removed response, so the
-        # fit sees Yc - O = (Y - O) - alpha, centred as in the no-offset case.
+        # With complete data the ML trait mean is the mean of the row, so the fit sees
+        # centred data. With an offset it is the mean of the offset-removed response:
+        # the fit sees Yc - O = (Y - O) - alpha, centred as in the no-offset case.
+        # With missing cells the mean over the OBSERVED cells is not the ML mean (the
+        # traits are correlated), so the means are estimated with Λ and σ, from
+        # per-trait intercept columns, as gllvmTMB does (#1159). The data are first
+        # centred on the observed means, which gives the optimiser a good start, and
+        # masked cells are set to 0, so no masked value reaches the fit.
         if M === nothing
             alpha = O === nothing ? vec(Statistics.mean(Yf; dims = 2)) :
                     vec(Statistics.mean(Yf .- O; dims = 2))
@@ -1263,11 +1324,19 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
         M !== nothing && ci_method != "none" && throw(ArgumentError(
             "bridge_fit: confidence intervals are not wired for masked Gaussian " *
             "fits yet; use ci_method=\"none\" or a complete response table."))
-        fit = fit_gaussian_gllvm(Yc; K = K, mask = M, offset = O)
+        Xi = nothing
+        if M !== nothing
+            Xi = zeros(Float64, p, n, p)
+            for t in 1:p
+                Xi[t, :, t] .= 1.0
+            end
+        end
+        fit = fit_gaussian_gllvm(Yc; K = K, X = Xi, mask = M, offset = O)
+        M === nothing || (alpha = alpha .+ fit.pars.β)
         Sigma = Matrix{Float64}(sigma_y_site(fit))
         corr  = Matrix{Float64}(correlation(fit))
         comm  = Vector{Float64}(communality(fit; denominator = :site))  # same denominator as Sigma
-        scores = _bridge_scores(() -> getLV(fit, Yc; rotate = true))
+        scores = _bridge_scores(() -> getLV(fit, Yc; X = Xi, rotate = true))
         df = p + _bridge_rr_df(p, K) + 1
         ci = ci_method == "none" ? nothing :
              _bridge_compute_ci_gaussian(fit, Yc, ci_method, ci_level, ci_nboot, ci_seed)
@@ -1277,16 +1346,18 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             scores = scores, df = df, loglik = fit.logLik,
             converged = fit.converged, iterations = fit.n_iter,
             note = (M === nothing ? "" :
-                   "masked Gaussian fit: alpha are trait means over observed cells; " *
-                   "masked cells are excluded from the likelihood.") *
+                   "masked Gaussian fit: alpha are maximum-likelihood trait means, estimated " *
+                   "together with the loadings; masked cells are excluded from the likelihood.") *
                    (O === nothing ? "" :
                    (M === nothing ? "" : " ") *
-                   "offset Gaussian fit: alpha are trait means of the offset-removed " *
-                   "response; the offset is added to the mean and is not part of alpha."),
+                   "offset Gaussian fit: alpha are " *
+                   (M === nothing ? "trait means of the offset-removed response" :
+                                    "the means apart from the offset") *
+                   "; the offset is added to the mean and is not part of alpha."),
             ci = ci, nobs = M === nothing ? nothing : count(M),
             # The gradient reconstruction has no offset term: NaN, not a wrong value.
             gradient_max = O === nothing ?
-                _bridge_gradient_max_gaussian(fit, Yc, nothing, nothing) : NaN)
+                _bridge_gradient_max_gaussian(fit, Yc, Xi, nothing) : NaN)
     end
 
     # Non-Gaussian: fit, then build the latent-scale derived quantities. The six
@@ -2392,7 +2463,6 @@ const PHYLO_PRECISION_PAYLOAD_KEYS = (
     :i, :j, :x, :n_aug, :n_leaves, :species_aug_id,
     :node_labels, :scale, :log_det,
 )
-const PHYLO_PRECISION_LOGDET_TOL = 1e-8
 
 """
     phylo_precision_payload(pp::PrecisionPhy)
@@ -2507,7 +2577,8 @@ function admit_phylo_precision_payload(payload)
     tip1 = tip0 .+ 1
     pp = PrecisionPhy(I, J, V, n_aug, n_leaves, labels, log_det, scale, tip1)
     recomputed, shipped, abs_diff = precision_logdet_check(pp)
-    abs_diff <= PHYLO_PRECISION_LOGDET_TOL ||
+    # The same limit as the native fitting boundary (`src/precision_fit_admission.jl`).
+    _precision_logdet_agrees(pp.Q, abs_diff) ||
         _phylo_payload_gate("GJL-GATE-PHYLO-PAYLOAD-LOGDET",
             "shipped log_det ($(shipped)) disagrees with recomputed ($(recomputed)) by $(abs_diff)")
     return pp
