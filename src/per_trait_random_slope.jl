@@ -288,6 +288,24 @@ function _per_trait_rs_start(obj::_PerTraitRSObjective)
     return intercepts, beta, sigma, sqrt(max(σe2, 1e-4))
 end
 
+# Refuse a fixed-effect design whose columns, with the intercept, are linearly dependent
+# (#2333, #2334). With the default tolerance of `rank`, two identical columns of ones can
+# count as independent when there are many rows, so the columns are also scaled to unit
+# length and compared with a tolerance that grows with the number of rows.
+function _check_intercept_design_rank(caller::AbstractString, X::AbstractMatrix{Float64})
+    n = size(X, 1)
+    D = [ones(n) X]
+    k = size(D, 2)
+    r = rank(D)
+    scales = [norm(c) for c in eachcol(D)]
+    scales[scales .== 0] .= 1.0
+    r = min(r, rank(D ./ scales'; rtol = max(n, k) * eps(Float64)))
+    r == k || throw(ArgumentError(
+        "$caller: intercept plus X has rank $r, less than $k columns. " *
+        "Drop a column of ones or any other column in the intercept span."))
+    return nothing
+end
+
 function _per_trait_rs_prepare(caller::AbstractString, Y::AbstractMatrix,
         grouping::AbstractVector, Z::AbstractMatrix,
         X::Union{Nothing, AbstractMatrix}, terms, trait_names)
@@ -380,7 +398,8 @@ Maximum likelihood for the per-trait diagonal Gaussian random-slope model.
 `n × q` random-effect design (column 1 is the random intercept when it is a
 column of ones; further columns are slope covariates). `X` is an optional
 `n × r` fixed-effect design with a separate coefficient row per trait, on top
-of the per-trait intercept.
+of the per-trait intercept. The intercept together with the columns of `X` must have full
+column rank; a column of ones or linearly dependent columns throw an `ArgumentError`.
 
 Random effects are independent across traits, groups, and columns of `Z`,
 with standard deviations `σ_{t,k} = exp(θ_{t,k})`. The residual standard
@@ -406,6 +425,7 @@ function fit_per_trait_random_slope_gaussian(Y::AbstractMatrix,
         "fit_per_trait_random_slope_gaussian: iterations must be ≥ 1; got $iterations"))
     g_tol > 0 || throw(ArgumentError(
         "fit_per_trait_random_slope_gaussian: g_tol must be positive; got $g_tol"))
+    obj.r > 0 && _check_intercept_design_rank("fit_per_trait_random_slope_gaussian", obj.X)
     _per_trait_rs_residual_identified(obj.groups, size(obj.Y, 2), obj.q) || throw(ArgumentError(
         "fit_per_trait_random_slope_gaussian: the residual SD cannot be separated from the " *
         "random-effect SDs with this `grouping` and `Z`, because the random effects alone can give " *
