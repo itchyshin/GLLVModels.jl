@@ -241,6 +241,18 @@ function _per_trait_rs_residual_identified(groups::Vector{_PerTraitRSGroup}, n::
     return 1 - explained / n > 1e-9
 end
 
+# Unit of `Y` used inside the fit and the intervals: 1 for data of ordinary size, so those are
+# used exactly as given, and otherwise a power of two (division by it is exact) near the median
+# within-trait SD. The start floors, the optimiser's gradient tolerance and the floor on a
+# collapsed SD are absolute numbers, so without this they depend on the units of `Y` (#2335).
+function _per_trait_rs_unit(Y::AbstractMatrix)
+    sds = [std(@view Y[t, :]; corrected = false) for t in axes(Y, 1)]
+    filter!(s -> isfinite(s) && s > 0, sds)
+    isempty(sds) && return 1.0
+    e = round(Int, log2(median(sds)))
+    return abs(e) <= 6 ? 1.0 : exp2(e)
+end
+
 # Moment start: OLS fixed effects, then the covariance of within-group
 # coefficients on Z. Used only as a warm start; the reported fit is the MLE.
 function _per_trait_rs_start(obj::_PerTraitRSObjective)
@@ -411,6 +423,10 @@ function fit_per_trait_random_slope_gaussian(Y::AbstractMatrix,
         "random-effect SDs with this `grouping` and `Z`, because the random effects alone can give " *
         "the same covariance. This happens, for example, with a random intercept and one " *
         "observation in every group. Provide groups with more observations, or drop a column of `Z`."))
+    # Fit in units of `unit` and return every estimate in the units of `Y`.
+    Yfull = obj.Y
+    unit = _per_trait_rs_unit(Yfull)
+    unit == 1 || (obj = _PerTraitRSObjective(Yfull ./ unit, obj.groups, obj.X, obj.p, obj.r, obj.q))
     intercepts0, beta0, sigma0, σe0 = _per_trait_rs_start(obj)
     θ0 = Vector{Float64}(undef, obj.p + obj.p * obj.r + obj.p * obj.q + 1)
     θ0[1:obj.p] = intercepts0
@@ -453,17 +469,18 @@ function fit_per_trait_random_slope_gaussian(Y::AbstractMatrix,
         if exp(θhat[end]) <= 1e-8 * minimum(sdY) || obj(θlow) <= nll_hat + 1e-6
             converged = false
             @warn "fit_per_trait_random_slope_gaussian: the residual SD ran to zero " *
-                  "(sigma_eps = $(exp(θhat[end]))), so these data give no usable estimate of it; " *
+                  "(sigma_eps = $(unit * exp(θhat[end]))), so these data give no usable estimate of it; " *
                   "the fit is flagged as not converged. More observations per group would help."
         end
     end
     p, r, q = obj.p, obj.r, obj.q
-    intercepts = Vector{Float64}(θhat[1:p])
-    beta = reshape(Vector{Float64}(θhat[(p + 1):(p + p * r)]), p, r)
-    sigma = exp.(reshape(Vector{Float64}(θhat[(p + p * r + 1):(length(θhat) - 1)]), p, q))
-    sigma_eps = exp(θhat[end])
+    intercepts = unit .* Vector{Float64}(θhat[1:p])
+    beta = unit .* reshape(Vector{Float64}(θhat[(p + 1):(p + p * r)]), p, r)
+    sigma = unit .* exp.(reshape(Vector{Float64}(θhat[(p + p * r + 1):(length(θhat) - 1)]), p, q))
+    sigma_eps = unit * exp(θhat[end])
     return PerTraitRandomSlopeFit(intercepts, beta, sigma, sigma_eps, nlevels, q,
-        loglik, converged, iters, obj.Y, codes, Matrix{Float64}(Z), obj.X, tnames, trnames)
+        loglik - length(Yfull) * log(unit), converged, iters, Yfull, codes, Matrix{Float64}(Z),
+        obj.X, tnames, trnames)
 end
 
 const _PER_TRAIT_RS_SD_FLOOR = 1e-8
@@ -570,16 +587,18 @@ function slope_sd_ci(fit::PerTraitRandomSlopeFit, Y::AbstractMatrix,
     L = maximum(codes)
     L == fit.nlevels || throw(ArgumentError(
         "slope_sd_ci: grouping has $L groups but fit.nlevels = $(fit.nlevels)"))
-    collapsed = !isfinite(fit.sigma_eps) || fit.sigma_eps <= _PER_TRAIT_RS_SD_FLOOR ||
-        any(s -> !isfinite(s) || s <= _PER_TRAIT_RS_SD_FLOOR, fit.sigma)
+    unit = _per_trait_rs_unit(Yf)
+    floor_sd = unit * _PER_TRAIT_RS_SD_FLOOR
+    collapsed = !isfinite(fit.sigma_eps) || fit.sigma_eps <= floor_sd ||
+        any(s -> !isfinite(s) || s <= floor_sd, fit.sigma)
     collapsed && return _per_trait_rs_failed_rows(fit, scale)
 
-    obj = _PerTraitRSObjective(Yf, _per_trait_rs_groups(Zf, codes, L), Xf, p, r, q)
+    obj = _PerTraitRSObjective(Yf ./ unit, _per_trait_rs_groups(Zf, codes, L), Xf, p, r, q)
     θhat = Vector{Float64}(undef, p + p * r + p * q + 1)
-    θhat[1:p] = fit.intercepts
-    θhat[(p + 1):(p + p * r)] = vec(fit.beta)
-    θhat[(p + p * r + 1):(length(θhat) - 1)] = vec(log.(fit.sigma))
-    θhat[end] = log(fit.sigma_eps)
+    θhat[1:p] = fit.intercepts ./ unit
+    θhat[(p + 1):(p + p * r)] = vec(fit.beta ./ unit)
+    θhat[(p + p * r + 1):(length(θhat) - 1)] = vec(log.(fit.sigma ./ unit))
+    θhat[end] = log(fit.sigma_eps / unit)
     H = try
         ForwardDiff.hessian(θ -> _per_trait_rs_nll(θ, obj), θhat)
     catch e
