@@ -33,13 +33,39 @@ formula = :(responses(t1, t2, t3) ~ 1 + latent(1 | unit, d=1, unique=false))
         @test length(r_link) == length(Y) == length(expected)
         gap = maximum(abs, predict(wide_fit, Y; type=:link) - expected)
         @test gap < 1e-5
-        println(scenario, " retained positions: ", length(Y), ", link gap: ", gap)
+        r_mean = Dict((Int(row[1]), String(row[2])) => Float64(row[4]) for row in eachrow(reference))
+        expected_mean = [r_mean[(u, label)] for label in labels, u in unit]
+        responses, units = labels, string.(unit)
+        for fit in (wide_fit, long_fit)
+            linked = predict(fit; type="link")
+            @test linked == predict(fit, Y; type=:link) == fitted(fit; type=:link)
+            @test predict(fit) == fitted(fit) == predict(fit; y=Y)
+            @test fitted(fit) ≈ expected_mean atol=6e-5 rtol=0
+            @test predict(fit) ≈ exp.(linked) atol=1e-14 rtol=0
+            named = fitted(fit; format=:r_matrix, response_names=responses, unit_names=units)
+            @test Matrix(named) == fitted(fit)
+            @test named.rownames == responses && named.colnames == Tuple(units)
+            rows = predict(fit; type=:link, format=:r_table, response_names=responses, unit_names=units)
+            @test rows.unit == repeat(units, inner=length(labels))
+            @test rows.trait == repeat(labels, outer=length(units))
+            @test rows.est == vec(linked)
+            if scenario == "masked"
+                @test linked[:, end] == fit.β
+            end
+            @test_throws ArgumentError predict(fit; newdata=wide)
+            @test_throws ArgumentError predict(fit; mask=trues(size(Y)))
+        end
+        println(scenario, " retained positions: ", length(Y), ", link gap: ", gap,
+                ", mean gap: ", maximum(abs, fitted(wide_fit) - expected_mean))
     end
     wide = (; t1=data[:,1], t2=data[:,2], t3=data[:,3], unit)
     omitted = gllvm(formula, wide; unit=:unit, family=GLLVModels.Poisson())
     explicit = gllvm(formula, wide; unit=:unit, family=GLLVModels.Poisson(), aghq=false)
     @test omitted.integration === explicit.integration === nothing
     @test loglikelihood(omitted) == loglikelihood(explicit)
+    Y = permutedims(data[:, 1:3])
+    @test predict(omitted; y=Y) == predict(omitted, Y) == fitted(omitted; y=Y)
+    @test_throws ArgumentError predict(omitted)
     @test_throws ArgumentError gllvm(formula, wide; unit=:unit, family=GLLVModels.Normal(), aghq=15)
     @test_throws ArgumentError gllvm(formula, wide; unit=:unit, family=GLLVModels.Poisson(), aghq=0)
     @test_throws ArgumentError gllvm(formula, wide; unit=:unit, family=GLLVModels.Poisson(), aghq=15, weights=fill(2, length(unit)))

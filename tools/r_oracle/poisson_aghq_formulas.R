@@ -30,9 +30,16 @@ for (scenario in c("complete", "masked")) {
         stopifnot(isTRUE(fit$aghq$used), isTRUE(fit$aghq$converged), !isTRUE(fit$aghq$nested_poisson),
                   fit$aghq$k == 15L, nobs(fit) == sum(!is.na(long$value)))
         out <- predict(fit, type="link")
+        on_response <- predict(fit, type="response")
         unit <- as.character(out$unit)
         response <- as.character(out[[fit$trait_col]])
-        data.frame(unit=unit, response=response, link=out$est)[order(as.integer(unit), match(response, labels)),]
+        stopifnot(identical(out$unit, on_response$unit),
+                  identical(out[[fit$trait_col]], on_response[[fit$trait_col]]),
+                  identical(fitted(fit, type="link"), as.numeric(out$est)),
+                  identical(fitted(fit), as.numeric(on_response$est)),
+                  max(abs(on_response$est - exp(out$est))) < 1e-12)
+        data.frame(unit=unit, response=response, link=out$est,
+                   mean=on_response$est)[order(as.integer(unit), match(response, labels)),]
     }
     wide_report <- report(wide_fit)
     long_report <- report(long_fit)

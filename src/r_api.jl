@@ -1960,20 +1960,31 @@ fitted(object::WideGaussianFit{GllvmFit}; type = :response, re_form::Symbol = :a
     predict(object; type, re_form, format, se_fit, var"se.fit" = var"se.fit")
 
 """
-    predict(fit::PoissonFit; y, type = :response, format = :native,
+    predict(fit::PoissonFit; y = nothing, type = :response, format = :native,
             response_names = nothing, unit_names = nothing, mask = nothing, newdata = nothing)
 
-Read predictions for the supplied training response matrix `y` of an
-ordinary Poisson log-link Laplace fit. Use `type = :link, format = :r_table`
-for the pinned R Julia-engine link table. Pass the original labels in
-`response_names` and `unit_names` when they are not positional.
+Read conditional training predictions. A Poisson quadrature fit can use
+its saved responses and mask. The ordinary Poisson log-link Laplace route
+requires the response matrix as `y`. Use `type = :link, format = :r_table`
+for a labelled link-scale table, and pass labels in `response_names` and
+`unit_names` when they are not positional. Supply `y` to override the mask.
 Supplying any `newdata` other than `nothing` throws an `ArgumentError`.
 """
-function predict(fit::PoissonFit; y::AbstractMatrix, type::Union{Symbol,AbstractString} = :response,
+function predict(fit::PoissonFit; y::Union{Nothing,AbstractMatrix} = nothing,
+                 type::Union{Symbol,AbstractString} = :response,
                  format = :native, response_names = nothing, unit_names = nothing,
                  mask = nothing, newdata = nothing)
     scale = _bridge_prediction_scale(type, newdata)
-    _check_bridge_poisson_postfit(fit)
+    if _is_poisson_aghq(fit)
+        if y === nothing
+            mask === nothing || throw(ArgumentError("Supply the response matrix as y to set the prediction mask."))
+            data = fit.integration.data
+            y, mask = data.responses, data.mask
+        end
+    else
+        y === nothing && throw(ArgumentError("Supply the original response matrix as y for a Laplace Poisson fit."))
+        _check_bridge_poisson_postfit(fit)
+    end
     values = predict(fit, y; type = scale, mask)
     format === :native && return values
     responses = _bridge_prediction_names(response_names, size(values, 1), "trait")
@@ -1982,13 +1993,15 @@ function predict(fit::PoissonFit; y::AbstractMatrix, type::Union{Symbol,Abstract
 end
 
 """
-    fitted(fit::PoissonFit; y, type = :response, format = :native,
+    fitted(fit::PoissonFit; y = nothing, type = :response, format = :native,
            response_names = nothing, unit_names = nothing, mask = nothing)
 
-Read the training means from an ordinary Poisson log-link Laplace fit.
+Read the fitted training means. A Poisson quadrature fit can read its saved
+responses, while the ordinary Poisson log-link Laplace route requires `y`.
 Use `format = :r_matrix` to include response and unit labels.
 """
-function fitted(fit::PoissonFit; y::AbstractMatrix, type = :response, format = :native,
+function fitted(fit::PoissonFit; y::Union{Nothing,AbstractMatrix} = nothing,
+                type = :response, format = :native,
                 response_names = nothing, unit_names = nothing, mask = nothing)
     return predict(fit; y, type, format, response_names, unit_names, mask)
 end

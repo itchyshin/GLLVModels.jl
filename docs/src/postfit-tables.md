@@ -45,6 +45,30 @@ AIC(fit)
 BIC(fit)
 ```
 
+## Poisson quadrature training predictions
+
+Use a wide or long [Poisson quadrature fit](postfit-extractors.md#poisson-quadrature-unit-scores).
+Both calls return conditional training values for every fitted position,
+including unmeasured responses. The default for `fitted(fit)` is the
+response mean. Request the link explicitly with `predict` in either
+language.
+
+```julia
+means = fitted(fit)
+eta = predict(fit; type = :link)
+labelled = fitted(fit; format = :r_matrix, response_names = responses_in_order,
+                  unit_names = units)
+```
+
+```r
+means <- fitted(fit)
+eta <- predict(fit, type = "link")
+```
+
+Julia returns a response-by-unit matrix. R returns the fitted values in
+the model's row order, and its `predict` report supplies the unit and
+response labels.
+
 ## Poisson Laplace summary
 
 Keep the training counts to request the native R-style Poisson report.

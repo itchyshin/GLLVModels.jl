@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Poisson quadrature training predictions (2026-12-29, local API parity lane).** Ordinary fitted and predict use the saved grid on both layouts. Both R builds and 80 focused Julia checks passed, including link and response reports for unmeasured positions. See docs/dev-log/after-task/2026-12-29-poisson-aghq-fitted.md.
 - **Poisson quadrature formulas (2026-12-29, local API parity lane).** The ordinary wide responses formula now accepts explicit Poisson quadrature and matches the long formula. Both R builds and the 32 focused Julia checks passed, including masked prediction positions and default Laplace. See docs/dev-log/after-task/2026-12-29-poisson-aghq-formulas.md.
 - **Poisson quadrature criteria (2026-12-29, local API parity lane).** Ordinary nobs, dof_residual and bic use the saved measured cells on the checked fits. Both R builds and 23 Julia checks passed. See docs/dev-log/after-task/2026-12-29-poisson-aghq-criteria.md.
 - **Poisson quadrature ordination (2026-12-29, local API parity lane).** Ordinary extract_ordination reports fitted unit scores and response loadings. Both R builds and 51 Julia checks passed, including conditional predictor reconstruction. See docs/dev-log/after-task/2026-12-29-poisson-aghq-ordination.md.

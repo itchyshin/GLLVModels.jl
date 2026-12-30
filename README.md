@@ -336,7 +336,9 @@ case with a matched R configuration. Its results apply to that configuration.
 
 For an ordinary Poisson quadrature fit, `nobs(fit)`, `dof_residual(fit)` and
 `bic(fit)` use its stored measured cells. See the
-[paired model comparison](docs/src/postfit-tables.md#poisson-quadrature-model-comparison).
+[paired model comparison](docs/src/postfit-tables.md#poisson-quadrature-model-comparison). Use
+[`fitted(fit)`](docs/src/postfit-tables.md#poisson-quadrature-training-predictions)
+to read the retained conditional means.
 
 ## Confidence intervals
 
