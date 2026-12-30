@@ -1,1 +1,0 @@
-- **`fit_hurdle_poisson_gllvm`: a fit with an all-zero species is reported as not converged (refs #1470).** Its presence intercept has no finite estimate and its count intercept stays at the start value. The fit already warned and returned `converged = true`; it now keeps the same numbers and sets `converged = false`. Bootstrap refits are not flagged.

@@ -5,6 +5,54 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
 
 <!-- slop-ok: release changelog entries retain the package required IN, CHANGED, and PARTIAL status labels, plus evidence based contrasts. -->
 
+## GLLVModels.jl v0.3.1
+
+This section collects the changes after the v0.3.0 tag. The full list is in the
+root [`CHANGELOG.md`](https://github.com/itchyshin/GLLVModels.jl/blob/main/CHANGELOG.md),
+including the folded `news/` fragments. The owner chose the patch version
+`0.3.1`. This page does not claim a tag, a GitHub release, or complete
+numerical parity with the R bridge.
+
+### Added
+- **IN (refs #2308):** experimental `calibrated_confset` for bootstrap
+  likelihood-ratio inversion on a complete Gaussian model with a known kernel.
+- **IN (refs #1665):** experimental known-sampling-covariance markers `meta_V`,
+  `meta_known_V` and `MetaVTerm`. The marker does not store `V` and does not fit
+  a model.
+- **IN (refs #2060):** `auto_rank` marks a latent or independent source for
+  automatic rank selection in `fit_gllvm`.
+- **IN (refs #1670):** experimental generalised-gamma names `gengamma`,
+  `GenGamma`, `GenGammaFit`, `gengamma_logpdf`, `gengamma_independent_loglik`
+  and `fit_gengamma_independent`. `fit_gllvm` does not fit this family.
+- **IN (refs #1679):** experimental `fixed_effect_priors`,
+  `FixedEffectPriorTable`, `gllvmTMBcontrol` and `GllvmTMBControl`. This
+  control slice stores prior tables only.
+- **IN (refs #1676, #2077):** experimental binomial pre-fit screen
+  `screen_control`, `screen_gllvmtmb`, `screen_gllvmTMB` and `screen_table`.
+- **IN (refs #2083):** `simulate_site_trait` for a multi-trait site-by-species
+  Gaussian community.
+- **IN (refs #1673):** phylogenetic formula markers and wrappers `phylo_rr`,
+  `phylo_indep`, `phylo_latent`, `fit_phylo_latent_keyword`, `fit_gr_keyword`,
+  `PhyloLatentKeyword` and `GrKeyword`.
+- **IN (refs #1672):** spatial prep helpers `make_mesh`, `get_crs`,
+  `GllvmTMBMesh` and `add_utm_columns`.
+- **IN:** further exports since v0.3.0, including column-coefficient types
+  (`ColumnCoefTerm`, `ColumnCoefTable`, `GaussianColumnCoefFit`), `GllvmRidgePath`,
+  `MiDiscreteFit`, `MultinomialLatentFit`, `PerTraitRandomSlopeFit`,
+  `SPDEIndepFit`, `TruncatedNegBin1Fit`, `UnitLatentUniqueGaussianFit` and
+  `UnitTierGaussianFit`. The root changelog names every new export.
+
+### Changed
+- **CHANGED (refs #1633), behaviour change:** `communality(fit)` on a Gaussian
+  `GllvmFit` now defaults to `denominator = :tier`, the unit-tier communality
+  that R reports. Pass `denominator = :site` for the previous per-site
+  denominator.
+- **IN (refs #1198):** `simulate` on `BinomialFit` and `GllvmCovFit` refuses a
+  trials matrix `N` that is not `p x n`.
+- **IN (refs #1178):** `confint` and `vcov` on a phylogenetic Gaussian
+  `GllvmFit` refuse a missing `Σ_phy` keyword.
+- **IN (refs #1231):** `fit_compoisson_gllvm` refuses a non-log `link`.
+
 ## GLLVModels.jl v0.3.0
 
 The first GitHub release includes the entries collected in the root

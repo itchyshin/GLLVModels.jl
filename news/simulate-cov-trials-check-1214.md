@@ -1,1 +1,0 @@
-- **`simulate(fit::GllvmCovFit, X; N)` checks the trial counts of a Binomial fit.** `N` must hold finite non-negative integers (integer-valued floats are accepted), else an `ArgumentError` naming `N`. A wrongly shaped `N`, including the full training `N` passed with only some of the sites in `X`, raises `DimensionMismatch`. Draws for valid input are unchanged.

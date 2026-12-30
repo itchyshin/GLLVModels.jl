@@ -1,1 +1,0 @@
-- **`fit_gllvm` with `family = Normal()` refuses a 1 x 1 response.** One species at one site cannot carry a mean as well as latent factors. It now throws an `ArgumentError` that points to `fit_gaussian_gllvm`, with or without `X`. **Behaviour change:** before, such a call either failed with a raw `AssertionError` or returned a degenerate fit.

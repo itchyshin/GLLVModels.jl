@@ -1,1 +1,0 @@
-- **`fit_roweffect_gllvm` (`fit_gllvm(...; row_eff = :fixed)`) now stops with an `ArgumentError` when a site has no observed cell.** The row effect of such a site cannot be estimated; the fit used to return `converged = true` and count it in `dof`, so AIC was 2 too high per empty site. Drop the empty columns. This covers the fixed row-effect route only (refs #1369).

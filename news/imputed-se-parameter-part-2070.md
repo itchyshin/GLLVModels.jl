@@ -1,3 +1,0 @@
-- **`imputed` now reports the standard error that gllvmTMB reports, so its values are larger than before (refs #2070, #1649).**
-  `imputed(fit, x; y).std_error` for a `fit_gaussian_mi_fiml` result now includes the uncertainty in the fitted parameters; in the comparison data the old values were 1 to 7 percent too small. `predict_missing(fit, x; y).se` still treats the parameters as known. The standard error is 0 where `x` is observed, where gllvmTMB reports `NA`. If it cannot be computed, missing entries get `NaN` and `status = :information_not_pd`.
-  Both functions now refuse an `x`, `y` or `Z` that is not the data of the fit.

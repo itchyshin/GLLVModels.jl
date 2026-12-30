@@ -1,1 +1,0 @@
-- **`gaussian_marginal_loglik_contrasts` checks the rows of `Λ_B`.** Too few rows were read out of bounds. A matrix with a row count other than `p` now raises `ArgumentError`, as the dense `gaussian_marginal_loglik` already does. This includes a matrix with no columns and the wrong row count, such as `zeros(0, 0)`, which used to return the correct value: pass `zeros(p, 0)`.
