@@ -86,7 +86,9 @@ function ridge_path(y::AbstractMatrix; K::Integer,
     for τ_i in τ_sorted
         ridge = isinf(τ_i) ? Inf : τ_i
         try
-            fit = fit_gaussian_gllvm(y; K = K, loading_ridge = ridge, fit_kw...)
+            # Caller-supplied loading_ridge in fit_kw is overridden at every grid point
+            # (matching gllvmTMB::ridge_path's control$loading_ridge override).
+            fit = fit_gaussian_gllvm(y; fit_kw..., K = K, loading_ridge = ridge)
             Λ = fit.pars.Λ
             mload = _max_loading_by_trait(Λ)
             comm = try

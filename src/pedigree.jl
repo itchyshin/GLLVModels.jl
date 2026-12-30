@@ -40,6 +40,7 @@ function _normalize_pedigree_parent(x)
 end
 
 _normalize_pedigree_parent(::Missing) = missing
+_normalize_pedigree_parent(::Nothing) = missing
 _normalize_pedigree_parent(x::AbstractString) = begin
     s = String(x)
     (s == "0" || s == "") ? missing : s
@@ -53,8 +54,8 @@ Resolve `id`, `sire`, and `dam` columns MCMCglmm-style (by name, else positional
 function _pedigree_column_vectors(pedigree; require_ids::Bool = false)
     Tables.istable(pedigree) || throw(ArgumentError(
         "pedigree must be a Tables.jl-compatible table (e.g. a DataFrame or NamedTuple)"))
-    columns = Tables.columns(pedigree)
-    cnames = Tables.columnnames(columns)
+    cols = Tables.columns(pedigree)
+    cnames = Tables.columnnames(cols)
     names = string.(collect(cnames))
     length(names) < 3 && throw(ArgumentError(
         "pedigree must be a table with at least 3 columns (id, sire, dam); got: $(join(names, ", "))"))
@@ -67,14 +68,20 @@ function _pedigree_column_vectors(pedigree; require_ids::Bool = false)
         id_col, sire_col, dam_col = 1, 2, 3
         used_positional = true
     end
-    raw_ids = Tables.getcolumn(columns, cnames[id_col])
-    require_ids && any(ismissing, raw_ids) && throw(ArgumentError(
-        "pedigree id values must be non-missing labels"))
+    raw_ids = Tables.getcolumn(cols, cnames[id_col])
+    raw_sires = Tables.getcolumn(cols, cnames[sire_col])
+    raw_dams = Tables.getcolumn(cols, cnames[dam_col])
+    length(raw_ids) == length(raw_sires) == length(raw_dams) ||
+        throw(ArgumentError("pedigree columns must have equal length"))
     # Spell the ids as the parents are spelt (`_pedigree_label`), so 3 and 3.0 are one animal.
-    ids = String[_pedigree_label(x) for x in raw_ids]
-    sires = [_normalize_pedigree_parent(x) for x in Tables.getcolumn(columns, cnames[sire_col])]
-    dams = [_normalize_pedigree_parent(x) for x in Tables.getcolumn(columns, cnames[dam_col])]
-    length(ids) == length(sires) == length(dams) || throw(ArgumentError("pedigree columns must have equal length"))
+    ids = Vector{String}(undef, length(raw_ids))
+    @inbounds for (k, x) in enumerate(raw_ids)
+        (ismissing(x) || x === nothing) &&
+            throw(ArgumentError("pedigree id values must be non-missing labels"))
+        ids[k] = _pedigree_label(x)
+    end
+    sires = [_normalize_pedigree_parent(x) for x in raw_sires]
+    dams = [_normalize_pedigree_parent(x) for x in raw_dams]
     return ids, sires, dams, used_positional
 end
 
@@ -113,10 +120,11 @@ end
 
 function _pedigree_topological_order(ids, sires, dams; object::AbstractString = "pedigree")
     n = length(ids)
-    id_loc = Dict(zip(ids, eachindex(ids)))
     unresolved = collect(1:n)
-    resolved_ids = String[]
+    resolved_ids = Set{String}()
+    sizehint!(resolved_ids, n)
     out = Int[]
+    sizehint!(out, n)
     while !isempty(unresolved)
         ready = Int[]
         for i in unresolved
@@ -133,8 +141,11 @@ function _pedigree_topological_order(ids, sires, dams; object::AbstractString = 
         isempty(ready) && throw(ArgumentError(
             "pedigree $object must not contain parent-offspring cycles; could not resolve: $(ids[unresolved])"))
         append!(out, ready)
-        append!(resolved_ids, ids[ready])
-        filter!(x -> x ∉ ready, unresolved)
+        for i in ready
+            push!(resolved_ids, ids[i])
+        end
+        ready_set = Set{Int}(ready)
+        filter!(x -> !(x in ready_set), unresolved)
     end
     return out
 end
@@ -155,6 +166,7 @@ implicitly in row order matching `id`; callers should keep `id` labels alongside
 function pedigree_to_A(pedigree)
     ids, sires, dams, _ = _pedigree_column_vectors(pedigree)
     n = length(ids)
+    any(isempty, ids) && throw(ArgumentError("pedigree id values must be non-missing labels"))
     if length(unique(ids)) != n
         dup = first([ids[i] for i in 2:n if ids[i] in ids[1:(i - 1)]])
         throw(ArgumentError("pedigree id has duplicate IDs; each row must be a unique individual (e.g. $dup)"))
