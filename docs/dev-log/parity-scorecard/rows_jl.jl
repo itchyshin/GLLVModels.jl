@@ -229,7 +229,7 @@ function phy_jrow(id; unique = false, mode = :latent)
 end
 JROW["str_phylo_latent_d1"] = phy_jrow("phylo")
 JROW["str_phylo_latent_unique"] = phy_jrow("phylo"; unique = true)
-# str_phylo_latent_poisson: phylo_poisson_xlv.jl is an internal proof and fit_phylo_glm is a per-species intercept, a different model.
+# str_phylo_latent_poisson: phylo_poisson_xlv.jl is an internal proof and fit_phylo_glm has no latent factors (a species intercept only), a different model.
 # PR #1658 added fit_phylo_latent_poisson_gllvm (Poisson, log link, d, tree, unique = FALSE). The JROW is
 # defined only when that function exists, so an older GLLVModels.jl gives MISSING_IN_JULIA.
 if isdefined(GLLVModels, :fit_phylo_latent_poisson_gllvm)

@@ -767,32 +767,38 @@ the fitted Matérn field to `new_locs`:
 
 ### Phylogenetic GLLVM
 
-`fit_phylo_glm` fits a per-species phylogenetic random intercept correlated
-across species by a tree, via an augmented-state joint Laplace over the sparse
-phylogenetic precision. Build the augmented tree from a Newick string with
-`augmented_phy` (its leaf order must match the rows of `Y`, and
-`p == phy.n_leaves`):
+`fit_phylo_glm` fits a phylogenetic generalised linear mixed model: one intercept
+`α` and covariate coefficients `γ` shared by all species, plus a species effect
+correlated across species by a tree,
+
+    η_{ts} = α + x_{ts}ᵀγ + a_t,     a ~ N(0, σ²_phy Σ_phy)
+
+using an augmented-state joint Laplace over the sparse phylogenetic precision. Build
+the augmented tree from a Newick string with `augmented_phy` (its leaf order must
+match the rows of `Y`, and `p == phy.n_leaves`):
 
 ```julia
 phy = augmented_phy("((A:0.1,B:0.2):0.3,C:0.5);")   # p = phy.n_leaves
 fph = fit_phylo_glm(Y, phy; family = Poisson())      # Y is p×n
-fph.σ²_phy                                            # estimated phylogenetic variance
+fph.α                                                 # shared intercept
+fph.σ²_phy                                            # phylogenetic variance
+fph.β                                                 # species values: α plus the tree effect
 ```
 
-`family` accepts the usual markers (`Poisson()`, `NegativeBinomial()`,
-`Binomial()`, …); supply `N` for Binomial. As `σ²_phy → 0` the fit reduces to the
-independent-family marginal. When the variance ends at zero, the
-estimates are kept, but `fph.converged` is `false` and `fph.convergence.status`
-is `:boundary`. That is common in this model, because each species also has its
-own intercept.
+Covariates are a `(p, n, q)` array, `fit_phylo_glm(Y, phy; X = X)`, with coefficients
+in `fph.γ`. Leave the column of ones out of `X`. `fph.β` does not include the
+covariate part.
 
-Each species also has its own free intercept, and the phylogenetic intercept is
-one value per species shared across sites, so the two add and the data cannot
-separate them: in this layout `σ²_phy` is not identified and is usually estimated
-at or near zero. gllvmTMB does the same when every species has a free intercept;
-its usual layout (intercepts per trait shared across species, with replicated
-species-by-trait cells) does identify the variance, and this route has no
-equivalent mode yet.
+`family` accepts the usual markers (`Poisson()`, `NegativeBinomial()`,
+`Binomial()`, …); supply `N` for Binomial. As `σ²_phy → 0` the fit reduces to a GLM
+with the shared intercept and covariates. When the variance ends at zero, the
+estimates are kept, but `fph.converged` is `false` and `fph.convergence.status`
+is `:boundary`.
+
+In `gllvmTMB` the same model, for one response per species and site, is
+`value ~ 1 + x + phylo_scalar(species)`. There is no free intercept per species:
+such intercepts would take up the whole species effect and leave `σ²_phy`
+unidentified, which is what this function did before (#980).
 
 #### R-convention precision (`PrecisionPhy`) and the `correlation` estimand
 

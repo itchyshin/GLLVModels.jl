@@ -107,13 +107,12 @@ is available through the dedicated `fit_mixed_gllvm` driver rather than a
 `family =` marker; see its section below. Calling `fit_gllvm` with an unimplemented
 family raises a clear error listing what is currently available.
 
-**Phylogenetic GLM.** For a per-species phylogenetic random intercept under a
-non-Gaussian family, `fit_phylo_glm(Y, phy; family = …)` fits the augmented-state
-joint Laplace marginal (Poisson / NB / Binomial, with a dispersion parameter for
-the dispersion families) over the sparse phylogenetic precision. Each species also
-has a free intercept, so `σ²_phy` is not identified in this layout and is usually
-estimated at or near zero (gllvmTMB does the same with a free intercept per
-species); see the tutorial's phylogenetic section.
+**Phylogenetic GLM.** For a phylogenetic species effect under a non-Gaussian
+family, `fit_phylo_glm(Y, phy; family = …)` fits the augmented-state joint Laplace
+marginal (Poisson / NB / Binomial, with a dispersion parameter for the dispersion
+families) over the sparse phylogenetic precision. The intercept and the covariate
+coefficients (`X`) are shared by all species; see the tutorial's phylogenetic
+section.
 
 ## Family details
 
