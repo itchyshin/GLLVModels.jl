@@ -102,7 +102,7 @@ generator (scripts not in the repository):
   error 4.4e-10 for the value and 4.0e-6 for the gradient; the gradient figure is one design whose C has very different
   variances.
 - 3,000 designs with covariates at offsets of 100 to 1.7e9 (1,243 with a loss): no loss missed, 86 valid models refused.
-  Nearly all have nearly collinear weights that cannot be centred. The names were short or too long in 64.
+  Most have nearly collinear weights that cannot be centred. The names were short or too long in 64.
 
 ## 6. Time and memory
 
