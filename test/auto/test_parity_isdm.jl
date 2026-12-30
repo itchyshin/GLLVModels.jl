@@ -376,7 +376,7 @@ end
     catch e
         e isa ArgumentError ? e.msg : sprint(showerror, e)
     end
-    @test startswith(neg_msg, "`offset()` has a non-finite value")
+    @test neg_msg == "`offset()` has 1 non-finite value(s). First at row 4."
     bad_det = merge(data0, (value = [s == "presence" && i == 2 ? 2.0 : 0.0
                                     for (i, s) in enumerate(data0.isdm_source)],))
     @test_throws ArgumentError isdm_table(_SHARED, bad_det; family = fam, trait = :trait, unit = :site)

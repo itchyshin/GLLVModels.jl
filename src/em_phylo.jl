@@ -776,6 +776,10 @@ Result of `em_fit_phylo`. Fields:
 * `sigma_eps_boundary` – `true` iff an M-step replaced `σ_eps²` with the
                  data-relative floor `1e-8 * mean(y.^2)` (rank-K or
                  over-specified `K_B` data). `converged` is then false.
+* `sigma_phy_boundary` – `true` iff the fit stalled with every `|σ_phy[t]|`
+                 below `1e-6` and a log-likelihood equal to the no-phylogeny
+                 submodel at the same `(Λ_B, σ_eps)` (refs #1179).
+                 `converged` is then false.
 """
 struct EMPhyloFit
     Λ_B::Matrix{Float64}
@@ -789,13 +793,16 @@ struct EMPhyloFit
     blup_phi::Vector{Float64}
     fallback_used::Bool
     sigma_eps_boundary::Bool
+    sigma_phy_boundary::Bool
     # Defaults keep existing 9- and 10-argument positional constructions
     # (this file, em_squarem.jl, and the tests) unchanged.
     function EMPhyloFit(Λ_B, σ_eps, σ_phy, logLik, n_iter, converged,
                         loglik_trace, blup_phy, blup_phi,
-                        fallback_used = false, sigma_eps_boundary = false)
+                        fallback_used = false, sigma_eps_boundary = false,
+                        sigma_phy_boundary = false)
         new(Λ_B, σ_eps, σ_phy, logLik, n_iter, converged,
-            loglik_trace, blup_phy, blup_phi, fallback_used, sigma_eps_boundary)
+            loglik_trace, blup_phy, blup_phi, fallback_used, sigma_eps_boundary,
+            sigma_phy_boundary)
     end
 end
 
@@ -875,7 +882,8 @@ end
     em_fit_phylo(y, K_B, Σ_phy;
                  λ_init=nothing, σ_eps_init=nothing, σ_phy_init=nothing,
                  tol=1e-9, max_iter=1000, assert_monotone=true,
-                 phy=nothing, force_dense_estep=false) -> EMPhyloFit
+                 phy=nothing, force_dense_estep=false,
+                 phy_unique_boundary_restart=true) -> EMPhyloFit
 
 Gradient-free EM fit of the Gaussian phylogenetic row-model GLLVM (signed
 `σ_phy`): `K_B` site latent factors plus one per-trait phylogenetic random
@@ -889,6 +897,12 @@ from the final E-step. If an M-step clamps `σ_eps²` to
 `1e-8 * mean(y.^2)`, the fit records `sigma_eps_boundary = true` and
 `converged` is false. The fraction matches `fit_branch_re`'s variance
 floor so rescaling `y` cannot flip the flags.
+
+When the fit stalls with `σ_phy` at the origin and `phy_unique_boundary_restart`
+is `true` (default), EM restarts once from a `Σ_phy`-scaled value of `σ_phy` and
+keeps that fit if it has a higher log-likelihood and a non-collapsed `σ_phy`.
+If the fit remains stalled, `sigma_phy_boundary` is `true` and `converged` is
+false (refs #1179).
 
 When `assert_monotone` (default), a log-lik DECREASE beyond `1e-7` triggers an
 error — a monotone non-decrease is an EM invariant, so a decrease is a bug.
@@ -937,8 +951,9 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
                       σ_phy_init = nothing,
                       tol = EM_DEFAULT_TOL, max_iter = 1000, assert_monotone = true,
                       phy::Union{Nothing,GLLVModels.AugmentedPhy{Float64}} = nothing,
-                      force_dense_estep::Bool = false)
-    _refuse_na_response("em_fit_phylo", y)
+                      force_dense_estep::Bool = false,
+                      phy_unique_boundary_restart::Bool = true)
+    _refuse_na_response("em_fit_phylo", y; nan = true)
     p, n = size(y)
     K_B ≥ 1 || throw(ArgumentError("K_B must be ≥ 1"))
     K_B < p || throw(ArgumentError("EM requires K_B < p; got K_B=$K_B, p=$p"))
@@ -1091,9 +1106,28 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
     if σ_eps^2 <= _sigma_eps2_data_floor(yf)
         sigma_eps_boundary = true
     end
-    converged = converged && !sigma_eps_boundary
+    sigma_phy_boundary = false
+    if !sigma_eps_boundary &&
+            _phy_unique_stalled_at_origin(σ_phy, ll_final, yf, Λ_B, σ_eps)
+        if phy_unique_boundary_restart
+            # The sparse path fits the tree's covariance, so its restart is scaled
+            # from the tree too; a rounded Σ_phy then still gives the tree fit exactly.
+            s0 = _scaled_sigma_phy_init(use_sparse ? phy : Σ_phy)
+            alt = em_fit_phylo(yf, K_B, Σ_phy;
+                               λ_init = Λ_B, σ_eps_init = σ_eps,
+                               σ_phy_init = fill(s0, p),
+                               tol, max_iter, assert_monotone, phy,
+                               force_dense_estep, phy_unique_boundary_restart = false)
+            if alt.logLik > ll_final + 1e-8 && !_sigma_phy_collapsed(alt.σ_phy)
+                return alt
+            end
+        end
+        sigma_phy_boundary = true
+    end
+    converged = converged && !sigma_eps_boundary && !sigma_phy_boundary
     return EMPhyloFit(Λ_B, σ_eps, σ_phy, ll_final, iters_run, converged,
-                      loglik_trace, blup_phy, blup_phi, false, sigma_eps_boundary)
+                      loglik_trace, blup_phy, blup_phi, false, sigma_eps_boundary,
+                      sigma_phy_boundary)
 end
 
 # Internal PD check for SEM I_obs (comment only; a docstring would trip missing_docs).

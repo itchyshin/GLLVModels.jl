@@ -105,6 +105,8 @@ the estimated shape `α` (Var = μ²/α), the `link`, the maximised Laplace
 `loglik`, the optimiser `converged` flag, and `iterations`.
 `offset` is the p×n training offset the fit was made with (`nothing` when it had none);
 [`predict`](@ref), [`getLV`](@ref) and `residuals` use it by default.
+`variational` is `true` for a fit from [`fit_gamma_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct GammaFit
     β::Vector{Float64}
@@ -119,11 +121,11 @@ struct GammaFit
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
-
-# Pre-n_sites compat tier (11 positional args).
+# Before the `variational` field (12 positional args): not a variational fit.
 GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
-    GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing)
+    GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing, false)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian) =
@@ -145,7 +147,7 @@ function Base.show(io::IO, f::GammaFit)
     print(io, "GammaFit(p=", p, ", K=", K, ", α=", round(f.α; sigdigits = 4),
           ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
@@ -379,6 +381,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
         conv = _eta_cap_verdict(conv, link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
                                 mask = msk, caller = "fit_gamma_gllvm")
+        conv = _disp_bound_verdict(conv, "fit_gamma_gllvm", "shape α", α̂, 1e12, α̂ > 1e12)
         return _with_n_sites(GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters,
                        alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset)), Y; mask=mask)
     else
@@ -387,6 +390,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         α̂ = exp(θ̂[p + rr + 1])
         loglik, conv, iters = _fit_verdict(res)
         conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm")
+        conv = _disp_bound_verdict(conv, "fit_gamma_gllvm", "shape α", α̂, 1e12, α̂ > 1e12)
         return _with_n_sites(GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters, nothing, Float64[], hessian,
                         _stored_offset(offset)), Y; mask=mask)
     end

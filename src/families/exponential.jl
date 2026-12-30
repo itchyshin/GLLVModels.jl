@@ -106,6 +106,8 @@ Result of [`fit_exponential_gllvm`](@ref): intercepts `β` (length p), loadings 
 and `iterations`. (No dispersion — the Exponential has `Var = μ²` fixed.)
 `offset` is the p×n training offset the fit was made with (`nothing` when it had none);
 [`predict`](@ref), [`getLV`](@ref) and `residuals` use it by default.
+`variational` is `true` for a fit from [`fit_exponential_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct ExponentialFit
     β::Vector{Float64}
@@ -117,11 +119,11 @@ struct ExponentialFit
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
-
-# Pre-n_sites compat tier (8 positional args).
+# Before the `variational` field (8 positional args): not a variational fit.
 ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset) =
-    ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, nothing)
+    ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, false)
 
 # Pre-offset compat tier (7 positional args): no stored training offset.
 ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian) =
@@ -137,7 +139,7 @@ ExponentialFit(β, Λ, link, loglik, converged, iterations) =
 function Base.show(io::IO, f::ExponentialFit)
     p, K = size(f.Λ)
     print(io, "ExponentialFit(p=", p, ", K=", K, ", link=", nameof(typeof(f.link)),
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
@@ -160,6 +162,7 @@ function fit_exponential_gllvm(Y::AbstractMatrix; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     Y = _ordinary_response(Y; caller = "fit_exponential_gllvm")
+    _refuse_identity_link("fit_exponential_gllvm", Exponential(), link)
     _check_response_support(:positive, Y, _resolve_obs_mask(mask, Y); caller = "fit_exponential_gllvm")
     # Validated up front: the objective below wraps its body in a try/catch that turns
     # any throw into a large penalty, which would launder a typo'd symbol into a

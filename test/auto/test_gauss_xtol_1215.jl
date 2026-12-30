@@ -392,3 +392,41 @@ end
     @test GLLVModels._gaussian_stop_ok(bowl, at(1e-9); diagonal_tol = tol)[1]
     @test !GLLVModels._gaussian_stop_ok(bowl, at(1e-5); diagonal_tol = tol)[1]
 end
+
+# A continuation solve can reach a trial point whose covariance cannot be factorised. The fit
+# in hand is then returned as not converged, not an error. It was seen on Julia 1.10.14 after
+# the mode search of a `has_phy_unique` fit with `has_diag`, where the source before that
+# search returns a fit. Here the objective itself fails beyond a wall between the stop and the
+# minimum, once for each of the two kinds of continuation.
+@testset "Gaussian stop: a continuation that cannot be factorised keeps the fit" begin
+    wall(f, at) = x -> x[1] > at ? throw(PosDefException(1)) : f(x)
+    judge(nll, x0, g_tol, opts; first = nll) = begin
+        stages = GLLVModels.OptimizerStage[]
+        res = Optim.optimize(first, x0, LBFGS(), opts; autodiff = :forward)
+        @test Optim.converged(res)
+        out = GLLVModels._gaussian_judge_stop!(stages, nll, res, (), LBFGS(), (;);
+                                               g_tol = g_tol, iterations = 500)
+        (res, out...)
+    end
+    # the gradient test is met at the start, 5e-3 short of the minimum: scaled continuation
+    flat(x) = 0.5e-8 * (x[1] - 1000)^2
+    res, kept, x, ok, _ = judge(wall(flat, 1.0), [0.0], 1e-4, Optim.Options(g_tol = 1e-4))
+    @test kept === res
+    @test x == [0.0]
+    @test !ok
+    # a stop on `x_abstol` after one step: continuation on the gradient test. That first
+    # solve is made without the wall and stops before it
+    banana(x) = (1 - x[1])^2 + 100 * (x[2] - x[1]^2)^2
+    early = Optim.Options(g_tol = 1e-8, x_abstol = 1e3)
+    res, kept, x, ok, _ = judge(wall(banana, 0.0), [-1.2, 1.0], 1e-8, early; first = banana)
+    @test Optim.minimizer(res)[1] < 0
+    @test kept === res
+    @test x == Optim.minimizer(res)
+    @test !ok
+    # without the wall both are continued to the minimum
+    @test judge(flat, [0.0], 1e-4, Optim.Options(g_tol = 1e-4))[4]
+    @test judge(banana, [-1.2, 1.0], 1e-8, early)[4]
+    # any other error is not hidden
+    broken(x) = x[1] > 1 ? throw(ArgumentError("other")) : flat(x)
+    @test_throws ArgumentError judge(broken, [0.0], 1e-4, Optim.Options(g_tol = 1e-4))
+end

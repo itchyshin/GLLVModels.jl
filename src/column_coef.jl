@@ -318,6 +318,19 @@ function _column_coef_marginal_loglik(Y::AbstractMatrix, Xf::AbstractMatrix, Z::
     return ll
 end
 
+# L-BFGS from one start. The default HagerZhang search can try a NaN step near the optimum, and then
+# stops with an assertion. Repeat that start with BackTracking. The fit uses this only when the
+# default search gave a result from no start, and only if it ends at a stationary point.
+function _column_coef_optimize(nll, θ0, opts)
+    try
+        return optimize(nll, θ0, LBFGS(), opts; autodiff=:forward)
+    catch err
+        err isa AssertionError || rethrow()
+        return optimize(nll, θ0, LBFGS(linesearch=Optim.LineSearches.BackTracking(order=3)), opts;
+                        autodiff=:forward)
+    end
+end
+
 function _column_coef_factor(theta_chol::AbstractVector, q::Integer, correlated::Bool)
     if correlated
         _, L = _unpack_chol_cov(theta_chol, q)
@@ -493,6 +506,8 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
     best_val = Inf
     best_iter = 0
     best_conv = false
+    opts = Optim.Options(; g_tol=Float64(g_tol), iterations=Int(iterations))
+    dropped = Vector{Float64}[]
     for sd0 in (0.25 * σ0, 0.5 * σ0, σ0)
         θ0 = Vector{Float64}(undef, k + 1 + qchol)
         θ0[1:k] = β0
@@ -508,9 +523,17 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
         else
             chol .= log(sd0)
         end
-        res = optimize(nll, θ0, LBFGS(),
-                       Optim.Options(; g_tol=Float64(g_tol), iterations=Int(iterations));
-                       autodiff=:forward)
+        res = try
+            optimize(nll, θ0, LBFGS(), opts; autodiff=:forward)
+        catch err
+            # With almost no residual variation the likelihood is not finite at some trial
+            # points, and the line search asserts there. Drop this start and keep the others.
+            # It is not repeated here: on such tables BackTracking could end at a rounding
+            # artefact with a higher reported likelihood and replace a correct fit.
+            err isa AssertionError || rethrow()
+            push!(dropped, θ0)
+            continue
+        end
         val = Optim.minimum(res)
         if isfinite(val) && val < best_val
             best_val = val
@@ -519,8 +542,26 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
             best_conv = Optim.converged(res)
         end
     end
+    # No start gave a result: repeat the dropped starts with BackTracking. There is no fit for
+    # these to replace. A repeat is used only if it ends at a stationary point: on tables with
+    # almost no residual variation it can stop far from one, at a rounding artefact.
+    if best_θ === nothing
+        for θ0 in dropped
+            res = _column_coef_optimize(nll, θ0, opts)
+            val = Optim.minimum(res)
+            if isfinite(val) && val < best_val && Optim.converged(res) &&
+               maximum(abs, ForwardDiff.gradient(nll, Optim.minimizer(res))) <= g_tol
+                best_val = val
+                best_θ = Optim.minimizer(res)
+                best_iter = Optim.iterations(res)
+                best_conv = true
+            end
+        end
+    end
     best_θ === nothing && throw(ArgumentError(
-        "fit_gaussian_column_coef did not find a finite optimum."))
+        "fit_gaussian_column_coef did not find a finite optimum: the search failed from every " *
+        "starting value. Check for traits with almost no variation left around their " *
+        "regression on the predictors, and for a response or predictor on an extreme scale."))
     grad = ForwardDiff.gradient(nll, best_θ)
     gnorm = maximum(abs, grad)
     converged = best_conv && isfinite(gnorm) && gnorm <= g_tol

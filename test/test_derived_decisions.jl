@@ -201,11 +201,12 @@ using GLLVModels, Test, Random, LinearAlgebra
     @testset "#142 profile_ci_total_variance and profile_ci_phylo_signal use the natural bounds" begin
         # Phylogenetic signal near 1: a strong trait-level phylogenetic effect
         # and a small site-level variance. The data depend on the Julia version.
-        # On Linux with Julia 1.13 the raw upper bound lands at 0.968 and must be
-        # unchanged. On Julia 1.10 the exact upper bound is about 0.999993, which
-        # the refits do not resolve, and refits past 1.05 fail: the search without
-        # bounds has no crossing (NaN; it used to return the edge of the failing
-        # refits, about 1.05), and the public function must then return the edge 1.
+        # The upper bound is just inside the edge 1 on both: about 0.9998 on Julia 1.13
+        # (estimate 0.968) and 0.999992 on 1.10 (estimate 0.99904). The search without
+        # bounds runs past 1, where no refit can reach its target, and ends with no
+        # crossing (NaN) or one above 1. The public function then searches between the
+        # estimate and the edge, and returns that crossing, or the edge 1 when the refits
+        # do not resolve it.
         rng = MersenneTwister(11)
         pp, Kp, np_ = 3, 1, 300
         Σ_phy = Matrix{Float64}(I, pp, pp)
@@ -221,9 +222,8 @@ using GLLVModels, Test, Random, LinearAlgebra
         raw_H = GLLVModels.profile_ci_derived(fp, fH; y = yp, Σ_phy = Σ_phy)
         ph = GLLVModels.profile_ci_phylo_signal(fp, 1; y = yp, Σ_phy = Σ_phy)
         @test ph.estimate ≈ H2_hand rtol = 1e-10
-        if isnan(raw_H.upper) || raw_H.upper > 1  # no crossing inside [0, 1]
-            @test ph.upper == 1.0
-            @test ph.boundary
+        if isnan(raw_H.upper) || raw_H.upper > 1  # the search ran past the edge
+            @test ph.boundary ? ph.upper == 1.0 : 0.9995 < ph.upper < 1
         else
             @test ph.upper == raw_H.upper
         end

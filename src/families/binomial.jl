@@ -230,7 +230,13 @@ for information and does not enter `converged`. `offset` is the p×n
 training offset a Laplace fit was made with (`nothing` when the fit had none);
 [`predict`](@ref) and [`getLV`](@ref) use it by default. An AGHQ fit leaves
 `offset === nothing`: its offset is kept in `integration.data.offset`, which the AGHQ
-post-fit route uses.
+post-fit route uses. `trials` is the p×n training trial matrix `N` a Laplace or
+variational fit was made with, including the all-ones matrix used when `N` was
+omitted (`nothing` when a positional constructor did not retain trials). An AGHQ
+fit leaves `trials === nothing` and keeps trials in `integration.data.trials`.
+Post-fit calls that are given no `N` use it: see `N` in [`getLV`](@ref).
+`variational` is `true` for a fit from [`fit_binomial_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct BinomialFit
     β::Vector{Float64}
@@ -246,15 +252,54 @@ struct BinomialFit
     integration::Union{Nothing,AGHQFitInfo}
     loading_ridge::Float64   # the fit's `loading_ridge` kwarg; `Inf` = ridge off
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    trials::Union{Nothing,Matrix{Int}}   # training trials N (p×n); `nothing` = not retained
     gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
     n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
-# Pre-n_sites compat tier (14 positional args).
-BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,gradient_norm)=
-    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,gradient_norm,nothing)
-# Pre-gradient_norm compat tier (13 positional args): `gradient_norm` defaults to `NaN`.
+
+# Trial counts for a post-fit call on `n` sites. Every post-fit method of a Laplace or
+# variational `BinomialFit` takes them from here, so they all follow one rule:
+#   * an explicit `N` wins;
+#   * otherwise the training trials, when the call has the training number of sites;
+#   * for another number of sites (a subset, or new sites), the training trials when they
+#     are the same at every site within each trait. This covers one trial per cell;
+#   * otherwise the trials of these sites are unknown, and assuming one trial would give
+#     wrong scores, so ask for them.
+# A fit that holds no trials (a positional constructor) is read as one trial per cell.
+function _binomial_trials(fit::BinomialFit, n::Integer, N, caller::AbstractString)
+    p = size(fit.Λ, 1)
+    if N !== nothing
+        size(N) == (p, n) || throw(DimensionMismatch(
+            "$caller: N is $(size(N)); it must hold one trial count for each of the " *
+            "$(p) traits and $(n) sites, $(p)×$(n)."))
+        return N
+    end
+    stored = fit.trials
+    if stored === nothing && _is_binomial_aghq(fit)       # an AGHQ fit keeps them with its data
+        stored = map(v -> isfinite(v) ? Int(v) : 0, fit.integration.data.trials)
+    end
+    stored === nothing && return fill(1, p, n)
+    size(stored) == (p, n) && return stored
+    if size(stored, 1) == p && size(stored, 2) > 0 && all(stored .== view(stored, :, 1))
+        return repeat(stored[:, 1], 1, n)
+    end
+    throw(ArgumentError(
+        "$caller: this fit was made with trial counts that differ between sites, for " *
+        "$(size(stored, 2)) sites. The call has $(n) sites, so their trial counts are not " *
+        "known. Pass them as `N`, a $(p)×$(n) matrix."))
+end
+
+# Compat tiers. Positional order: ..., offset, trials, gradient_norm, n_sites, variational
+# (`variational` stays last: `_mark_variational` relies on it).
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset)=
-    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,NaN,nothing)
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,NaN,nothing,false)
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials::Union{Nothing,AbstractMatrix{<:Integer}})=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,NaN,nothing,false)
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,gradient_norm::Float64)=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,gradient_norm,nothing,false)
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,gradient_norm)=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,gradient_norm,nothing,false)
 # Pre-offset compat tier (12 positional args): no stored training offset.
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge)=
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,nothing)
@@ -284,7 +329,7 @@ function Base.show(io::IO, f::BinomialFit)
     p, K = size(f.Λ)
     print(io, "BinomialFit(p=", p, ", K=", K, ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED",
           (f.saturation !== nothing && (f.saturation.n_clamp > 0 || f.saturation.n_wcollapse > 0)) ?
               ", SATURATED ($(max(f.saturation.n_clamp, f.saturation.n_wcollapse)) cells)" : "", ")")
@@ -455,6 +500,46 @@ function _warn_runaway_loadings(Λ::AbstractMatrix, family_label::AbstractString
     return idx
 end
 
+# `Distributions.Binomial(n, p)` carries a trial count on the family instance, but every
+# binomial fitter reads trials from the `N` keyword (default all-ones). Refuse `n != 1`
+# up front rather than fitting Bernoulli and failing late at the support check (#1523).
+# A cell that is not observed (`missing` in `Y`, or `false` in `mask`) has no trial count to agree with.
+function _validate_binomial_family_trials(family::Binomial, Y::AbstractMatrix;
+        N = nothing, mask = nothing, caller::AbstractString = "fit_gllvm")
+    n_marker = family.n
+    n_marker == 1 && return nothing
+    p, n = size(Y)
+    if N === nothing
+        throw(ArgumentError(
+            "$caller: `family = Binomial($n_marker)` does not set trial counts — pass " *
+            "them with the `N` keyword (a $(p)×$(n) matrix, e.g. `N = fill($n_marker, $p, $n)`) " *
+            "and use `family = Binomial()` as the marker only."))
+    end
+    if N isa Real
+        isinteger(N) && Int(N) == n_marker && return nothing
+        throw(ArgumentError(
+            "$caller: `family = Binomial($n_marker)` conflicts with scalar `N = $(N)` — " *
+            "use `family = Binomial()` when supplying `N`, or match the marker's trial count."))
+    end
+    N isa AbstractMatrix || throw(ArgumentError(
+        "$caller: `N` must be a $(p)×$(n) matrix or a scalar; got $(typeof(N))"))
+    same = size(N) == size(Y)        # a wrong shape is for the fitter to refuse
+    for I in CartesianIndices(N)
+        same && (ismissing(Y[I]) ||
+                 (mask isa AbstractMatrix && size(mask) == size(Y) && mask[I] == false)) && continue
+        v = N[I]
+        (v isa Real && isfinite(v) && v >= 0 && isinteger(v)) ||
+            throw(ArgumentError(
+                "$caller: `N` must contain non-negative integer trial counts; got $(repr(v))"))
+        Int(v) == n_marker && continue
+        throw(ArgumentError(
+            "$caller: `family = Binomial($n_marker)` conflicts with `N` (found entry " *
+            "$(Int(v)) ≠ $n_marker) — use `family = Binomial()` when supplying a trial " *
+            "matrix, or ensure every entry equals the marker's count."))
+    end
+    return nothing
+end
+
 """
     fit_binomial_gllvm(Y; K, link=LogitLink(), N=nothing, X_lv=nothing, …) -> BinomialFit
 
@@ -464,7 +549,8 @@ matrix (responses × sites); `N` the matching trial counts (default all-ones,
 i.e. Bernoulli / binary).
 `N` may hold whole-valued reals, and anything at unobserved cells, as in
 [`fit_binomial_gllvm`](@ref). `K` is the latent dimension. Optimises the intercepts
-`β` and loadings `Λ`.
+`β` and loadings `Λ`. The trial matrix actually used is stored on the fit as
+`trials`, and post-fit calls use it when they are given no `N`.
 
 `X_lv` (n×`q_lv`) activates the predictor-informed latent-score mean
 `z_total[s, :] = X_lv[s, :] * alpha_lv + z_s`; this point-estimate route
@@ -691,7 +777,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         conv = conv && isempty(runaway)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters,
                            alpha_hat, collect(Float64, θ̂), hessian, sat, nothing, loading_ridge,
-                           _stored_offset(offset), _fit_gradient_norm(res))
+                           _stored_offset(offset), Matrix{Int}(Nm), _fit_gradient_norm(res))
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
@@ -714,6 +800,6 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         runaway = _warn_runaway_loadings(Λ̂)
         conv = conv && isempty(runaway)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters, nothing, Float64[], hessian, sat, nothing, loading_ridge,
-                           _stored_offset(offset), _fit_gradient_norm(res))
+                           _stored_offset(offset), Matrix{Int}(Nm), _fit_gradient_norm(res))
     end
 end

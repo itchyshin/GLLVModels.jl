@@ -288,8 +288,10 @@ estimating the dispersion `r` — the VA counterpart of [`fit_nb_gllvm`](@ref)
 latent dimension. Same warm start as the Laplace driver (empirical log-mean
 intercepts + SVD loadings + a moderate `r₀`) and finite-difference gradient. The
 returned `NBFit`'s `loglik` field holds the maximised ELBO (a lower bound on the
-true log-marginal), so it is directly comparable across VA fits but sits slightly
-below the Laplace `loglik` for the same data. The ELBO is derived for the log link
+true log-marginal), not the log-likelihood. Use it to compare fits of the same model
+to the same data (for example from different starts); it is usually a little below the
+Laplace `loglik`. [`aic`](@ref) and [`bic`](@ref) warn on such a fit. The ELBO is
+derived for the log link
 only: any other `link` throws `ArgumentError`. The dispersion verdict is that of
 [`fit_nb_gllvm`](@ref): a fitted `r` above 1e6 (the Poisson limit) warns once, and `r` below
 1e-6 (not identified) warns once and sets `converged = false`.
@@ -347,7 +349,7 @@ function fit_nb_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     r̂ = exp(θ̂[p + rr + 1])
-    return _with_n_sites(NBFit(β̂, Λ̂, r̂, link, _nb_shared_r_verdict(res, r̂)...), Y; mask=mask)
+    return _with_n_sites(_mark_variational(NBFit(β̂, Λ̂, r̂, link, _nb_shared_r_verdict(res, r̂)...)), Y; mask=mask)
 end
 
 function fit_nb_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

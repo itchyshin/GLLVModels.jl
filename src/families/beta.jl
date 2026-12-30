@@ -107,6 +107,8 @@ the estimated precision `φ` (Var = μ(1−μ)/(1+φ)), the `link`, the maximise
 `loglik`, the optimiser `converged` flag, and `iterations`.
 `offset` is the p×n training offset the fit was made with (`nothing` when it had none);
 [`predict`](@ref), [`getLV`](@ref) and `residuals` use it by default.
+`variational` is `true` for a fit from [`fit_beta_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct BetaFit
     β::Vector{Float64}
@@ -121,11 +123,11 @@ struct BetaFit
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
-
-# Pre-n_sites compat tier (11 positional args).
+# Before the `variational` field (11 positional args): not a variational fit.
 BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
-    BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing)
+    BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, false)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian) =
@@ -147,7 +149,7 @@ function Base.show(io::IO, f::BetaFit)
     print(io, "BetaFit(p=", p, ", K=", K, ", φ=", round(f.φ; sigdigits = 4),
           ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
@@ -370,13 +372,17 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
         Λ̂ = unpack_lambda(@view(θ̂[(cursor + 1):(cursor + rr)]), p, K)
         cursor += rr
         φ̂ = exp(θ̂[cursor + 1])
-        return _with_n_sites(BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)...,
-                       alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset)), Y; mask=mask)
+        ll, conv, iters = _fit_verdict(res)
+        conv = _disp_bound_verdict(conv, "fit_beta_gllvm", "precision φ", φ̂, 1e12, φ̂ > 1e12)
+        return _with_n_sites(BetaFit(β̂, Λ̂, φ̂, link, ll, conv, iters,
+                       alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset)), Y; mask = msk)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         φ̂ = exp(θ̂[p + rr + 1])
-        return _with_n_sites(BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)..., nothing, Float64[], hessian,
-                       _stored_offset(offset)), Y; mask=mask)
+        ll, conv, iters = _fit_verdict(res)
+        conv = _disp_bound_verdict(conv, "fit_beta_gllvm", "precision φ", φ̂, 1e12, φ̂ > 1e12)
+        return _with_n_sites(BetaFit(β̂, Λ̂, φ̂, link, ll, conv, iters, nothing, Float64[], hessian,
+                       _stored_offset(offset)), Y; mask = msk)
     end
 end

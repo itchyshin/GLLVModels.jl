@@ -57,6 +57,7 @@ field is for. As `ν → ∞` the family tends to `Normal(η, σ²)`.
 struct StudentTFamily{N<:Union{Real,Nothing}, T<:Real}
     ν::N
     σ::T
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
 StudentTFamily(ν::Real, σ::Real) = (νσ = promote(float(ν), float(σ)); StudentTFamily{typeof(νσ[1]), typeof(νσ[2])}(νσ[1], νσ[2]))
 StudentTFamily(ν::Nothing, σ::Real) = StudentTFamily{Nothing, typeof(float(σ))}(nothing, float(σ))
@@ -432,14 +433,7 @@ struct StudentTFit
     # ESTIMATED ν reached the ν→∞ boundary (any ν > 1e6, the same rule the
     # parity fixture diagnoses). Additive; `converged` semantics unchanged.
     nu_boundary::Bool
-    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
-
-# Pre-n_sites compat tier (12 positional args).
-StudentTFit(β, Λ, ν, σ, link, loglik, converged, iterations, hessian::Symbol,
-            disp_group::Symbol, estimated_nu::Bool, nu_boundary::Bool) =
-    StudentTFit(β, Λ, ν, σ, link, loglik, converged, iterations, hessian,
-                disp_group, estimated_nu, nu_boundary, nothing)
 
 _studentt_nu_boundary(estimated::Bool, ν) =
     estimated && any(>(1e6), ν isa Real ? (ν,) : ν)
@@ -508,8 +502,20 @@ Initial values: `σ₀ = 1.0`, `ν₀ = 3.0` (`log(ν₀ - 1) = log(2.0)`), matc
 If an identity-link fit with the default scale start fails to converge, the
 optimizer retries in response-scaled coordinates and returns the fit in the
 original response units.
+With one site, or with many exactly equal responses in a trait (zeros, ratings, rounded
+data), the likelihood can rise without limit as `σ` goes to zero. A check after the search
+looks for this. If `σ` has not settled at a maximum, the fit gives a warning and
+`converged = false`, also when that `σ` looks ordinary. With many equal responses, a larger
+fixed `nu`, such as `nu = 4`, can give the likelihood a maximum. A fit at a proper local
+maximum stays converged, although the likelihood can be higher at a `σ` near zero.
+The check does not find a run-away fit without equal responses, as can happen with `K + 1`
+sites or fewer or data of exact low rank, so do not trust a very small `σ` there even with
+`converged = true`.
+`link` must be `IdentityLink()`; any other link is an `ArgumentError`.
 `hessian` selects the Laplace log-det curvature (`:observed` default / `:fisher`).
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         nu::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,
@@ -521,6 +527,8 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     Y = _ordinary_response(Y; caller = "fit_studentt_gllvm")
     _refuse_mask_route("fit_studentt_gllvm", mask)
+    link isa IdentityLink || throw(ArgumentError(
+        "fit_studentt_gllvm: link must be IdentityLink() (the Student-t location is unconstrained and the start values are on the identity scale); got link = $(link)"))
     p, n = size(Y)
     if nu !== nothing
         if nu isa Real
@@ -637,7 +645,12 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         Optim.minimum(res_r) < Optim.minimum(res) - 1e-8 && (res = res_r)
     end
     θ̂ = Optim.minimizer(res)
-    loglik, conv, iters = _fit_verdict(res)
+    # A stop on "no change" is tested for a real optimum (refs #505); one that fails goes
+    # to the rescaled retry below like any other fit that did not converge.
+    loglik, conv, iters = _fit_verdict(res, negll)
+    # What the optimiser itself reported. A collapsing scale is looked for on that, so that
+    # a fit which the test above refuses still gets the warning that names the cause.
+    settled = _fit_verdict(res)[2]
     if !conv && σ_init === nothing && link isa IdentityLink && iterations > 0
         scale = norm(Zemp .- mean(Zemp; dims = 2)) / sqrt(length(Y))
         if isfinite(scale) && scale > 0
@@ -646,8 +659,8 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
             scaled_response = Zemp ./ scale
             scaled_start = copy(θ0)
             scaled_start[1:(p + rr)] ./= scale
-            retry = Optim.optimize(θ -> negll(θ, scaled_response), scaled_start,
-                                   ls, opts; autodiff = :finite)
+            scaled_negll = θ -> negll(θ, scaled_response)
+            retry = Optim.optimize(scaled_negll, scaled_start, ls, opts; autodiff = :finite)
             if _fit_verdict(retry)[2]
                 original = copy(Optim.minimizer(retry))
                 original[1:(p + rr)] .*= scale
@@ -658,7 +671,10 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
                 original_nll = Optim.minimum(res)
                 if !_nll_failed(retry_nll) && retry_nll <= original_nll + 8eps(original_nll)
                     θ̂ = original
-                    loglik, conv, iters = _fit_verdict(retry_nll, true, Optim.iterations(retry))
+                    settled = true
+                    # The retry's estimates are kept as before; its flag gets the same test.
+                    loglik, conv, iters = _fit_verdict(retry_nll,
+                        _fit_verdict(retry, scaled_negll)[2], Optim.iterations(retry))
                 end
             end
         end
@@ -683,6 +699,93 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     # (diagnostics.jl), which reads `fit.converged` and nothing family-specific: no
     # diagnostics.jl edit needed, and no existing gate is weakened, only tightened.
     conv = conv && !boundary
+    # Scale-collapse honesty: with no residual left for a σ to describe, the likelihood
+    # rises without bound as σ → 0. The line search then ends on a zero-length step,
+    # which Optim reports as converged, at whatever σ it stopped on.
+    collapse = settled && !boundary ? _studentt_scale_collapse(negll, θ̂, (p + rr + 1):(p + rr + ndisp), Y, nu, K,
+        θ -> Optim.minimizer(Optim.optimize(negll, θ, ls, opts; autodiff = :finite))) : nothing
+    if collapse !== nothing
+        @warn "fit_studentt_gllvm: the search did not settle at a maximum of the likelihood in the scale $(disp_group === :shared ? "σ = $(σ̂)" : "σ = $(σ̂[collapse.trait]) of trait $(collapse.trait)"): $(collapse.reason). With one site, or with many exactly equal responses in a trait, the likelihood can rise without limit as σ goes to zero, and then it has no maximum and the search can stop at any σ. With many equal responses, a larger fixed nu, such as nu = 4, can give it one. Otherwise the search stopped too early; refitting with β_init and Λ_init from this fit and σ_init at half its σ can help. The fit is reported as not converged."
+        conv = false
+    end
     return _with_n_sites(StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
                        disp_group, estimated, boundary), Y; mask=mask)
+end
+
+# Is the fit below a higher point at smaller σ, or on its way to σ = 0? Returns `nothing`, or the
+# index of the first such σ and the reason in words.
+#
+# Rise: the log-likelihood is higher by more than 0.5 at σ/e², all else held. The rule takes
+# a step of this size and not the slope at σ̂, because the `:observed` objective has small
+# jumps in log σ and a fit can stop beside one, where the slope is large and says nothing (a
+# rule on the slope flagged 21 of 182 ordinary converged fits with a shared σ and ν estimated;
+# in all 182 the log-likelihood at σ/e² was lower by 45 or more).
+# It also reports a search that stopped at a σ far too large, as happens with gross outliers
+# or nearly noise-free data.
+#
+# Ties: put the intercepts at the most common response of each trait and the loadings at zero.
+# As σ → 0 the log-likelihood then gains one unit per unit of −log σ for each response equal
+# to that value and loses ν for each other one (ν > 1 if it is estimated). With one σ for all
+# traits, each latent variable can also carry one trait by itself, whose responses then cost
+# nothing; it is given to the traits that lose most. The likelihood is unbounded when the sum
+# is positive. That alone is no reason for a report. The fit is reported if no response differs
+# from its trait's value (one site is such a case), if σ has fallen below 1e-4 of the typical
+# distance of the others, or if the path is higher than the fit by more than 0.5 at σ/e². The
+# last comparison is needed because a search can stop at any σ on its way, with β̂ or Λ̂ off
+# the path.
+#
+# Way back: a higher point elsewhere does not make the fit wrong. Rating data can have an
+# unbounded likelihood and a proper local maximum at an ordinary σ. So, unless no response
+# varies, `search` (the fitter's own optimiser, from a given θ) starts once more at σ/√e, and a
+# fit to whose σ it returns (at most 10% below) is not reported. The slope at θ̂ would not do in
+# its place: fits that stop beside a jump of the objective have a large slope and return too.
+function _studentt_scale_collapse(negll, θ̂::AbstractVector, iσ, Y::AbstractMatrix, nu, K::Integer, search)
+    f0 = negll(θ̂)
+    function returns(i)
+        θs = copy(θ̂); θs[i] -= 0.5
+        return !_nll_failed(negll(θs)) && search(θs)[i] > θ̂[i] - 0.1
+    end
+    p, n = size(Y)
+    common = map(_most_common, eachrow(Y))
+    d = abs.(Y .- common)
+    gain = vec(sum(ifelse.(iszero.(d), 1.0, .-(nu === nothing ? 1.0 : nu)); dims = 2))
+    shared = length(iσ) == 1
+    carried = shared ? sort(filter(r -> gain[r] < 0, sortperm(gain)[1:K])) : Int[]
+    for (t, i) in enumerate(iσ)
+        rows = shared ? axes(Y, 1) : (t:t)
+        others = filter(>(0), vec(view(d, rows, :)))
+        isempty(others) && return (trait = t, reason = "the responses it describes do not vary within a trait")
+        θs = copy(θ̂); θs[i] -= 2
+        rise = f0 - negll(θs)
+        rise > 0.5 && (returns(i) ? continue : return (trait = t,
+            reason = "the log-likelihood is higher by $(round(rise; sigdigits = 3)) when σ is divided by e²"))
+        sum(gain[setdiff(rows, carried)]) > 0 || continue
+        exp(θ̂[i]) < 1e-4 * median(others) && (returns(i) ? continue : return (trait = t,
+            reason = "σ has shrunk onto the $(length(rows) * n - length(others)) of $(length(rows) * n) responses that are equal within a trait"))
+        iΛ = (p + 1):(first(iσ) - 1)
+        Λ = unpack_lambda(θs[iΛ], p, K)
+        Λ[rows, :] .= 0
+        θs[rows] = common[rows]
+        for (k, r) in enumerate(carried)                  # r ≥ k, so Λ stays lower triangular
+            θs[r] = mean(view(Y, r, :))
+            Λ[r, k] = std(view(Y, r, :); corrected = false)
+        end
+        θs[iΛ] = pack_lambda(Λ)
+        nu === nothing && (θs[last(iσ) + t] = log(1e-4))  # ν near 1, where the path rises fastest
+        rise = f0 - negll(θs)
+        rise > 0.5 && !returns(i) && return (trait = t,
+            reason = "the log-likelihood is higher by $(round(rise; sigdigits = 3)) at a point with σ divided by e² that fits the equal responses exactly")
+    end
+    return nothing
+end
+
+# The value that occurs most often (the smallest of them if several do).
+function _most_common(y::AbstractVector)
+    s = sort(y)
+    best, nbest, run = first(s), 1, 1
+    for i in 2:length(s)
+        run = s[i] == s[i - 1] ? run + 1 : 1
+        run > nbest && ((best, nbest) = (s[i], run))
+    end
+    return best
 end
