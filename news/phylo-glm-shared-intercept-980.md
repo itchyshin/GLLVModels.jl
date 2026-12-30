@@ -3,4 +3,4 @@
   - New keyword `X` (a `(p, n, q)` array) and new result fields `α` and `γ`; `show` prints them. A column of `X` that repeats the intercept, or any other rank-deficient design, is an `ArgumentError`.
   - `dof`, `aic` and `bic` count `α`, `γ`, `σ²_phy` and the dispersion, not one intercept per species, so they are not comparable with values from before. `loglik` changes too.
   - `phylo_glm_marginal_loglik` keeps its arguments and gains the keyword `offset` (a `p×n` matrix).
-  - With one response per species and site this is gllvmTMB's `value ~ 1 + x + phylo_scalar(species)`.
+  - gllvmTMB 0.8.0 gives the same estimates and log-likelihood for one response with `value ~ 1 + x + phylo_indep(0 + trait | species, common = TRUE)` on a tree of height 1.

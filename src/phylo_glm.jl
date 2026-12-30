@@ -294,8 +294,9 @@ scale) and a dispersion parameter for the dispersion families, with a
 finite-difference outer gradient (the sparse-Cholesky marginal is not AD-friendly).
 The result reports the species values `β = α + â` (see [`PhyloGLMFit`](@ref)).
 
-With one response per species and site, this is the model `gllvmTMB` fits for
-`value ~ 1 + x + phylo_scalar(species)`.
+`gllvmTMB` fits the same model for one response with
+`value ~ 1 + x + phylo_indep(0 + trait | species, common = TRUE)`; `σ²_phy` is on the
+same scale for a tree of height 1.
 
 Before #980 every species had its own free intercept, which took up the whole species
 effect, so `σ²_phy` was almost always estimated at zero.

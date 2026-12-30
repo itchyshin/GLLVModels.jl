@@ -795,8 +795,9 @@ with the shared intercept and covariates. When the variance ends at zero, the
 estimates are kept, but `fph.converged` is `false` and `fph.convergence.status`
 is `:boundary`.
 
-In `gllvmTMB` the same model, for one response per species and site, is
-`value ~ 1 + x + phylo_scalar(species)`. There is no free intercept per species:
+In `gllvmTMB` the same model, for one response (a `trait` column with one level), is
+`value ~ 1 + x + phylo_indep(0 + trait | species, common = TRUE)`; `σ²_phy` is on the
+same scale for a tree of height 1. There is no free intercept per species:
 such intercepts would take up the whole species effect and leave `σ²_phy`
 unidentified, which is what this function did before (#980).
 
