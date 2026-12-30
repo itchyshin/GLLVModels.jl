@@ -28,6 +28,10 @@ warning. `fit.converged` is the Laplace fit's flag, not the quadrature run's. A 
 as an AGHQ fit even if it did not converge (inspect `fit.converged`). The rule is exact, not
 thresholded, and it also applies to `aghq_control=(n_adapt=1,)`.
 
+This fitter, like the NB2 and ordinal AGHQ fitters, adds one exception: a run that moved but stopped
+on `:adaptation_failed` or `:optimizer_failed` before converging is also discarded when the Laplace
+fit converged. The Laplace fit is returned, with a warning that gives both log-likelihoods.
+
 `aghq_control` is a named tuple of `n_adapt`, `iter_cap`, `continuation`,
 `escalate_patience`, `shift_tol`, `grad_tol`, `grad_tol_rel`, `f_tol`, `rho_min`,
 `optimizer_iterations`, `multistart`, `mode_gradient_tol`, `mode_maxiter`, and `mode_tol`. Defaults match the
@@ -42,8 +46,18 @@ surrogate gradient**, not the total derivative through changing adaptation.
 `confint(fit,Y)` uses that fitted objective; prediction retains masks/offsets.
 This function covers Poisson; the separate binomial candidate does not establish
 the full family or structured-model Stage1a contract.
+
+**Laplace audit (warning only).** With the default `aghq=false`, a fit with `1 <= K <= 3`, a supported link (log link) and no `X_lv`, no observation `weights` is
+checked after fitting: the 9-node adaptive Gauss-Hermite marginal likelihood is evaluated at the fitted parameters
+(no refit), and one warning is issued if the Laplace `loglik` is more than 2 units above it, the threshold of
+gllvmTMB's Laplace audit. gllvmTMB then refits by default (`laplace_auto_refit = TRUE`); this package does not: the
+returned fit, `loglik` and `converged` are unchanged. Refit with `aghq = 9` to compare. A failed or non-finite
+quadrature gives no warning. Families without an existing quadrature marginal evaluated at given parameters
+(NB2, Tweedie, ordinal, delta-Gamma, Gaussian, and every other Laplace fitter) are not audited.
 """
-function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=false,aghq_control=(;),kwargs...)
+function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=false,aghq_control=(;),
+        _laplace_audit::Bool=true,kwargs...)
+    Y = _ordinary_response(Y; caller = "fit_poisson_gllvm")
     n_init>=1 || throw(ArgumentError("fit_poisson_gllvm: n_init must be at least 1; got $n_init"))
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing &&
        _aghq_request(aghq) !== :off
@@ -53,7 +67,14 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
     request=_aghq_request(aghq);c=_aghq_controls(aghq_control)
     n_init>1 && request!==:off && throw(ArgumentError(
         "fit_poisson_gllvm: n_init > 1 is not available with aghq; use aghq_control=(multistart=true,)"))
-    request===:off && return _poisson_best_of_starts(Y,K,n_init,kwargs)
+    if request===:off
+        fit=_poisson_best_of_starts(Y,K,n_init,kwargs)
+        _laplace_audit && _laplace_audit_warn(fit,"fit_poisson_gllvm") do
+            get(kwargs,:X_lv,nothing)===nothing && fit.weights===nothing && 1<=K<=3 && fit.link isa LogLink ?
+                aghq_poisson_problem(Y,K;k=9,mask=get(kwargs,:mask,nothing),offset=fit.offset) : nothing
+        end
+        return fit
+    end
     get(kwargs,:weights,nothing)===nothing || _refuse_weights("fit_poisson_gllvm","AGHQ integration (aghq)")
     c=_aghq_controls(merge(c,(mode_maxiter=get(kwargs,:newton_maxiter,c.mode_maxiter),mode_tol=get(kwargs,:newton_tol,c.mode_tol))))
     base_controls=deepcopy((;kwargs...))
@@ -98,6 +119,14 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
             AGHQAdaptation[],nothing,"",NaN)
         return _poisson_with_integration(base,info)
     end
+    # Moved but stopped on a failure before converging: retain a converged Laplace fit
+    # (rule 2 in aghq_outer.jl, _aghq_failure_stop).
+    if _aghq_failure_stop(selected) && base.converged
+        @warn "AGHQ stopped on a failure before converging; retained Laplace" requested=request reason=selected.stop_reason aghq_loglik=-selected.objective laplace_loglik=base.loglik
+        info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
+            AGHQAdaptation[],nothing,"",NaN)
+        return _poisson_with_integration(base,info)
+    end
     prediction_offset=copy(problem.data.offset)
     raw_offset=get(kwargs,:offset,nothing)
     if raw_offset!==nothing
@@ -114,7 +143,7 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
     # Keep the training offset on the fit, as the Laplace fit does: post-fit code with no AGHQ
     # branch (link_residual) reads `fit.offset`, and `nothing` there means "fitted without an offset".
     return PoissonFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,-selected.objective,
-        selected.converged,selected.passes,nothing,copy(t),:observed,info,
+        _poisson_degenerate_converged(selected.converged,problem.data.responses,problem.data.mask),selected.passes,nothing,copy(t),:observed,info,
         raw_offset===nothing ? nothing : copy(prediction_offset),nothing)
 end
 # Best of `n_init` Laplace fits (#915). Start 1 is the unchanged default call; the extra
@@ -141,7 +170,7 @@ function _poisson_best_of_starts(Y,K,n_init,kwargs)
     return best
 end
 _poisson_with_integration(f::PoissonFit,i)=PoissonFit(f.β,f.Λ,f.link,f.loglik,f.converged,
-    f.iterations,f.alpha_lv,f.theta_packed,f.hessian,i,f.offset,f.weights)
+    f.iterations,f.alpha_lv,f.theta_packed,f.hessian,i,f.offset,f.weights,f.optimizer_info,f.obs_mask)
 _is_poisson_aghq(f)=f isa PoissonFit && f.integration!==nothing && f.integration.actual===:aghq
 
 function _poisson_aghq_problem(fit::PoissonFit,Y;mask=nothing,offset=nothing,require_identity=false)

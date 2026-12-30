@@ -369,7 +369,7 @@ end
         end
     end
     @test Set(keys(shapes)) <= Set(["internal", "PROPOSED internal", "not-internal", "PROPOSED not-internal"])
-    @test shapes["internal"] == 64 && shapes["PROPOSED internal"] == 10        # 50 + 6 + 4 + 4 unmarked, 10 proposed
+    @test shapes["internal"] == 68 && shapes["PROPOSED internal"] == 10        # 51 + 6 + 5 + 4 + 2 unmarked, 10 proposed
 end
 
 import GLLVModels                                                            # for object identity; no exports pulled in
@@ -453,7 +453,9 @@ end
               HOLD_PENDING_NAMES)
     # the signed names are in the file with their signed decision
     @test all(n -> haskey(entries, n) && entries[n][1] == SIGNED_OVERRIDES[n][1], keys(SIGNED_OVERRIDES))
-    @test length(entries) == length(gap) == 381
+    # one name waits for the maintainer: its class says internal, but docs/src/tutorial.md presents it to users
+    @test length(gap) == 425
+    @test setdiff(gap, keys(entries)) == Set(["spde_gaussian_marginal_loglik"])
     # decided names that share an object agree on the decision (the guard held the others)
     twins = object_twins(exports_now())
     for (n, (d, _)) in entries, t in get(twins, n, String[])
