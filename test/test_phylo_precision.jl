@@ -55,6 +55,30 @@ const _S1_HEIGHT = 0.3
         end
     end
 
+    # A `make_phy` tree need not be numbered leaves first. PrecisionPhy took nodes 1:p as
+    # the tips, so with an internal node numbered below a tip it disagreed with the tree.
+    @testset "tips come from leaf_indices when an internal node is numbered below a tip" begin
+        # Node 2 is internal and node 4 is a tip. The second tree has its root at node 1.
+        for edges in ([(5, 2, 0.5), (2, 1, 0.5), (2, 3, 0.5), (5, 4, 1.0)],
+                      [(1, 3, 1.0), (3, 2, 1.0), (3, 4, 1.0), (1, 5, 2.0)])
+            tree = make_phy(edges, 3; leaf_names = ["a", "b", "c"])
+            y3 = [0.9 1.4 0.2 1.1; -0.7 0.1 -1.2 0.4; 2.0 1.7 2.6 1.9]
+            Λ3 = reshape([0.6, -0.4, 0.8], 3, 1)
+            σ3 = [0.9, 0.5, 1.3]
+            for correlation in (false, true)
+                t = correlation ? make_phy(edges, 3; leaf_names = ["a", "b", "c"], correlation = true) : tree
+                pt = PrecisionPhy(tree; correlation = correlation)
+                @test inv(Matrix(pt.Q))[pt.species_aug_id, pt.species_aug_id] ≈ sigma_phy_dense(t) atol = 1e-12
+                @test pt.node_labels[pt.species_aug_id] == ["a", "b", "c"]
+                ll_tree = gaussian_marginal_loglik_sparse_phy(y3, Λ3, 0.5; σ_phy = σ3, phy = t, σ²_phy = 1.4)
+                ll_pp = gaussian_marginal_loglik_sparse_phy(y3, Λ3, 0.5; σ_phy = σ3, phy = pt, σ²_phy = 1.4)
+                ll_dense = GLLVModels.gaussian_marginal_loglik(y3, Λ3, 0.5; σ_phy = σ3, Σ_phy = 1.4 .* sigma_phy_dense(t))
+                @test ll_pp ≈ ll_tree atol = 1e-10
+                @test ll_pp ≈ ll_dense atol = 1e-10
+            end
+        end
+    end
+
     @testset "triplet round-trip reproduces the same object" begin
         I, J, V = findnz(pp.Q)
         pp2 = PrecisionPhy(I, J, V, pp.n_aug, pp.n_leaves, pp.node_labels,

@@ -142,8 +142,8 @@ gllvmTMB `nbinom2` model) fitted with adaptive Gauss-Hermite quadrature. Also
 reached as `fit_gllvm(Y; family=NegativeBinomial(), K, disp_group=..., aghq=...)`.
 `aghq` follows [`fit_poisson_gllvm`](@ref): `false` (use `fit_nb_gllvm_grouped`
 directly), `1` (Laplace), a node count, or `true`/`:auto` (5 nodes, declined at 20
-traits or more). Ineligible requests (`K` above 5, non-log link) keep the Laplace
-fit with a warning and a recorded reason. The warm start is the Laplace fit;
+traits or more). Ineligible requests (`K` above 5) keep the Laplace
+fit with a warning and a recorded reason. A link other than `LogLink()` is refused. The warm start is the Laplace fit;
 convergence means the frozen-node gradient rule, not re-adapted stationarity.
 `aghq_control` is as for Poisson. `hessian` must be `:observed`.
 """
@@ -194,6 +194,14 @@ function fit_nb_gllvm_grouped_aghq(Y::AbstractMatrix;K::Integer,group=nothing,ag
     # run's own stop reason (policy and the exact stop reasons: _aghq_unmoved_unconverged).
     if _aghq_unmoved_unconverged(selected)
         @warn "AGHQ did not move from its start and did not converge; retained Laplace" requested=request reason=selected.stop_reason
+        info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
+            AGHQAdaptation[],nothing,"",NaN)
+        return _nb_grouped_with_integration(base,info)
+    end
+    # Moved but stopped on a failure before converging: retain a converged Laplace fit
+    # (rule 2 in aghq_outer.jl, _aghq_failure_stop).
+    if _aghq_failure_stop(selected) && base.converged
+        @warn "AGHQ stopped on a failure before converging; retained Laplace" requested=request reason=selected.stop_reason aghq_loglik=-selected.objective laplace_loglik=base.loglik
         info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
             AGHQAdaptation[],nothing,"",NaN)
         return _nb_grouped_with_integration(base,info)

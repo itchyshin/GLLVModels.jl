@@ -79,6 +79,11 @@ end
     @test _scorecard_maxdiff(Matrix(Q_j), Matrix(Q_r)) == 0.0
     @test Q_j == Q_r
 
+    # Exercise the newly supported row-table route against the same R values.
+    rows = [(id = ped.id[i], sire = ped.sire[i], dam = ped.dam[i]) for i in eachindex(ped.id)]
+    @test _scorecard_maxdiff(pedigree_to_A(rows), A_r) == 0.0
+    @test _scorecard_maxdiff(Matrix(pedigree_to_Ainv_sparse(rows)), Matrix(Q_r)) == 0.0
+
     # Internal consistency: sparse inverse matches dense A (diagnostic, tighter than scorecard tol).
     @test maximum(abs.(Matrix(Q_j) * A_j - I)) ≤ 1e-8
 end

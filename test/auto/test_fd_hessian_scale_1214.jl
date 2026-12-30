@@ -105,7 +105,12 @@ _fds_se_err(H, Hexact) = maximum(abs.(_fds_se(H) .- _fds_se(Hexact)) ./ _fds_se(
         wald(v) = begin
             X = design(v)
             fit = fit_gllvm_cov(Y; family = _FDS.Poisson(), X = X, K = 1)
-            ci = confint(fit, Y; X = X, method = :wald)
+            # With X near 1e4 the optimiser reaches the maximum (checked below) but may not say
+            # so: false on Julia 1.10, true on 1.13. Wald intervals refuse such a fit (#1608).
+            # The Hessian step is what is tested here, so the same values go in marked converged.
+            marked = _FDS.GllvmCovFit((k === :converged ? true : getfield(fit, k)
+                                       for k in fieldnames(typeof(fit)))...)
+            ci = confint(marked, Y; X = X, method = :wald)
             (fit = fit, ci = ci, idx = findall(startswith("gamma"), ci.term))
         end
         base = wald(x)

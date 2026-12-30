@@ -11,19 +11,30 @@
 # The "mean" here is a vector of category probabilities, so this family does NOT
 # use the scalar-μ generic Laplace core (families/laplace.jl). It carries its own
 # per-site Fisher-scoring mode-finder, mirroring that core's normalisation —
-# log p(y_s) ≈ ℓ(ẑ) − ½ẑ'ẑ − ½ logdet(Λ'WΛ + I). Per observation, wrt η:
-#   score(η) = (f(τ_{c-1}−η) − f(τ_c−η)) / P(y=c)
-#   W(η)     = Σ_{k=1}^{C} (f(τ_{k-1}−η) − f(τ_k−η))² / P(y=k)    (Fisher info ≥ 0)
-# with f = F' the link density (logistic·(1−logistic) for logit; φ for probit).
-# `_clamp_eta`/`_safe_solve` are reused from families/laplace.jl.
+# log p(y_s) ≈ ℓ(ẑ) − ½ẑ'ẑ − ½ logdet(Λ'WΛ + I). Per observation, ℓ(η) =
+# log P(y=c|η) is the cumulative-link cell probability on the log scale
+# (logit: log-logistic CDF / CDF-difference; probit: log Φ / log-Φ difference),
+# floored at log(1e-300) — the same tail policy as gllvmTMB's obs loglik.
+# score(η) = ∂ℓ/∂η and the weight are the first and negated second η-derivatives
+# of that same kernel (so a rare category is not replaced by a flat log(1e-12)
+# term whose score still divides by the floor). The weight is clamped at 0 so
+# Λ'WΛ+I stays SPD. `_clamp_eta`/`_safe_solve` are reused from families/laplace.jl.
 
 """
     Ordinal
 
 Family marker for the ordered-categorical (proportional-odds cumulative-logit)
 GLLVM. `Distributions` has no ordinal type, so GLLVModels defines its own. Categories
-are coded `1:C`; the number of levels `C` is inferred from the data (`maximum(Y)`)
-by the fitter, and equals `length(τ) + 1` in the marginal.
+are coded `1:C`; by default the number of levels `C` is inferred from the largest observed
+code in each fitter (`maximum(Y)` among observed cells for shared cutpoints; per-trait
+`C_t` from the largest observed level on trait `t` for the per-trait routes), and equals
+`length(τ) + 1` in the marginal. If the top category of the study scale never appears
+(e.g. a 1–5 Likert item with no `5`s), `C` is then set to the largest observed level, the
+fit has one fewer cutpoint than the designed scale, and no warning is issued. The lower
+cutpoints and the loadings keep their meaning; the fit only cannot give a probability
+for the unseen top category. The keyword `C` of the fitters fixes the count instead. An empty category **below** the largest observed code is a
+separate case: [`fit_ordinal_gllvm`](@ref) and [`fit_ordinal_gllvm_pertrait`](@ref) warn
+about it, because the cutpoints around it are not identified.
 """
 struct Ordinal end
 
@@ -123,6 +134,49 @@ function _ordinal_float_to_int(Y::AbstractMatrix{<:AbstractFloat}, mask; caller:
                for t in axes(Y, 1), i in axes(Y, 2)]
 end
 
+# Twin of gllvmTMB's fit-time warning (gllvmTMB #1397, R/fit-multi.R). A category between 1 and
+# the largest observed code that has no observed cell leaves the cutpoint(s) around it
+# unidentified: the optimiser sends them to a boundary (and, for a trait with one observed
+# level, the intercept with them) while the gradient test still passes, so the fit came back
+# with `converged = true` and no message. Warn, naming the empty codes. Cells the mask marks
+# unobserved do not count. `C` is the largest observed code, one per trait or one shared, in
+# which case the response is read as a whole. The fitters pass it also when the user fixed a
+# larger count with their `C` keyword: an unobserved TOP category is then intended, and the
+# advice to merge it would undo the request (#1648). Each distinct message is
+# shown once per session. The bootstrap refits of the interval adapters (src/confint_family.jl)
+# pass `_warn_empty_categories = false`: a resampled response can lose a rare category that
+# the user's data has.
+function _warn_ordinal_empty_categories(Y::AbstractMatrix, obs, C::AbstractVector{<:Integer},
+                                        caller::AbstractString)
+    for t in eachindex(C)
+        seen = falses(C[t])
+        for i in axes(Y, 2)
+            obs[t, i] && (seen[Int(Y[t, i])] = true)
+        end
+        all(seen) || _ordinal_empty_warning(caller, "trait $t has", findall(!, seen), C[t])
+    end
+    return nothing
+end
+
+function _warn_ordinal_empty_categories(Y::AbstractMatrix, obs, C::Integer, caller::AbstractString)
+    seen = falses(C)
+    for i in eachindex(Y)
+        obs[i] && (seen[Int(Y[i])] = true)
+    end
+    all(seen) || _ordinal_empty_warning(caller, "the response has", findall(!, seen), C)
+    return nothing
+end
+
+function _ordinal_empty_warning(caller::AbstractString, who::AbstractString, empty, C::Integer)
+    cats = length(empty) == 1 ? "category $(empty[1])" : "categories $(join(empty, ", "))"
+    msg = "$caller: $who no observations in $cats of 1..$C. The cutpoint(s) around an empty " *
+          "category are not identified; the fit can end at a boundary cutpoint and still report " *
+          "converged = true. Merge the empty category into a neighbour and recode to " *
+          "consecutive integers."
+    @warn msg maxlog = 1 _id = Symbol(:ordinal_empty_categories_, hash(msg))
+    return nothing
+end
+
 function _check_ordinal_trait_observed(obs::AbstractMatrix{Bool}, caller::AbstractString)
     p = size(obs, 1)
     @inbounds for t in 1:p
@@ -197,18 +251,14 @@ function ordinal_logit(; link::Link = LogitLink())
     return OrdinalLogit()
 end
 
-# Link CDF F and density f = F'. The cumulative model and the analytic
-# score/Fisher-weight are written generically in (F, f), so a new link only
-# swaps these two. Logit (default) keeps its exact prior numerics; probit uses
-# the standard-Normal CDF/pdf. η is clamped identically for both (parity of the
-# mode-finder); probit does not overflow but the clamp is harmless on [−c, c].
+# Link CDF F. Probability-scale callers (predict, simulate) still use this.
+# The likelihood, score, and curvature do not: they go through `_ord_logprob`.
+# Logit (default) keeps the logistic CDF; probit uses the standard-Normal CDF.
+# η is clamped by the callers (parity of the mode-finder).
 _ord_F(x, ::LogitLink) = inv(one(x) + exp(-_clamp_eta(x)))            # logistic CDF (η-clamped)
-_ord_f(x, ::LogitLink) = (Fx = _ord_F(x, LogitLink()); Fx * (one(Fx) - Fx))  # logistic density
 _ord_F(x, ::ProbitLink) = cdf(Normal(), _clamp_eta(x))               # Φ (η-clamped for parity)
-_ord_f(x, ::ProbitLink) = pdf(Normal(), _clamp_eta(x))               # φ
-# Logit default: preserve byte-for-byte the original argument-less call sites.
+# Logit default: preserve the original argument-less call sites.
 _ord_F(x) = _ord_F(x, LogitLink())
-_ord_f(x) = _ord_f(x, LogitLink())
 
 # P(y = c) at linear predictor η with ordered cutpoints τ (length C−1).
 @inline function _ord_prob(c::Integer, η, τ::AbstractVector, link::Link = LogitLink())
@@ -218,30 +268,143 @@ _ord_f(x) = _ord_f(x, LogitLink())
     return Fhi - Flo
 end
 
-# Derivative of the link density f = F' with respect to its argument.
-_ord_fp(x, ::LogitLink) = begin
-    Fx = _ord_F(x, LogitLink())
-    fx = Fx * (one(Fx) - Fx)
-    fx * (one(Fx) - 2Fx)
-end
-_ord_fp(x, ::ProbitLink) = -_clamp_eta(x) * _ord_f(x, ProbitLink())
+# gllvmTMB obs-loglik underflow guard: log(1e-300). Below it the contribution
+# is the constant `log_tiny`, so its η-derivative is 0 (CppAD CondExpLt).
+const _ORD_LOG_TINY = -690.7755278982137
 
-# Score ∂logP(y=c)/∂η and observed curvature −∂²logP(y=c)/∂η² at η.
-function _ord_score_weight(c::Integer, η, τ::AbstractVector, link::Link = LogitLink())
+# log(exp(a) + exp(b)). TMB `logspace_add`: the branch on the values is
+# continuous, and at a tie both formulas share the derivative of
+# log(exp(a)+exp(b)). `max`/`abs` do not — ForwardDiff's subgradient there
+# is wrong (a half-probability logit score came out as -1.5 instead of -0.5),
+# which sent the Laplace step uphill and stalled the mode search.
+@inline function _ord_logaddexp(a, b)
+    return a < b ? b + log1p(exp(a - b)) : a + log1p(exp(b - a))
+end
+
+# log(1 - exp(log_p)) for log_p <= 0. Input ceiling and series/direct split
+# match gllvmTMB `gll_log1mexp` (drmTMB `drm_log1mexp`).
+@inline function _ord_log1mexp(log_p)
+    ceil_a = oftype(log_p, -1.2e-16)
+    ac = log_p > ceil_a ? ceil_a : log_p
+    u = -ac
+    if u < oftype(u, 1e-6)
+        series_arg = u - u * u / oftype(u, 2) + u * u * u / oftype(u, 6)
+        return log(series_arg)
+    else
+        return log(one(ac) - exp(ac))
+    end
+end
+
+# log F(x) for the logistic CDF. gllvmTMB `gll_log_inv_logit`.
+@inline _ord_log_inv_logit(x) = -_ord_logaddexp(zero(x), -x)
+
+# log(F(upper) - F(lower)) for upper > lower. gllvmTMB `gll_log_inv_logit_diff`.
+@inline function _ord_log_inv_logit_diff(upper, lower)
+    return upper + _ord_log1mexp(lower - upper) -
+           _ord_logaddexp(zero(upper), upper) -
+           _ord_logaddexp(zero(lower), lower)
+end
+
+# log Φ(x). Direct log(Φ) for x >= -20; Mills-ratio expansion below that
+# (Abramowitz & Stegun 26.2.12), matching gllvmTMB `gll_log_pnorm`.
+@inline function _ord_log_pnorm(x)
+    cut = oftype(x, -20)
+    if x < cut
+        inv2 = inv(x * x)
+        series = one(x) - inv2 * (one(x) - oftype(x, 3) * inv2 *
+                  (one(x) - oftype(x, 5) * inv2 *
+                  (one(x) - oftype(x, 7) * inv2)))
+        return -oftype(x, 0.5) * x * x - log(-x) -
+               oftype(x, 0.5) * log(oftype(x, 2) * oftype(x, π)) + log(series)
+    else
+        return log(cdf(Normal(), x))
+    end
+end
+
+# log(Φ(a) - Φ(b)) for a > b, stable in both tails. gllvmTMB `gll_log_pnorm_diff`.
+@inline function _ord_log_pnorm_diff(a, b)
+    la = _ord_log_pnorm(a)
+    lb = _ord_log_pnorm(b)
+    lna = _ord_log_pnorm(-a)
+    lnb = _ord_log_pnorm(-b)
+    left = la + _ord_log1mexp(lb - la)
+    right = lnb + _ord_log1mexp(lna - lnb)
+    return (a + b) <= zero(a) ? left : right
+end
+
+# log P(y = c | η). Bottom / top / middle branches match gllvmTMB fid 14 and 20.
+function _ord_logprob_link(c::Integer, η, τ::AbstractVector, ::LogitLink)
     C = length(τ) + 1
-    fhi = c == C ? zero(η) : _ord_f(τ[c] - η, link)
-    flo = c == 1 ? zero(η) : _ord_f(τ[c - 1] - η, link)
-    fp_hi = c == C ? zero(η) : _ord_fp(τ[c] - η, link)
-    fp_lo = c == 1 ? zero(η) : _ord_fp(τ[c - 1] - η, link)
-    P = max(_ord_prob(c, η, τ, link), 1e-12)
-    dP = flo - fhi
-    ddP = fp_hi - fp_lo
-    score = dP / P
-    W = max(dP^2 / P^2 - ddP / P, zero(η))
-    return score, W
+    if c <= 1
+        return _ord_log_inv_logit(τ[c] - η)
+    elseif c >= C
+        return _ord_log_inv_logit(η - τ[c - 1])
+    else
+        return _ord_log_inv_logit_diff(τ[c] - η, τ[c - 1] - η)
+    end
 end
 
-# Per-site Laplace mode ẑ (Fisher-scoring Newton); η = Λ z (no intercept).
+function _ord_logprob_link(c::Integer, η, τ::AbstractVector, ::ProbitLink)
+    C = length(τ) + 1
+    if c <= 1
+        return _ord_log_pnorm(τ[c] - η)
+    elseif c >= C
+        return _ord_log_pnorm(η - τ[c - 1])
+    else
+        return _ord_log_pnorm_diff(τ[c] - η, τ[c - 1] - η)
+    end
+end
+
+function _ord_logprob(c::Integer, η, τ::AbstractVector, link::Link = LogitLink())
+    # Unsaturated probit cells use the direct difference of CDFs; the log-scale form is for
+    # the tails, where that difference loses its digits.
+    if link isa ProbitLink
+        P = _ord_prob(c, η, τ, link)
+        P >= 1e-12 && return log(P)
+    end
+    logp = _ord_logprob_link(c, η, τ, link)
+    tiny = oftype(logp, _ORD_LOG_TINY)
+    return logp < tiny ? tiny : logp
+end
+
+# Score ∂ℓ/∂η and observed curvature −∂²ℓ/∂η² of `_ord_logprob` (the floored
+# log-scale kernel). Differentiating that kernel, rather than (f_lo - f_hi) /
+# max(P, 1e-12), keeps the Laplace score equal to the derivative of the
+# objective in the tails. Weight clamped at 0 so Λ'WΛ + I stays SPD.
+function _ord_score_weight(c::Integer, η, τ::AbstractVector, link::Link = LogitLink())
+    f = let c = c, τ = τ, link = link
+        x -> _ord_logprob(c, x, τ, link)
+    end
+    g = x -> ForwardDiff.derivative(f, x)
+    score = g(η)
+    W = -ForwardDiff.derivative(g, η)
+    return score, max(W, zero(W))
+end
+
+# Penalised site log-posterior ℓ(z) − ‖z‖²/2 of the shared-cutpoint model, used by the
+# damped mode search below (the per-trait twin is `_ordinal_site_logpost_pertrait`).
+function _ordinal_site_logpost(y, Λ, τ, link, z, mask, offset)
+    η = offset === nothing ? _clamp_eta.(Λ * z) : _clamp_eta.(Λ * z .+ offset)
+    ℓ = 0.0
+    @inbounds for t in eachindex(η)
+        (mask !== nothing && !mask[t]) && continue
+        ℓ += _ord_logprob(Int(y[t]), η[t], τ, link)
+    end
+    return ℓ - 0.5 * dot(z, z)
+end
+
+# Per-site Laplace mode ẑ (Newton on the observed curvature); η = Λ z (no intercept).
+# The step is halved until the penalised site log-posterior does not decrease, as in
+# `_ordinal_laplace_mode_pertrait` (#574): the undamped loop overshot at moderate
+# loadings, oscillated to `maxiter` and returned a point that is not a mode (7 of 400
+# random logit sites at loading scale 3, |∂q/∂z| up to 15.6), which the marginal then
+# used as the Laplace centre. A full step that already improves is taken unchanged. Sites
+# the old loop solved give the same z up to about 6e-7 with the logit link and 8e-6 with
+# the probit link (most are identical): a last tiny step can be refused when its gain is
+# below the rounding error of the log-posterior. If no halved step improves, the last
+# accepted z is kept. A cell with a tiny probability needs no exception: the log-posterior
+# and its score come from the same log-scale kernel (`_ord_logprob`), so a step towards the
+# mode shows as a gain there too.
 function _ordinal_laplace_mode(y::AbstractVector, Λ::AbstractMatrix, τ::AbstractVector,
         link::Link = LogitLink(); mask = nothing, offset = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
@@ -262,8 +425,22 @@ function _ordinal_laplace_mode(y::AbstractVector, Λ::AbstractMatrix, τ::Abstra
         A = Symmetric(Λ' * (W .* Λ) + I)
         Δ = _safe_solve(A, Λ' * s .- z)
         (Δ === nothing || !all(isfinite, Δ)) && break
-        z = z .+ Δ
-        maximum(abs, Δ) < tol && break
+        q0 = _ordinal_site_logpost(y, Λ, τ, link, z, mask, offset)
+        α = 1.0
+        znew = z .+ Δ
+        accepted = false
+        for _ in 1:30
+            q1 = _ordinal_site_logpost(y, Λ, τ, link, znew, mask, offset)
+            if isfinite(q1) && q1 >= q0 - 1e-12
+                accepted = true
+                break
+            end
+            α /= 2
+            znew = z .+ α .* Δ
+        end
+        accepted || break
+        z = znew
+        maximum(abs, α .* Δ) < tol && break
     end
     return z
 end
@@ -289,7 +466,7 @@ function ordinal_loglik_site(y::AbstractVector, Λ::AbstractMatrix, τ::Abstract
         if mask !== nothing && !mask[t]
             W[t] = 0.0                          # masked ⇒ dropped from logdet, no logpdf
         else
-            ℓ += log(max(_ord_prob(Int(y[t]), η[t], τ, link), 1e-12))
+            ℓ += _ord_logprob(Int(y[t]), η[t], τ, link)
             _, wt = _ord_score_weight(Int(y[t]), η[t], τ, link)
             W[t] = wt
         end
@@ -344,10 +521,14 @@ end
     return view(τ, t, 1:(C[t] - 1))
 end
 
+# Per-site mode ẑ with per-trait cutpoints. If no halved step improves the site
+# log-posterior, the last accepted z is kept (#1750). `failed[]` is then set to `true`, unless
+# the refused step was so small that z is the mode up to rounding.
 function _ordinal_laplace_mode_pertrait(y::AbstractVector, Λ::AbstractMatrix,
         β::AbstractVector, τ::AbstractMatrix, C::AbstractVector{<:Integer},
         link::Link = LogitLink();
-        mask = nothing, offset = nothing, maxiter::Integer = 100, tol::Real = 1e-9)
+        mask = nothing, offset = nothing, maxiter::Integer = 100, tol::Real = 1e-9,
+        failed::Base.RefValue{Bool} = Ref(false))
     p, K = size(Λ)
     length(β) == p || throw(ArgumentError("ordinal intercept length must equal p"))
     z = zeros(K)
@@ -378,16 +559,43 @@ function _ordinal_laplace_mode_pertrait(y::AbstractVector, Λ::AbstractMatrix,
         q0 = _ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, z, mask, offset)
         α = 1.0
         znew = z .+ Δ
+        accepted = false
         for _ in 1:30
             q1 = _ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, znew, mask, offset)
-            (isfinite(q1) && q1 >= q0 - 1e-12) && break
+            accepted = isfinite(q1) && q1 >= q0 - 1e-12
+            accepted && break
             α /= 2
             znew = z .+ α .* Δ
+        end
+        if !accepted
+            failed[] = maximum(abs, Δ) > 1e-6 * (1 + maximum(abs, z))
+            break
         end
         z = znew
         maximum(abs, α .* Δ) < tol && break
     end
     return z
+end
+
+# Sites at which the mode search failed at the fitted values. The Laplace log-likelihood is then
+# not taken at a mode there, so the fit is not reported as converged (#1750).
+function _ordinal_mode_verdict(conv::Bool, caller::AbstractString, Y, Λ, β, τ, C, link;
+        mask = nothing, offset = nothing, maxiter::Integer = 100, tol::Real = 1e-9)
+    conv || return conv
+    n_failed = count(axes(Y, 2)) do s
+        failed = Ref(false)
+        _ordinal_laplace_mode_pertrait(view(Y, :, s), Λ, β, τ, C, link;
+            mask = mask === nothing ? nothing : view(mask, :, s),
+            offset = offset === nothing ? nothing : view(offset, :, s),
+            maxiter = maxiter, tol = tol, failed = failed)
+        failed[]
+    end
+    n_failed == 0 && return conv
+    @warn string(caller, ": the search for the latent scores failed at ", n_failed, " of ",
+        size(Y, 2), " sites, so the log-likelihood is not reliable there. The estimates are ",
+        "kept and the fit is reported as not converged. Very large loadings are the usual ",
+        "cause.")
+    return false
 end
 
 # Penalised site log-posterior ℓ(z) − ‖z‖²/2 used by the damped mode search (#574).
@@ -397,7 +605,7 @@ function _ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, z, mask, offset)
     ℓ = 0.0
     @inbounds for t in eachindex(η)
         (mask !== nothing && !mask[t]) && continue
-        ℓ += log(max(_ord_prob(Int(y[t]), η[t], _trait_cutpoints(τ, C, t), link), 1e-12))
+        ℓ += _ord_logprob(Int(y[t]), η[t], _trait_cutpoints(τ, C, t), link)
     end
     return ℓ - 0.5 * dot(z, z)
 end
@@ -422,7 +630,7 @@ function ordinal_loglik_site_pertrait(y::AbstractVector, Λ::AbstractMatrix,
             c = Int(y[t])
             1 <= c <= C[t] || throw(ArgumentError(
                 "ordinal response category $c is outside 1:$(C[t]) for trait $t"))
-            ℓ += log(max(_ord_prob(c, η[t], τt, link), 1e-12))
+            ℓ += _ord_logprob(c, η[t], τt, link)
             _, wt = _ord_score_weight(c, η[t], τt, link)
             W[t] = wt
         end
@@ -484,6 +692,10 @@ cutpoints `τ`, the number of categories `C`, the `link`, the maximised Laplace
 also retain `alpha_lv`, the raw latent-axis coefficients for the
 predictor-informed score mean. There is no species intercept; the common
 cutpoints carry the category levels.
+
+`gradient_norm` is the largest absolute gradient of the optimiser's objective at the
+returned estimate: near 0 at an optimum, `Inf` when the search failed, `NaN` when not
+recorded. It is for information and does not enter `converged`.
 """
 struct OrdinalFit
     Λ::Matrix{Float64}
@@ -495,8 +707,14 @@ struct OrdinalFit
     iterations::Int
     alpha_lv::Union{Nothing, Matrix{Float64}}
     theta_packed::Vector{Float64}
+    gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
 end
 
+# Pre-gradient_norm compat tier (9 positional args): `gradient_norm` defaults to `NaN`.
+OrdinalFit(Λ::Matrix{Float64}, τ::Vector{Float64}, C::Int, link::Link,
+           loglik::Float64, converged::Bool, iterations::Int,
+           alpha_lv::Union{Nothing, Matrix{Float64}}, theta_packed::Vector{Float64}) =
+    OrdinalFit(Λ, τ, C, link, loglik, converged, iterations, alpha_lv, theta_packed, NaN)
 OrdinalFit(Λ::Matrix{Float64}, τ::Vector{Float64}, C::Int, link::Link,
            loglik::Float64, converged::Bool, iterations::Int) =
     OrdinalFit(Λ, τ, C, link, loglik, converged, iterations, nothing, Float64[])
@@ -508,6 +726,7 @@ Ordinal GLLVM fit with trait-specific ordered cutpoints. `τ` is a
 `p × max(C_t - 1)` matrix padded with `NaN` after each trait's last cutpoint, and
 `C` is the per-trait category count. This is the native `gllvmTMB` parity shape
 used by the R bridge; [`OrdinalFit`](@ref) remains the shared-cutpoint shape.
+`gradient_norm` is described at [`OrdinalFit`](@ref).
 """
 struct OrdinalPerTraitFit
     Λ::Matrix{Float64}
@@ -518,7 +737,11 @@ struct OrdinalPerTraitFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
 end
+# Before `gradient_norm` (8 positional arguments): not recorded.
+OrdinalPerTraitFit(Λ, β, τ, C, link, loglik, converged, iterations) =
+    OrdinalPerTraitFit(Λ, β, τ, C, link, loglik, converged, iterations, NaN)
 
 function Base.show(io::IO, f::OrdinalFit)
     p, K = size(f.Λ)
@@ -641,12 +864,17 @@ Fit a proportional-odds cumulative ordinal GLLVM by L-BFGS over
 `τ₁ = ψ₁, τ_c = τ_{c-1} + exp(ψ_c)` (so ordering holds for free) and the marginal
 is [`ordinal_marginal_loglik_laplace`](@ref). `link` selects the cumulative-link
 CDF (`LogitLink()` default, `ProbitLink()`). `Y` is a p×n matrix of ordinal
-responses coded `1:C`. By default `C = maximum(Y)` over observed cells; the keyword
-`C` (an integer, at least the largest observed code, else `ArgumentError`) fixes the
-count, so a top category that nobody chose still gets a cutpoint (same cutpoints as a
-fit on data that include it). A category with no observation is weakly identified: an
-unobserved top category has its cutpoint estimated at the boundary of the search, and
-the fit may then fail to converge (check `converged`). With `X_lv`, the fitted latent-score
+responses coded `1:C`. By default `C` is the largest observed level among observed cells
+(respecting `mask`; `maximum(Y)` for a fully observed matrix). If the highest category
+on the study scale is never observed, `C` then shrinks to that maximum with no warning:
+the lower cutpoints and `Λ` keep their meaning, and the fit only cannot give a
+probability for the unseen top category. The keyword `C` (an integer, at least the
+largest observed code, else `ArgumentError`) fixes the count instead, so a top category
+that nobody chose still gets a cutpoint (same cutpoints as a fit on data that include
+it). A category with no observation is weakly identified: an unobserved top category has
+its cutpoint estimated at the boundary of the search, and the fit may then fail to
+converge (check `converged`). An empty category below the largest observed code gives a
+warning, whatever `C` is. With `X_lv`, the fitted latent-score
 mean is `X_lv * alpha_lv`, `alpha_lv_init` can seed that q×K coefficient matrix,
 and [`extract_lv_effects`](@ref) / [`confint_lv_effects`](@ref) target the
 rotation-stable `B_lv = Λ * alpha_lv'` product. Finite-difference gradient; warm
@@ -655,13 +883,17 @@ init. Unsupported links throw `ArgumentError` before response access. `Y` may al
 `Union{Missing, Float64}` matrix: the mask is derived from `missing`, and whole-valued floats
 (3.0) are converted to `Int`; a non-whole or non-finite observed cell is an `ArgumentError`.
 `mask` goes through the shared `_resolve_obs_mask`, as in the other families.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         link::Link = LogitLink(), Λ_init = nothing, mask = nothing,
         X_lv::Union{Nothing, AbstractMatrix} = nothing,
         alpha_lv_init = nothing, C::Union{Nothing, Integer} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_empty_categories::Bool = true)
+    Y = _ordinary_response(Y; caller = "fit_ordinal_gllvm")
     _check_ordinal_link(link)
     mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)
@@ -676,6 +908,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
     end
     C = _ordinal_resolve_C(C, Cobs, "fit_ordinal_gllvm")
     C ≥ 2 || throw(ArgumentError("ordinal response needs ≥ 2 observed categories; got $C"))
+    _warn_empty_categories && _warn_ordinal_empty_categories(Y, obs, Cobs, "fit_ordinal_gllvm")
     rr = rr_theta_len(p, K)
     q_lv = 0
     X_lv_fit = nothing
@@ -787,12 +1020,13 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         τ̂ = _unpack_cutpoints(@view(θ̂[(cursor + 1):(cursor + C - 1)]))
         _warn_runaway_loadings(Λ̂, "Ordinal")
         return OrdinalFit(Λ̂, τ̂, C, link, _ordinal_shared_verdict(res, g_tol)...,
-                          alpha_hat, collect(Float64, θ̂))
+                          alpha_hat, collect(Float64, θ̂), _fit_gradient_norm(res))
     else
         Λ̂ = unpack_lambda(θ̂[1:rr], p, K)
         τ̂ = _unpack_cutpoints(θ̂[(rr + 1):(rr + C - 1)])
         _warn_runaway_loadings(Λ̂, "Ordinal")
-        return OrdinalFit(Λ̂, τ̂, C, link, _ordinal_shared_verdict(res, g_tol)...)
+        return OrdinalFit(Λ̂, τ̂, C, link, _ordinal_shared_verdict(res, g_tol)..., nothing, Float64[],
+                          _fit_gradient_norm(res))
     end
 end
 
@@ -807,22 +1041,29 @@ _ordinal_shared_verdict(res, g_tol) = _fit_verdict(Optim.minimum(res),
 Fit a cumulative ordinal GLLVM with one ordered cutpoint vector per trait. The
 cutpoint contribution to the degrees of freedom is `sum(C_t - 1)`, matching the
 native `gllvmTMB` ordinal bridge target. By default each `C_t` is the largest observed
-code on trait `t`. The keyword `C` (one integer, or a length-`p` vector of per-trait
-counts; each at least the largest observed code on that trait, else `ArgumentError`)
-fixes the counts, so a rare top category absent from the data still gets cutpoints;
+code on trait `t`. If the top level of the study scale is absent for that trait, `C_t` is
+then smaller than intended with no warning: the trait's lower cutpoints and its loadings
+keep their meaning, and the fit only cannot give a probability for the unseen top
+category. The keyword `C` (one integer, or a length-`p` vector of per-trait counts; each
+at least the largest observed code on that trait, else `ArgumentError`) fixes the counts
+instead, so a rare top category absent from the data still gets cutpoints;
 `confint(...; method = :bootstrap)` passes the fit's own `C` to every replicate for this
 reason. A category with no observation is weakly identified: an unobserved top category
 has its cutpoint estimated at the boundary of the search, and the fit may then fail to
-converge (check `converged`). Only `LogitLink()` and `ProbitLink()`
+converge (check `converged`). An empty category below the largest observed code of a
+trait gives a warning, whatever `C` is. Only `LogitLink()` and `ProbitLink()`
 are supported; other links throw `ArgumentError` before response access. The shared-cutpoint
 [`fit_ordinal_gllvm`](@ref) is preserved for experiments and old tests. `Y` may also be a `Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats
 are converted to `Int`; a non-whole or non-finite observed cell is an `ArgumentError`).
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
         link::Link = LogitLink(), Λ_init = nothing, mask = nothing,
         C::Union{Nothing, Integer, AbstractVector{<:Integer}} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_empty_categories::Bool = true)
     _check_ordinal_link(link)
     mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)
@@ -836,6 +1077,8 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
     C = _ordinal_resolve_C(C, Cobs, "fit_ordinal_gllvm_pertrait")
     all(>=(2), C) || throw(ArgumentError(
         "ordinal response needs >= 2 observed categories for every trait; got $C"))
+    _warn_empty_categories &&
+        _warn_ordinal_empty_categories(Y, obs, Cobs, "fit_ordinal_gllvm_pertrait")
     rr = rr_theta_len(p, K)
     Ys = mask === nothing ? Y : [obs[t, i] ? Int(Y[t, i]) : 1 for t in 1:p, i in 1:n]
 
@@ -879,9 +1122,12 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
     _warn_runaway_loadings(Λ̂, "Ordinal")
     # `Optim.converged` also fires on a zero-length step far from a stationary point;
     # require the gradient test too, as scalar NB1 does (#505, `_nb1_grouped_g_met`).
+    # `gradient_norm` is recorded beside that verdict and does not enter it (refs #1050).
     ll, conv, iters = _fit_verdict(Optim.minimum(res),
         Optim.converged(res) && _nb1_grouped_g_met(res, g_tol), Optim.iterations(res))
-    return OrdinalPerTraitFit(Λ̂, β̂, τ̂, C, link, ll, conv, iters)
+    conv = _ordinal_mode_verdict(conv, "fit_ordinal_gllvm_pertrait", Y, Λ̂, β̂, τ̂, C, link;
+                                 mask = mask, maxiter = newton_maxiter, tol = newton_tol)
+    return OrdinalPerTraitFit(Λ̂, β̂, τ̂, C, link, ll, conv, iters, _fit_gradient_norm(res))
 end
 
 """
@@ -893,7 +1139,9 @@ per-trait ordered cutpoints `τ` (`p × max(C_t−1)`, τ₁=0 fixed), per-trait
 category counts `C`, `link`, maximised Laplace `loglik`, `converged`, and
 `iterations`. Linear predictor `η = β + Xγ + Λz` with twin cutpoint packing
 (τ₁=0 / K−2 free log-spacings). Shared-cutpoint [`OrdinalFit`](@ref) remains
-the Julia-side comparator and is **not** the public X default.
+the Julia-side comparator and is **not** the public X default. `gradient_norm` is described at
+[`OrdinalFit`](@ref); here it refers to the centred and scaled covariates the optimiser
+works on.
 """
 struct OrdinalPerTraitCovFit
     β::Vector{Float64}
@@ -906,7 +1154,15 @@ struct OrdinalPerTraitCovFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tiers. Positional order: ..., iterations, gradient_norm, coefficient_names, species_names.
+OrdinalPerTraitCovFit(β, γ, γ_fixed, Λ, τ, C, link, loglik, converged, iterations) =
+    OrdinalPerTraitCovFit(β, γ, γ_fixed, Λ, τ, C, link, loglik, converged, iterations, NaN, String[], String[])
+OrdinalPerTraitCovFit(β, γ, γ_fixed, Λ, τ, C, link, loglik, converged, iterations, gradient_norm::Real) =
+    OrdinalPerTraitCovFit(β, γ, γ_fixed, Λ, τ, C, link, loglik, converged, iterations, gradient_norm, String[], String[])
 
 function Base.show(io::IO, f::OrdinalPerTraitCovFit)
     p, K = size(f.Λ); q = length(f.γ)
@@ -928,9 +1184,11 @@ log-spacings; offset `O = Xγ` enters the per-trait Laplace marginal as
 (twin API B; decision 2026-08-03). Keep shared-cutpoint
 [`fit_ordinal_gllvm`](@ref) as an explicit comparator — do not route public X
 through shared cutpoints. The keyword `C` (one integer or a length-`p` vector; default
-`nothing` = largest observed code per trait) fixes the category counts exactly as in
-[`fit_ordinal_gllvm_pertrait`](@ref), which also describes the weak identification of
-an unobserved category. Only `LogitLink()` and `ProbitLink()` are supported;
+`nothing` = largest observed code per trait, with no warning when the top category of the
+study scale is never observed) fixes the category counts exactly as in
+[`fit_ordinal_gllvm_pertrait`](@ref), which also describes what an unobserved category
+means for the fit. This fitter does not warn about an empty lower category either.
+Only `LogitLink()` and `ProbitLink()` are supported;
 other links throw `ArgumentError` before response access. `Y` may also be a
 `Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats are converted to
 `Int`; a non-whole or non-finite observed cell is an `ArgumentError`).
@@ -938,6 +1196,8 @@ other links throw `ArgumentError` before response access. `Y` may also be a
 The optimiser works on a centred and scaled copy of `X` and the estimates are
 transformed back, so the fit does not depend on the units or origin of a covariate;
 `β` and `γ` are reported for `X` as supplied.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
         X::AbstractArray{<:Real, 3}, K::Integer,
@@ -1017,8 +1277,65 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
     Λ̂ = unpack_lambda(@view(θ̂[(p + q + 1):(p + q + rr)]), p, K)
     τ̂ = _unpack_cutpoints_pertrait(@view(θ̂[(p + q + rr + 1):(p + q + rr + ncut)]), C)
     _warn_runaway_loadings(Λ̂, "Ordinal")
+    ll, conv, iters = _fit_verdict(res)
+    conv = _ordinal_mode_verdict(conv, "fit_ordinal_gllvm_pertrait_cov", Y, Λ̂,
+        θ̂[1:p], τ̂, C, link; mask = mask, offset = _build_offset(X_std, @view(θ̂[(p + 1):(p + q)])),
+        maxiter = newton_maxiter, tol = newton_tol)
     return OrdinalPerTraitCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, τ̂, C, link,
-                                 _fit_verdict(res)...)
+                                 ll, conv, iters, _fit_gradient_norm(res))
+end
+
+# ---- Coinciding cutpoints: a limit of the ordinal models (#1120) ----
+# The cutpoints are τ₁ and then τ_c = τ_{c-1} + exp(ψ_c). When exp(ψ_c) is almost zero, two
+# neighbouring cutpoints coincide, as they do when the category between them was never observed.
+# The Hessian can still look positive definite there, with a very large standard error. The
+# cut-off is gllvmTMB's: a gap below 1e-4, the same as for its standard deviations.
+const _ORDINAL_LOG_INCREMENT_FLOOR = log(1e-4)
+
+# True when any finite adjacent cutpoint gap has log below the floor. A zero or negative gap
+# (log -Inf or NaN) counts as collapsed; NaN padding in per-trait matrices is skipped.
+function _ordinal_collapsed_rows(τ::AbstractMatrix)
+    rows = Int[]
+    for t in axes(τ, 1)
+        r = filter(isfinite, τ[t, :])
+        any(c -> !(r[c] > r[c-1]) || log(r[c] - r[c-1]) < _ORDINAL_LOG_INCREMENT_FLOOR,
+            2:length(r)) && push!(rows, t)
+    end
+    return rows
+end
+
+_ordinal_boundary_params(τ::AbstractVector) =
+    isempty(_ordinal_collapsed_rows(reshape(τ, 1, :))) ? NamedTuple{(:name, :kind),Tuple{String,Symbol}}[] :
+    [(name = "ordinal cutpoints", kind = :ordinal_cutpoint)]
+_ordinal_boundary_params(τ::AbstractMatrix) =
+    [(name = string("trait ", t, " ordinal cutpoints"), kind = :ordinal_cutpoint)
+     for t in _ordinal_collapsed_rows(τ)]
+
+const _OrdinalAnyFit = Union{OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit}
+
+"""
+    boundary_params(fit::Union{OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit})
+
+Cutpoints of an ordinal fit that coincide (neighbours less than 1e-4 apart, or out of order):
+one `(name, kind = :ordinal_cutpoint)` for a fit with shared cutpoints, or one for each trait
+that has them. Empty when there is none.
+"""
+boundary_params(fit::_OrdinalAnyFit) = _ordinal_boundary_params(fit.τ)
+
+"""
+    convergence_status(fit::Union{OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit}) -> Symbol
+
+`:not_converged` when `fit.converged` is `false` or the log-likelihood is not finite, then
+`:boundary` when two cutpoints coincide ([`boundary_params`](@ref) names them), else
+`:converged`. The curvature is not checked for these fits.
+
+`fit.converged` itself does not look at the cutpoints, so it can be `true` in a fit whose
+status is `:boundary`. The fitters warn about an empty category, the usual cause.
+"""
+function convergence_status(fit::_OrdinalAnyFit)
+    (fit.converged && isfinite(fit.loglik)) || return :not_converged
+    isempty(boundary_params(fit)) || return :boundary
+    return :converged
 end
 
 # `Union{Missing,Integer}` matrices (e.g. from CSV reads) and `missing` in Y: derive a mask and
