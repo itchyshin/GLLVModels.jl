@@ -1,0 +1,2 @@
+- **`fit_ordinal_gllvm`, `fit_ordinal_gllvm_pertrait`, `fit_ordinal_gllvm_pertrait_cov`: accept a `Union{Missing, Float64}` response matrix (refs #1191).**
+  The mask is derived from `missing` and whole-valued floats are converted to `Int`, so the fit equals the `Union{Missing, Int}` fit; a non-whole or non-finite observed cell is an `ArgumentError`. The three fitters now send `mask` through the shared `_resolve_obs_mask`, so a bad `mask` gets the shared named error instead of a `MethodError` from `_check_ordinal_trait_observed`.

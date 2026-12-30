@@ -191,7 +191,8 @@ function _profile_wald_se(fit::GllvmFit, i::Integer,
     nll = θ -> gaussian_nll_packed(θ, y; spec = spec, X = X_free, Σ_phy = Σ_phy)
     H = try
         ForwardDiff.hessian(nll, θ̂)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return NaN
     end
     if !all(isfinite, H)
@@ -201,12 +202,72 @@ function _profile_wald_se(fit::GllvmFit, i::Integer,
     Σ_inv = try
         Hsym = (H .+ H') ./ 2
         isempty(pins) ? inv(Hsym) : _inv_free_block(Hsym, pins)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return NaN
     end
     insorted(i, pins) && return 0.0
     v = diag(Σ_inv)[i]
     return (isfinite(v) && v > 0) ? sqrt(v) : NaN
+end
+
+# Continue a constrained refit whose Optim stop still has log-likelihood to gain.
+# `f_reltol` and a raw `g_tol` both depend on the units of `y`: the Gaussian NLL
+# grows when `y` is multiplied by a large constant, and the loading gradient
+# shrinks by the same factor, so LBFGS can stop short of the constrained minimum.
+# The deviance is then too large and the profile bound lands too close to the
+# estimate (refs #2115). The predicted gain `g' |H|^{-1} g / 2` is in
+# log-likelihood units, so it does not depend on those units. A stop whose
+# diagonal gain is above `_GAUSSIAN_STOP_GAIN_TOL` is continued in curvature-scaled
+# coordinates, where the gradient test is free of units.
+function _profile_refit_continue_scale_free(nll_red, θ::AbstractVector, nll_val::Real;
+                                            g_tol::Real, iterations::Integer)
+    θ_best = collect(Float64, θ)
+    nll_best = Float64(nll_val)
+    gain, scale, _ = try
+        _gaussian_stop_gain(nll_red, θ_best; dense = false)
+    catch e
+        e isa InterruptException && rethrow()
+        return θ_best, nll_best
+    end
+    (isfinite(gain) && gain <= _GAUSSIAN_STOP_GAIN_TOL) && return θ_best, nll_best
+
+    nθ = length(θ_best)
+    scaled_g_tol = min(Float64(g_tol), sqrt(2 * _GAUSSIAN_STOP_GAIN_TOL / max(nθ, 1)))
+    scaled_opts = Optim.Options(iterations = iterations, g_tol = scaled_g_tol,
+                                x_abstol = 0.0, f_reltol = 0.0, show_trace = false)
+    for _ in 1:_GAUSSIAN_SCALED_POLISH_RESTARTS
+        unit = [u > 0 && isfinite(u) ? Float64(u) : 1.0 for u in scale]
+        z0 = θ_best ./ unit
+        res_s = try
+            Optim.optimize(z -> nll_red(unit .* z), z0, Optim.LBFGS(), scaled_opts;
+                           autodiff = :forward)
+        catch e
+            e isa InterruptException && rethrow()
+            break
+        end
+        θ_s = unit .* Optim.minimizer(res_s)
+        nll_s = try
+            Float64(nll_red(θ_s))
+        catch e
+            e isa InterruptException && rethrow()
+            break
+        end
+        if isfinite(nll_s) && nll_s <= nll_best
+            θ_best = collect(Float64, θ_s)
+            nll_best = nll_s
+        else
+            break
+        end
+        gain, scale, _ = try
+            _gaussian_stop_gain(nll_red, θ_best; dense = false)
+        catch e
+            e isa InterruptException && rethrow()
+            break
+        end
+        (isfinite(gain) && gain <= _GAUSSIAN_STOP_GAIN_TOL) && break
+    end
+    return θ_best, nll_best
 end
 
 # Constrained refit: re-optimise the NLL over θ_{-i} with θ_i fixed at c.
@@ -219,13 +280,17 @@ end
 #   N-vector by inserting c at index i, then evaluates gaussian_nll_packed
 #   on the full vector. ForwardDiff differentiates through the insertion
 #   because it's just an indexing/concat operation.
+#
+# Stopping: the relative objective test is off by default (`f_tol = 0`), matching
+# `fit_gaussian_gllvm`. A stop that still has log-likelihood to gain is continued
+# by `_profile_refit_continue_scale_free` (refs #2115).
 function _profile_refit_with_fixed(fit::GllvmFit, i::Integer, c::Real,
                                    y::AbstractMatrix,
                                    X::Union{Nothing, AbstractArray{<:Real, 3}},
                                    Σ_phy::Union{Nothing, AbstractMatrix};
                                    θ_red_warm::Union{Nothing, AbstractVector} = nothing,
                                    x_tol::Real = 1e-6,
-                                   f_tol::Real = 1e-8,
+                                   f_tol::Real = 0.0,
                                    g_tol::Real = 1e-4,
                                    iterations::Integer = 200)
     spec = _profile_spec(fit)
@@ -269,7 +334,8 @@ function _profile_refit_with_fixed(fit::GllvmFit, i::Integer, c::Real,
 
     res = try
         Optim.optimize(nll_red, θ_red0, Optim.LBFGS(), opts; autodiff = :forward)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return (NaN, false, θ_red0)
     end
 
@@ -282,7 +348,63 @@ function _profile_refit_with_fixed(fit::GllvmFit, i::Integer, c::Real,
     if !(converged && isfinite(ll_c))
         return (NaN, false, θ_red0)
     end
-    return (ll_c, true, Optim.minimizer(res))
+    θ_red = collect(Float64, Optim.minimizer(res))
+    nll_c = -ll_c
+    θ_red, nll_c = _profile_refit_continue_scale_free(nll_red, θ_red, nll_c;
+                                                      g_tol = g_tol, iterations = iterations)
+    isfinite(nll_c) || return (NaN, false, θ_red0)
+    return (-nll_c, true, θ_red)
+end
+
+# A constrained refit that beats the reported log-likelihood gives D < 0, i.e. the
+# reported fit is not the maximum of the objective being profiled (#1185). Warn once
+# per routine call; the deviance is returned unchanged (existing clamping is kept).
+const _PROFILE_BETTER_TOL = 1e-3
+function _profile_deviance(ll_full::Real, ll_c::Real, routine::AbstractString,
+                           warned::Base.RefValue{Bool})
+    D = 2.0 * (ll_full - ll_c)
+    if D < -_PROFILE_BETTER_TOL && !warned[]
+        warned[] = true
+        @warn "$routine: a constrained refit reached log-likelihood $(ll_c), above the reported log-likelihood $(ll_full) (negative profile deviance $(D)). The reported fit is not the maximum of the profiled objective, so the profile interval is unreliable; refit with more starting values and re-profile."
+    end
+    return D
+end
+
+
+# Constrained refit at `c` that keeps the nuisance parameters on one continuous path.
+#
+# The profile log-likelihood is an even function of every loading (a column of Λ can
+# change sign as a whole), so a refit that starts far from its solution can land on the
+# sign-flipped column and return the deviance of the mirrored point (the "bound" is then
+# the mirror image of the other one). The refit therefore starts from the solution at the
+# NEAREST point already solved on this side (θ̂ itself at c = θ̂_i for the first step), and
+# when that point is further than `h` away the walk to `c` is split into steps no longer
+# than `h`, each started from the previous one. Every solved point is kept in `store`
+# (fields `c` and `θ`) for later calls, so bracket expansion and root finding share one
+# path. A failed refit on the way gives a failed result.
+const _PROFILE_WALK_SE = 0.125   # step cap, in Wald SEs of the profiled parameter
+const _PROFILE_WALK_MAX_STEPS = 40
+const _PROFILE_FINE_STEPS = 24   # equal steps of the walk out from θ̂ before it doubles
+function _profile_refit_walk(fit::GllvmFit, i::Integer, c::Real, store, h::Real,
+                             y::AbstractMatrix,
+                             X::Union{Nothing, AbstractArray{<:Real, 3}},
+                             Σ_phy::Union{Nothing, AbstractMatrix};
+                             x_tol::Real = 1e-6, g_tol::Real, iterations::Integer)
+    j = argmin(abs.(store.c .- c))
+    c0 = store.c[j]
+    warm = store.θ[j]
+    nstep = (isfinite(h) && h > 0) ? clamp(ceil(Int, abs(c - c0) / h), 1, _PROFILE_WALK_MAX_STEPS) : 1
+    ll = NaN
+    for k in 1:nstep
+        ck = k == nstep ? float(c) : c0 + (c - c0) * k / nstep
+        ll, ok, warm_new = _profile_refit_with_fixed(fit, i, ck, y, X, Σ_phy;
+                                                     θ_red_warm = warm, x_tol = x_tol,
+                                                     g_tol = g_tol, iterations = iterations)
+        ok || return (NaN, false, warm)
+        warm = warm_new
+        push!(store.c, float(ck)); push!(store.θ, warm)
+    end
+    return (ll, true, warm)
 end
 
 # Bracket-then-root-find on one side (lower if Δ_init < 0, upper if > 0).
@@ -339,7 +461,8 @@ function _profile_bisect_side(D::Function, x0::Real, step_init::Real,
                               max_expand::Integer = 20,
                               max_bisect::Integer = 30,
                               tol_x::Real = 1e-4,
-                              tol_D::Real = 1e-3)
+                              tol_D::Real = 1e-3,
+                              fine_steps::Integer = 0)
     sign_step = sign(step_init)
     sign_step == 0 && return NaN
     abs_step = abs(step_init)
@@ -365,7 +488,8 @@ function _profile_bisect_side(D::Function, x0::Real, step_init::Real,
         end
         x_in = x_out
         D_in = D_val
-        abs_step *= 2                              # geometric expansion ⇒ O(log) refits
+        k > fine_steps && (abs_step *= 2)          # geometric expansion ⇒ O(log) refits
+                                                   # (after `fine_steps` equal steps, if any)
         x_out = x_in + sign_step * abs_step
     end
     found_bracket || return NaN
@@ -374,6 +498,33 @@ function _profile_bisect_side(D::Function, x0::Real, step_init::Real,
     return _profile_root_falsepos(D, x_in, x_out, D_in, D_out, cutoff;
                                   max_iter = max_bisect, tol_x = tol_x, tol_D = tol_D)
 end
+
+# First step of the bracket walk and the stopping tolerances of the root finder,
+# on the parameter's own scale.
+#
+# The step used to be `max(min(√cutoff, grid_extent)·SE, 1e-3)` and the root
+# finder stopped at a bracket narrower than 1e-4, both absolute. For a parameter
+# whose SE is far below 1e-4 on the working scale (a coefficient of a covariate in
+# large units, a loading when `y` is in small units) the first candidate was many
+# SEs out and the bracket was "narrow enough" while still many SEs wide, so the
+# midpoint was returned as the bound: 20% too narrow at SE ≈ 3e-5, 3 times too
+# wide at 3e-6, with `method = :profile`. The step is now the Wald step itself
+# (1e-3 only when that is not a positive finite number), and the x tolerance is
+# capped at 1e-3 of the step. At a step of 0.1 or more the tolerance is the old
+# 1e-4. The deviance tolerance stays 1e-3 for cutoffs of 1 or more (levels from
+# 0.683) and scales with the cutoff below that. The constrained refits stop on a
+# step below `x_tol`, absolute as well; it is 1e-2 of the x tolerance, which is
+# the previous 1e-6 at a step of 0.1 or more. The relative objective test is
+# off, and a stop that still has log-likelihood to gain is continued in
+# curvature-scaled coordinates, so the refit does not depend on the units of `y`
+# (refs #2115).
+function _profile_step_init(cutoff::Real, grid_extent::Real, se::Real)
+    step = min(sqrt(cutoff), grid_extent) * se
+    return (isfinite(step) && step > 0) ? float(step) : 1e-3
+end
+
+_profile_tolerances(cutoff::Real, step_init::Real) =
+    (min(1e-4, 1e-3 * step_init), 1e-3 * min(1.0, cutoff))
 
 """
     profile_ci(fit::GllvmFit, param_index::Integer;
@@ -387,7 +538,7 @@ end
 Profile-likelihood CI for the parameter at packed position `param_index`
 in `fit.pars.θ_packed`.
 
-`grid_extent` controls how far (in Wald SEs from θ̂_i, geometrically
+`grid_extent` controls how far (in Wald SEs from `θ̂_i`, geometrically
 expanding) the initial bracket walks before bisection. Larger values
 help for asymmetric likelihoods; the geometric expansion keeps the
 total number of refits at O(log) even at large `grid_extent`.
@@ -395,6 +546,10 @@ total number of refits at O(log) even at large `grid_extent`.
 `level` is the nominal coverage (default 0.95 → χ²_1 cutoff ≈ 3.841).
 
 `profile_iterations` and `profile_g_tol` control the constrained LBFGS refits.
+A refit that still has log-likelihood to gain after that stop is continued in
+curvature-scaled coordinates, so the interval does not depend on the units of
+`y` (refs #2115).
+
 `profile_max_expand` and `profile_max_bisect` are aliases for the bracketing and
 root-finding caps; when omitted they use the legacy `max_expand` and
 `max_bisect` values.
@@ -405,7 +560,7 @@ be supplied so this function can reconstruct the NLL closure. `X` and
 
 Returns a NamedTuple with fields:
   - `lower::Float64` — lower CI bound on the raw scale for SD-style
-    parameters (σ_eps, σ_B, σ_W, σ_phy), native scale for β / Λ.
+    parameters (`σ_eps`, `σ_B`, `σ_W`, `σ_phy`), native scale for β / Λ.
     `σ_phy` is a signed parameter (#136), so this interval can cross zero.
     When `K_phy = 0`, the sign of each group of rows that `Σ_phy` links can
     flip on its own (for a tree-derived `Σ_phy`, each daughter clade of the
@@ -417,6 +572,19 @@ Returns a NamedTuple with fields:
   - `method::Symbol` — `:profile` if both bounds were bracketed,
     `:partial` if only one side was found (the other is NaN), or
     `:failed` if neither side could be bracketed (both NaN).
+
+Sign branch of a loading or of `σ_phy[t]`. The profile log-likelihood is an even
+function of every loading (a column of `Λ` can change sign as a whole), so the
+interval is reported on the fitted sign branch, as `gllvmTMB` reports it: each
+constrained refit starts from the solution at the nearest point already solved
+on that side (θ̂ for the first step), so the nuisance parameters move
+continuously and the search cannot jump to the mirrored column. The same holds
+for the signed `σ_phy[t]` (identity link). An interval that reaches zero
+means that the sign of that loading (or of that `σ_phy[t]`) is not determined.
+This covers the closed-form Gaussian fits only. A fit made with a mask, an offset
+or `aghq` is profiled by the route shared with the other families, which does not
+follow the fitted branch in this way: there a bound of a loading whose interval
+reaches zero can still be the mirror image of the other bound.
 
 Failure modes (each side independently):
   - The bracket never crosses the chisq cutoff within
@@ -457,7 +625,7 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
     y === nothing && throw(ArgumentError(
         "profile_ci requires the data matrix `y` (the same matrix passed to fit_gaussian_gllvm)"))
     _has_gaussian_record(fit) || _require_complete_y("profile_ci", y)
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), "profile_ci")
 
     if _has_gaussian_record(fit)
         terms,_=_confint_all_term_names(fit)
@@ -477,6 +645,7 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
     cutoff = quantile(Chisq(1), level)
     θ̂_i = float(θ̂[param_index])
     ll_full = fit.logLik
+    warned_better = Ref(false)
 
     # Wald SE on the working scale; fall back to a heuristic if non-PD.
     se_i = _profile_wald_se(fit, param_index, y, X, Σ_phy)
@@ -484,51 +653,59 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
         se_i = max(abs(θ̂_i) / 2, 0.1)
     end
 
-    # Warm-start cache for the constrained refits. Re-using the previous
-    # θ_red on each step typically cuts LBFGS iterations to ~5–15 because
-    # the constrained MLE is a smooth function of c.
-    θ_red_warm_lower = vcat(θ̂[1:(param_index - 1)], θ̂[(param_index + 1):N])
-    θ_red_warm_upper = copy(θ_red_warm_lower)
+    # Initial step: aim the first candidate near the Wald bound (θ̂ ± √cutoff·SE),
+    # where D ≈ cutoff. It sets the scale of the stopping tolerances and caps the first
+    # step of the walk below.
+    step_init = _profile_step_init(cutoff, grid_extent, se_i)
+    tol_x, tol_D = _profile_tolerances(cutoff, step_init)
+
+    # The refits stop on a step smaller than `x_tol`; that is absolute too, so it
+    # follows the same scale (1e-6, the previous value, at ordinary scales).
+    refit_x_tol = min(1e-6, 1e-2 * tol_x)
+
+    # Warm-start store for the constrained refits, one per side: solved points (c, θ_red),
+    # starting with θ̂ itself at c = θ̂_i. See `_profile_refit_walk`.
+    θ_red_hat = vcat(θ̂[1:(param_index - 1)], θ̂[(param_index + 1):N])
+    store_lower = (c = Float64[θ̂_i], θ = Vector{Float64}[θ_red_hat])
+    store_upper = (c = Float64[θ̂_i], θ = Vector{Float64}[copy(θ_red_hat)])
+    h_walk = _PROFILE_WALK_SE * se_i
 
     function deviance_lower(c)
-        ll_c, ok, θ_red_new = _profile_refit_with_fixed(
-            fit, param_index, c, y, X, Σ_phy;
-            θ_red_warm = θ_red_warm_lower,
-            g_tol = profile_g_tol,
-            iterations = profile_iterations)
-        if ok
-            # Update warm-start in the enclosing scope for the next call.
-            θ_red_warm_lower = θ_red_new
-            return 2.0 * (ll_full - ll_c)
-        else
-            return NaN
-        end
+        ll_c, ok, _ = _profile_refit_walk(fit, param_index, c, store_lower, h_walk, y, X, Σ_phy;
+                                          x_tol = refit_x_tol,
+                                          g_tol = profile_g_tol, iterations = profile_iterations)
+        return ok ? _profile_deviance(ll_full, ll_c, "profile_ci", warned_better) : NaN
     end
     function deviance_upper(c)
-        ll_c, ok, θ_red_new = _profile_refit_with_fixed(
-            fit, param_index, c, y, X, Σ_phy;
-            θ_red_warm = θ_red_warm_upper,
-            g_tol = profile_g_tol,
-            iterations = profile_iterations)
-        if ok
-            θ_red_warm_upper = θ_red_new
-            return 2.0 * (ll_full - ll_c)
-        else
-            return NaN
-        end
+        ll_c, ok, _ = _profile_refit_walk(fit, param_index, c, store_upper, h_walk, y, X, Σ_phy;
+                                          x_tol = refit_x_tol,
+                                          g_tol = profile_g_tol, iterations = profile_iterations)
+        return ok ? _profile_deviance(ll_full, ll_c, "profile_ci", warned_better) : NaN
     end
 
-    # Initial step: aim the first candidate near the Wald bound (θ̂ ± √cutoff·SE),
-    # where D ≈ cutoff, so the bracket is found in ~1 refit; geometric expansion
-    # inside _profile_bisect_side handles asymmetric / non-quadratic deviances.
-    step_init = max(min(sqrt(cutoff), grid_extent) * se_i, 1e-3)
-
-    lower = _profile_bisect_side(deviance_lower, θ̂_i, -step_init, cutoff;
-                                 max_expand = max_expand_eff,
-                                 max_bisect = max_bisect_eff)
-    upper = _profile_bisect_side(deviance_upper, θ̂_i,  step_init, cutoff;
-                                 max_expand = max_expand_eff,
-                                 max_bisect = max_bisect_eff)
+    # The walk out from θ̂ takes equal steps of `h_walk` for its first `_PROFILE_FINE_STEPS`
+    # steps and looks at the deviance after each one, so the first crossing of the cutoff on
+    # the fitted branch is the one found; geometric expansion takes over beyond that.
+    h_first = min(step_init, h_walk)
+    # Doubling restarts from `h_first`, not from the Wald step `step_init`, so it gets the
+    # extra doublings that take it back to `step_init`. Without them the same `max_expand`
+    # reached 16 times less far out, and a small `max_expand` gave NaN for a bound it used
+    # to bracket.
+    n_expand = max_expand_eff + _PROFILE_FINE_STEPS + max(0, ceil(Int, log2(step_init / h_first)))
+    # The bracket is one short step wide, so one interpolation is usually accepted at once,
+    # and `tol_D` is then the whole error of the bound (up to 3e-4 SE). Ask for 1e-2 of it,
+    # but not for less than the refits resolve.
+    tol_D = max(1e-2 * tol_D, min(tol_D, 2e-8 * abs(ll_full)))
+    lower = _profile_bisect_side(deviance_lower, θ̂_i, -h_first, cutoff;
+                                 fine_steps = _PROFILE_FINE_STEPS,
+                                 max_expand = n_expand,
+                                 max_bisect = max_bisect_eff,
+                                 tol_x = tol_x, tol_D = tol_D)
+    upper = _profile_bisect_side(deviance_upper, θ̂_i,  h_first, cutoff;
+                                 fine_steps = _PROFILE_FINE_STEPS,
+                                 max_expand = n_expand,
+                                 max_bisect = max_bisect_eff,
+                                 tol_x = tol_x, tol_D = tol_D)
 
     # Raw-scale conversion for log-SD parameters (σ_eps etc.).
     _, kinds = _profile_all_term_names(fit)
@@ -579,7 +756,7 @@ end
 #
 # `tmbprofile_wrapper` here fills that namespace/surface gap: it re-walks
 # the SAME bracket-then-expand loop `_profile_bisect_side` uses (reusing its
-# helpers `_profile_wald_se` / `_profile_refit_with_fixed` verbatim), but
+# helpers `_profile_wald_se` / `_profile_refit_walk` verbatim), but
 # records every evaluated `(θ_i value, nll)` pair instead of throwing them
 # away, and returns the sorted trace alongside the reduced bound (obtained
 # by simply calling `profile_ci` — no need to duplicate the root-finding
@@ -591,10 +768,9 @@ end
 # ---------------------------------------------------------------------------
 
 # Internal: walk outward from θ̂_i on both sides, recording every evaluated
-# (θ_i, nll) pair from the constrained refits. Stops each side once the
-# deviance crosses `cutoff` (one point past the crossing) or `max_expand`
-# geometric expansions are exhausted — the same stopping rule
-# `_profile_bisect_side` uses for its OWN (discarded) trace.
+# (θ_i, nll) pair from the constrained refits. Each side ends one point past the
+# bound that `profile_ci` found; without a bound it ends once the deviance crosses
+# `cutoff` or `max_expand` geometric expansions are exhausted.
 function _tmbprofile_curve(fit::GllvmFit, param_index::Integer;
                            level::Real = 0.95,
                            grid_extent::Real = 5,
@@ -621,42 +797,19 @@ function _tmbprofile_curve(fit::GllvmFit, param_index::Integer;
 
     θ̂_i = float(θ̂[param_index])
     ll_full = fit.logLik
+    warned_better = Ref(false)
     cutoff = quantile(Chisq(1), level)
 
     se_i = _profile_wald_se(fit, param_index, y, X, Σ_phy)
     if isnan(se_i) || se_i ≤ 0
         se_i = max(abs(θ̂_i) / 2, 0.1)
     end
-    step_init = max(min(sqrt(cutoff), grid_extent) * se_i, 1e-3)
+    step_init = _profile_step_init(cutoff, grid_extent, se_i)
+    refit_x_tol = min(1e-6, 1e-2 * _profile_tolerances(cutoff, step_init)[1])
 
     theta = Float64[θ̂_i]
     nll   = Float64[-ll_full]
     θ_red0 = vcat(θ̂[1:(param_index - 1)], θ̂[(param_index + 1):N])
-
-    for sgn in (-1.0, 1.0)
-        x_in = θ̂_i
-        abs_step = step_init
-        warm = θ_red0
-        for _ in 1:max_expand
-            x_out = x_in + sgn * abs_step
-            ll_c, ok, warm_new = _profile_refit_with_fixed(
-                fit, param_index, x_out, y, X, Σ_phy;
-                θ_red_warm = warm, g_tol = profile_g_tol,
-                iterations = profile_iterations)
-            ok || break
-            push!(theta, x_out)
-            push!(nll, -ll_c)
-            warm = warm_new
-            D = 2.0 * (ll_full - ll_c)
-            x_in = x_out
-            (isfinite(D) && D ≥ cutoff) && break
-            abs_step *= 2
-        end
-    end
-
-    perm = sortperm(theta)
-    theta_sorted = theta[perm]
-    nll_sorted   = nll[perm]
 
     bound = profile_ci(fit, param_index;
                        level = level, grid_extent = grid_extent,
@@ -664,8 +817,50 @@ function _tmbprofile_curve(fit::GllvmFit, param_index::Integer;
                        profile_iterations = profile_iterations,
                        profile_g_tol = profile_g_tol,
                        y = y, X = X, Σ_phy = Σ_phy)
+    _, kinds = _profile_all_term_names(fit)
+    to_working = kinds[param_index] === :log_sd ? log : identity
 
-    return (theta = theta_sorted, nll = nll_sorted, estimate = θ̂_i,
+    # Recorded points on each side: the Wald step, then doubling, up to the bound; then the
+    # bound itself and one point a short step past it. (Stopping at the bound matters: past
+    # it the deviance can fall below the cutoff again.) A side without a bound stops at the
+    # cutoff or after `max_expand` steps. Each point is reached by the same short walk as in
+    # `profile_ci` (refits started from the nearest solved point, steps of at most
+    # `h_walk`), so the trace stays on the sign branch the bounds are on.
+    h_walk = _PROFILE_WALK_SE * se_i
+    for (sgn, b) in ((-1.0, to_working(bound.lower)), (1.0, to_working(bound.upper)))
+        store = (c = Float64[θ̂_i], θ = Vector{Float64}[copy(θ_red0)])
+        x = θ̂_i
+        abs_step = step_init
+        k = 0
+        done = false
+        while !done && (isfinite(b) || k < max_expand)
+            k += 1
+            x += sgn * abs_step
+            abs_step *= 2
+            done = isfinite(b) && sgn * (x - b) ≥ 0
+            for c in (done ? (b, b + sgn * h_walk) : (x,))
+                ll_c, ok, _ = _profile_refit_walk(
+                    fit, param_index, c, store, h_walk, y, X, Σ_phy;
+                    x_tol = refit_x_tol, g_tol = profile_g_tol,
+                    iterations = profile_iterations)
+                ok || (done = true; break)
+                push!(theta, c)
+                push!(nll, -ll_c)
+                D = _profile_deviance(ll_full, ll_c, "profile curve", warned_better)
+                isfinite(b) || (done = isfinite(D) && D ≥ cutoff)
+            end
+        end
+    end
+
+    perm = sortperm(theta)
+    theta_sorted = theta[perm]
+    nll_sorted   = nll[perm]
+
+    # `estimate` is on the same scale as `lower`/`upper` (card Q-E3): profile_ci
+    # back-transforms `:log_sd` bounds with exp, so the estimate is too.
+    estimate = kinds[param_index] === :log_sd ? exp(θ̂_i) : θ̂_i
+
+    return (theta = theta_sorted, nll = nll_sorted, estimate = estimate,
             lower = bound.lower, upper = bound.upper, method = bound.method)
 end
 
@@ -684,12 +879,16 @@ comment block above this method for the derivation).
 
 Returns a NamedTuple:
   - `theta::Vector{Float64}` — evaluated `θ_i` values, sorted ascending
-    (including `θ̂_i` itself, whose `nll` equals `-fit.logLik`)
+    (including `θ̂_i` itself, whose `nll` equals `-fit.logLik`): on each
+    side the Wald step and its doublings up to the bound, the bound, and one
+    point just past it. The spacing is wide, so a small second dip of the
+    profile between two points does not show
   - `nll::Vector{Float64}` — negative log-likelihood at each constrained
     refit, in the same order as `theta`
-  - `estimate::Float64` — `θ̂_i` (the packed value at `param_index`, on the
-    WORKING scale — no `exp` back-transform, unlike `profile_ci`'s `lower`/
-    `upper`, since a raw NLL curve is inherently on the working scale)
+  - `estimate::Float64` — `θ̂_i` on the same scale as `lower` and `upper`:
+    `exp(θ̂_i)` for `:log_sd` terms (e.g. `"sigma_eps"`), the packed value
+    otherwise. `theta` stays on the working scale, so for a `:log_sd` term
+    `log(estimate)` is the point of `theta` at the optimum
   - `lower`, `upper`, `method` — identical to `profile_ci(fit, param_index;
     kwargs...)`, i.e. already back-transformed for `:log_sd` terms
 
@@ -712,6 +911,12 @@ function tmbprofile_wrapper(fit::GllvmFit, param_index::Integer;
         "tmbprofile_wrapper for fit_gaussian_gllvm(...; X_lv=...) is not admitted in the C1 predictor-informed latent-score path"))
     y === nothing && throw(ArgumentError(
         "tmbprofile_wrapper requires the data matrix `y` (the same matrix passed to fit_gaussian_gllvm)"))
+    0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    # A fit that estimated an intercept design without a caller `X` (`fit_gllvm(Y;
+    # family = Normal(), K)`) needs that design in every refit of the trace, as
+    # `profile_ci` supplies it for the bounds. Without it each refit threw and was
+    # swallowed, and the trace came back as the single point θ̂.
+    X = _confint_mean_X(fit, X, size(y, 2), "tmbprofile_wrapper")
     return _tmbprofile_curve(fit, param_index;
                              level = level, grid_extent = grid_extent,
                              max_expand = max_expand, max_bisect = max_bisect,
@@ -761,9 +966,27 @@ function profile_curve_targets(fit::GllvmFit, targets::Union{Nothing, AbstractVe
                          kwargs...)
     terms, _ = _profile_all_term_names(fit)
     targs = targets === nothing ? collect(1:length(terms)) : targets
-    out = Dict{String, NamedTuple}()
+    # Resolve every target before any curve is run: an integer outside
+    # 1:length(terms) used to index `terms` directly (BoundsError), and only after
+    # the curves of the targets before it had been computed. An unknown name throws
+    # in `_profile_parm_index`.
+    names = String[]
     for t in targs
-        name = t isa Integer ? terms[Int(t)] : String(t)
+        if t isa Integer
+            1 ≤ t ≤ length(terms) || throw(ArgumentError(
+                "profile_curve_targets: target index $t out of range 1:$(length(terms))"))
+            push!(names, terms[Int(t)])
+        elseif t isa Union{AbstractString, Symbol}
+            _profile_parm_index(fit, String(t))
+            push!(names, String(t))
+        else
+            throw(ArgumentError(
+                "profile_curve_targets: a target must be an integer index or a term " *
+                "name (String or Symbol); got $(repr(t)) ($(typeof(t)))"))
+        end
+    end
+    out = Dict{String, NamedTuple}()
+    for (t, name) in zip(targs, names)
         out[name] = tmbprofile_wrapper(fit, t; kwargs...)
     end
     return out

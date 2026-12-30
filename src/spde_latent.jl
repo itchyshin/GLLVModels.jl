@@ -78,11 +78,34 @@ function _spde_latent_hessian(Q::AbstractMatrix, A::AbstractMatrix,
     return hvcat(ntuple(_ -> K, K), blocks...)
 end
 
+# The joint-Laplace kernel reads `Ntr[t, s]` under `@inbounds` and broadcasts `β`, `Λ` and
+# the Fisher weights against `Y`, so a wrong shape was read past the end of the array (a `p × 1`
+# trial-count matrix), silently broadcast to a different model (a length-1 `β`), or stopped
+# with an unclear error (a one-row projector). Refuse every shape that is not the one the
+# model defines.
+function _spde_latent_check_shapes(caller::AbstractString, Y::AbstractMatrix,
+        Ntr::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
+        A::AbstractMatrix, Q::AbstractMatrix)
+    p, M = size(Y)
+    size(Ntr) == (p, M) || throw(DimensionMismatch(
+        "$caller: the trial-count matrix N must be the size of Y ($p × $M); got $(size(Ntr))"))
+    size(Λ, 1) == p || throw(DimensionMismatch(
+        "$caller: the loading matrix Λ must have one row per row of Y ($p); got $(size(Λ))"))
+    length(β) == p || throw(DimensionMismatch(
+        "$caller: the intercept β must have one entry per row of Y ($p); got length $(length(β))"))
+    size(A, 1) == M || throw(DimensionMismatch(
+        "$caller: the projector A must have one row per column of Y ($M sites); got $(size(A))"))
+    Nn = size(A, 2)
+    size(Q) == (Nn, Nn) || throw(DimensionMismatch(
+        "$caller: the precision Q must be $Nn × $Nn, one row per mesh node (column of A); got $(size(Q))"))
+    return nothing
+end
+
 # Penalised log-likelihood φ(U) = ℓ_data(U) − ½ Σ_k u_kᵀ Q u_k that the mode search ascends.
 function _spde_latent_phi(family, Y::AbstractMatrix, Ntr::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, link::Link,
         A::AbstractMatrix, Qs::AbstractMatrix, U::AbstractMatrix)
-    η = _clamp_eta.(β .+ Λ * (A * U)')
+    η = _clamp_eta.(Ref(link), β .+ Λ * (A * U)')
     μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     ℓ = 0.0
     @inbounds for s in axes(Y, 2), t in axes(Y, 1)
@@ -114,7 +137,7 @@ function _spde_latent_mode(family, Y::AbstractMatrix, Ntr::AbstractMatrix,
     # Fisher-scoring Newton on φ(U) = ℓ_data(U) − ½ Σ_k u_kᵀ Q u_k.
     for _ in 1:maxiter
         Z  = A * U                                   # M×K site scores
-        η  = _clamp_eta.(β .+ Λ * Z')                # p×M
+        η  = _clamp_eta.(Ref(link), β .+ Λ * Z')                # p×M
         μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         S  = _glm_score.(Ref(family), μ, Ntr, me, Y) # p×M score wrt η
@@ -186,6 +209,7 @@ function spde_latent_marginal_loglik(family, Y::AbstractMatrix, Ntr::AbstractMat
         "hessian must be :fisher or :observed; got :$hessian"))
     p, M = size(Y)
     K = size(Λ, 2)
+    _spde_latent_check_shapes("spde_latent_marginal_loglik", Y, Ntr, Λ, β, A, Q)
 
     Qs = sparse(Q)
     local cholQ
@@ -202,7 +226,7 @@ function spde_latent_marginal_loglik(family, Y::AbstractMatrix, Ntr::AbstractMat
 
     # Evaluate the Laplace marginal at the mode Û.
     Z  = A * U
-    η  = _clamp_eta.(β .+ Λ * Z')
+    η  = _clamp_eta.(Ref(link), β .+ Λ * Z')
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     # Log-det curvature. This kernel builds its own Hessian and logdet, so the
@@ -295,7 +319,7 @@ end
 """
     fit_spde_latent_gllvm(Y, nodes, tris, locs; family=Poisson(), K=1,
                           link=default_link(family), α=2, N=nothing,
-                          κ_init=1.0, τ_init=1.0,
+                          κ_init=nothing, τ_init=nothing,
                           g_tol=1e-5, iterations=300,
                           newton_maxiter=50, newton_tol=1e-9) -> SPDELatentFit
 
@@ -305,32 +329,61 @@ sites) observed at the M rows of `locs`, over the triangular mesh (`nodes`,
 `tris`). The FEM matrices and the projector `A` are built once; each evaluation
 rebuilds the sparse precision `Q = spde_precision(Cdiag, G, exp(logκ), exp(logτ); α)`.
 
-The parameter vector is `θ = [β; pack_lambda(Λ); log κ; log τ; <log-dispersion>]`,
-where the trailing dispersion block is empty for the no-dispersion families
-(Poisson, Bernoulli/Binomial) and a single `log σ²` (Gaussian) or `log r` (negative
-binomial) otherwise — jointly estimated. Supply trial counts `N` (p×M) for
-Binomial. Warm start: empirical link-scale intercepts + an SVD loadings init;
-`κ`, `τ` from `κ_init`, `τ_init`; a family-appropriate dispersion init.
+The parameter vector is `θ = [β; pack_lambda(Λ); log κ; log τ; <log-dispersion>]`.
+The trailing dispersion block has length 0 for families with no free nuisance
+(Poisson, Bernoulli/Binomial, Gamma, Beta, and the other Laplace families
+admitted here): the shape or precision carried by the `family` argument is
+**fixed for the fit** (unlike `fit_gllvm`, which estimates Gamma shape and Beta
+precision). Only `Normal` (one shared `log σ²`) and `NegativeBinomial` (one
+shared `log r`) append a jointly estimated dispersion scalar. Supply trial
+counts `N` (p×M) for Binomial. Warm start: empirical link-scale intercepts + an
+SVD loadings init;
+`κ`, `τ` from `κ_init`, `τ_init`; a family-appropriate dispersion init. When not
+given, `κ` starts at `1 / extent` and `τ` at `extent^(α - 1)`, where `extent` is the
+largest side of the box around the mesh nodes and `locs`, so the fit does not depend on
+the unit of the coordinates.
 """
 function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; mask = nothing,
         family = Poisson(), K::Integer = 1,
         link::Link = default_link(family), α::Integer = 2,
-        N = nothing, κ_init::Real = 1.0, τ_init::Real = 1.0,
+        N = nothing, κ_init::Union{Nothing,Real} = nothing,
+        τ_init::Union{Nothing,Real} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 300,
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_spde_latent_gllvm", mask, Y)
     p, M = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_spde_latent_gllvm")
+    # K = 0 leaves no spatial field: the Hessian assembly had nothing to build and the
+    # call stopped with a raw MethodError.
+    K ≥ 1 || throw(ArgumentError(
+        "fit_spde_latent_gllvm: K must be at least 1 (the number of spatial latent fields); got K = $K"))
+    _spde_check_start_scale("fit_spde_latent_gllvm", "κ_init", κ_init)
+    _spde_check_start_scale("fit_spde_latent_gllvm", "τ_init", τ_init)
     rr = rr_theta_len(p, K)
 
     Cdiag, G = spde_fem(nodes, tris)
     A = spde_projector(nodes, tris, locs)
+    _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, τ_init, "fit_spde_latent_gllvm")
+    κ0, τ0 = _spde_default_start(nodes, locs, α, κ_init, τ_init)
+    # `N` is indexed as `N[t, s]` below: a scalar, a vector or a `p × 1` matrix stopped with a
+    # raw BoundsError from the warm start (and was read out of bounds by the kernel).
+    (N === nothing || N isa AbstractMatrix) || throw(ArgumentError(
+        "fit_spde_latent_gllvm: N must be a $p × $M matrix of trial counts, the size of Y; " *
+        "got a $(typeof(N))"))
+    (N === nothing || size(N) == (p, M)) || throw(DimensionMismatch(
+        "fit_spde_latent_gllvm: the trial-count matrix N must be the size of Y ($p × $M); got $(size(N))"))
+    size(locs, 1) == M || throw(DimensionMismatch(
+        "fit_spde_latent_gllvm: locs must have one row per column of Y ($M sites); got $(size(locs, 1))"))
     Ntr = N === nothing ? ones(eltype(Y), p, M) : N
+    _refuse_identity_link("fit_spde_latent_gllvm", family, link)
     _check_family_response_support_normal(family, Y, nothing;
         caller = "fit_spde_latent_gllvm", N = Ntr)
 
     # Warm start: empirical link-scale intercepts + SVD loadings (PPCA-like).
     Zemp = [linkfun(link, _ws_mean(family, Y[t, s], Ntr[t, s])) for t in 1:p, s in 1:M]
+    _spde_finite_start!(Zemp)
     β0 = vec(sum(Zemp; dims = 2)) ./ M
     Zc = Zemp .- β0
     F = svd(Zc)
@@ -342,7 +395,7 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
 
     nd = _spde_disp_len(family)
     dbase = p + rr + 2                                # index of the last (logτ) slot
-    θ0 = vcat(β0, pack_lambda(Λ0), log(float(κ_init)), log(float(τ_init)),
+    θ0 = vcat(β0, pack_lambda(Λ0), log(κ0), log(τ0),
               _spde_disp_init(family, Y))
 
     function negll(θ)
@@ -375,8 +428,33 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
     τ̂ = exp(θ̂[p + rr + 2])
     disp = _spde_disp_value(family, θ̂[(dbase + 1):(dbase + nd)])
 
-    return SPDELatentFit(β̂, Λ̂, κ̂, τ̂, disp, link, family, _spde_fit_verdict(res, θ0)...,
+    return SPDELatentFit(β̂, Λ̂, κ̂, τ̂, disp, link, family,
+                         _spde_kappa_ridge_verdict(res, θ0, κ̂, nodes, tris, "fit_spde_latent_gllvm")...,
                          nodes, tris, Matrix{Float64}(Ntr), Int(α))
+end
+
+# A family without its own `_ws_mean` method starts at the raw response, so a response on
+# the boundary of the link (a zero count or amount under the log link: NB1, generalised
+# Poisson, Tweedie, censored Poisson) started at -Inf. The intercept start was then -Inf,
+# the centred matrix NaN, and the call stopped inside the SVD with "invalid argument #4 to
+# LAPACK call". Such a cell now starts at the smallest (for -Inf or NaN) or largest (for
+# +Inf) finite link-scale value of its trait, or at 0 when the trait has none. A cell that
+# was finite is not touched, so every fit that ran before starts exactly where it did.
+function _spde_finite_start!(Z::AbstractMatrix)
+    for t in axes(Z, 1)
+        row = view(Z, t, :)
+        all(isfinite, row) && continue
+        lo, hi = Inf, -Inf
+        for z in row
+            isfinite(z) || continue
+            lo = min(lo, z); hi = max(hi, z)
+        end
+        isfinite(lo) || (lo = 0.0; hi = 0.0)
+        for s in eachindex(row)
+            isfinite(row[s]) || (row[s] = row[s] == Inf ? hi : lo)
+        end
+    end
+    return Z
 end
 
 # Domain-safe empirical mean for the link-scale warm start.

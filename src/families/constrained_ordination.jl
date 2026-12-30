@@ -123,6 +123,7 @@ applies the canonical [`rotation`](@ref) of `Λ`.
 function getLV(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::AbstractMatrix{<:Real};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
     p, n = size(Y)
+    _check_postfit_response(fit.family, Y, N, "getLV(::ConstrainedOrdinationFit)")
     Nm = N === nothing ? fill(1, p, n) : N
     U, _ = _constrained_residual_modes(fit, Y, X, Nm)
     Zt = (fit.B' * X')' .+ permutedims(U)        # n×K full latent score z_s = B'x_s + u_s
@@ -135,17 +136,20 @@ end
 `:link` = the linear predictor `η = β + (Λ B' x_s) + Λ û_s`, reconstructed from the
 unrotated residual modes `û` (so `η = β + O + Λ U`); `:response` (= `:mean`) = the
 mean `μ = linkinv(link, η)`.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::AbstractMatrix{<:Real};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)
     type in (:response, :mean, :link) ||
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
     p, n = size(Y)
+    _check_postfit_response(fit.family, Y, N, "predict(::ConstrainedOrdinationFit)")
     Nm = N === nothing ? fill(1, p, n) : N
     U, O = _constrained_residual_modes(fit, Y, X, Nm)
     η = fit.β .+ O .+ fit.Λ * U
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in
@@ -188,6 +192,10 @@ dispersion, where present, is jointly estimated). `X` is the `n×q` site-covaria
 matrix (row `s` is `x_s'`); `Y` is `p × n`; `N` supplies Binomial trial counts
 (default all-ones). Finite-difference gradient.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 # Poisson community constrained by two site covariates onto K = 2 axes:
 fit = fit_constrained_gllvm(Y; family = Poisson(), X = X, K = 2)
@@ -202,6 +210,8 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_constrained_gllvm", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_constrained_gllvm")
     size(X, 1) == n ||
         throw(DimensionMismatch("X must be (n, q) = ($n, q) with one row per site; got $(size(X))"))
     q = size(X, 2)
@@ -210,6 +220,7 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
+    _refuse_identity_link("fit_constrained_gllvm", family, link)
     _check_family_response_support(family, Y, nothing; caller = "fit_constrained_gllvm", N = N)
 
     # Warm start: link-scale row means for β, SVD loadings, zero RRR coefficients —
@@ -224,6 +235,8 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
     B0 = zeros(q, K)
+    # Search on the centred and scaled design (see `_standardise_site_design`).
+    X_std, x_centre, x_scale = _standardise_site_design(X)
 
     θ0 = has_disp ? vcat(β0, pack_lambda(Λ0), vec(B0), log(_cov_disp_init(family))) :
                     vcat(β0, pack_lambda(Λ0), vec(B0))
@@ -233,13 +246,14 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
         Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K)
         B = reshape(θ[(p + rr + 1):(p + rr + qK)], q, K)
         disp = has_disp ? exp(θ[p + rr + qK + 1]) : NaN
-        O = _build_offset_constrained(Λ, B, X)
+        O = _build_offset_constrained(Λ, B, X_std)
         v = try
             # Inside the `try`: exp(log-dispersion) can underflow to 0.0 (see fit_gllvm_cov).
             fam = _cov_family(family, disp)
             -_marginal_loglik_offset(fam, Y, Nm, Λ, β, O, lk;
                                      maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -248,9 +262,12 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    B̂ = reshape(θ̂[(p + rr + 1):(p + rr + qK)], q, K)
+    # Back to the scale of `X` as supplied.
+    B̂ = reshape(θ̂[(p + rr + 1):(p + rr + qK)], q, K) ./ x_scale
+    β̂ = θ̂[1:p] .- Λ̂ * (B̂' * x_centre)
     disp̂ = has_disp ? exp(θ̂[p + rr + qK + 1]) : NaN
-    return ConstrainedOrdinationFit(family, β̂, Λ̂, B̂, disp̂, lk, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_constrained_gllvm")
+    return ConstrainedOrdinationFit(family, β̂, Λ̂, B̂, disp̂, lk, ll, conv, iters)
 end

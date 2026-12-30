@@ -93,11 +93,14 @@ const _SPIDER1022 = [
     grp = collect(1:12)
     g1 = fit_nb_gllvm_grouped(_SPIDER1022; K = 2, group = grp)
     g5 = fit_nb_gllvm_grouped(_SPIDER1022; K = 2, group = grp, n_init = 5)
-    # The default start reports converged = true at a local optimum 0.64 below the best
-    # of 5 starts, which is gllvmTMB's optimum (-705.786785, nbinom2 with per-species dispersion).
+    # The default (n_init = 1) runs two routes from its start (`routes = :both`, #784) and now
+    # reaches gllvmTMB's optimum directly (-705.786785, nbinom2 with per-species dispersion);
+    # the single L-BFGS route used to stop at a local optimum 0.64 below it. n_init = 5 must
+    # preserve that optimum.
     @test g1.converged && g5.converged
-    @test g5.loglik > g1.loglik + 0.3
+    @test g1.loglik ≈ -705.786785 atol = 1e-3
     @test g5.loglik ≈ -705.786785 atol = 1e-3
+    @test g5.loglik >= g1.loglik - 1e-4
     @test fit_gllvm(_SPIDER1022; family = NegativeBinomial(), K = 2, disp_group = grp,
                     n_init = 5).loglik == g5.loglik
 end

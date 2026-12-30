@@ -242,7 +242,7 @@ function _bsig_setup(fit::GllvmFit, n_boot::Int, y, n_sites, X, _refit; sufficie
     μ̂ = Xm === nothing ? zeros(Float64, p, n) : _derived_mean_from_X(fit, Xm)
     A = _derived_site_cov(fit)
     L_site = cholesky(Symmetric((A + A') ./ 2)).L
-    refit_fn = _refit === nothing ? fit_gaussian_gllvm : _refit
+    refit_fn = _refit === nothing ? _gaussian_bootstrap_refit : _refit
     simulate = function (rng)
         Ys = Vector{Matrix{Float64}}(undef, n_boot)
         for b in 1:n_boot
@@ -269,9 +269,13 @@ function _bsig_setup(fit::GllvmFit, n_boot::Int, y, n_sites, X, _refit; sufficie
     # (`gaussian_profile_nll(...; suff)`); the reported logLik is still the stock form. Same function to
     # rounding, but L-BFGS then follows a rounding-level different path, so draws move by about 1e-6.
     suff_opts = (_refit === nothing && sufficient_stat) ? (_sufficient_stat = true,) : NamedTuple()
+    # Coefficients the fit held at zero stay fixed in every refit, as in `bootstrap_ci`. Without
+    # the mask each refit estimated them freely, so the draws came from a different model.
+    β_fixed = _pars_fixed_mask(fit.pars, :β_fixed, q)
+    fixed_opts = any(β_fixed) ? (β_fixed = β_fixed,) : NamedTuple()
     refit = Y -> refit_fn(Y; K = m.K, K_W = m.K_W, has_diag = m.has_diag,
                           K_phy = m.K_phy, has_phy_unique = m.has_phy_unique,
-                          Σ_phy = nothing, X = Xm, refit_opts..., suff_opts...)
+                          Σ_phy = nothing, X = Xm, refit_opts..., suff_opts..., fixed_opts...)
     return simulate, refit
 end
 
@@ -304,7 +308,8 @@ function _bsig_setup(fit::TwoLevelFit, n_boot::Int, individual, center::Bool, _r
         end
         return Ys
     end
-    refit = Y -> refit_fn(Y, individual; K_B = K_B, K_W = K_W, center = center)
+    pins = _twolevel_refit_pins(fit)          # a constrained fit is refitted with its pins
+    refit = Y -> refit_fn(Y, individual; K_B = K_B, K_W = K_W, center = center, pins...)
     return simulate, refit
 end
 
@@ -421,10 +426,12 @@ function _bsig_setup(fit::JointPhyloGroupedGaussianFit, n_boot::Int, _refit)
     refit_fn = _refit === nothing ? fit_joint_phylo_grouped_gaussian : _refit
     labels = _bsig_jpg_group_labels(fit)
     simulate = rng -> _bsig_jpg_simulate_batch(rng, fit, n_boot)
+    # The default per-trait layout adds no keyword; a :shared fit refits with its own residual layout.
+    mode_kw = fit.residual_mode === :trait ? (;) : (; residual_mode = fit.residual_mode)
     refit = Y -> Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
         refit_fn(Y, fit.phy; rank = fit.rank, phylo_mode = fit.phylo_mode, terms = fit.terms,
                  species_id = fit.species_id, X = fit.mean_design,
-                 coefficient_names = fit.coefficient_names, labels...)
+                 coefficient_names = fit.coefficient_names, labels..., mode_kw...)
     end
     return simulate, refit
 end
@@ -658,7 +665,7 @@ comparison with an R run exists and NO R parity is claimed; `link_residual` and 
 
 # Other behaviour worth knowing
 
-- `X` is the p x n_sites x q design array used at fit time (a 2-d matrix is refused) and
+- `X` is the p x `n_sites` x q design array used at fit time (a 2-d matrix is refused) and
   must agree with `n_sites` when both are given. For a fit from
   `fit_gllvm(Y; family = Normal(), K)` (trait intercepts) no `X` is needed, but `n_sites`
   (or `y`) still is. `y` must be p x n; only `size(y, 2)` is read, its values are ignored.
@@ -688,7 +695,7 @@ comparison with an R run exists and NO R parity is claimed; `link_residual` and 
   never a user `_refit`): refit with the sufficient-statistic form of the same profile likelihood
   (10 to 13x faster measured on the fixtures). It is the same function to rounding, but L-BFGS then takes a
   rounding-level different path, so draws move: typically about 2e-6, up to 3e-5 for Heywood-boundary
-  replicates and up to about 4e-4 for flat-ridge ones (bounds at n_boot = 999 within 8.1e-6). It is therefore
+  replicates and up to about 4e-4 for flat-ridge ones (bounds at `n_boot` = 999 within 8.1e-6). It is therefore
   opt-in: the default reproduces the stock path. Not run for `K_W > 0` refit grids; phylo paths untouched.
 - Entries whose point estimate is itself non-finite (for example a zero-variance trait) are
   not counted in the attrition warning.

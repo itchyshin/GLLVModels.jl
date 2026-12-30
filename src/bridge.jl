@@ -63,7 +63,11 @@
 #   ci_method      :: String          — the method actually run
 #   ci_level       :: Float64         — nominal coverage (default 0.95)
 #   ci_param_names :: Vector{String}  — term names (engine-native ordering)
-#   ci_estimate    :: Vector{Float64} — point estimates (raw scale for dispersions)
+#   ci_estimate    :: Vector{Float64} — point estimates (raw scale for dispersions).
+#        For loading terms, these are the **engine-native** lower-triangular Λ packed
+#        for the objective; they need not match `loadings`, which is a post-fit
+#        rotation for presentation (LL' agrees to machine precision). Line up Wald rows
+#        with `ci_estimate`, not with `loadings`; see pitfalls.md.
 #   ci_lower       :: Vector{Float64} — lower CI bounds
 #   ci_upper       :: Vector{Float64} — upper CI bounds
 #   ci_note        :: String          — caveats (empty unless CIs were skipped or every bound is NaN)
@@ -89,10 +93,9 @@
 # Confidence intervals (Wald / profile / bootstrap) route
 # through `options["ci_method"]` for scalar-CI one-part families (Gaussian,
 # Poisson, Binomial) and grouped-dispersion NB2/NB1/Beta/Gamma rows. NB2, NB1,
-# and Beta default to per-trait grouped
-# dispersion for R-twin parity. Gamma uses the same grouped engine with one
-# shared group, matching current native gllvmTMB's scalar-CV Gamma oracle until
-# a native per-trait Gamma expansion lands. Ordinal/ordinal_probit default to
+# Beta, and Gamma default to per-trait grouped
+# dispersion for R-twin parity (the Gamma predictor-informed X_lv route still
+# fits one shared shape). Ordinal/ordinal_probit default to
 # per-trait cutpoints (no-X and complete-response fixed-effect-X); these
 # cutpoint routes currently reject CI routing loudly until matching CI engines
 # land. Mixed-family and REML paths skip-with-note since their fits have no
@@ -120,6 +123,56 @@ function _bridge_get(options, key::AbstractString, default)
         return default
     end
     return default
+end
+
+# `options` must be a dictionary (or absent). `_bridge_get` returns the default for any
+# other container, which would silently drop every option the caller supplied.
+function _bridge_check_options_container(options)
+    (options === nothing || options isa AbstractDict) || throw(ArgumentError(
+        "bridge_fit: options must be a Dict (or nothing); got $(typeof(options)), " *
+        "whose entries would all be ignored"))
+    return nothing
+end
+
+# The univariate phylo-precision diagnostic hook reads only `y`, `phylo` and `family`.
+# Reject every other argument it would otherwise drop (the multivariate branch already
+# rejects the same set).
+function _bridge_reject_ignored_phylo_diagnostic(; d, X, X_lv, mask, N, trait_names,
+                                                 unit_names, options)
+    d == 1 || throw(ArgumentError(
+        "bridge_fit: the phylo precision diagnostic hook is univariate and ignores " *
+        "d (got d = $d); use phylo_model = \"multivariate\" for d != 1"))
+    for (nm, val) in (("X", X), ("X_lv", X_lv), ("mask", mask), ("N", N),
+                      ("trait_names", trait_names), ("unit_names", unit_names))
+        val === nothing || throw(ArgumentError(
+            "bridge_fit: the phylo precision diagnostic hook does not use $nm; " *
+            "it would be silently ignored"))
+    end
+    ci = lowercase(String(_bridge_get(options, "ci_method", "none")))
+    ci == "none" || throw(ArgumentError(
+        "bridge_fit: the phylo precision diagnostic hook does not compute " *
+        "confidence intervals (ci_method = \"$ci\" would be ignored)"))
+    _bridge_truthy(_bridge_get(options, "reml", false)) && throw(ArgumentError(
+        "bridge_fit: the phylo precision diagnostic hook does not use option " *
+        "\"reml\"; it would be silently ignored"))
+    for key in ("coef_fixed", "xcoef_fixed", "beta_fixed", "gamma_fixed")
+        _bridge_get(options, key, nothing) === nothing || throw(ArgumentError(
+            "bridge_fit: the phylo precision diagnostic hook does not use option " *
+            "\"$key\"; it would be silently ignored"))
+    end
+    return nothing
+end
+
+# `reml` is read only by the plain Gaussian no-X, no-X_lv route. Elsewhere it would be
+# dropped and an ML fit returned, so reject it.
+function _bridge_check_reml_route(options, family, X, X_lv, sources)
+    _bridge_truthy(_bridge_get(options, "reml", false)) || return nothing
+    ok = !(family isa AbstractVector) && X === nothing && X_lv === nothing &&
+         sources === nothing && _bridge_family_key(String(family)) == "gaussian"
+    ok || throw(ArgumentError(
+        "bridge_fit: reml = true is supported only for the one-part gaussian family " *
+        "without X, X_lv or sources; it would be silently ignored on this route"))
+    return nothing
 end
 
 # Truthy coercion for bridge option flags coming from R/JuliaCall, where a logical
@@ -286,6 +339,20 @@ function _bridge_gradient_max_gaussian(fit::GllvmFit, Y, X, Σ_phy)
     end
 end
 
+# Gradient of a rebuilt packed objective at `θ`. Several `_family_ci` adapters (NB1,
+# beta-binomial, ZIP, ZINB, ZIB and their covariate forms) wrap a Laplace kernel that
+# does not accept ForwardDiff Duals and catch their own failure, returning the constant
+# `1e12`. ForwardDiff then differentiates a constant and returns exact zeros, which the
+# payload used to report as `gradient_max = 0.0`. An all-zero ForwardDiff result is
+# therefore not trusted: the gradient is retaken by central differences on the Float64
+# objective (`2 * length(θ)` evaluations). A failed stencil point gives NaN there, so an
+# objective that fails at `θ` itself is reported as NaN, as before.
+function _bridge_objective_gradient(nll, θ::AbstractVector)
+    g = ForwardDiff.gradient(nll, θ)
+    any(!iszero, g) && return g
+    return _grouped_fd_gradient(nll, Vector{Float64}(θ))
+end
+
 # Non-Gaussian (Laplace) family path: reuse the `_family_ci` per-family adapter
 # (src/confint_family.jl) for the fit's own (θ, nll). Families with no adapter
 # there (lognormal, truncated_poisson, ordinal per-trait +/- X, mixed-family)
@@ -294,9 +361,10 @@ end
 function _bridge_gradient_max_family(fit, Y; kwargs...)
     try
         ci = _family_ci(fit, Y; kwargs...)
-        # An adapter's exact gradient (#552) when it has one; else ForwardDiff.
+        # An adapter's exact gradient (#552) when it has one; else ForwardDiff, or
+        # central differences where the rebuilt objective is not Dual-safe.
         g = ci.grad === nothing ? nothing : ci.grad(ci.θ)
-        g === nothing && (g = ForwardDiff.gradient(ci.nll, ci.θ))
+        g === nothing && (g = _bridge_objective_gradient(ci.nll, ci.θ))
         return all(isfinite, g) ? maximum(abs, g) : NaN
     catch e
         e isa InterruptException && rethrow()
@@ -345,7 +413,12 @@ function _bridge_ci_nboot(options)
     end
     return Int(raw)
 end
-_bridge_ci_seed(options)  = Int(_bridge_get(options, "ci_seed", 0))
+function _bridge_ci_seed(options)
+    raw = _bridge_get(options, "ci_seed", 0)
+    (raw isa Real && isfinite(raw) && isinteger(raw)) || throw(ArgumentError(
+        "bridge_fit: ci_seed must be an integer (got $(repr(raw)))"))
+    return Int(raw)
+end
 
 # Empty CI payload (the "none" default and the skip-with-note cases).
 function _bridge_ci_payload(method::AbstractString, level::Real, note::AbstractString)
@@ -418,9 +491,9 @@ end
 # Gaussian fit (GllvmFit): the three native engines have distinct signatures, so
 # normalise each to a (term, estimate, lower, upper) table.
 #   - wald      → confint(fit; y, level)
-#   - profile   → loop profile_ci(fit, i; y, level) over the packed params,
-#                 borrowing the Wald estimate vector for ci_estimate (raw scale,
-#                 term-aligned by construction).
+#   - profile   → loop profile_ci(fit, i; y, level) over the packed params;
+#                 ci_estimate is the packed estimate on the raw scale, in the same
+#                 order (as `confint(...; method = :profile)` reports it).
 #   - bootstrap → bootstrap_ci(fit; y, n_boot, level, seed)
 # A GllvmFit with an empty packed vector (e.g. the REML synthetic fit) has no
 # observed-information / profile substrate — skip with a note rather than fake.
@@ -440,7 +513,10 @@ function _bridge_compute_ci_gaussian(fit::GllvmFit, ydata, method::AbstractStrin
         ci = bootstrap_ci(fit; y = ydata, n_boot = nboot, level = level, seed = seed, X = X)
         return _bridge_ci_from_native("bootstrap", level, ci)
     else  # profile
-        wald = confint(fit; y = ydata, level = level, X = X)  # term names + estimates
+        # Names and estimates come from the packed layout, not from a Wald table: `confint`
+        # refuses Wald intervals on a non-converged fit, and a profile needs none.
+        terms, kinds = _confint_all_term_names(fit)
+        est = Float64[k === :log_sd ? exp(θ) : θ for (k, θ) in zip(kinds, fit.pars.θ_packed)]
         lo = Float64[]; hi = Float64[]
         for i in 1:length(fit.pars.θ_packed)
             pc = profile_ci(fit, i; y = ydata, level = level, X = X)
@@ -449,8 +525,8 @@ function _bridge_compute_ci_gaussian(fit::GllvmFit, ydata, method::AbstractStrin
         return (
             ci_method      = "profile",
             ci_level       = Float64(level),
-            ci_param_names = Vector{String}(wald.term),
-            ci_estimate    = Vector{Float64}(wald.estimate),
+            ci_param_names = terms,
+            ci_estimate    = est,
             ci_lower       = lo,
             ci_upper       = hi,
             ci_note        = _bridge_ci_all_nan_note("profile", (lower = lo, upper = hi)),
@@ -518,7 +594,7 @@ never rounded.
 Confidence intervals are routed through `options` (all optional):
   - `"ci_method"` ∈ {`"none"` (default), `"wald"`, `"profile"`, `"bootstrap"`}.
     When not `"none"`, the returned tuple gains the `ci_*` keys documented in the
-    file header. These reuse the NATIVE confint / profile_ci / bootstrap_ci
+    file header. These reuse the NATIVE confint / `profile_ci` / `bootstrap_ci`
     engines on the fit object the bridge already produced (no CI math is
     re-implemented), so bounds are identical to the equivalent native call.
   - `"ci_level"` — nominal coverage (default `0.95`).
@@ -551,6 +627,7 @@ function bridge_fit(; y,
     (isfinite(d) && d == round(d)) || throw(ArgumentError(
         "bridge_fit: d must be an integer (got $d)"))
     d = Int(d)
+    _bridge_check_options_container(options)
     phylo_model = String(_bridge_get(options, "phylo_model", "diagnostic"))
     phylo_model in ("diagnostic", "multivariate") || throw(ArgumentError(
         "bridge_fit: phylo_model must be diagnostic or multivariate"))
@@ -565,9 +642,12 @@ function bridge_fit(; y,
             return _bridge_fit_precision_multivariate(y, phylo;
                 family=family, d=d, X=X, options=options)
         end
+        _bridge_reject_ignored_phylo_diagnostic(; d = d, X = X, X_lv = X_lv, mask = mask,
+            N = N, trait_names = trait_names, unit_names = unit_names, options = options)
         return _bridge_fit_phylo_precision(y, phylo; family = family, options = options)
     end
     family === nothing && throw(ArgumentError("bridge_fit: family is required"))
+    _bridge_check_reml_route(options, family, X, X_lv, sources)
     K = Int(d)
     K >= 0 || throw(ArgumentError("d must be a non-negative integer"))
     if sources !== nothing
@@ -654,16 +734,18 @@ const _BRIDGE_NO_CI_FAMILIES = (_BRIDGE_PERTRAIT_ORDINAL_FAMILIES..., "lognormal
                                 "truncated_poisson")
 # One-part families with no scalar-mean postfit extractor (residuals = y - mu,
 # parametric simulate): the ordinal families (no scalar response mean), plus
-# beta-binomial (no `residuals`/`simulate` method for BetaBinomialFit or its
-# grouped/grouped_cov siblings yet), plus lognormal (no extractor on
-# `LognormalFit` yet) and truncated Poisson (no extractor on
-# `TruncatedPoissonFit` yet).
+# beta-binomial (BetaBinomialFit and its grouped/grouped_cov siblings have
+# Dunn-Smyth and Pearson `residuals(fit, Y; N)` (#1979), and BetaBinomialGroupedFit has
+# `simulate` (#1542), but the bridge does not route either yet), plus lognormal (`LognormalFit`
+# has the extractors natively, but the bridge does not route them yet) and truncated Poisson
+# (`TruncatedPoissonFit` has `residuals` since #788 but no `simulate`, and this route does
+# not call it yet).
 const _BRIDGE_NO_SCALAR_POSTFIT_FAMILIES = (_BRIDGE_PERTRAIT_ORDINAL_FAMILIES...,
     "betabinomial", "lognormal", "truncated_poisson")
-# One-part families with `residuals` but NO `simulate` method on this engine: the
-# three zero-inflated fit types. They share the scalar-mean `residuals` extractor,
-# so the broader set above would advertise `postfit_simulate` for a route that
-# does not exist; this narrows that one column without changing any behaviour.
+# One-part families with `residuals` but no `simulate` ROUTE on the bridge: the
+# three zero-inflated fit types. `simulate(fit, n)` exists for them on this engine
+# (#1495, #1543), but the bridge does not route it yet, so the broader set above
+# would advertise `postfit_simulate` for a route that does not exist.
 const _BRIDGE_NO_SIMULATE_FAMILIES = ("zip", "zinb", "zib")
 
 # ZIB carries ONE shared scalar trials count `N::Int` (`struct ZIB`), not the
@@ -817,11 +899,11 @@ The `ci_no_x_*` columns report that a native route exists for complete one-part
 no-covariate fits. The `ci_mask_*` columns are narrower: no-covariate one-part
 response-mask fits whose masked likelihood can also drive Wald/profile/bootstrap
 intervals. The `ci_x_*` columns are complete-response one-part fixed-effect-X
-fits. `predictor_informed_lv` marks complete-response one-part X_lv bridge
+fits. `predictor_informed_lv` marks complete-response one-part `X_lv` bridge
 routes for Gaussian, Poisson, NB2, Beta, Gamma, and binomial
-logit/probit/cloglog. It does not imply source-specific X_lv, mixed-family X_lv,
-response-mask X_lv, or profile/bootstrap X_lv intervals; Wald B_lv CI payloads
-for admitted X_lv fits are routed by `bridge_fit` but intentionally have no
+logit/probit/cloglog. It does not imply source-specific `X_lv`, mixed-family `X_lv`,
+response-mask `X_lv`, or profile/bootstrap `X_lv` intervals; Wald `B_lv` CI payloads
+for admitted `X_lv` fits are routed by `bridge_fit` but intentionally have no
 separate capability column. None of the CI groups imply mixed-family or
 R-bridge parity coverage. Use `status` and `notes` for public claim wording.
 """
@@ -834,13 +916,13 @@ function bridge_capabilities()
     mask_ci_families = Set(_BRIDGE_MASK_CI_FAMILIES)
     no_ci_families = Set(_BRIDGE_NO_CI_FAMILIES)
     # Scalar-mean post-fit (residuals = y − μ, parametric simulate) excludes the
-    # ordinal families (no scalar response mean) and beta-binomial (no
-    # residuals/simulate extractor on this build yet). predict() IS wired for
+    # ordinal families (no scalar response mean) and beta-binomial (its `residuals`
+    # and `simulate` methods are not routed by the bridge yet). predict() IS wired for
     # ordinal via the cutpoints payload (type "prob"/"class") AND for
     # beta-binomial (the success probability μ), so it uses every one-part family.
     postfit_families = Set(filter(f -> !(f in _BRIDGE_NO_SCALAR_POSTFIT_FAMILIES), onepart))
     # `simulate` is narrower than `residuals`: the zero-inflated fit types have a
-    # residuals method but no simulate method on this engine.
+    # simulate method on this engine that the bridge does not route yet.
     simulate_families = Set(filter(f -> !(f in _BRIDGE_NO_SIMULATE_FAMILIES),
                                    collect(postfit_families)))
     predict_families = Set(onepart)
@@ -884,7 +966,7 @@ function bridge_capabilities()
                 f == "nb1" ?
                     "one-part reduced-rank bridge family; default no-X route uses per-trait grouped dispersion; no-X and masked no-X Wald/profile/bootstrap CI payloads are routed; fixed-effect-X remains a follow-up" :
                 f == "gamma" ?
-                    "one-part reduced-rank bridge family; default no-X route uses shared Gamma grouped dispersion to match current native scalar-CV Gamma; no-X, masked no-X, and complete-response fixed-effect-X Wald/profile/bootstrap CI payloads are routed; predictor-informed latent-score X_lv via the shared-shape fitter is wired for complete-response point fits; X_lv Wald B_lv CI payloads are routed; profile/bootstrap X_lv CIs remain follow-ups; per-trait Gamma is a native-expansion follow-up" :
+                    "one-part reduced-rank bridge family; default no-X route uses per-trait Gamma grouped dispersion (one shape per trait, as gllvmTMB); no-X, masked no-X, and complete-response fixed-effect-X Wald/profile/bootstrap CI payloads are routed; predictor-informed latent-score X_lv via the shared-shape fitter is wired for complete-response point fits; X_lv Wald B_lv CI payloads are routed; profile/bootstrap X_lv CIs remain follow-ups; the X_lv route keeps one shared Gamma shape" :
                 f == "betabinomial" ?
                     "one-part reduced-rank bridge family; default no-X and complete-response fixed-effect-X routes use per-trait Beta-binomial precision (disp.group) with binomial-style cbind(success, failure) trial counts N; missing-response masks are wired for the no-X route; no-X, masked no-X, and complete-response fixed-effect-X Wald/profile/bootstrap CI payloads are routed (finite-difference Hessian; no analytic OH); residuals/simulate are not wired (no scalar-mean postfit extractor yet); route support is narrower than full R-user parity" :
                 f in _BRIDGE_PERTRAIT_ORDINAL_FAMILIES ?
@@ -908,7 +990,7 @@ function bridge_capabilities()
                 f in _BRIDGE_MASK_CI_FAMILIES ?
                     "one-part reduced-rank bridge family; no-X, masked no-X, and complete-response fixed-effect-X Wald/profile/bootstrap CI payloads are routed; route support is narrower than full R-user parity" :
                 f == "gaussian" ?
-                    "one-part reduced-rank bridge family; missing-response masks are wired for the plain no-X point fit (trait means over observed cells; masked CIs, masked REML, masked X and masked X_lv remain follow-ups); a known offset is wired for the no-X and fixed-effect-X point fits (offset with CIs, REML or X_lv remains a follow-up); fixed-effect-X and predictor-informed latent-score X_lv routes are wired for complete-response point fits; X_lv Wald B_lv CI payloads are routed; profile/bootstrap X_lv CIs, mixed-family X_lv, and source-specific X_lv remain follow-ups; route support is narrower than full R-user parity" :
+                    "one-part reduced-rank bridge family; missing-response masks are wired for the plain no-X point fit (trait means estimated with the loadings; masked CIs, masked REML, masked X and masked X_lv remain follow-ups); a known offset is wired for the no-X and fixed-effect-X point fits (offset with CIs, REML or X_lv remains a follow-up); fixed-effect-X and predictor-informed latent-score X_lv routes are wired for complete-response point fits; X_lv Wald B_lv CI payloads are routed; profile/bootstrap X_lv CIs, mixed-family X_lv, and source-specific X_lv remain follow-ups; route support is narrower than full R-user parity" :
                     "one-part reduced-rank bridge family; route support is narrower than full R-user parity"
                 for f in onepart
             ],
@@ -1011,23 +1093,47 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
 
-            # Preserve the no-X Gaussian bridge convention: trait means live in
-            # alpha, while the latent-score predictor fit sees centred responses.
-            alpha = vec(Statistics.mean(Yf; dims = 2))
-            Yc = Yf .- alpha
-            fit = fit_gaussian_gllvm(Yc; K = K, X_lv = Xlv)
+            # The trait intercepts a are free parameters of the model
+            #   y_s = a + Λ(Bᵀx_s + e_s) + ε_s,
+            # and the fitter has none, so they are profiled out here. For complete
+            # data the ML intercept is a = ȳ − ΛBᵀx̄: centring Y on its trait means
+            # is exact only together with centring X_lv on its column means.
+            # Centring Y alone forces the mean ΛBᵀx_s through the origin of a
+            # predictor whose mean is not 0, which is not the ML fit (and not what
+            # gllvmTMB fits: it estimates the intercepts jointly). With X_lv
+            # columns of mean 0 this is the previous computation. A constant
+            # column is left as supplied: centring it would zero it out. So is a
+            # column holding NaN or Inf, whose mean would spread the bad value over
+            # every row and make the fitter's refusal name the wrong cell.
+            xbar = vec(Statistics.mean(Xlv; dims = 1))
+            for j in eachindex(xbar)
+                col = @view Xlv[:, j]
+                (all(==(Xlv[1, j]), col) || !all(isfinite, col)) && (xbar[j] = 0.0)
+            end
+            Xc = Xlv .- xbar'
+            ybar = vec(Statistics.mean(Yf; dims = 2))
+            Yc = Yf .- ybar
+            fit = fit_gaussian_gllvm(Yc; K = K, X_lv = Xc)
+            # (Yc, Xc) is the frame the fit and its curvature live in (intercept
+            # and B are information-orthogonal there). The payload is reported in
+            # the caller's frame: alpha is the intercept at X_lv = 0 and
+            # scores_mean = X_lv*alpha_lv, so alpha + Lambda*scores_mean' is the
+            # fitted mean. Yres pairs with the caller's X_lv:
+            # Yres − ΛBᵀx_s = Yc − ΛBᵀ(x_s − x̄).
+            alpha = ybar .- Matrix{Float64}(extract_lv_effects(fit)) * xbar
+            Yres = Yf .- alpha
             ci_extra = ci_method == "wald" ?
-                _bridge_lv_ci_fields(confint_lv_effects(fit, Yc, Xlv; level = ci_level),
+                _bridge_lv_ci_fields(confint_lv_effects(fit, Yc, Xc; level = ci_level),
                                      size(Xlv, 2)) : NamedTuple()
             Sigma = Matrix{Float64}(sigma_y_site(fit))
             corr  = Matrix{Float64}(correlation(fit))
-            comm  = Vector{Float64}(communality(fit))
+            comm  = Vector{Float64}(communality(fit; denominator = :site))  # same denominator as Sigma
             scores_total = Matrix{Float64}(
-                getLV(fit, Yc; X_lv = Xlv, component = :total, rotate = true))
+                getLV(fit, Yres; X_lv = Xlv, component = :total, rotate = true))
             scores_mean = Matrix{Float64}(
-                getLV(fit, Yc; X_lv = Xlv, component = :mean, rotate = true))
+                getLV(fit, Yres; X_lv = Xlv, component = :mean, rotate = true))
             scores_innovation = Matrix{Float64}(
-                getLV(fit, Yc; X_lv = Xlv, component = :innovation, rotate = true))
+                getLV(fit, Yres; X_lv = Xlv, component = :innovation, rotate = true))
             df = p + _nparams(fit)
             base = _bridge_assemble(fit, "gaussian", "gaussian_xlv_rr", traits, units;
                 alpha = alpha, dispersion = fill(NaN, p), sigma_eps = fit.pars.σ_eps,
@@ -1035,7 +1141,8 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 scores = scores_total, df = df, loglik = fit.logLik,
                 converged = fit.converged, iterations = fit.n_iter,
                 note = "predictor-informed latent-score fit (Gaussian C1): alpha " *
-                       "are pre-fit trait means, scores are total latent scores, " *
+                       "are the trait intercepts at X_lv = 0 (the trait means when " *
+                       "the X_lv columns have mean zero), scores are total latent scores, " *
                        "scores_mean = X_lv*alpha_lv, scores_innovation are the " *
                        "posterior zero-mean score deviations, and lv_effects = " *
                        "Lambda*alpha_lv' is the rotation-stable trait-effect matrix. " *
@@ -1073,7 +1180,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             end
             Sigma = Matrix{Float64}(sigma_y_site(fit))
             corr  = Matrix{Float64}(correlation(fit))
-            comm  = Vector{Float64}(communality(fit))
+            comm  = Vector{Float64}(communality(fit; denominator = :site))  # same denominator as Sigma
             scores = _bridge_scores(() -> getLV(fit, Yf; X = Xarr, rotate = true))
             df = count(!, coef_fixed) + _bridge_rr_df(p, K) + 1
             ci = ci_method == "none" ? nothing :
@@ -1116,7 +1223,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             Yc = Yf .- alpha
             Sigma = Matrix{Float64}(sigma_y_site(fit))
             corr  = Matrix{Float64}(correlation(fit))
-            comm  = Vector{Float64}(communality(fit))
+            comm  = Vector{Float64}(communality(fit; denominator = :site))  # same denominator as Sigma
             scores = _bridge_scores(() -> getLV(fit, Yc; rotate = true))
             df = p + _bridge_rr_df(p, K) + 1
             # REML's synthetic GllvmFit carries no packed vector ⇒ no observed-
@@ -1135,10 +1242,14 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 # Same empty-θ_packed guard as the CI skip above: NaN, not fabricated.
                 gradient_max = _bridge_gradient_max_gaussian(fit, Yc, nothing, nothing))
         end
-        # With a mask, trait means are taken over OBSERVED cells only and masked
-        # cells are zeroed after centring, so no masked value reaches the fit.
-        # With an offset the trait mean is that of the offset-removed response, so the
-        # fit sees Yc - O = (Y - O) - alpha, centred as in the no-offset case.
+        # With complete data the ML trait mean is the mean of the row, so the fit sees
+        # centred data. With an offset it is the mean of the offset-removed response:
+        # the fit sees Yc - O = (Y - O) - alpha, centred as in the no-offset case.
+        # With missing cells the mean over the OBSERVED cells is not the ML mean (the
+        # traits are correlated), so the means are estimated with Λ and σ, from
+        # per-trait intercept columns, as gllvmTMB does (#1159). The data are first
+        # centred on the observed means, which gives the optimiser a good start, and
+        # masked cells are set to 0, so no masked value reaches the fit.
         if M === nothing
             alpha = O === nothing ? vec(Statistics.mean(Yf; dims = 2)) :
                     vec(Statistics.mean(Yf .- O; dims = 2))
@@ -1156,11 +1267,19 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
         M !== nothing && ci_method != "none" && throw(ArgumentError(
             "bridge_fit: confidence intervals are not wired for masked Gaussian " *
             "fits yet; use ci_method=\"none\" or a complete response table."))
-        fit = fit_gaussian_gllvm(Yc; K = K, mask = M, offset = O)
+        Xi = nothing
+        if M !== nothing
+            Xi = zeros(Float64, p, n, p)
+            for t in 1:p
+                Xi[t, :, t] .= 1.0
+            end
+        end
+        fit = fit_gaussian_gllvm(Yc; K = K, X = Xi, mask = M, offset = O)
+        M === nothing || (alpha = alpha .+ fit.pars.β)
         Sigma = Matrix{Float64}(sigma_y_site(fit))
         corr  = Matrix{Float64}(correlation(fit))
-        comm  = Vector{Float64}(communality(fit))
-        scores = _bridge_scores(() -> getLV(fit, Yc; rotate = true))
+        comm  = Vector{Float64}(communality(fit; denominator = :site))  # same denominator as Sigma
+        scores = _bridge_scores(() -> getLV(fit, Yc; X = Xi, rotate = true))
         df = p + _bridge_rr_df(p, K) + 1
         ci = ci_method == "none" ? nothing :
              _bridge_compute_ci_gaussian(fit, Yc, ci_method, ci_level, ci_nboot, ci_seed)
@@ -1170,16 +1289,18 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             scores = scores, df = df, loglik = fit.logLik,
             converged = fit.converged, iterations = fit.n_iter,
             note = (M === nothing ? "" :
-                   "masked Gaussian fit: alpha are trait means over observed cells; " *
-                   "masked cells are excluded from the likelihood.") *
+                   "masked Gaussian fit: alpha are maximum-likelihood trait means, estimated " *
+                   "together with the loadings; masked cells are excluded from the likelihood.") *
                    (O === nothing ? "" :
                    (M === nothing ? "" : " ") *
-                   "offset Gaussian fit: alpha are trait means of the offset-removed " *
-                   "response; the offset is added to the mean and is not part of alpha."),
+                   "offset Gaussian fit: alpha are " *
+                   (M === nothing ? "trait means of the offset-removed response" :
+                                    "the means apart from the offset") *
+                   "; the offset is added to the mean and is not part of alpha."),
             ci = ci, nobs = M === nothing ? nothing : count(M),
             # The gradient reconstruction has no offset term: NaN, not a wrong value.
             gradient_max = O === nothing ?
-                _bridge_gradient_max_gaussian(fit, Yc, nothing, nothing) : NaN)
+                _bridge_gradient_max_gaussian(fit, Yc, Xi, nothing) : NaN)
     end
 
     # Non-Gaussian: fit, then build the latent-scale derived quantities. The six
@@ -1235,8 +1356,8 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             alpha = fit.β, dispersion = fill(NaN, p), df = p + _bridge_rr_df(p, K),
             scores = scores, ci = ci, mask = M)
     elseif key == "lognormal"
-        # No-X only. LognormalFit has no getLV / link-residual / confint adapter
-        # on this engine, so assemble the shared block ΛΛᵀ directly (the same
+        # No-X only. The bridge does not route getLV / confint for LognormalFit, and
+        # there is no link_residual method for it, so assemble the shared block ΛΛᵀ directly (the same
         # honest fallback `_bridge_assemble_ng` uses) and fence CI / X / X_lv /
         # masks via the existing list membership plus a loud CI guard.
         all(>(0), Yf) || throw(ArgumentError(
@@ -1261,7 +1382,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                    "shared scalar σ; y-scale loglik includes −Σ log y; " *
                    "no-X only; Sigma/correlation use the shared block " *
                    "Lambda*Lambda' only (communality 1); scores empty " *
-                   "(no getLV(::LognormalFit)); CI, X, X_lv, and masks " *
+                   "(the bridge does not call getLV(::LognormalFit) yet); CI, X, X_lv, and masks " *
                    "remain follow-ups; light no-X RCall logLik Δ PAID " *
                    "(test/parity/test_lognormal_parity.jl @ GLLVM_PARITY_TESTS=1; " *
                    "receipt abs≈2.24e-8 @ rtol 1e-6, seed=52, p=5, K=2, n=60)",
@@ -1270,7 +1391,8 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             # objective to rebuild on this engine yet).
             gradient_max = NaN)
     elseif key == "truncated_poisson"
-        # No-X only. TruncatedPoissonFit has no getLV / link-residual / confint
+        # No-X only. TruncatedPoissonFit has getLV since #788 but this route does not
+        # call it yet, and it has no link-residual / confint
         # adapter on this engine, so assemble the shared block ΛΛᵀ directly
         # (same honest fallback as lognormal) and fence CI / X / X_lv / masks
         # via list membership plus a loud CI guard. Frozen twin fid 10 admits
@@ -1305,7 +1427,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                    "y ~ TruncPois(μ = exp(η)), log link on the untruncated " *
                    "mean; support y ≥ 1; no-X only; Sigma/correlation use " *
                    "the shared block Lambda*Lambda' only (communality 1); " *
-                   "scores empty (no getLV(::TruncatedPoissonFit)); CI, X, " *
+                   "scores empty (the bridge does not call getLV(::TruncatedPoissonFit) yet); CI, X, " *
                    "X_lv, and masks remain follow-ups; light no-X RCall logLik Δ PAID " *
                    "(test/parity/test_truncated_poisson_parity.jl @ GLLVM_PARITY_TESTS=1; " *
                    "receipt abs≈2.71e-9 @ rtol 1e-6, seed=53, p=5, K=2, n=60)",
@@ -1478,8 +1600,8 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 "bridge_fit: X_lv must be n×q_lv ($(n)×q_lv); got $(size(Xlv))"))
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
-            # X_lv route uses the shared-shape Gamma fitter (consistent with the
-            # no-X shared-shape bridge route) — a narrow point-estimate slice.
+            # X_lv route uses the shared-shape Gamma fitter (a narrow
+            # point-estimate slice; the no-X route is per-trait).
             fit = fit_gamma_gllvm(Yf; K = K, X_lv = Xlv)
             ci_extra = ci_method == "wald" ?
                 _bridge_lv_ci_fields(confint_lv_effects(fit, Yf, Xlv; level = ci_level),
@@ -1508,11 +1630,9 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                                 scores_mean = scores_mean,
                                 scores_innovation = scores_innovation), ci_extra)
         end
-        # Native gllvmTMB ordinary Gamma currently has one scalar sigma_eps/CV for
-        # all Gamma traits. Use a single grouped-Gamma shape here for R-oracle
-        # parity; the per-trait grouped Gamma engine remains available for a later
-        # native per-trait Gamma expansion.
-        fit = fit_gamma_gllvm_grouped(Yf; K = K, group = fill(1, p), mask = M)
+        # One Gamma shape per trait, as gllvmTMB (ordinary Gamma, fid 4, has a
+        # per-trait log_phi_gamma) and as the Gamma + X, NB2 and Beta routes do.
+        fit = fit_gamma_gllvm_grouped(Yf; K = K, group = collect(1:p), mask = M)
         disp = _bridge_dispersion_payload(fit.α, fit.group, "alpha",
             "Var = mu^2 / alpha",
             "gllvmTMB sigma = 1 / sqrt(alpha)")
@@ -2278,7 +2398,6 @@ const PHYLO_PRECISION_PAYLOAD_KEYS = (
     :i, :j, :x, :n_aug, :n_leaves, :species_aug_id,
     :node_labels, :scale, :log_det,
 )
-const PHYLO_PRECISION_LOGDET_TOL = 1e-8
 
 """
     phylo_precision_payload(pp::PrecisionPhy)
@@ -2393,7 +2512,8 @@ function admit_phylo_precision_payload(payload)
     tip1 = tip0 .+ 1
     pp = PrecisionPhy(I, J, V, n_aug, n_leaves, labels, log_det, scale, tip1)
     recomputed, shipped, abs_diff = precision_logdet_check(pp)
-    abs_diff <= PHYLO_PRECISION_LOGDET_TOL ||
+    # The same limit as the native fitting boundary (`src/precision_fit_admission.jl`).
+    _precision_logdet_agrees(pp.Q, abs_diff) ||
         _phylo_payload_gate("GJL-GATE-PHYLO-PAYLOAD-LOGDET",
             "shipped log_det ($(shipped)) disagrees with recomputed ($(recomputed)) by $(abs_diff)")
     return pp

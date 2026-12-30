@@ -29,8 +29,8 @@ historical default fit for those interval methods.
 ### Unified & General Fitters
 
 The explicit Gaussian `phylo=PrecisionPhy` route supports precision-only
-`residual_mode=:trait` (default) or `:shared`. Joint ordinary grouping retains
-trait-specific residuals. See the [developer guide](precision-bridge-development.md)
+`residual_mode=:trait` (default) or `:shared`, and so does the joint route with
+ordinary grouping terms. See the [developer guide](precision-bridge-development.md)
 for the Julia-side interface, interval diagnostics, and the fact that this model
 is not currently available through the public R bridge.
 
@@ -40,13 +40,62 @@ is not currently available through the public R bridge.
 `1e-8` ridge (`Ainv` is inverted first, as R's keyword does), one shared
 residual, and R's refusals. `rho != 1` is refused by a labelled Julia scope fence.
 
+Use `gllvm(:(y ~ 1 + phylo_latent(group, vcv=K, d=1) + latent(group, d=0)),
+Y, data; kernel_env=(K=K,), kernel_labels=labels, sigma_eps_fixed=known_sd)`
+for trait intercepts and two sources on the same grouping column. Here `labels`
+follow the matrix row order. With one measurement per group, use a known
+positive observation SD for this rank-zero ordinary term. A phylogenetic pair
+also accepts `d = "auto"`.
+For a supplied animal relationship matrix, use
+`animal_latent(group, A=K, d=1)` with numeric ranks, or use `d = "auto"` in
+`0 + trait | group` terms for complete Gaussian responses with BIC. Supply a
+positive fixed observation SD for one measurement per group, or omit it
+to estimate a common observation SD with repeated measurements.
+Gaussian–NB2 and Gaussian–Gamma–NB2 mixtures support BIC and
+whole-group blocked CV with repeated measured Gaussian responses and an
+estimated Gaussian observation SD. Use `missing` for unmeasured cells.
+See the [paired R and Julia examples](rank-selection.md).
+
+`fit_phylo_latent_poisson_gllvm` is the Poisson counterpart (gllvmTMB
+`phylo_latent(species, d = K, tree = tree, unique = FALSE)` with `family = poisson()`):
+a separate function, so the Gaussian signature is unchanged. Log link only, tree source
+only, no covariates, no unique term; the phylogenetic fields are integrated out by a joint
+Laplace approximation over the augmented tree nodes. Compare with R on `loglik`, `beta`
+and the rotation-free `Sigma_phy = Lambda * Lambda'`.
+
+EXPERIMENTAL: `fit_dep_gllvm(Y, unit)` and [`fit_indep_gllvm`](@ref) are the replicated
+Gaussian unit tier: unstructured (`dep`) or diagonal (`indep`) trait
+covariance across units, plus one isotropic observation residual
+`sigma_eps`. `unit` has one entry per column of `Y`. At least two units are
+required, and at least one unit is observed more than once, so `sigma_eps`
+is separate from `Sigma_B`. The one-argument [`fit_dep_gllvm`](@ref)`(Y)`
+matrix fitter is unchanged. The exact marginal likelihood is
+[`unit_tier_gaussian_loglik`](@ref).
+
+
 ```@docs
 fit_gllvm
 gllvm
 fit_gllvm_cov
 fit_dep_gllvm
+fit_indep_gllvm
+unit_tier_gaussian_loglik
+UnitTierGaussianFit
 fit_phylo_dep_gllvm
 fit_phylo_latent_gllvm
+fit_phylo_latent_poisson_gllvm
+PhyloLatentPoissonFit
+phylo_rr
+phylo_latent
+PhyloLatentKeyword
+phylo_indep
+fit_phylo_latent_keyword
+fit_gr_keyword
+GrKeyword
+GLLVModels.gr
+GLLVModels.spde
+GLLVModels.VP
+GLLVModels.SpatialIndepKeyword
 fit_animal_dep_gllvm
 fit_animal_latent_gllvm
 fit_spatial_dep_gllvm
@@ -58,6 +107,9 @@ fit_gaussian_gllvm
 fit_gaussian_pervar_gllvm
 fit_gaussian_sources
 optimizer_info
+convergence_status
+boundary_params
+heywood_traits
 OptimizerRecord
 OptimizerStage
 GroupingTerm
@@ -72,10 +124,30 @@ GroupedNonGaussianFit
 grouped_nongaussian_intervals
 fit_gaussian_reml
 fit_twolevel_gaussian
+fit_latent_unique_unit_gaussian
 fit_gaussian_mi_fiml
+miss_control
+GLLVModels.MissControl
+impute_model
+GLLVModels.ImputeModel
 fit_gaussian_mi_phylo
+phylo_signal_mi
 fit_gllvm_mi
 fit_gllvm_mi_multi
+fit_mi_discrete_gllvm
+MiDiscreteFit
+```
+
+### Loading ridge path
+
+`ridge_path` cold-refits the closed-form Gaussian model at each positive ridge
+scale in `tau`, including `Inf` for unpenalised maximum likelihood, and records
+the per-trait maximum absolute loading and unit-tier communality. A finite
+`tau` is supported on the intercept-only Gaussian route only.
+
+```@docs
+ridge_path
+GllvmRidgePath
 ```
 
 ### Discrete & Count Response Fitters
@@ -92,6 +164,7 @@ fit_truncated_poisson_gllvm
 fit_censored_poisson_gllvm
 fit_truncated_nbinom2_gllvm
 fit_truncated_nbinom2_gllvm_pertrait
+fit_truncated_nbinom1_gllvm
 ```
 
 ### Continuous, Proportion & Ordinal Fitters
@@ -105,6 +178,7 @@ family uses `ProbitLink()`. As of gllvmTMB 0.7.1, R also has `ordinal_logit()`
 ```@docs
 fit_beta_gllvm
 fit_gamma_gllvm
+fit_gengamma_independent
 fit_exponential_gllvm
 fit_studentt_gllvm
 fit_lognormal_gllvm
@@ -114,6 +188,9 @@ fit_ordinal_gllvm_pertrait
 fit_ordinal_gllvm_pertrait_cov
 fit_ordered_beta_gllvm
 fit_multinomial_gllvm
+fit_multinomial_gllvm_latent
+multinomial_latent_marginal_loglik
+MultinomialLatentFit
 ```
 
 ### Two-Part & Zero-Inflated Fitters
@@ -156,6 +233,7 @@ fit_concurrent_gllvm
 fit_rrr_gllvm
 fit_quadratic_gllvm
 fit_gaussian_random_slope
+fit_per_trait_random_slope_gaussian
 fit_poisson_random_slope
 ```
 
@@ -186,7 +264,36 @@ GLLVModels.LowRankPlusDiagChol
 
 ---
 
+## Experimental fixed-effect priors
+
+[`fixed_effect_priors`](@ref) builds the same link-aware normal prior table as
+R's `fixed_effect_priors()` (logit or probit latent-variance reference SDs).
+It does not fit a model. [`gllvmTMBcontrol`](@ref) carries that table, or the
+existing `priors` table, into [`fit_gllvm`](@ref) and [`gllvm`](@ref). Finite-SD
+rows become that prior table. Gaussian fits remain intercept-only
+(`family = Normal()`, `K = 0`). Binomial Laplace fits accept the same rows,
+including a shared slope on `@formula(y ~ 1 + x)`. As an experimental
+route, an eligible loadings-only binomial AGHQ fit accepts the intercept rows; the penalty is added outside
+the quadrature and `loglik` is the unpenalized AGHQ marginal at the same node
+count. Ridge rows, Gaussian latent
+rank, Gaussian covariates, and the rest of `gllvmTMBcontrol` are outside this
+slice. `confint` on a penalized Binomial fit stays refused.
+
+```@docs
+fixed_effect_priors
+FixedEffectPriorTable
+gllvmTMBcontrol
+GllvmTMBControl
+```
+
+---
+
 ## Post-Fit & Ordination
+
+For named covariance sources, see [Choose latent ranks](rank-selection.md)
+for complete candidate grids, failed fits, and selection diagnostics.
+For structured right-censored Poisson counts, `N` gives the censoring
+limits and `mask` or `missing` in either matrix identifies unmeasured cells.
 
 ```@docs
 getLV
@@ -194,15 +301,28 @@ getLoadings
 rotation
 ordination
 ordiplot
+plot_Sigma_table
+plot_Sigma_heatmap
+plot_correlations
 ordination_uncertainty
 extract_latent_scores
 select_lv
+auto_rank
 cv_gllvm
 simulate
 predict
 residuals
 fitted
 coef_table
+column_coef
+phylo_coef
+animal_coef
+kernel_coef
+spatial_coef
+ColumnCoefTerm
+ColumnCoefTable
+GaussianColumnCoefFit
+fit_gaussian_column_coef
 loglikelihood
 aic
 bic
@@ -225,7 +345,11 @@ observed_mask
 confint
 profile_ci
 loading_profile
+confirmatory_lambda
+suggest_lambda_constraint
+suggest_lambda_constraints
 bootstrap_ci
+calibrated_confset
 transformed_wald_ci_derived
 correlation_wald_ci
 communality_wald_ci
@@ -270,6 +394,27 @@ coevolution_gamma
 
 ## Structured Covariance Builders
 
+### Known sampling covariance (experimental)
+
+`block_V` builds the block-diagonal sampling matrix gllvmTMB calls `V`.
+`meta_V` and `meta_known_V` are the formula markers. The Gaussian marginal
+`σ² I + V` (with gllvmTMB's `1e-8` diagonal ridge), the Poisson log-link
+Laplace fit (the same ridge, `V` on the linear predictor), and the
+`known_sigma_eps = 0` paired-kernel marginal are fit internally and are
+not exported. `@formula` does not desugar `meta_V`.
+
+```@docs
+block_V
+meta_V
+meta_known_V
+MetaVTerm
+GLLVModels._fit_gaussian_known_v
+GLLVModels._fit_gaussian_known_v_latent
+GLLVModels._fit_poisson_known_v
+GLLVModels._exact_pair_marginal_nll
+GLLVModels._fit_gaussian_exact_pair
+```
+
 ### Spatial & SPDE Models
 
 ```@docs
@@ -280,8 +425,17 @@ spde_projector
 matern_correlation
 spde_mesh_grid
 spde_mesh_delaunay
+GllvmTMBMesh
+make_mesh
+get_crs
+add_utm_columns
 fit_spde_gaussian
 fit_spde_latent_gllvm
+spatial_latent
+spatial_indep
+spatial_scalar
+spatial_dep
+SPDEIndepFit
 predict_spatial
 ```
 
@@ -289,6 +443,8 @@ predict_spatial
 
 ```@docs
 relatedness_cov
+pedigree_to_A
+pedigree_to_Ainv_sparse
 fit_phylo_gaussian
 fit_phylo_glm
 fit_coevolution_gaussian
@@ -383,6 +539,7 @@ GLLVModels.laplace_loglik_site_xs
 gaussian_reml_loglik
 gaussian_grouped_intercept_loglik
 twolevel_marginal_loglik
+unit_latent_unique_marginal_loglik
 random_slope_marginal_loglik_laplace
 gaussian_pervar_marginal_loglik
 compoisson_marginal_loglik_laplace
@@ -398,6 +555,7 @@ truncated_poisson_marginal_loglik_laplace
 GLLVModels.censored_poisson_marginal_loglik_laplace
 GLLVModels.censored_bounds_to_YN
 truncated_nbinom2_marginal_loglik_laplace
+truncated_nbinom1_marginal_loglik_laplace
 truncated_nbinom2_pertrait_marginal_loglik_laplace
 gp1_marginal_loglik_laplace
 nb1_marginal_loglik_laplace
@@ -411,6 +569,8 @@ lognormal_marginal_loglik
 exponential_marginal_loglik_laplace
 tweedie_marginal_loglik_laplace
 tweedie_logpdf
+gengamma_logpdf
+gengamma_independent_loglik
 tweedie_cdf
 delta_lognormal_marginal_loglik_laplace
 hurdle_poisson_marginal_loglik_laplace
@@ -497,6 +657,7 @@ ProbitLink
 CLogLogLink
 IdentityLink
 LogLink
+InverseLink
 GLLVModels.linkinv
 GLLVModels.linkfun
 GLLVModels.mu_eta
@@ -515,6 +676,7 @@ CensoredPoissonFit
 NBFit
 TruncatedNegBin2Fit
 TruncatedNegBin2PerTraitFit
+TruncatedNegBin1Fit
 NB1Fit
 NBGroupedFit
 NBGroupedCovFit
@@ -530,6 +692,7 @@ BetaBinomialGroupedCovFit
 GammaFit
 GammaGroupedFit
 GammaGroupedCovFit
+GenGammaFit
 ExponentialFit
 OrdinalFit
 OrdinalPerTraitFit
@@ -562,8 +725,10 @@ CoevolutionGLMFit
 SPDEGaussianFit
 SPDELatentFit
 TwoLevelFit
+UnitLatentUniqueGaussianFit
 GaussianREMLFit
 GaussianRandomSlopeFit
+PerTraitRandomSlopeFit
 PoissonRandomSlopeFit
 GaussianPerVarFit
 FourthCornerFit
@@ -643,7 +808,10 @@ GeneralizedPoisson1
 TruncatedPoisson
 CensoredPoisson
 TruncatedNegBin2
+TruncatedNegBin1
 NB1
+gengamma
+GenGamma
 ```
 
 ## Experimental Poisson quadrature
@@ -668,6 +836,10 @@ unpenalized and requires one ordinary loadings-only block, a log link and
 requests retain Laplace with a visible reason. Other families and structured
 routes are not qualified by this Poisson implementation.
 
+With `aghq=false`, a `1 <= K <= 3` log-link fit is also audited after fitting: if the Laplace `loglik` is more
+than 2 units above the 9-node adaptive Gauss-Hermite value at the fitted parameters, one warning is issued. The fit is not
+refitted and nothing it returns changes (gllvmTMB refits by default; this package only warns).
+
 **Laplace is kept when no AGHQ estimate exists.** If the selected quadrature run never
 left its start and did not converge, every AGHQ fitter returns the Laplace fit with
 `fit.integration.actual == :laplace`, `fit.integration.reason` equal to that run's own
@@ -676,7 +848,7 @@ distinguishes it from the fallback after a run with no usable result (reason
 `:adaptation_failed`). `fit.converged` then refers to the returned Laplace fit, and can
 be `true` while `fit.integration.result.selected.converged` is `false`. The ordinal fitter
 additionally keeps a converged Laplace fit when its run moved but stopped on
-:adaptation_failed or :optimizer_failed; the other fitters keep the moved point in that
+`:adaptation_failed` or `:optimizer_failed`; the other fitters keep the moved point in that
 case. The unmoved rule is exact: a move of exactly zero is discarded, a small nonzero
 move is kept. A request that only evaluates AGHQ at the Laplace estimate
 (`aghq_control=(n_adapt=1,)`) therefore returns the Laplace log-likelihood.
@@ -708,6 +880,12 @@ expected_counts = N .* probabilities
  converged=fit.converged, reason=fit.integration.reason)
 ```
 
+The default Laplace binomial fit (`aghq=false`, logit, probit or cloglog link, `1 <= K <= 3`, no `X_lv`) gets the same
+warning-only audit as the Poisson route above: one warning when the Laplace `loglik` is more than 2 units above the
+9-node adaptive Gauss-Hermite value at the fitted parameters; the fit is unchanged. Near-separated binary data is the
+typical trigger. Families without an existing quadrature marginal (NB2, Tweedie, ordinal, delta-Gamma, Gaussian and the
+other Laplace fitters) are not audited.
+
 Masks, observed trial counts and offsets are retained. Intervals require the
 original observed data and use the final frozen-node objective. For changed
 responses or new sites, supply trials and offsets explicitly if the training
@@ -730,7 +908,10 @@ convergence, caches and observed-input identity. Default `aghq=false` leaves
 legacy fitting unchanged. `X=nothing` remains zero mean, and `β_fixed` retains
 fixed-zero coefficients. `mask`/missing responses and offsets are supported on
 the ordinary loadings-only route. Omitting `mask` when `Y` contains `missing`
-derives the mask and logs that once. See the executed Gaussian quickstart.
+derives the mask and logs that once. `Y` must already allow `missing` (for
+example `Matrix{Union{Missing,T}}(Y)`, or `allowmissing(Y)` via Missings.jl);
+a plain `Matrix{Float64}` cannot be assigned `missing` in Base Julia. See
+[Response families](response-families.md) (Gaussian — `Normal()`) for the full workflow.
 
 `getLV`, `predict`, `residuals`, `simulate`, `confint`, `profile_ci` and
 `bootstrap_ci` use recorded data and estimator identity. Gaussian `vcov` for a

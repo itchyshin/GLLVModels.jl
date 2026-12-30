@@ -445,8 +445,10 @@ Newton starting point, never the converged answer (see
 `joint_grouped_laplace_loglik`'s docstring and
 `test/test_grouped_laplace_identity.jl --gate warm_identity`). A non-`:ok`
 result leaves the cache untouched (never poisons the next call with a bad
-guess); `destination_b_fixed_effects.jl`'s call site does not pass this
-keyword and stays cold, unaffected.
+guess), and a warm solve that fails or does not converge is repeated cold, so
+a cached mode that is far from the current `value` cannot turn a valid
+evaluation into the failure sentinel; `destination_b_fixed_effects.jl`'s call
+site does not pass this keyword and stays cold, unaffected.
 """
 function _grouped_nongaussian_objective(data::Matrix{Float64}, trials::Matrix{Float64},
         D::Matrix{Float64}, terms::Vector{GroupingTerm},
@@ -471,11 +473,31 @@ function _grouped_nongaussian_objective(data::Matrix{Float64}, trials::Matrix{Fl
             family = _grouped_nongaussian_family(kind, value, dispersion_indices, p, n, mode)
             family === nothing && return _NLL_SENTINEL
             W = _grouped_laplace_design(incidences, loads; uniques=uniques)
-            b_init = warm_start_inner ? b_cache[] : nothing
-            result = joint_grouped_laplace_loglik(family, vec(data), vec(trials), D, gamma, W;
+            solve = b_init -> joint_grouped_laplace_loglik(family, vec(data), vec(trials), D, gamma, W;
                 link=_grouped_nongaussian_link(Val(kind)), maxiter=inner_maxiter, tol=inner_tol,
                 b_init=b_init, diag_precision=diag_precision_kernel,
                 reuse_identical_hf_ho=diag_precision_kernel)
+            usable = r -> r.status === :ok && r.converged && isfinite(r.loglik)
+            warm = warm_start_inner && b_cache[] !== nothing
+            result = if warm
+                try
+                    solve(b_cache[])
+                catch err
+                    err isa InterruptException && rethrow()
+                    nothing
+                end
+            else
+                solve(nothing)
+            end
+            # The cached mode belongs to the last successful evaluation, which a line
+            # search can place far from `value`. There it can put the linear predictor
+            # outside the kernel's domain before the first Newton step, so the warm solve
+            # fails where the cold one succeeds. Without a cold retry every later call
+            # reused the same cache and returned the sentinel, and the outer search
+            # stalled on that plateau. The start must not change the answer.
+            if warm && (result === nothing || !usable(result))
+                result = solve(nothing)
+            end
             if warm_start_inner && result.status === :ok
                 b_cache[] = copy(result.mode)
             end
@@ -735,6 +757,8 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
         diag_precision_kernel::Bool=false)
     _refuse_mask_route("fit_grouped_nongaussian", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_grouped_nongaussian")
     p > 0 && n >= 2 || throw(ArgumentError("grouped fitting needs at least one trait and two observations"))
     all(isfinite, Y) || throw(ArgumentError("grouped fitting requires finite complete responses"))
     isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("g_tol must be finite and positive"))
@@ -747,7 +771,6 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
     all(term -> term isa GroupingTerm, terms) ||
         throw(ArgumentError("terms must contain GroupingTerm objects"))
     termvec = GroupingTerm[terms...]
-    _grouped_warn_identification(termvec, p)
     labels = _grouped_labels(n, termvec; unit=unit, unit_obs=unit_obs,
         cluster=cluster, cluster2=cluster2)
     incidences = [_grouped_incidence(values, n) for values in labels]
@@ -758,6 +781,8 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
     end
     all(isfinite, data) || throw(ArgumentError("responses exceed Float64 range"))
     trials = _grouped_nongaussian_trials(data, N, kind)
+    termvec = _grouped_drop_binary_unique(termvec, trials, kind, labels)
+    _grouped_warn_identification(termvec, p)     # after the drop: not about a removed term
     default_means = X === nothing
     D = default_means ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
     q = size(D, 2)
@@ -979,8 +1004,9 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
     else
         _grouped_fd_hessian(objective, estimate)
     end
-    min_eigenvalue = all(isfinite, H) ? eigmin(Symmetric(H)) : NaN
-    pd_hessian = isfinite(min_eigenvalue) && min_eigenvalue > 0
+    # loadings are on the link scale (unit 1); a coefficient follows its design column
+    units = _grouped_parameter_units(D, p, termvec, 1.0, length(estimate))
+    min_eigenvalue, pd_hessian = _grouped_hessian_pd(H; units=units)
     converged = Optim.converged(result) && valid && gradient_norm <= g_tol
     reason = _grouped_stopping_reason(converged, valid, Optim.iterations(result),
         iterations, gradient_norm, g_tol)
