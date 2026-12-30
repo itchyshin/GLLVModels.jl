@@ -1096,7 +1096,7 @@ _nparams(f::GaussianREMLFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); (f.β === 
 _nparams(f::GaussianRandomSlopeFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); (p * K - div(K * (K - 1), 2)) + 1 + div(f.q * (f.q + 1), 2))
 _nparams(f::LognormalFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); (p * K - div(K * (K - 1), 2)) + length(f.β) + length(f.σ))
 _nparams(f::MultinomialFit) = length(f.β) + (f.γ === nothing ? 0 : length(f.γ))
-_nparams(f::PhyloGLMFit) = length(f.β) + 1 + (isnan(f.dispersion) ? 0 : 1)   # β + σ²_phy + dispersion, when the family has one
+_nparams(f::PhyloGLMFit) = 2 + length(f.γ) + (isnan(f.dispersion) ? 0 : 1)   # α + γ + σ²_phy + dispersion, when the family has one
 _nparams(f::PhyloGaussianFit) = 3
 _nparams(f::PoissonRandomSlopeFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + div(f.q * (f.q + 1), 2))
 _nparams(f::SPDEGaussianFit) = 4
