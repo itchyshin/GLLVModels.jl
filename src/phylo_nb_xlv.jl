@@ -366,19 +366,20 @@ function _fit_phylo_nb_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
                                              q_lv = q_lv,
                                              maxiter = newton_maxiter,
                                              tol = newton_tol)
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    theta_hat = Optim.minimizer(res)
+    fit = _phylo_xlv_search(nll, theta0, (p + 1, q_lv * K, init_theta_rr(p, K));
+                            g_tol = g_tol, iterations = iterations)
+    theta_hat = fit.theta
     beta_hat, Lambda_hat, alpha_hat, r_hat, sigma2_hat =
         _phylo_nb_xlv_unpack_packed(theta_hat, p, K, q_lv)
-    verdict = _phylo_xlv_verdict(res, g_tol)
+    gate = _phylo_zero_variance_verdict("_fit_phylo_nb_xlv", sigma2_hat, phy,
+        fit.loglik, fit.converged, fit.g_residual)
+    reason = gate.convergence.status === :boundary ? :boundary : fit.reason
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), r = r_hat, sigma2_phy = sigma2_hat,
-            loglik = verdict.loglik, converged = verdict.converged,
-            iterations = Optim.iterations(res), theta_packed = collect(theta_hat),
-            stop_reason = verdict.reason)
+            loglik = fit.loglik,
+            converged = gate.converged, iterations = fit.iterations,
+            theta_packed = theta_hat, stop_reason = reason, starts = fit.starts,
+            convergence = gate.convergence)
 end
 
 function _phylo_nb_xlv_profile_indices(indices, nb::Integer)

@@ -1,6 +1,8 @@
 using GLLVModels,RCall,Test,LinearAlgebra,Statistics,TOML,SHA
 @assert realpath(pkgdir(GLLVModels))==realpath(pwd())
 include(joinpath(pwd(),"test/parity/parity_helpers.jl"));_parity_require_gllvmtmb!()
+# The random effects gllvmTMB reports for this model depend on the pin (GLLVM_PARITY_PIN): P0 z_B and s_B, P1 z_B only.
+expected_random=collect(_core070_gaussian_random_contract(_CORE070_REFERENCE_COMMIT,rcopy(String,R"as.character(utils::packageVersion('gllvmTMB'))")))
 row=only(filter(x->x["id"]=="CORE070-AGHQ-K1-GAUSSIAN",TOML.parsefile("fixture.toml")["cases"]))
 p=row["p"];n=row["n"];K=row["K"];seed=row["seed"];Y=reshape(row["responses"],p,n)
 @rput Y seed
@@ -32,7 +34,7 @@ record=Dict("fixture_sha256"=>bytes2hex(sha256(read("fixture.toml"))),"fixed_res
 open(io->TOML.print(io,record),"result.toml","w")
 println(record)
 @testset "Original Gaussian default unique native pair" begin
- @test record["r_random"]==["z_B","s_B"]
+ @test record["r_random"]==expected_random
  @test record["r_fixed_columns"]==0 && record["r_sigma_mapped"]
  @test record["native_dof"]==length(rtheta)
  @test point_value_delta<=1e-6

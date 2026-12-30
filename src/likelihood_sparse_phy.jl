@@ -171,6 +171,10 @@ function gaussian_marginal_loglik_sparse_phy(y::AbstractMatrix,
     p == phy.n_leaves ||
         throw(ArgumentError("y first dim ($p) must equal phy.n_leaves " *
                             "($(phy.n_leaves))"))
+    n > 0 ||
+        throw(ArgumentError("y must have at least one site (size(y, 2) == 0)"))
+    σ²_phy >= 0 ||
+        throw(ArgumentError("σ²_phy must be non-negative and not NaN; got $σ²_phy"))
     # Same dimension checks as the dense `gaussian_marginal_loglik`. The loops
     # below index these inputs by `t in 1:p` under `@inbounds`, so a short
     # input was read out of bounds and a long one was truncated without error.
