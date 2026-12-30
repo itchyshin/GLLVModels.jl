@@ -77,9 +77,14 @@ Other limits:
 
 ## 5. Checks
 
-All on one Mac, Julia 1.13.5, one thread, with other work running.
+On one Mac, Julia 1.13.5, one thread, with other work running, unless a line says otherwise.
 
-- New test: 687 of 687, bounds checks on, 3.8 minutes.
+- New test: 691 of 691, bounds checks on. The same on Totoro with Julia 1.10.12 and 1.13.1.
+- The first run on Totoro with Julia 1.13.1 failed one check: the derivative by term covariance, in 12 of 200 designs. The
+  fault was in the test. Its ForwardDiff reference dropped the derivative of entries of S that are exactly zero (off by up
+  to 8.7). The source agreed with central differences to 1.7e-10 on those 12. The reference is now a dense closed form, and
+  central differences check four designs. Julia 1.10.12 and the Mac did not show the fault, and the cause of that
+  difference was not looked for. Other tests in the package that use ForwardDiff at exact zeros were not checked.
 - `test_aireml_2172.jl` 258 of 258, `test_reml.jl` 23 and 17, `test_reml_default_search.jl` 12 of 12.
 - 200 random designs against the dense calculation: largest relative error 4.7e-15 (value), 1.0e-13 (gradient) and
   3.4e-13 (derivative by term covariance). 5 of the 200 have a sparse M, 1 with a sparse factor of H.
