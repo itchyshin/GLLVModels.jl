@@ -72,16 +72,15 @@ Gaussian alias against the corresponding `indep(..., common = TRUE)` fit.
 
 ## Pinned keys and owner decisions
 
-The current local ledger has 1,437 scoped cases on 281 of the
+The current local ledger has 1,439 scoped cases on 283 of the
 284 pinned keys. Two cases have [approved R-only scope](r-only-study-printers.md).
-The three remaining keys stay with existing work. They still require
+The remaining nested quadrature key stays with its existing work. It still requires
 tested evidence before the final integrated run. The 29 December owner
 check found the same four PR heads. On the checked drafts only the
 guard ran. The slope PR still has a failed package shard.
 
 | Pinned R keys | Existing work | Required evidence |
 | --- | --- | --- |
-| `slope_sd_ci`, `print.gllvmTMB_slope_ci` | [#2065](https://github.com/itchyshin/GLLVModels.jl/pull/2065), open at `7722752fb` | The isolated owner run reproduces two parameter-recovery failures. A separate dense fit agrees on both likelihoods, and the pinned R slope intervals agree within 7.35e-6 on the SD scale. Ordinary Julia formula admission and the report contract still need the owner route. See the [diagnosis](../../dev-log/after-task/2026-12-29-slope-owner-diagnostic.md). |
 | `aghq_psi_profile` | Existing local draft `2ebd3eacd` | Pinned R accepts wide and long nested fits and produces the draft's three grid rows and statuses when given the same above-floor focal variance. The ordinary Julia wide and long formulas now fit loadings-only AGHQ. The nested fit and its boundary behavior remain with the existing draft. See the [public admission check](../../dev-log/after-task/2026-12-29-aghq-public-admission.md). |
 
 The three covariance plots continue the approved #2190 draft locally.
@@ -93,6 +92,11 @@ Both #2110 isotropic range calls now draw locally on equal axes.
 The [drawing check](../../dev-log/after-task/2026-12-29-isotropic-spatial-drawing.md)
 compares the two figure modes with pinned R independently of the fitted
 radius. The remote PR retains its separate approval status.
+
+The two slope reports reuse the verified #2065 fitter updates from
+#2310. Ordinary wide and long formulas give the SD and variance reports,
+including the uncalibrated print heading. See the
+[paired slope report](../../dev-log/after-task/2026-12-29-diagonal-gaussian-slope-report.md).
 
 The ridge printer uses the approved local reuse of the exact #2185
 patch. The [integration replay](../../dev-log/after-task/2026-12-29-ridge-display-owner-integration.md)
