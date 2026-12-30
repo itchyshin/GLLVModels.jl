@@ -74,17 +74,19 @@ using GLLVModels, Test, Random
         @test [r.label for r in b.data.sites] == labels
         @test [r.label for r in b.data.species] == ["t$t" for t in 1:p]
 
-        # `mask` must reach `getLV`: hiding cells changes the scores.
-        mask = trues(p, n)
-        mask[1, 1:10] .= false
-        om = ordiplot(fit, Y; mask = mask)
-        @test !isapprox(om.sites, o.sites; atol = 1e-6)
-        s = latent_scores_plot_data(fit, Y; mask = mask)
-        @test [r.score for r in s.data if r.axis == 1] ≈ om.sites[:, 1]
-        l = loadings_plot_data(fit, Y; mask = mask)
-        @test [r.loading for r in l.data if r.axis == 1] ≈ om.species[:, 1]
-        bm = biplot_plot_data(fit, Y; mask = mask)
-        @test [r.x for r in bm.data.sites] ≈ om.sites[:, 1]
+        # `X` must reach `getLV`: a fit with a design cannot be scored without it.
+        X = zeros(p, n, 2)
+        X[:, :, 1] .= 1.0
+        X[:, :, 2] .= randn(n)'
+        fx = fit_gaussian_gllvm(Y .+ 2.0 .* view(X, :, :, 2); K = K, X = X)
+        Yx = Y .+ 2.0 .* view(X, :, :, 2)
+        ox = ordiplot(fx, Yx; X = X)
+        s = latent_scores_plot_data(fx, Yx; X = X)
+        @test [r.score for r in s.data if r.axis == 1] ≈ ox.sites[:, 1]
+        l = loadings_plot_data(fx, Yx; X = X)
+        @test [r.loading for r in l.data if r.axis == 1] ≈ ox.species[:, 1]
+        bx = biplot_plot_data(fx, Yx; X = X)
+        @test [r.x for r in bx.data.sites] ≈ ox.sites[:, 1]
 
         # All scores zero: no usable ratio, so the arrows are left unscaled.
         flat = biplot_plot_data(fit, zeros(p, n); rotate = false)
