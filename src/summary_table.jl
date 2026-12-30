@@ -24,7 +24,8 @@ summary conventionally reports:
                                     dispersion `r`/`phi`/`alpha`, …; the formula's own
                                     names for the fixed effects of a formula fit)
   - `estimate::Vector{Float64}`  — MLE on its natural (reported) scale
-  - `std_error::Vector{Float64}` — Wald standard error (`NaN` if the
+  - `std_error::Vector{Float64}` — Wald standard error, on the same scale as
+                                    `estimate` (`NaN` if the
                                     observed-information Hessian was not
                                     invertible for that term)
   - `z::Vector{Float64}`         — Wald statistic `estimate / std_error`
@@ -54,6 +55,13 @@ errors, and confidence bounds, then adds the two standard regression columns:
 
   - the Wald statistic `z = estimate / std_error`, and
   - the two-sided normal p-value `pvalue = 2·(1 − Φ(|z|))`.
+
+A positive parameter that is estimated on the log scale (a dispersion `r`, `phi`,
+`alpha`, a standard deviation `sigma`, …) has its standard error carried to the natural
+scale by the delta method, `std_error = estimate * se(log estimate)`. `confint` and
+`stderror` keep reporting the log-scale value for these entries. Their `z` tests the
+parameter against zero, the boundary of its range, so it and `pvalue` are not a useful
+test; use `lower` and `upper` (formed on the log scale) instead.
 
 Where a standard error is `NaN` or non-finite (the observed-information Hessian
 was not invertible for that term) the corresponding `z` and `pvalue` are `NaN`.
@@ -97,6 +105,10 @@ function _coef_table_from_ci(ci)
     est = collect(Float64, ci.estimate)
     se  = collect(Float64, ci.se)
     m   = length(est)
+    # `ci.se` is on the log scale where `log_scale` is true, but `estimate` is not.
+    if haskey(ci, :log_scale)
+        se[ci.log_scale] .*= est[ci.log_scale]
+    end
     z   = Vector{Float64}(undef, m)
     pv  = Vector{Float64}(undef, m)
     nd  = Normal()

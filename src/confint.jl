@@ -553,6 +553,8 @@ With `method = :wald` (the default) the call returns a NamedTuple with fields:
   - `lower::Vector{Float64}`    — lower CI bound at `level`
   - `upper::Vector{Float64}`    — upper CI bound at `level`
   - `se::Vector{Float64}`       — standard errors (working scale)
+  - `log_scale::Vector{Bool}`   — `true` where `se` is on the log scale while
+                                  `estimate`, `lower` and `upper` are not
   - `pd_hessian::Bool`          — whether the observed information matrix
                                   was positive definite at the MLE
 
@@ -850,6 +852,7 @@ function _confint_plain_wald(fit::GllvmFit, y, level::Real, parm, X, Σ_phy)
     lower_out    = Float64[]
     upper_out    = Float64[]
     se_out       = Float64[]
+    log_out      = Bool[]
 
     for i in sel
         push!(term_out, terms[i])
@@ -858,6 +861,7 @@ function _confint_plain_wald(fit::GllvmFit, y, level::Real, parm, X, Σ_phy)
         θi = θ̂[i]
         sei = se_all[i]
         kind = kinds[i]
+        push!(log_out, kind === :log_sd)
 
         if kind === :log_sd
             est_raw = exp(θi)
@@ -886,6 +890,7 @@ function _confint_plain_wald(fit::GllvmFit, y, level::Real, parm, X, Σ_phy)
             lower = lower_out,
             upper = upper_out,
             se = se_out,
+            log_scale = log_out,
             pd_hessian = pd)
 end
 
