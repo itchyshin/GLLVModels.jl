@@ -140,6 +140,11 @@ responses occupy rows in the residual table and are excluded from the
 plot. Julia and R use their own random streams, so compare their CDF
 bounds or reference quantiles when checking agreement for a given seed.
 
+For the same quadrature fit, the rootogram draws from the fitted rates
+with `condition_on_RE = true` and redraws the latent scores with
+`condition_on_RE = false`. Masked responses are excluded from both
+observed and simulated bin totals.
+
 `confint_inspect` reports per-term profile-likelihood diagnostics; it does
 not wire in bootstrap CIs or render R's comparison plot.
 

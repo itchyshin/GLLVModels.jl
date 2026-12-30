@@ -1,6 +1,7 @@
 # Arguments: counts.csv, pinned R output directory, SVG output directory.
 using DelimitedFiles, GLLVModels, Test
-using Distributions: Normal, quantile
+using Distributions: Normal, Poisson, quantile, pdf, ccdf
+using LinearAlgebra: SymTridiagonal, eigen
 data = readdlm(ARGS[1], ',', Int; skipstart=1)
 labels = ["t1", "t2", "t3"]
 base = permutedims(data[:, 1:3])
@@ -48,5 +49,40 @@ end
         @test panel.theoretical ≈ Float64.(points[:x]) atol=2e-13 rtol=0
         @test panel.sample == sort(collect(skipmissing(diagnostic_table(normal_plot).residual)))
         @test occursin("t2", rendered)
+
+        # Normal quadrature integrates the new unit score independently of simulation.
+        nodes, vectors = eigen(SymTridiagonal(zeros(48), sqrt.(1:47)))
+        weights = abs2.(vectors[1, :])
+        marginal_rates = exp.(fit.β[2] .+ fit.Λ[2, 1] .* nodes)
+        selected_counts = collect(skipmissing(Y[2, :]))
+        keep = .!ismissing.(Y[2, :])
+        conditional_rates = predict(fit, Y)[2, keep]
+        observed = [count(==(k), selected_counts) for k in 0:4]
+        push!(observed, count(>(4), selected_counts))
+        for conditional in (true, false)
+            mode = conditional ? "conditional" : "marginal"
+            plots = predictive_check(fit; options..., response="t2", type=:rootogram,
+                                     max_count=4, nsim=1000, condition_on_RE=conditional)
+            bins = diagnostic_table(plots)
+            ref = readtable("$scenario-rootogram-$mode")
+            @test bins.observed == observed == ref[:observed]
+            @test bins.count_label == string.(ref[:count_label])
+            @test all(==(1000), bins.nsim)
+            @test sum(bins.expected) ≈ length(selected_counts) atol=1e-13
+            @test bins.root_diff == sqrt.(bins.observed) .- sqrt.(bins.expected)
+            for (i, k) in enumerate(0:5)
+                rates = conditional ? conditional_rates : marginal_rates
+                laws = Poisson.(rates)
+                pr = k == 5 ? ccdf.(laws, 4) : pdf.(laws, k)
+                if !conditional
+                    pr = fill(sum(weights .* pr), length(selected_counts))
+                end
+                mc_se = sqrt(sum(pr .* (1 .- pr)) / 1000)
+                @test abs(bins.expected[i] - sum(pr)) < 6 * mc_se + 0.01
+            end
+            svg = sprint(show, MIME"image/svg+xml"(), plots)
+            @test length(findall("class=\"count-bin\"", svg)) == 6
+            write(joinpath(ARGS[3], "$scenario-rootogram-$mode.svg"), svg)
+        end
     end
 end
