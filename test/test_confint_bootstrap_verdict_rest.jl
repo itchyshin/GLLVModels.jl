@@ -10,8 +10,8 @@
 # carries a dispersion, so each is tested with Poisson (no dispersion) and
 # NegativeBinomial (dispersion): both branches changed.
 #
-# No `upper_boundary` flag (the #542 option-3 field) is set: this slice only
-# reports the refit's verdict.
+# Only the RowRandomFit refit carries the `upper_boundary` flag (the #542 option-3
+# field), for an NB2 size; `test/auto/test_nbedge_1215.jl` tests a flat one.
 #
 # Assertions are relations (adapter against a direct refit, new contract against
 # the old bare-vector one, counts), so the seeded draw differing across Julia
@@ -125,7 +125,9 @@ _rest504_stub_failed(ad) = (θ = copy(ad.θ), converged = false, loglik = -Inf)
         @test raw.converged == fb.converged
         @test raw.loglik == fb.loglik
         @test raw.θ == pack(fb)
-        @test !haskey(raw, :upper_boundary)   # deliberately not flagged (see header)
+        # only the row-random routes have the flag (see header); these fits are ordinary
+        @test haskey(raw, :upper_boundary) == (route in (:rowrandom_poisson, :rowrandom_nb))
+        @test !any(get(raw, :upper_boundary, false))
     end
 
     real_routes = filter(r -> _rest504_real_bad(r[1]), routes)
