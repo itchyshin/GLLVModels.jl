@@ -23658,3 +23658,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: The ordinary Poisson quadrature fit now reports saved latent modes through getLV and extract_latent_scores. Both R builds returned the same tables. All 27 Julia checks passed and the largest aligned score gap was 1.99e-6. See after-task `2026-12-29-poisson-aghq-latent-scores.md`.
 
 2026-12-29: Ordinary Poisson quadrature ordination now reports fitted unit scores and response loadings together on complete and masked data. Both R builds and 51 Julia checks passed. See after-task `2026-12-29-poisson-aghq-ordination.md`.
+
+2026-12-29: Ordinary Poisson quadrature uses its saved measured response count for nobs, residual df and BIC. Both R builds and 23 Julia checks passed. See after-task `2026-12-29-poisson-aghq-criteria.md`.

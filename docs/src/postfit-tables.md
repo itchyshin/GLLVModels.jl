@@ -27,6 +27,24 @@ still expose their metadata through indexing. The
 [paired table example](gllvmtmb-parity.md#paired-reportable-covariance)
 shows covariance and correlation reports in both layouts.
 
+## Poisson quadrature model comparison
+
+An ordinary Poisson fit that used adaptive Gaussian quadrature (AGHQ) keeps
+the fitted response mask. The observation count is the number of measured
+response cells. Missing counts do not enter BIC or the residual degrees of
+freedom, even when the original unit is retained.
+
+```julia
+nobs(fit), dof_residual(fit), aic(fit), bic(fit)
+```
+
+```r
+nobs(fit)
+df.residual(fit)
+AIC(fit)
+BIC(fit)
+```
+
 ## Poisson Laplace summary
 
 Keep the training counts to request the native R-style Poisson report.

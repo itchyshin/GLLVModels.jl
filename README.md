@@ -334,6 +334,10 @@ shows labeled selectors and the kernel metadata.
 The Gaussian speed benchmark compares the shared-residual closed-form special
 case with a matched R configuration. Its results apply to that configuration.
 
+For an ordinary Poisson quadrature fit, `nobs(fit)`, `dof_residual(fit)` and
+`bic(fit)` use its stored measured cells. See the
+[paired model comparison](docs/src/postfit-tables.md#poisson-quadrature-model-comparison).
+
 ## Confidence intervals
 
 The fitted table above keeps its responses and mean design. Use

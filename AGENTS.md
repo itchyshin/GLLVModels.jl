@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Poisson quadrature criteria (2026-12-29, local API parity lane).** Ordinary nobs, dof_residual and bic use the saved measured cells on the checked fits. Both R builds and 23 Julia checks passed. See docs/dev-log/after-task/2026-12-29-poisson-aghq-criteria.md.
 - **Poisson quadrature ordination (2026-12-29, local API parity lane).** Ordinary extract_ordination reports fitted unit scores and response loadings. Both R builds and 51 Julia checks passed, including conditional predictor reconstruction. See docs/dev-log/after-task/2026-12-29-poisson-aghq-ordination.md.
 - **Poisson quadrature point scores (2026-12-29, local API parity lane).** Ordinary getLV and extract_latent_scores read saved unrotated unit modes. Both R builds and 27 Julia checks passed, including the zero mode for an unmeasured retained unit. See docs/dev-log/after-task/2026-12-29-poisson-aghq-latent-scores.md.
 - **Repeated hurdle guide layouts (2026-12-29, local API parity lane).** A checked reshape from long data preserves measurements and fold labels. Both R builds and the paired Julia run match the 198 observed outcomes and fold scores. See docs/dev-log/after-task/2026-12-29-hurdle-repeated-long-layout.md.

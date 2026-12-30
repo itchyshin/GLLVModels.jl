@@ -894,11 +894,13 @@ StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
 """
     bic(fit::PoissonFit)
 
-Always an `ArgumentError`: a weighted fit gives the same refusal as [`aic`](@ref), and any
-other fit asks for the observation count, as `bic(fit, n)` or `bic(fit, Y)`.
+Use the saved measured-cell count on a Poisson adaptive quadrature fit.
+Other unweighted Poisson fits require `bic(fit, n)` or `bic(fit, Y)`.
+Weighted fits give the same refusal as [`aic`](@ref).
 """
 function StatsAPI.bic(fit::PoissonFit)
     _loglik(fit)                       # weighted fit: same refusal as aic(fit)
+    _is_poisson_aghq(fit) && return StatsAPI.bic(fit, StatsAPI.nobs(fit))
     throw(ArgumentError("bic for PoissonFit needs the number of observations: supply n or Y, " *
         "as bic(fit, n) or bic(fit, Y)."))
 end
@@ -941,7 +943,8 @@ matrix (e.g. two-level, random-slope, SPDE), `nobs(fit)` returns the
 cell-count analogue (`p` times the stored unit count) so the convention holds
 without requiring `Y`. A [`GllvmFit`](@ref) from [`fit_gaussian_gllvm`](@ref)
 stores the training site count on `pars.n_sites` (masked/offset fits use the
-stored training mask when present).
+stored training mask when present). A Poisson adaptive quadrature fit
+counts its saved response mask when `Y` is omitted.
 """
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
     mask !== nothing && return count(mask)
@@ -1021,6 +1024,11 @@ function StatsAPI.nobs(fit::GllvmFit)
     throw(ArgumentError("nobs for GllvmFit requires the response: nobs(fit, Y), " *
                         "or nobs(fit, y) when the fit was made from a vector y"))
 end
+function StatsAPI.nobs(fit::PoissonFit)
+    _is_poisson_aghq(fit) && return count(fit.integration.data.mask)
+    return invoke(StatsAPI.nobs, Tuple{AnyGllvmFit}, fit)
+end
+
 function StatsAPI.nobs(fit::AnyGllvmFit)
     if hasfield(typeof(fit), :nindiv)
         return fit.nindiv
