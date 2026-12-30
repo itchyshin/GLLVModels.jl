@@ -72,16 +72,16 @@ Gaussian alias against the corresponding `indep(..., common = TRUE)` fit.
 
 ## Pinned keys and owner decisions
 
-The current local ledger has 1,439 scoped cases on 283 of the
-284 pinned keys. Two cases have [approved R-only scope](r-only-study-printers.md).
-The remaining nested quadrature key stays with its existing work. It still requires
-tested evidence before the final integrated run. The 29 December owner
-check found the same four PR heads. On the checked drafts only the
-guard ran. The slope PR still has a failed package shard.
+The local ledger has 1,440 scoped cases on all 284 pinned keys.
+Two study printers have [approved R-only scope](r-only-study-printers.md).
+The local evidence includes approved continuations from existing drafts.
+The mandatory integrated package checks, executed tutorial checks and
+both rendered site checks use a separate frozen source pair.
 
-| Pinned R keys | Existing work | Required evidence |
-| --- | --- | --- |
-| `aghq_psi_profile` | Existing local draft `2ebd3eacd` | Pinned R accepts wide and long nested fits and produces the draft's three grid rows and statuses when given the same above-floor focal variance. The ordinary Julia wide and long formulas now fit loadings-only AGHQ. The nested fit and its boundary behavior remain with the existing draft. See the [public admission check](../../dev-log/after-task/2026-12-29-aghq-public-admission.md). |
+The nested Poisson profile follows the existing `2ebd3eacd` work.
+The [paired profile check](../../dev-log/after-task/2026-12-29-nested-poisson-aghq-profile.md)
+matches the fitted floor, profile grid and likelihood in ordinary wide
+and long fitting.
 
 The three covariance plots continue the approved #2190 draft locally.
 The [drawing check](../../dev-log/after-task/2026-12-29-covariance-plot-renderer.md)

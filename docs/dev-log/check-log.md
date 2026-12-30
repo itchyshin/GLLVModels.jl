@@ -23685,3 +23685,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 
 2026-12-29: continued #2110 locally and verified both isotropic spatial range figures. All 74 Julia checks passed. The four actual SVG paths pair to pinned R within 3.67e-15 at their respective fitted radii. Wide and long formula inputs keep their mesh labels. See after-task `2026-12-29-isotropic-spatial-drawing.md`.
 2026-12-29: reused the #2065 matrix slope implementation and repaired likelihood from #2310 f77733a8c. Ordinary wide and long diagonal Gaussian slope fits verify both interval scales and the print heading against byte-identical pinned and naming R outputs. All 822 Julia checks passed. See after-task `2026-12-29-diagonal-gaussian-slope-report.md`.
+
+2026-12-29: completed the ordinary nested Poisson profile continuation from 2ebd3eacd. All 206 focused Julia checks passed. The two R builds regenerate identical profile references. The strict inventory has 1,440 scoped cases on all 284 keys. See after-task `2026-12-29-nested-poisson-aghq-profile.md`.
