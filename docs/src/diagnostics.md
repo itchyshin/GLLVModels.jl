@@ -108,14 +108,17 @@ model:
   `BetaFit`, `BetaGroupedFit`, `GammaFit`, `GammaGroupedFit`, `LognormalFit`,
   `ExponentialFit`, and `StudentTFit`.
 - **Discrete count and binomial families (randomized PIT, reproducible with a
-  seeded `rng`)**: `PoissonFit`, `BinomialFit` (pass `N` for multi-trial
-  counts; default Bernoulli), `NBFit`, `NB1Fit`, `GP1Fit`, `NBGroupedFit`,
+  seeded `rng`)**: `PoissonFit`, `BinomialFit` (`type = :dunnsmyth` by default,
+  as for every family that accepts `type`; pass `N` when trial counts are not
+  stored on the fit — otherwise omitted `N` uses `fit.trials` or all-ones
+  trials), `NBFit`, `NB1Fit`, `GP1Fit`, `NBGroupedFit`,
   `NB1GroupedFit`, `NBGroupedCovFit` (requires `X`), `BetaBinomialFit`,
   `BetaBinomialGroupedFit`, `BetaBinomialGroupedCovFit` (requires `X`), and
   zero-truncated counts (`TruncatedPoissonFit`, `TruncatedNegBin2Fit`,
   `TruncatedNegBin2PerTraitFit`).
-- **Mixed-atom, covariate, mixed-family, and row-effect fits**: `TweedieFit`
-  and `TweedieGroupedFit` (randomized at `y = 0`, deterministic for `y > 0`),
+- **Mixed-atom, covariate, mixed-family, and row-effect fits**: `TweedieFit`,
+  `TweedieGroupedFit`, and `TweediePerTraitPowerFit` (randomized at `y = 0`,
+  deterministic for `y > 0`),
   `GllvmCovFit` (requires `X`; Poisson, NB2, NB1, Binomial, Beta, Gamma,
   Exponential), `MixedFamilyFit` (per-trait rule across Normal, Poisson,
   Binomial, NB2, Gamma, Beta), and `RowEffectFit` / `RowRandomFit`.
@@ -123,7 +126,9 @@ model:
 ### Restricted support
 
 - **`:dunnsmyth` only**: `OrdinalFit`, `OrdinalPerTraitFit`, and
-  `MultinomialFit` raise `ArgumentError` for other `type` values. Two-part and
+  `MultinomialFit` raise `ArgumentError` for other `type` values.
+  `CensoredPoissonFit` also accepts only `type = :dunnsmyth` (Pearson needs the
+  uncensored count). Two-part and
   zero-inflated fits (`DeltaLogNormalFit`, `DeltaGammaFit`, `BetaHurdleFit`,
   `HurdlePoissonFit`, `HurdleNBFit`, `ZIPFit`, `ZINBFit`, `ZIBFit`, `ZiFit`)
   return Dunn-Smyth residuals only and take no `type` keyword.
@@ -133,8 +138,9 @@ model:
   `PrecisionMultivariateFit`, `GroupedNonGaussianFit`, and
   `JointPhyloGroupedGaussianFit` define `residuals(fit)` as unstandardized
   `response - fitted(fit)` with random effects set to zero.
-- **Tail clamping**: `TweedieFit`, `TweedieGroupedFit`, and `StudentTFit`
-  clamp `u` to `[1e-12, 1 - 1e-12]` (`|z| <= 7.034`), unlike the tail-safe
+- **Tail clamping**: `TweedieFit`, `TweedieGroupedFit`,
+  `TweediePerTraitPowerFit`, and `StudentTFit` clamp `u` to `[1e-12, 1 - 1e-12]`
+  (`|z| <= 7.034`), unlike the tail-safe
   path used by Poisson, Binomial, NB2, Beta, Gamma, and two-part fits.
 
 ### Unsupported fit types (no `residuals` method)
@@ -144,8 +150,8 @@ No `residuals` method exists for `GaussianPerVarFit`, `GaussianREMLFit`,
 `EMPhyloFit`, `BranchREFit`, `PhyloGLMFit`, `PhyloLatentPoissonFit`,
 `SPDEGaussianFit`, `SPDELatentFit`, `TemporalGaussianFit`,
 `GaussianSourcesFit`, `GaussianColumnCoefFit`), `COMPoissonFit`,
-`CensoredPoissonFit`, `GenGammaFit`, `TruncatedNegBin1Fit`,
-`MultinomialLatentFit`, `TweediePerTraitPowerFit`, covariate/ordination fits
+`GenGammaFit`, `TruncatedNegBin1Fit`, `MultinomialLatentFit`,
+covariate/ordination fits
 (`BetaGroupedCovFit`, `GammaGroupedCovFit`, `NB1GroupedCovFit`,
 `OrdinalPerTraitCovFit`, `ZIPCovFit`, `ZINBCovFit`, `ZIBCovFit`,
 `GllvmSpeciesCovFit`, `ConstrainedOrdinationFit`, `FourthCornerFit`, `RRRFit`,
