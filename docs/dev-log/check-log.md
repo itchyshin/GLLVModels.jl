@@ -23695,3 +23695,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: the final shard exposed an old Poisson interval test that still refused the now-supported keyword response matrix. The updated test passed five assertions covering both response spellings, the missing-response error, and a 90% coefficient interval.
 
 2026-12-29: Documenter stopped on two authored help entries missing from the API reference. The manual now lists the ridge path verdict and retained long Gaussian covariance comparison. The strict site and rendered-code audits will verify this documentation-only follow-up.
+
+2026-12-30: the local API parity closeout verified all 284 pinned keys across 1,440 scoped records. The paired tutorials, figures, and both local sites passed. Julia package and direct core passed 337,511 and 337,493 assertions in their main summaries, respectively. Both raw exits were one with the same seven exact main-baseline failures. The before and after source hashes matched. See after-task `2026-12-30-gllvm-api-parity-local-closeout.md`.

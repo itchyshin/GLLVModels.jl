@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Local GLLVM API parity closeout (2026-12-30).** The strict inventory has 1,440 scoped records for all 284 pinned keys. The paired guides and figure checks passed, and the local sites rendered 39 Julia and 369 R pages. The package and core suites reproduced the same seven main-baseline failures. See docs/dev-log/after-task/2026-12-30-gllvm-api-parity-local-closeout.md.
+
 - **Nested Poisson quadrature profiles (2026-12-29, local API parity lane).** The saved draft admits ordinary wide and long rank-one nested Poisson formulas and passed 206 focused checks. The strict inventory has evidence on all 284 keys. Mandatory integrated checks use the frozen source pair. See docs/dev-log/after-task/2026-12-29-nested-poisson-aghq-profile.md.
 - **Fitted spatial range drawings (2026-12-29, local API parity lane).** Both #2110 plotting calls draw with equal axes. All 74 focused checks passed, and four SVGs match the pinned R geometry within 3.67e-15 after dividing by the fitted range. See docs/dev-log/after-task/2026-12-29-isotropic-spatial-drawing.md.
 - **Diagonal Gaussian slope formula and report (2026-12-29, local API parity lane).** The preserved #2310 fitter and the ordinary wide and long formula routes passed 822 focused checks. The SD and variance reports match pinned R, including the uncalibrated display. See docs/dev-log/after-task/2026-12-29-diagonal-gaussian-slope-report.md.
