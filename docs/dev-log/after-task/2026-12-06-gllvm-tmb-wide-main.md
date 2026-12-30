@@ -1,5 +1,7 @@
 # After-task: gllvmTMB main pins for miss_gllvmTMB_wide
 
+> Note added when this was merged (2026-12-25). `gllvm_tmb_wide` is private: it is not exported and is not in the README.
+
 Date: 2026-12-06. Branch: `cursor/parity-1205-miss-gllvmtmb-wide-fa07`. Follow-up on draft PR #1669. No new branch.
 
 ## Claim

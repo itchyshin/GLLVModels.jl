@@ -145,8 +145,11 @@ end
         η = 0.5 .* randn(rng, p, 1) * randn(rng, 1, n)
         Yp = [rand(rng, GLLVModels.Distributions.Poisson(exp(η[i, j] + 0.5))) for i in 1:p, j in 1:n]
         fit_p = fit_poisson_gllvm(Yp; K = 1)
-        @test_throws MethodError extract_Sigma_B(fit_p)
-        @test_throws MethodError extract_Sigma_W(fit_p)
+        # `extract_Sigma` has a Poisson method (refs #1650), so the unit tier is returned;
+        # there is no within-unit tier.
+        out = extract_Sigma_B(fit_p)
+        @test out.Sigma_B == extract_Sigma(fit_p; level = :unit, part = :total).Sigma
+        @test_throws ArgumentError extract_Sigma_W(fit_p)
 
         # GroupedGaussianFit with only `:unit` supports extract_Sigma_B, refuses extract_Sigma_W.
         Y = [1.0 3.0; 2.0 4.0]

@@ -251,13 +251,42 @@ struct BinomialFit
     trials::Union{Nothing,Matrix{Int}}       # training trials when not Bernoulli; `nothing` = all ones
     n_sites::Union{Nothing,Int}              # site count at fit time; post-fit shape guard
     gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
-# Pre-trials / pre-gradient_norm compat tier (13 positional args): no stored trials, site count, or gradient.
+
+# Trial counts for a post-fit call on `n` sites (main); stored trials from #1475 may omit Bernoulli all-ones fits.
+function _binomial_trials(fit::BinomialFit, n::Integer, N, caller::AbstractString)
+    p = size(fit.Λ, 1)
+    if N !== nothing
+        size(N) == (p, n) || throw(DimensionMismatch(
+            "$caller: N is $(size(N)); it must hold one trial count for each of the " *
+            "$(p) traits and $(n) sites, $(p)×$(n)."))
+        return N
+    end
+    stored = fit.trials
+    if stored === nothing && _is_binomial_aghq(fit)
+        stored = map(v -> isfinite(v) ? Int(v) : 0, fit.integration.data.trials)
+    end
+    stored === nothing && return fill(1, p, n)
+    size(stored) == (p, n) && return stored
+    if size(stored, 1) == p && size(stored, 2) > 0 && all(stored .== view(stored, :, 1))
+        return repeat(stored[:, 1], 1, n)
+    end
+    throw(ArgumentError(
+        "$caller: this fit was made with trial counts that differ between sites, for " *
+        "$(size(stored, 2)) sites. The call has $(n) sites, so their trial counts are not " *
+        "known. Pass them as `N`, a $(p)×$(n) matrix."))
+end
+
+# Compat tiers. Positional order: ..., offset, trials, n_sites, gradient_norm, variational.
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset)=
-    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,nothing,NaN)
-# Pre-trials compat tier (14 positional args): offset and `gradient_norm` only.
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,nothing,NaN,false)
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials::Union{Nothing,AbstractMatrix{<:Integer}})=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,nothing,NaN,false)
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,gradient_norm::Float64)=
-    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,nothing,gradient_norm)
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,nothing,gradient_norm,false)
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,gradient_norm)=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,nothing,gradient_norm,false)
 # Pre-offset compat tier (12 positional args): no stored training offset.
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge)=
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,nothing)
@@ -293,7 +322,7 @@ function Base.show(io::IO, f::BinomialFit)
     p, K = size(f.Λ)
     print(io, "BinomialFit(p=", p, ", K=", K, ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED",
           (f.saturation !== nothing && (f.saturation.n_clamp > 0 || f.saturation.n_wcollapse > 0)) ?
               ", SATURATED ($(max(f.saturation.n_clamp, f.saturation.n_wcollapse)) cells)" : "", ")")
@@ -701,7 +730,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         trials_store = _stored_binomial_trials(Nm)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters,
                            alpha_hat, collect(Float64, θ̂), hessian, sat, nothing, loading_ridge,
-                           _stored_offset(offset), trials_store, n, _fit_gradient_norm(res))
+                           _stored_offset(offset), trials_store, n, _fit_gradient_norm(res), false)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
@@ -725,6 +754,6 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         conv = conv && isempty(runaway)
         trials_store = _stored_binomial_trials(Nm)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters, nothing, Float64[], hessian, sat, nothing, loading_ridge,
-                           _stored_offset(offset), trials_store, n, _fit_gradient_norm(res))
+                           _stored_offset(offset), trials_store, n, _fit_gradient_norm(res), false)
     end
 end

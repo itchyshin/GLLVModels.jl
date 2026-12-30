@@ -41,7 +41,7 @@ observed level of each trait. Same contract as [`aghq_poisson_problem`](@ref):
 `adapt(theta)`, `objective(theta, caches)`, `mode_diagnostics(theta)`, `grid`, `nparams`;
 the objective differentiates the frozen-cache surrogate only; modes are checked against the
 actual joint gradient and observed Hessian before any cache is built. The normalized joint
-is the log category probability (floored at `1e-12` as in the Laplace code) plus a
+is the log category probability (`_ord_logprob`: log-scale CDF, floored at `log(1e-300)`) plus a
 standard-normal latent prior, no loading penalty.
 """
 function aghq_ordinal_problem(Y::AbstractMatrix, K; k, link::Link=LogitLink(), C=nothing, mask=nothing,
@@ -94,7 +94,7 @@ function aghq_ordinal_problem(Y::AbstractMatrix, K; k, link::Link=LogitLink(), C
         for t in 1:p
             observed[t,s] || continue
             eta=_clamp_eta(beta[t]+dot(view(loading,t,:),z))
-            value+=log(max(_ord_prob(levels[t,s],eta,tau[t],link),1e-12))
+            value+=_ord_logprob(levels[t,s],eta,tau[t],link)
         end
         return value
     end
@@ -192,11 +192,13 @@ stationarity. `aghq_control` is as for Poisson. `hessian` must be `:observed`. T
 `offset` for ordinal fits.
 
 Laplace retention follows [`fit_poisson_gllvm`](@ref) (an unmoved, unconverged run returns the Laplace
-fit), and this fitter adds a second rule: a run that moved but stopped on `:adaptation_failed` or
+fit), and this fitter, like the Poisson and NB2 AGHQ fitters, adds a second rule: a run that moved but stopped on `:adaptation_failed` or
 `:optimizer_failed` before converging is also discarded when the Laplace fit converged, with a
-warning giving both log-likelihoods. The other AGHQ fitters keep a moved point in that case; the
-asymmetry rests on one fixture and the siblings are unexamined. `_adapt_hook` is an internal test
+warning giving both log-likelihoods. The Binomial, Gaussian, Tweedie and Delta-Gamma AGHQ fitters
+keep a moved point in that case; they are unexamined. `_adapt_hook` is an internal test
 seam (default `identity`), not public API.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_ordinal_gllvm_pertrait_aghq(Y::AbstractMatrix{<:Integer};K::Integer,aghq=:auto,aghq_control=(;),_adapt_hook=identity,kwargs...)
     request=_aghq_request(aghq);request===:off && throw(ArgumentError("fit_ordinal_gllvm_pertrait_aghq needs aghq != false; call fit_ordinal_gllvm_pertrait"))
@@ -244,7 +246,7 @@ function fit_ordinal_gllvm_pertrait_aghq(Y::AbstractMatrix{<:Integer};K::Integer
         return _ordinal_with_integration(base,info)
     end
     # Moved but stopped on a failure before converging: retain a converged Laplace fit
-    # (rule 2 in aghq_outer.jl, _aghq_failure_stop; ordinal only).
+    # (rule 2 in aghq_outer.jl, _aghq_failure_stop; NB2 and Poisson follow it too).
     if _aghq_failure_stop(selected) && base.converged
         @warn "AGHQ stopped on a failure before converging; retained Laplace" requested=request reason=selected.stop_reason aghq_loglik=-selected.objective laplace_loglik=base.loglik
         info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,

@@ -1,0 +1,2 @@
+- **`getLV`, `predict`, `fitted` and `residuals` work for right-censored Poisson fits and for Tweedie fits with one power per species (refs #1139).**
+  For a `CensoredPoissonFit` they use the censoring limits the fit was made with, so the training `Y` is enough; for other data give `censored`, or `lower` and `upper`. Fitted values are the mean count before censoring. Both fits now also keep their training `offset`.

@@ -299,12 +299,16 @@ counterpart of [`fit_binomial_gllvm`](@ref) (which maximises the Laplace
 marginal). `Y` is a p×n integer response matrix; `N` the matching trial counts
 (default all-ones, i.e. Bernoulli / binary).
 `N` may hold whole-valued reals, and anything at unobserved cells, as in
-[`fit_binomial_gllvm`](@ref). Same warm start as the Laplace
+[`fit_binomial_gllvm`](@ref). The trial matrix actually used
+is stored on the returned fit, and post-fit calls use it when they are given no
+`N`. Same warm start as the Laplace
 driver (empirical link-scale intercepts + SVD loadings); the outer optimiser is
 driven by an exact envelope-theorem analytic gradient (one inner-solve pass per
 evaluation). The returned `BinomialFit`'s `loglik` field holds the maximised ELBO (a
-lower bound on the true log-marginal), so it is directly comparable across VA fits
-but sits slightly below the Laplace `loglik` for the same data. The ELBO is derived
+lower bound on the true log-marginal), not the log-likelihood. Use it to compare
+fits of the same model to the same data (for example from different starts); it is
+usually a little below the Laplace `loglik`. [`aic`](@ref) and [`bic`](@ref) warn on
+such a fit. The ELBO is derived
 for the logit link only: any other `link` throws `ArgumentError`.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
@@ -362,9 +366,12 @@ function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    return BinomialFit(β̂, Λ̂, link, _fit_verdict(res)..., nothing, Float64[],
-                       _default_hessian(Binomial(), link), nothing, nothing, Inf, nothing,
-                       _fit_gradient_norm(res))
+    base = BinomialFit(β̂, Λ̂, link, _fit_verdict(res)...)
+    trials_store = _stored_binomial_trials(Nm)
+    return _mark_variational(BinomialFit(base.β, base.Λ, base.link, base.loglik, base.converged,
+        base.iterations, base.alpha_lv, base.theta_packed, base.hessian,
+        base.saturation, base.integration, base.loading_ridge, base.offset,
+        trials_store, n, _fit_gradient_norm(res)))
 end
 
 function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};
