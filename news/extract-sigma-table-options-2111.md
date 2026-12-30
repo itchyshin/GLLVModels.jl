@@ -1,0 +1,2 @@
+- **`extract_Sigma_table`: `measure` and `entries`, as in gllvmTMB (refs #1649).** `measure = :correlation` lists correlations instead of covariances, and `entries` chooses the cells: `:unique` (the default), `:all`, `:upper`, `:lower`, `:offdiag` or `:diag`.
+  With either option, `part = :unique` lists the unique variance of each trait. All four options also take strings. A call without `measure` and `entries` returns the same rows as before.

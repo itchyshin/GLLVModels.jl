@@ -35,13 +35,16 @@ using GLLVModels, Test, Random, LinearAlgebra
         @test_throws ArgumentError predict(fitm, Ymiss; mask = trues(p, n))
     end
 
-    @testset "X cannot be left out, also when q == p" begin
-        @test_throws ArgumentError predict(fitx, Y)
+    @testset "training Y reuses stored X; newdata still needs X" begin
+        @test predict(fitx, Y) ≈ predict(fitx, Y; X = X) atol = 1e-10
         X3 = cat(X, reshape(repeat(randn(n)', p), p, n, 1); dims = 3)      # q = 3 = p
         fit3 = fit_gaussian_pervar_gllvm(Y; K = K, X = X3, iterations = 80)
         @test length(fit3.β) == p
-        @test_throws ArgumentError predict(fit3, Y)
-        @test_throws ArgumentError getLV(fit3, Y)
+        @test predict(fit3, Y) ≈ predict(fit3, Y; X = X3) atol = 1e-10
+        @test getLV(fit3, Y; rotate = false) ≈ getLV(fit3, Y; X = X3, rotate = false) atol = 1e-10
+        Ynew = randn(p, 5)
+        @test_throws ArgumentError predict(fit3, Ynew)
+        @test_throws ArgumentError getLV(fit3, Ynew)
         μ3 = [sum(X3[t, s, k] * fit3.β[k] for k in 1:3) for t in 1:p, s in 1:n]
         @test getLV(fit3, Y; X = X3, rotate = false)[4, :] ≈ hand(fit3, Y[:, 4], μ3[:, 4], 1:p) atol = 1e-8
     end

@@ -86,7 +86,9 @@ noise. [Post-fit extractors](postfit-extractors.md) explains the denominators.
     and the W-tier block `Λ_W Λ_W'`. With non-trivial `σ²_eps` or an active W
     tier the two values differ, and the tier-local one is larger. Confidence
     intervals for communality use the `:site` denominator, so they are intervals
-    for `communality(fit; denominator = :site)`, not for `communality(fit)`.
+    for `communality(fit; denominator = :site)`, not for `communality(fit)`. The
+    exception is `bootstrap_Sigma_r`: its `communality_B` interval divides by the
+    total of the unit tier, as `communality(fit)` does.
     `correlation(fit)` normalises by `Σ_y_site`, against R's tier-local `Σ`; for
     the R-style value use `extract_correlations(fit)`.
 
