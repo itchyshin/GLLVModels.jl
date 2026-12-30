@@ -364,7 +364,8 @@ end
 
 const _WidePositiveResponse = Union{Exponential, TruncatedPoisson, TruncatedNegBin2}
 
-function _wide_latent_terms(formula::Expr, family; allow_retained_intercept::Bool = false)
+function _wide_latent_terms(formula::Expr, family; allow_retained_intercept::Bool = false,
+                            allow_poisson_unique::Bool = false)
     Meta.isexpr(formula, :call, 3) && first(formula.args) === :~ ||
         throw(ArgumentError("gllvm expects a quoted formula, for example :(responses(a, b, c) ~ 1 + latent(1 | id))."))
     _, lhs, rhs = formula.args
@@ -414,7 +415,8 @@ function _wide_latent_terms(formula::Expr, family; allow_retained_intercept::Boo
     if family isa Union{Poisson,Binomial,BetaBinom,NB1,NegativeBinomial,Beta,Gamma,
                         OrdinalProbit,OrdinalLogit,_WidePositiveResponse,Lognormal,_ZiTwinFamily}
         family_name = nameof(typeof(family))
-        with_unique && throw(ArgumentError("The quoted wide $family_name fit requires latent(..., unique = false)."))
+        with_unique && !(family isa Poisson && allow_poisson_unique) &&
+            throw(ArgumentError("The quoted wide $family_name fit requires latent(..., unique = false)."))
     elseif with_unique
         _ledermann_pervar_k_admissible(p, d) || throw(ArgumentError(
             "latent(..., unique = true) requires the Ledermann bound (p - d)^2 >= p + d; got p=$p, d=$d."))
@@ -425,6 +427,46 @@ function _wide_latent_terms(formula::Expr, family; allow_retained_intercept::Boo
         @warn "latent() includes a response-specific diagonal variance by default. Use unique = false for a loadings-only term." maxlog = 1
     end
     return responses, group, d, with_unique
+end
+
+function _fit_quoted_long_poisson_nested(formula, data; unit, response, trait, aghq,
+                                        aghq_control, weights, offset)
+    weights === nothing && offset === nothing || throw(ArgumentError(
+        "Nested Poisson quadrature on long data requires unweighted counts without an offset."))
+    _, lhs, rhs = formula.args
+    columns = Tables.columntable(data)
+    response_key = _long_column_selector(response, isnothing(trait) ? nothing : Symbol(trait),
+        haskey(columns, :response) ? :response : :trait, :response, :trait)
+    terms = _flatten_plus(rhs)
+    latent = filter(_is_twolevel_latent, terms)
+    fixed = filter(!_is_twolevel_latent, terms)
+    length(latent) == 1 && length(fixed) == 2 && 0 in fixed && response_key in fixed ||
+        throw(ArgumentError("Use value ~ 0 + response + latent(0 + response | unit, d=1, unique=true)."))
+    args = copy(only(latent).args[2:end])
+    options = !isempty(args) && Meta.isexpr(first(args), :parameters) ? popfirst!(args).args : ()
+    isempty(args) && throw(ArgumentError("The nested latent term must group by the unit column."))
+    bar = first(args)
+    Meta.isexpr(bar, :call, 3) && first(bar.args) === :| && last(bar.args) isa Symbol &&
+        bar.args[2] == Expr(:call, :+, 0, response_key) ||
+        throw(ArgumentError("Use latent(0 + response | unit) for long nested Poisson quadrature."))
+    group = last(bar.args)
+    unit === nothing || Symbol(unit) === group ||
+        throw(ArgumentError("unit must name the grouping column in latent(...)."))
+    frame, measured, response_key, unit_key, _ = _known_sampling_frame(lhs, data, group, response, trait)
+    Y, names, _, _ = _gaussian_unit_covariance_long(frame, measured, response_key, unit_key, :dep)
+    fake_responses = Expr(:call, :responses, (gensym(:response) for _ in names)...)
+    unit_term = Expr(:call, :latent, Expr(:call, :|, 1, group), options..., args[2:end]...)
+    fake_wide = Expr(:call, :~, fake_responses, Expr(:call, :+, 1, unit_term))
+    _, _, rank, with_unique = _wide_latent_terms(fake_wide, Poisson(); allow_poisson_unique=true)
+    with_unique || throw(ArgumentError("Use unique=true for nested quadrature, or use @formula for a loadings-only fit."))
+    return _fit_poisson_formula_nested(Y, rank, names; aghq, aghq_control)
+end
+
+function _fit_poisson_formula_nested(Y, rank, names; aghq, aghq_control, offset=nothing, weights=nothing)
+    nodes = _aghq_request(aghq)
+    rank == 1 && nodes isa Int && nodes > 1 && weights === nothing || throw(ArgumentError(
+        "Nested Poisson quadrature requires d=1, an explicit AGHQ node count greater than one, and no weights."))
+    return fit_poisson_nested_aghq(Y; aghq=nodes, offset, trait_names=names, aghq_control)
 end
 
 function _wide_response_columns(data, trait_names, group, unit; allow_missing::Bool = false)
@@ -1040,7 +1082,17 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
     grouped_missing_policy = family isa Union{NB1,NegativeBinomial,Beta,Gamma} && keys(kwargs) == (:missing,)
     gaussian_missing_policy = family isa Normal && keys(kwargs) == (:missing,)
     poisson_missing_policy = family isa Poisson && keys(kwargs) == (:missing,)
-    poisson_quadrature = family isa Poisson && keys(kwargs) == (:aghq,)
+    poisson_quadrature = family isa Poisson && haskey(kwargs, :aghq) &&
+                         all(key -> key in (:aghq, :aghq_control), keys(kwargs))
+    if family isa Poisson && haskey(kwargs, :aghq) &&
+       Meta.isexpr(formula, :call, 3) && formula.args[2] isa Symbol
+        all(key -> key in (:aghq, :aghq_control, :trait), keys(kwargs)) &&
+            isempty(kernel_env) && kernel_labels === nothing && ismissing(disp_group) ||
+            throw(ArgumentError("The long nested Poisson formula uses a single latent term and explicit quadrature settings."))
+        return _fit_quoted_long_poisson_nested(formula, data; unit, response,
+            trait=get(kwargs, :trait, nothing), aghq=kwargs[:aghq],
+            aghq_control=get(kwargs, :aghq_control, (;)), weights, offset)
+    end
     isempty(kernel_env) && kernel_labels === nothing &&
         (isempty(kwargs) || grouped_missing_policy || gaussian_missing_policy ||
          poisson_missing_policy || poisson_quadrature || retain_response) ||
@@ -1119,7 +1171,9 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
         return _RetainedResponseFit(fit, Y, collect(units), labels, unit_key,
                                     :response, nothing, report_missing, nothing, :value, offset_column)
     end
-    specs, group, rank, with_unique = _wide_latent_terms(formula, family)
+    nested_poisson = poisson_quadrature && _aghq_request(kwargs[:aghq]) !== :off
+    specs, group, rank, with_unique = _wide_latent_terms(formula, family;
+                                                        allow_poisson_unique=nested_poisson)
     if family isa ZiBinomial
         all(t -> t.other !== nothing, specs) || throw(ArgumentError(
             "Use cbind(successes, failures) for each response in a wide zi_binomial() fit."))
@@ -1137,6 +1191,10 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
                     (poisson_quadrature && _aghq_request(kwargs[:aghq]) !== :off)
     responses, units = _wide_response_columns(data, trait_names, group, unit; allow_missing)
     if family isa Poisson
+        if with_unique
+            return _fit_poisson_formula_nested(stack(responses; dims = 1), rank, trait_names;
+                aghq=kwargs[:aghq], aghq_control=get(kwargs, :aghq_control, (;)), offset, weights)
+        end
         if weights !== nothing
             length(weights) == length(units) ||
                 throw(ArgumentError("Supply one weight per row of the wide table."))
@@ -1144,7 +1202,8 @@ function gllvm(formula::Expr, data; unit = nothing, family = Normal(),
             all(weight -> weight isa Real && isone(weight), weights) && (weights = nothing)
         end
         return fit_poisson_gllvm(stack(responses; dims = 1); K = rank, offset, weights,
-                                 aghq = get(kwargs, :aghq, false))
+                                 aghq = get(kwargs, :aghq, false),
+                                 aghq_control = get(kwargs, :aghq_control, (;)))
     elseif family isa Binomial
         return fit_binomial_gllvm(stack(responses; dims = 1); K = rank)
     elseif family isa Union{NB1,NegativeBinomial,Beta,Gamma}

@@ -48,6 +48,52 @@ The [independent model](gllvmtmb-parity.md#independent-gaussian) can
 estimate either one variance per response or one shared variance.
 Its standard deviations use the fitted variance specification.
 
+## Profile a Poisson unique variance
+
+For complete counts, request nested adaptive Gauss–Hermite quadrature with
+one shared unit axis, `unique = true`, and an explicit node count. The
+profile holds one response's unique **variance** fixed while it refits the
+remaining parameters.
+
+```julia
+using GLLVModels
+using Distributions: Poisson
+
+# Wide: one row per unit, with separate count columns.
+wide_fit = gllvm(:(responses(t1, t2, t3) ~
+                  1 + latent(1 | unit, d = 1, unique = true)),
+                 wide; unit = :unit, family = Poisson(), aghq = 15)
+
+# Long: one row per unit and response.
+long_fit = gllvm(:(value ~ 0 + response +
+                  latent(0 + response | unit, d = 1, unique = true)),
+                 long; unit = :unit, response = :response,
+                 family = Poisson(), aghq = 15)
+
+wide_profile = aghq_psi_profile(wide_fit, "t2", [0.0, 0.02])
+long_profile = aghq_psi_profile(long_fit, "t2", [0.0, 0.02])
+```
+
+```r
+library(gllvmTMB)
+control <- gllvmTMBcontrol(aghq = 15L, aghq_ridge = Inf, se = FALSE)
+wide_fit <- gllvmTMB(responses(t1, t2, t3) ~
+                    1 + latent(1 | unit, d = 1, unique = TRUE),
+                    wide, unit = "unit", family = poisson(), control = control)
+long_fit <- gllvmTMB(value ~ 0 + response +
+                    latent(0 + response | unit, d = 1, unique = TRUE),
+                    long, unit = "unit", response = "response",
+                    family = poisson(), control = control)
+wide_profile <- aghq_psi_profile(wide_fit, "t2", c(0, 0.02))
+long_profile <- aghq_psi_profile(long_fit, "t2", c(0, 0.02))
+```
+
+The fitted standard deviation at the numerical floor contributes the zero
+grid point. A larger fitted variance contributes its own point. A row
+marked `better_than_fit` has a constrained likelihood better than the
+original fit, which calls for checking the original fit before interpreting
+the profile. These likelihood differences are descriptive.
+
 ## `bootstrap_Sigma`: thin driver for one tier
 
 `bootstrap_Sigma` loops the upper triangle of `sigma_y_site(fit)` and calls

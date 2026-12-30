@@ -790,6 +790,10 @@ bounds and left the neighbouring clause untouched.
 
 ### Poisson AGHQ candidate
 
+Use the [nested Poisson variance profile](docs/src/se-profile-machinery.md#profile-a-poisson-unique-variance)
+to compare fixed unique variances on a complete rank-one Poisson model fitted
+with either a wide or a long formula.
+
 `fit_poisson_gllvm(Y; K=2, aghq=5)` opts into unpenalized adaptive quadrature
 for an ordinary log-link Poisson latent block. Default fits remain Laplace.
 Inspect `fit.integration` for actual integration, fallback reasons and retained

@@ -537,6 +537,9 @@ Gaussian fit or from explicit fitting data.
 ```@docs
 confint
 profile_ci
+aghq_psi_profile
+GLLVModels.PoissonNestedAGHQFit
+GLLVModels.fit_poisson_nested_aghq
 loading_profile
 confirmatory_lambda
 suggest_lambda_constraint
