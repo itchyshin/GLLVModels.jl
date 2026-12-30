@@ -1616,6 +1616,7 @@ function getLV(fit::NBFit, Y::AbstractMatrix;
     _require_integer_responses(Y, "Laplace NB getLV")
     _require_int_range(Y, "Laplace NB getLV"; mask = mask)
     p, n = size(Y)
+    _check_postfit_yn(p, n; N = N, caller = "getLV")
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
@@ -1750,6 +1751,7 @@ function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
                N::Union{Nothing, AbstractMatrix} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p, n = size(Y)
+    _check_postfit_yn(p, n; N = N, caller = "getLV")
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
@@ -1873,6 +1875,7 @@ function getLV(fit::GP1Fit, Y::AbstractMatrix{<:Integer};
                N::Union{Nothing, AbstractMatrix} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p, n = size(Y)
+    _check_postfit_yn(p, n; N = N, caller = "getLV")
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)

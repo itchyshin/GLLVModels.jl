@@ -314,6 +314,10 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
     length(fams) == p || throw(ArgumentError("length(fams)=$(length(fams)) must equal p=$p"))
     Nm = N === nothing ? ones(Int, p, n) : N
     size(Nm) == (p, n) || throw(ArgumentError("N must have size $(p)×$(n); got $(size(Nm))"))
+    mask === nothing || size(mask) == (p, n) ||
+        throw(DimensionMismatch("getLV: mask is $(size(mask)); Y is $(p)×$n"))
+    offset === nothing || size(offset) == (p, n) ||
+        throw(DimensionMismatch("getLV: offset is $(size(offset)); Y is $(p)×$n"))
     K = size(Λ, 2)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n

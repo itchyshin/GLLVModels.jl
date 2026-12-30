@@ -84,6 +84,10 @@ function getLV(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
+    size(Xenv, 1) == n ||
+        throw(DimensionMismatch("getLV: Xenv has $(size(Xenv, 1)) rows; Y has $n sites"))
+    size(TR, 1) == p ||
+        throw(DimensionMismatch("getLV: TR has $(size(TR, 1)) rows; Y has $p traits"))
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
