@@ -1,74 +1,74 @@
 engine = "Julia GLLVModels"
-glvmodels_path = "/Users/z3437171/local-scratch/grouping-receipts-wt/src/GLLVModels.jl"
-julia_version = "1.10.0"
+glvmodels_path = "/home/snakagaw/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/GLLVModels.jl"
+julia_version = "1.10.12"
 
 [levels.cluster]
-Sigma_diag = [0.1468877647126536, 0.11281766300156089]
+Sigma_diag = [0.14688776470723874, 0.11281766299842742]
 Sigma_offdiag = 0.0
-beta = [0.8827754923925539, -0.7902130531755053]
+beta = [0.8827754923050164, -0.7902130529552633]
 call = "fit_gllvm(Y; family=Normal(), grouping=[GroupingTerm(:cluster; mode=:indep)], cluster=<labels>, iterations=1000)"
 converged = true
-fit_seconds = 0.09221196174621582
+fit_seconds = 0.1588888168334961
 fit_type = "GroupedGaussianFit"
 fixture = "docs/dev-log/core070/true-parity-latest/receipts/grouping/fixtures/cluster.csv"
 fixture_sha256 = "eed99dade526648ce54fdbe794003c2667ca20a59775e3b77151f571ffe58338"
 iterations = 8
 keyword = "cluster"
 keyword_accepted = true
-logLik = -54.78922451886703
+logLik = -54.78922451886705
 n_groups = 6
 n_rows = 96
-sigma_eps = 0.37504756943982037
+sigma_eps = 0.37504756943968864
 term_names = ["cluster"]
 
     [levels.cluster.membership_control]
     converged = true
-    logLik = -56.63949886881734
+    logLik = -56.639498868817334
     moved_obs_row = 1
     to_group = "c2"
 
     [levels.cluster.negative_control]
     keyword = "cluster_zz_not_a_keyword"
-    message = "MethodError: no method matching fit_grouped_gaussian(::Matrix{Float64}; terms::Vector{GroupingTerm}, unit::Nothing, unit_obs::Nothing, cluster::Vector{Symbol}, cluster2::Nothing, cluster_zz_not_a_keyword::Vector{Symbol})\n\nClosest candidates are:\n  fit_grouped_gaussian(::AbstractMatrix{<:Real}; terms, unit, unit_obs, cluster, cluster2, X, coefficient_names, start, g_tol, iterations) got unsupported keyword argument \"cluster_zz_not_a_keyword\"\n   @ GLLVModels ~/local-scratch/grouping-receipts-wt/src/grouped_fit.jl:359\n"
+    message = """MethodError: no method matching fit_grouped_gaussian(::Matrix{Float64}; terms::Vector{GroupingTerm}, unit::Nothing, unit_obs::Nothing, cluster::Vector{Symbol}, cluster2::Nothing, cluster_zz_not_a_keyword::Vector{Symbol})\n\nClosest candidates are:\n  fit_grouped_gaussian(::AbstractMatrix{<:Real}; mask, terms, unit, unit_obs, cluster, cluster2, X, coefficient_names, start, g_tol, iterations) got unsupported keyword argument \"cluster_zz_not_a_keyword\"\n   @ GLLVModels ~/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/grouped_fit.jl:393\n  fit_grouped_gaussian(::AbstractMatrix{<:Union{Missing, Real}}; kwargs...)\n   @ GLLVModels ~/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/families/fit_gllvm.jl:197\n"""
     rejected = true
 
 [levels.cluster2]
-Sigma_diag = [0.14011840024010344, 0.10242485443892382]
+Sigma_diag = [0.14011840026232691, 0.10242485442161627]
 Sigma_offdiag = 0.0
-beta = [-0.20040824356112055, -0.3533438699118703]
+beta = [-0.20040824346464597, -0.3533438701211396]
 call = "fit_gllvm(Y; family=Normal(), grouping=[GroupingTerm(:cluster2; mode=:indep)], cluster2=<labels>, iterations=1000)"
 converged = true
-fit_seconds = 0.08032679557800293
+fit_seconds = 0.1534268856048584
 fit_type = "GroupedGaussianFit"
 fixture = "docs/dev-log/core070/true-parity-latest/receipts/grouping/fixtures/cluster2.csv"
 fixture_sha256 = "f66c68823cfde7850eae6f239b3c07b7a93694d0a6623a6be258e832a53ef1b8"
 iterations = 8
 keyword = "cluster2"
 keyword_accepted = true
-logLik = -59.931778813682065
+logLik = -59.93177881368205
 n_groups = 6
 n_rows = 96
-sigma_eps = 0.40000818068488336
+sigma_eps = 0.4000081806816943
 term_names = ["cluster2"]
 
     [levels.cluster2.membership_control]
     converged = true
-    logLik = -64.48882883374763
+    logLik = -64.48882883374762
     moved_obs_row = 1
     to_group = "k2"
 
     [levels.cluster2.negative_control]
     keyword = "cluster2_zz_not_a_keyword"
-    message = "MethodError: no method matching fit_grouped_gaussian(::Matrix{Float64}; terms::Vector{GroupingTerm}, unit::Nothing, unit_obs::Nothing, cluster::Nothing, cluster2::Vector{Symbol}, cluster2_zz_not_a_keyword::Vector{Symbol})\n\nClosest candidates are:\n  fit_grouped_gaussian(::AbstractMatrix{<:Real}; terms, unit, unit_obs, cluster, cluster2, X, coefficient_names, start, g_tol, iterations) got unsupported keyword argument \"cluster2_zz_not_a_keyword\"\n   @ GLLVModels ~/local-scratch/grouping-receipts-wt/src/grouped_fit.jl:359\n"
+    message = """MethodError: no method matching fit_grouped_gaussian(::Matrix{Float64}; terms::Vector{GroupingTerm}, unit::Nothing, unit_obs::Nothing, cluster::Nothing, cluster2::Vector{Symbol}, cluster2_zz_not_a_keyword::Vector{Symbol})\n\nClosest candidates are:\n  fit_grouped_gaussian(::AbstractMatrix{<:Real}; mask, terms, unit, unit_obs, cluster, cluster2, X, coefficient_names, start, g_tol, iterations) got unsupported keyword argument \"cluster2_zz_not_a_keyword\"\n   @ GLLVModels ~/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/grouped_fit.jl:393\n  fit_grouped_gaussian(::AbstractMatrix{<:Union{Missing, Real}}; kwargs...)\n   @ GLLVModels ~/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/families/fit_gllvm.jl:197\n"""
     rejected = true
 
 [levels.unit]
-Sigma_diag = [0.578728021391471, 0.2356239360881792]
+Sigma_diag = [0.5787280213849304, 0.2356239360841823]
 Sigma_offdiag = 0.0
-beta = [0.4721359511064795, -0.6200155672805793]
+beta = [0.4721359511192595, -0.6200155672828098]
 call = "fit_gllvm(Y; family=Normal(), grouping=[GroupingTerm(:unit; mode=:indep)], unit=<labels>, iterations=1000)"
 converged = true
-fit_seconds = 4.040463924407959
+fit_seconds = 6.919984817504883
 fit_type = "GroupedGaussianFit"
 fixture = "docs/dev-log/core070/true-parity-latest/receipts/grouping/fixtures/unit.csv"
 fixture_sha256 = "553c89bcf06b7d864dd1bba5ed72288170c93caa6a5374091b0e305288fb9f7b"
@@ -78,27 +78,27 @@ keyword_accepted = true
 logLik = -73.39194631980321
 n_groups = 12
 n_rows = 96
-sigma_eps = 0.38483982505957737
+sigma_eps = 0.38483982506963227
 term_names = ["unit"]
 
     [levels.unit.membership_control]
     converged = true
-    logLik = -84.24313416019027
+    logLik = -84.2431341601903
     moved_obs_row = 1
     to_group = "u2"
 
     [levels.unit.negative_control]
     keyword = "unit_zz_not_a_keyword"
-    message = "MethodError: no method matching fit_grouped_gaussian(::Matrix{Float64}; terms::Vector{GroupingTerm}, unit::Vector{Symbol}, unit_obs::Nothing, cluster::Nothing, cluster2::Nothing, unit_zz_not_a_keyword::Vector{Symbol})\n\nClosest candidates are:\n  fit_grouped_gaussian(::AbstractMatrix{<:Real}; terms, unit, unit_obs, cluster, cluster2, X, coefficient_names, start, g_tol, iterations) got unsupported keyword argument \"unit_zz_not_a_keyword\"\n   @ GLLVModels ~/local-scratch/grouping-receipts-wt/src/grouped_fit.jl:359\n"
+    message = """MethodError: no method matching fit_grouped_gaussian(::Matrix{Float64}; terms::Vector{GroupingTerm}, unit::Vector{Symbol}, unit_obs::Nothing, cluster::Nothing, cluster2::Nothing, unit_zz_not_a_keyword::Vector{Symbol})\n\nClosest candidates are:\n  fit_grouped_gaussian(::AbstractMatrix{<:Real}; mask, terms, unit, unit_obs, cluster, cluster2, X, coefficient_names, start, g_tol, iterations) got unsupported keyword argument \"unit_zz_not_a_keyword\"\n   @ GLLVModels ~/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/grouped_fit.jl:393\n  fit_grouped_gaussian(::AbstractMatrix{<:Union{Missing, Real}}; kwargs...)\n   @ GLLVModels ~/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/families/fit_gllvm.jl:197\n"""
     rejected = true
 
 [levels.unit_obs]
-Sigma_diag = [0.5110059239550903, 0.15050783619272645]
+Sigma_diag = [0.5110059239362119, 0.1505078361871883]
 Sigma_offdiag = 0.0
-beta = [0.33309048816797904, -0.3964357004681324]
+beta = [0.33309048820673876, -0.3964357004325351]
 call = "fit_gllvm(Y; family=Normal(), grouping=[GroupingTerm(:unit_obs; mode=:indep)], unit=<labels>, unit_obs=<labels>, iterations=1000)"
 converged = true
-fit_seconds = 0.09194707870483398
+fit_seconds = 0.1854701042175293
 fit_type = "GroupedGaussianFit"
 fixture = "docs/dev-log/core070/true-parity-latest/receipts/grouping/fixtures/unit_obs.csv"
 fixture_sha256 = "590ee4b9f67b2736daa3510d52819b42ca34b93bfac5a8317ecf237853537bcf"
@@ -108,16 +108,16 @@ keyword_accepted = true
 logLik = -85.60621350557676
 n_groups = 24
 n_rows = 96
-sigma_eps = 0.40441733563621085
+sigma_eps = 0.4044173356498828
 term_names = ["unit_obs"]
 
     [levels.unit_obs.membership_control]
     converged = true
-    logLik = -85.16004891405296
+    logLik = -85.160048914053
     moved_obs_row = 1
     to_group = "u1_o2"
 
     [levels.unit_obs.negative_control]
     keyword = "unit_obs_zz_not_a_keyword"
-    message = "MethodError: no method matching fit_grouped_gaussian(::Matrix{Float64}; terms::Vector{GroupingTerm}, unit::Vector{Symbol}, unit_obs::Vector{Symbol}, cluster::Nothing, cluster2::Nothing, unit_obs_zz_not_a_keyword::Vector{Symbol})\n\nClosest candidates are:\n  fit_grouped_gaussian(::AbstractMatrix{<:Real}; terms, unit, unit_obs, cluster, cluster2, X, coefficient_names, start, g_tol, iterations) got unsupported keyword argument \"unit_obs_zz_not_a_keyword\"\n   @ GLLVModels ~/local-scratch/grouping-receipts-wt/src/grouped_fit.jl:359\n"
+    message = """MethodError: no method matching fit_grouped_gaussian(::Matrix{Float64}; terms::Vector{GroupingTerm}, unit::Vector{Symbol}, unit_obs::Vector{Symbol}, cluster::Nothing, cluster2::Nothing, unit_obs_zz_not_a_keyword::Vector{Symbol})\n\nClosest candidates are:\n  fit_grouped_gaussian(::AbstractMatrix{<:Real}; mask, terms, unit, unit_obs, cluster, cluster2, X, coefficient_names, start, g_tol, iterations) got unsupported keyword argument \"unit_obs_zz_not_a_keyword\"\n   @ GLLVModels ~/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/grouped_fit.jl:393\n  fit_grouped_gaussian(::AbstractMatrix{<:Union{Missing, Real}}; kwargs...)\n   @ GLLVModels ~/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/families/fit_gllvm.jl:197\n"""
     rejected = true

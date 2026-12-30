@@ -62,6 +62,7 @@ function flag_unreliable_loadings(fit::GllvmFit, y::AbstractMatrix;
                                   level::Symbol = :unit,
                                   conf_level::Real = 0.95)
     a, b = _flag_null_region(null_region)
+    _check_unpenalised_gaussian(fit, "flag_unreliable_loadings")
     level in (:unit, :B) || throw(ArgumentError(
         "flag_unreliable_loadings: level = :unit is the only tier of a lambda_constraint fit; got :$level"))
     0 < conf_level < 1 || throw(ArgumentError("conf_level must lie in (0, 1); got $conf_level"))
