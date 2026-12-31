@@ -75,7 +75,8 @@ function _resolve_psi_sd_priors(rows,sources,trait_names,p,q)
             value isa Real && !(value isa Bool) && isfinite(value) && value>lower ||
                 throw(ArgumentError("Psi SD Gamma $name must be finite and greater than $lower"))
         end
-        a,b=try Float64(row.shape),Float64(row.rate) catch
+        a,b=try Float64(row.shape),Float64(row.rate) catch caught_err
+            caught_err isa InterruptException && rethrow()
             throw(ArgumentError("Psi SD Gamma shape and rate must be representable as Float64"))
         end
         isfinite(a) && a>1 && isfinite(b) && b>0 ||

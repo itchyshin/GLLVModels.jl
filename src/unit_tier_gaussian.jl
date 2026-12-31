@@ -278,11 +278,7 @@ function _unit_tier_prepare(Y::AbstractMatrix, unit::AbstractVector, X, who::Abs
         if size(Xf, 2) == 0
             Xf = nothing
         elseif require_replication
-            D = [ones(n) Xf]
-            r = rank(D)
-            r == size(D, 2) || throw(ArgumentError(
-                "$who: intercept plus X has rank $r, less than $(size(D, 2)) columns. " *
-                "Drop a column of ones or any other column in the intercept span."))
+            _check_intercept_design_rank(who, Xf)
         end
     end
     return Yf, Xf, ind_idx, n_units

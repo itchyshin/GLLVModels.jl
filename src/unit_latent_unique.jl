@@ -364,7 +364,8 @@ end
 function _ulu_nll_guarded(θ::AbstractVector, Y, groups, p, K, q, X)
     v = try
         _ulu_nll_exact(θ, Y, groups, p, K, q, X)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return 1e12
     end
     return isfinite(v) ? v : 1e12
@@ -551,7 +552,8 @@ function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector
     se = fill(NaN, npar)
     H = try
         _fit_objective_hessian(nll_at, θs)[free, free]
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         nothing
     end
     if H !== nothing && _fit_hessian_pd(H)
