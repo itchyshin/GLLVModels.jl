@@ -68,7 +68,7 @@ end
             options = Dict("ci_method" => "none", "reml" => false))
     end
 
-    @testset "phylo diagnostic allows only phylo_model" begin
+    @testset "phylo diagnostic rejects unknown keys" begin
         pp = PrecisionPhy(augmented_phy(
             "(((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1):0.1,((E:0.1,F:0.1):0.1,(G:0.1,H:0.1):0.1):0.1);");
             correlation = false)
@@ -77,7 +77,7 @@ end
             options = Dict("phylo_model" => "diagnostic"))
         @test br.diagnostic_only
         @test_throws ArgumentError bridge_fit(; y = yv, phylo = pp,
-            options = Dict("ci_method" => "none"))
+            options = Dict("row_eff" => "fixed"))
     end
 end
 

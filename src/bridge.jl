@@ -691,8 +691,11 @@ function bridge_fit(; y,
             return _bridge_fit_precision_multivariate(y, phylo;
                 family=family, d=d, X=X, options=options)
         end
+        # ci_method, reml and coef_fixed are known keys here: the check below
+        # accepts their no-op values and refuses the rest.
         _bridge_assert_options_allowed(options,
-            Set(["phylo_model"]), "phylo precision (diagnostic)")
+            Set(["phylo_model", "ci_method", "reml", _BRIDGE_COEF_FIXED_OPTION_KEYS...]),
+            "phylo precision (diagnostic)")
         _bridge_reject_ignored_phylo_diagnostic(; d = d, X = X, X_lv = X_lv, mask = mask,
             N = N, trait_names = trait_names, unit_names = unit_names, options = options)
         return _bridge_fit_phylo_precision(y, phylo; family = family, options = options)
