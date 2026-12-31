@@ -1174,9 +1174,13 @@ For a variational fit (`fit_*_gllvm_va`) `ℓ` is the maximised ELBO, a lower bo
 log-likelihood. How far below it lies differs between models and data sets, so `aic` and
 [`bic`](@ref) then warn (once per fit) that the value is not a safe basis for choosing
 between models. Compare Laplace fits instead.
+
+For a REML fit `ℓ` is the restricted log-likelihood, and `aic` and `bic` warn: compare them only
+between REML fits with the same mean model and the same observed cells.
 """
 function StatsAPI.aic(fit::AnyGllvmFit)
     _warn_ic_variational!(fit)
+    fit isa GaussianREMLFit && _reml_warn_ic()
     return _aic_value(fit)
 end
 
@@ -1198,6 +1202,7 @@ A `GllvmCovFit` does not store its observation count, so `bic(fit)` on one is an
 """
 function StatsAPI.bic(fit::AnyGllvmFit, n::Integer)
     _warn_ic_variational!(fit)
+    fit isa GaussianREMLFit && _reml_warn_ic()
     return StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
 end
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
@@ -1584,7 +1589,7 @@ Base.summary(fit::BetaFit) = "Beta GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit
 Base.summary(fit::GammaFit) = "Gamma GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), $(_ll_label(fit))=$(round(fit.loglik; sigdigits=5)), $(_aic_label(fit))=$(round(_aic_value(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::OrdinalFit) = "Ordinal GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::TweedieFit) = "Tweedie GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
-Base.summary(fit::GaussianREMLFit) = "Gaussian REML fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), reml_loglik=$(round(fit.reml_loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::GaussianREMLFit) = "Gaussian REML fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), reml_loglik=$(round(fit.reml_loglik; sigdigits=5)), AIC=$(round(_aic_value(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::PhyloGaussianFit) = "PhyloGaussian fit (logLik=$(round(-fit.negll; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::GllvmCovFit) = "GLLVM Covariates fit (logLik=$(round(fit.loglik; sigdigits=5)), dof=$(_nparams(fit)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::TwoLevelFit) = "TwoLevel GLLVM fit (p=$(size(fit.Λ_B, 1)), K_B=$(size(fit.Λ_B, 2)), K_W=$(size(fit.Λ_W, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)

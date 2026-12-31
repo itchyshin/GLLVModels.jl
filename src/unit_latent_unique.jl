@@ -438,7 +438,8 @@ end
 
 """
     fit_latent_unique_unit_gaussian(Y, unit; K = 1, X = nothing,
-                                    g_tol = 1e-8, iterations = 1000)
+                                    g_tol = 1e-8, iterations = 1000,
+                                    reml = false, algorithm = nothing)
         -> UnitLatentUniqueGaussianFit
 
 Maximum likelihood for the replicated Gaussian model
@@ -470,14 +471,20 @@ Throws `ArgumentError` when `K` is outside the range above, `unit` or `X` does
 not match `n_obs`, `Y` or `X` is non-finite or contains `missing`, fewer than
 two distinct units are present, or every unit has a single observation (then
 only `Σ_B + σ_eps² I` is identified).
+
+With `reml = true` (experimental) the variances are estimated by restricted maximum likelihood,
+and the result is a [`GaussianREMLModelFit`](@ref). `algorithm` is then `:ai_reml` (the default) or `:lbfgs`.
+Missing responses are allowed there. `g_tol` is not used.
 """
 function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector;
-        K::Integer = 1, X = nothing, g_tol::Real = 1e-8, iterations::Integer = 1000)
+        K::Integer = 1, X = nothing, g_tol::Real = 1e-8, iterations::Integer = 1000,
+        reml::Bool = false, algorithm::Union{Nothing, Symbol} = nothing)
     caller = "fit_latent_unique_unit_gaussian"
+    search = _reml_controls(caller, reml, algorithm, (; g_tol = (g_tol, 1e-8)))
     K isa Bool && throw(ArgumentError("$caller: K must be an integer rank, not a Bool."))
     isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("$caller: g_tol must be positive and finite."))
     iterations >= 1 || throw(ArgumentError("$caller: iterations must be ≥ 1."))
-    _refuse_na_response(caller, Y; nan = true)
+    reml || _refuse_na_response(caller, Y; nan = true)
     p, n = size(Y)
     p >= 2 && n >= 2 || throw(ArgumentError(
         "$caller: Y must be p × n_obs with p ≥ 2 and n_obs ≥ 2 (got $p × $n)."))
@@ -488,6 +495,8 @@ function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector
         "(p - K)^2 >= p + K (got K = $K, p = $p)."))
     _ulu_check_unit(caller, unit, n)
     q, Xraw = _ulu_check_X(caller, X, n)
+    reml && return _fit_unit_reml(caller, :latent_unique, Y, unit; K = K, X = Xraw,
+        algorithm = search, iterations = iterations)
     Yf = Matrix{Float64}(Y)
     Xf = q == 0 ? nothing : Matrix{Float64}(Xraw)
     if q > 0

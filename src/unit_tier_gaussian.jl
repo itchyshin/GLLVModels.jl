@@ -552,7 +552,8 @@ end
 
 """
     fit_dep_gllvm(Y::AbstractMatrix, unit::AbstractVector; X=nothing,
-                  family=Normal(), g_tol=1e-6, iterations=500)
+                  family=Normal(), g_tol=1e-6, iterations=500,
+                  reml=false, algorithm=nothing)
         -> UnitTierGaussianFit
 
 !!! warning "Experimental"
@@ -586,16 +587,29 @@ on [`UnitTierGaussianFit`](@ref). `family` other than `Normal()` is rejected.
 The one-argument [`fit_dep_gllvm`](@ref)`(Y)` matrix fitter is unchanged.
 
 See also [`fit_indep_gllvm`](@ref).
+
+With `reml = true` (experimental) the variances are estimated by restricted maximum likelihood,
+and the result is a [`GaussianREMLModelFit`](@ref). `algorithm` is then `:ai_reml` (the default) or `:lbfgs`.
+Missing responses are allowed there. `g_tol` is not used.
 """
 function fit_dep_gllvm(Y::AbstractMatrix, unit::AbstractVector; X=nothing,
-                       family=Normal(), g_tol::Real=1e-6, iterations::Integer=500)
+                       family=Normal(), g_tol::Real=1e-6, iterations::Integer=500,
+                       reml::Bool=false, algorithm::Union{Nothing, Symbol}=nothing)
+    search = _reml_controls("fit_dep_gllvm", reml, algorithm, (; g_tol = (g_tol, 1e-6)))
+    if reml
+        family isa Normal || throw(ArgumentError(
+            "fit_dep_gllvm: REML is for Gaussian responses only; got $(nameof(typeof(family)))."))
+        return _fit_unit_reml("fit_dep_gllvm", :dep, Y, unit; X = X, algorithm = search,
+                              iterations = iterations)
+    end
     return _fit_unit_tier_gaussian(Y, unit, :dep; X = X, family = family,
                                    g_tol = g_tol, iterations = iterations)
 end
 
 """
     fit_indep_gllvm(Y::AbstractMatrix, unit::AbstractVector; X=nothing,
-                    family=Normal(), g_tol=1e-6, iterations=500)
+                    family=Normal(), g_tol=1e-6, iterations=500,
+                    reml=false, algorithm=nothing)
         -> UnitTierGaussianFit
 
 !!! warning "Experimental"
@@ -612,9 +626,21 @@ and exact zero off-diagonal covariance. `sigma_eps` is still one shared
 isotropic observation residual. Input checks match the dep fitter: at least
 two units, at least one repeated unit, finite `Y` and `X`, and a full-rank
 intercept-plus-`X` design.
+
+With `reml = true` (experimental) the variances are estimated by restricted maximum likelihood,
+and the result is a [`GaussianREMLModelFit`](@ref). `algorithm` is then `:ai_reml` (the default) or `:lbfgs`.
+Missing responses are allowed there. `g_tol` is not used.
 """
 function fit_indep_gllvm(Y::AbstractMatrix, unit::AbstractVector; X=nothing,
-                         family=Normal(), g_tol::Real=1e-6, iterations::Integer=500)
+                         family=Normal(), g_tol::Real=1e-6, iterations::Integer=500,
+                         reml::Bool=false, algorithm::Union{Nothing, Symbol}=nothing)
+    search = _reml_controls("fit_indep_gllvm", reml, algorithm, (; g_tol = (g_tol, 1e-6)))
+    if reml
+        family isa Normal || throw(ArgumentError(
+            "fit_indep_gllvm: REML is for Gaussian responses only; got $(nameof(typeof(family)))."))
+        return _fit_unit_reml("fit_indep_gllvm", :indep, Y, unit; X = X, algorithm = search,
+                              iterations = iterations)
+    end
     return _fit_unit_tier_gaussian(Y, unit, :indep; X = X, family = family,
                                    g_tol = g_tol, iterations = iterations)
 end

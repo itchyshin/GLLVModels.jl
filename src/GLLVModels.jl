@@ -44,6 +44,7 @@ include("reml.jl")                       # REML for the Gaussian path (restricte
 include("aireml.jl")          # AI-REML search, the default of fit_gaussian_reml
 include("gaussian_reml_general.jl") # general Gaussian REML: value, gradient, identifiability
 include("gaussian_reml_engine.jl")  # AI-REML search for the general Gaussian REML model
+include("gaussian_reml_models.jl")  # reml = true for the Gaussian fitters with several variance components
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
 include("per_trait_random_slope.jl")      # per-trait diagonal Gaussian random slopes (diag_B_slope)
@@ -317,7 +318,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        JointPhyloGroupedGaussianFit, joint_phylo_grouped_intervals,
        GroupedNonGaussianFit, grouped_nongaussian_intervals,
        fit_gaussian_structured,
-       gaussian_reml_loglik, fit_gaussian_reml, GaussianREMLFit,
+       gaussian_reml_loglik, fit_gaussian_reml, GaussianREMLFit, GaussianREMLModelFit,
        fit_gaussian_random_slope, GaussianRandomSlopeFit, gaussian_grouped_intercept_loglik,
        fit_per_trait_random_slope_gaussian, PerTraitRandomSlopeFit,
        fit_twolevel_gaussian, TwoLevelFit, twolevel_marginal_loglik,

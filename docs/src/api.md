@@ -727,6 +727,7 @@ SPDELatentFit
 TwoLevelFit
 UnitLatentUniqueGaussianFit
 GaussianREMLFit
+GaussianREMLModelFit
 GaussianRandomSlopeFit
 PerTraitRandomSlopeFit
 PoissonRandomSlopeFit

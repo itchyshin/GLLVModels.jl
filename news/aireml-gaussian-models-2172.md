@@ -1,0 +1,3 @@
+- **Five more Gaussian fitters can use REML: `reml = true` (experimental, refs #2172).** They are `fit_gaussian_pervar_gllvm`, `fit_latent_unique_unit_gaussian`, `fit_dep_gllvm(Y, unit)`, `fit_indep_gllvm(Y, unit)` and `fit_twolevel_gaussian`. The result is a new type, `GaussianREMLModelFit`, with covariances, their standard errors and the means. Maximum likelihood stays the default.
+  `fit_gaussian_gllvm(Y; K, X, reml = true)` also works and returns a `GaussianREMLFit`. Missing responses are allowed in all six.
+  `aic` and `bic` of a REML fit now warn that they can be compared only between REML fits with the same mean model and the same observed cells.

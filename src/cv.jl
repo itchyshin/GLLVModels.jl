@@ -440,6 +440,7 @@ function cv_gllvm(Y::AbstractMatrix;
             "cv_gllvm cannot score family $(family): it has no out-of-sample log-density " *
             "or Dunn–Smyth residual. Supported families: Normal, Poisson, Binomial, " *
             "NegativeBinomial, Beta, Gamma, Exponential."))
+    _refuse_reml_route("cv_gllvm", kwargs)
     haskey(kwargs, :offset) && throw(ArgumentError(
         "cv_gllvm does not support `offset`: the fold fits would use it but the held-out " *
         "predictions would not, which inflates CV error (#772)."))

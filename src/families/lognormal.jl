@@ -162,6 +162,7 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     # parameters that do not reproduce it: with `X_lv` the reported value was −167.7 where
     # `lognormal_marginal_loglik` at the returned (β, Λ, σ) is −828.2, and AIC counted the
     # parameters of the plain model. `Σ_phy` without `K_phy` or `has_phy_unique` adds no term.
+    _refuse_reml_route("fit_lognormal_gllvm", kwargs)
     for (kw, active) in ((:X, v -> v !== nothing), (:X_lv, v -> v !== nothing),
                          (:alpha_lv_init, v -> v !== nothing),
                          (:K_W, v -> v != 0), (:has_diag, v -> v != false),

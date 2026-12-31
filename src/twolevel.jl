@@ -357,7 +357,7 @@ function _twolevel_boundary_restart(nll, res, ls, yf, p, rrB, rrW, g_tol, iterat
 end
 
 """
-    fit_twolevel_gaussian(y, individual; K_B, K_W, center=true, …) -> TwoLevelFit
+    fit_twolevel_gaussian(y, individual; K_B, K_W, center=true, reml=false, …) -> TwoLevelFit
 
 Fit the Gaussian two-level reduced-rank GLLVM (behavioural-syndromes
 decomposition). `y` is `p × n_obs` (observation-major columns); `individual` a
@@ -399,12 +399,28 @@ the two-level counterpart of `fit_gaussian_gllvm(...; lambda_constraint)` and
 of gllvmTMB's `lambda_constraint = list(unit = M, unit_obs = M_W)`.
 A pinned fit uses the same three further starts and the same rule for which run is
 returned; pins keep their raw values.
+
+With `reml = true` (experimental) the variances are estimated by restricted maximum likelihood,
+and the result is a [`GaussianREMLModelFit`](@ref). `algorithm` is then `:ai_reml` (the default) or `:lbfgs`.
+Missing responses are allowed there. The starting values, `g_tol`, the loading
+constraints and `center = false` are not available there.
 """
 function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
         K_B::Integer, K_W::Integer, center::Bool = true,
         σ²_B_init::Real = 0.5, σ²_W_init::Real = 0.5,
         g_tol::Real = 1e-8, iterations::Integer = _TWOLEVEL_ITERATIONS,
-        lambda_constraint = nothing, lambda_constraint_W = nothing)
+        lambda_constraint = nothing, lambda_constraint_W = nothing,
+        reml::Bool = false, algorithm::Union{Nothing, Symbol} = nothing)
+    search = _reml_controls("fit_twolevel_gaussian", reml, algorithm, (;
+        σ²_B_init = (σ²_B_init, 0.5), σ²_W_init = (σ²_W_init, 0.5), g_tol = (g_tol, 1e-8),
+        lambda_constraint = (lambda_constraint, nothing),
+        lambda_constraint_W = (lambda_constraint_W, nothing)))
+    if reml
+        center || throw(ArgumentError("fit_twolevel_gaussian: with center = false there is no " *
+            "mean to estimate, and REML is the same as maximum likelihood."))
+        return _fit_twolevel_reml(y, individual; K_B = K_B, K_W = K_W, algorithm = search,
+            iterations = iterations)
+    end
     _refuse_na_response("fit_twolevel_gaussian", y; nan = true)
     p, ntot = size(y)
     length(individual) == ntot ||

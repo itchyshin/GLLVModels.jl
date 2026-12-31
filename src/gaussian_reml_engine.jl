@@ -480,19 +480,43 @@ function _reml_start(M::_REMLModel)
     return θ
 end
 
-#    _reml_ai(M::_REMLModel, theta0 = `_reml_start` on scaled data; max_steps = 100)
+# Changes to a start, for `restarts` of `_reml_ai`.
+function _reml_larger_start(φ, M::_REMLModel)
+    o = length(φ) - M.nresid
+    return vcat(1.35 .* φ[1:o], φ[(o + 1):end] .- 1)
+end
+
+const _REML_SCREEN = 8        # steps for each of the `spread` starts
+const _REML_FINISH = 2        # how many of them are then searched to the end
+
+# Start number j of a fixed, well-spread set: normal scores of a Weyl sequence, in the units of
+# the search, where a response has variance near 1. The directions of the loadings differ between
+# starts, which is what separates the maxima.
+function _reml_spread_start(j::Integer, M::_REMLModel)
+    n = _reml_npar(M)
+    o = n - M.nresid
+    z(i) = quantile(Normal(), clamp(mod(0.5 + j * sqrt(2) + i * (sqrt(5) - 1) / 2 + i * j * sqrt(3), 1),
+        0.01, 0.99))
+    return [i <= o ? 0.7 * z(i) : -0.7 + 0.5 * z(i) for i in 1:n]
+end
+
+#    _reml_ai(M::_REMLModel, theta0 = `_reml_start` on scaled data; max_steps = 100,
+#             algorithm = :ai_reml, iterations = 1000, spread = 0)
 #        -> (; theta, value, converged, status, algorithm, fallback_used, iterations,
 #              edges, inner)
 #
-# Minimise `_reml_value` by AI-REML; if that cannot finish, by L-BFGS from the best point,
-# judged by the same test. The search runs on y / s and scaled weights, so the
+# Minimise `_reml_value` by AI-REML (at most `max_steps` steps); if that cannot finish, by
+# L-BFGS (at most `iterations`) from the best point, judged by the same test. With
+# `algorithm = :lbfgs` only L-BFGS is used. The search runs on y / s and scaled weights, so the
 # result does not depend on the units of y, W or C, or of each trait. `status` is `:interior`,
 # `:edge` (a maximum of the likelihood with the variances named in `edges` at zero),
 # `:no_maximum` or `:failed`; `converged` is true for the first two. It finds a local maximum;
-# there can be several. `iterations` counts every search; `fallback_used` says that the answer
+# there can be several. `spread` more starts are each searched for a few steps, the best
+# `_REML_FINISH` of them to the end, and the best answer is kept. `iterations` counts every search; `fallback_used` says that the answer
 # is from L-BFGS.
 function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
-        max_steps::Integer = 100)
+        max_steps::Integer = 100, algorithm::Symbol = :ai_reml, iterations::Integer = 1000,
+        spread::Integer = 0)
     N, q = size(M.X)
     e = q > 0 ? M.y .- M.X * (M.X \ M.y) : M.y
     # Residuals at rounding level say nothing about scale; known variances do.
@@ -507,56 +531,66 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
     u = [log(clamp(sqrt(sum(abs2.(e[r]) .+ M.known[r]) / max(count(r), 1)) / s, 1e-8, Inf))
          for r in (M.resid .== g for g in 1:M.nresid)]
     Ms = _reml_rebase(M, Bs, s)
-    φ = θ0 === nothing ? _reml_start(Ms) : _reml_change(θ0, M, [inv(B') for B in Bs], s)
-    v, steps = _reml_search(φ, Ms, u; max_steps)
-    fallback = false
-    if v === nothing || !(v.status in (:interior, :edge, :no_maximum))
-        fallback = true
-        r = _reml_lbfgs(Ms, v === nothing ? φ : v.pt.θ)
-        steps += r.iterations
+    function lbfgs(φ, most = iterations)
+        r = _reml_lbfgs(Ms, φ; iterations = most)
         pt = _reml_point(r.theta, Ms)
-        pt === nothing || (v = _reml_verdict(pt, Ms, u))
+        return pt === nothing ? nothing : _reml_verdict(pt, Ms, u), r.iterations
     end
+    ai(φ, most = max_steps) = _reml_search(φ, Ms, u; max_steps = most)
+    first_ = algorithm === :lbfgs ? lbfgs : ai
+    φ = θ0 === nothing ? _reml_start(Ms) : _reml_change(θ0, M, [inv(B') for B in Bs], s)
+    v, steps = first_(φ)
+    fallback = false
+    if algorithm !== :lbfgs && (v === nothing || !(v.status in (:interior, :edge, :no_maximum)))
+        fallback = true
+        w, more = lbfgs(v === nothing ? φ : v.pt.θ)
+        steps += more
+        w === nothing || (v = w)
+    end
+    used = algorithm === :lbfgs || fallback ? :lbfgs : :ai_reml
     v === nothing && return (; theta = _reml_change(φ, M, [Matrix(B') for B in Bs], 1 / s),
         value = Inf, converged = false,
-        status = :failed, algorithm = :lbfgs, fallback_used = true, iterations = steps,
+        status = :failed, algorithm = used, fallback_used = fallback, iterations = steps,
         edges = String[], inner = nothing)
-    if v.status === :edge
-        # A variance at zero is where a better maximum most often hides: one more start, with
-        # larger variances and smaller residuals. The better answer is kept.
-        φ = _reml_start(Ms)
-        o = length(φ) - M.nresid
-        φ[1:o] .*= 1.35
-        φ[(o + 1):end] .-= 1
-        w, more = _reml_search(φ, Ms, u; max_steps)
-        steps += more
-        if w !== nothing && w.status in (:interior, :edge) && w.pt.f < v.pt.f - v.pt.tol
-            v, fallback = w, false
+    if v.status !== :no_maximum
+        # Further starts; the better answer is kept. A variance at zero is where a better maximum
+        # most often hides, so an edge gets one with larger variances and smaller residuals.
+        starts = v.status === :edge ? [_reml_larger_start(_reml_start(Ms), Ms)] : Vector{Float64}[]
+        early = map(1:spread) do j
+            w, more = first_(_reml_spread_start(j, Ms), _REML_SCREEN)
+            steps += more
+            w === nothing ? (Inf, Float64[]) : (w.pt.f, w.pt.θ)
+        end
+        sort!(filter!(x -> isfinite(x[1]), early); by = first)
+        append!(starts, last.(early[1:min(end, _REML_FINISH)]))
+        for φ in starts
+            w, more = first_(φ)
+            steps += more
+            w !== nothing && w.status in (:interior, :edge) || continue
+            if !(v.status in (:interior, :edge)) || w.pt.f < v.pt.f - v.pt.tol
+                v, fallback = w, false
+                used = algorithm
+            end
         end
     end
     ok = v.status in (:interior, :edge)
     return (; theta = _reml_change(v.pt.θ, M, [Matrix(B') for B in Bs], 1 / s),
         value = v.pt.f + (N - q) * log(s), converged = ok,
         status = ok || v.status === :no_maximum ? v.status : :failed,
-        algorithm = fallback ? :lbfgs : :ai_reml, fallback_used = fallback, iterations = steps,
+        algorithm = used, fallback_used = fallback, iterations = steps,
         edges = v.edges, inner = (; v, Ms, Bs, s))
 end
 
-#    _reml_se(fit, M) -> (; S, σ, β, cov_β)
-#
-# Standard errors from the observed Hessian of the restricted likelihood: `S[k]` for every
-# entry of term k's S, `σ` for the residual SDs, and `β` from (XᵀV⁻¹X)⁻¹. Parameters held at
-# zero are treated as known zeros. An entry of S that is zero for that reason, or by the
-# structure of the term, has no standard error (`NaN`).
-function _reml_se(fit, M::_REMLModel)
+# The covariance of the parameters in the coordinates of the search, and for each term the
+# derivative of vec(S) by them, in the units of the data.
+function _reml_joint(fit, M::_REMLModel)
     fit.converged || throw(ArgumentError("no standard errors: the fit did not converge"))
     (; v, Ms, Bs, s) = fit.inner
     npar = length(v.pt.θ)
     Σ = zeros(npar, npar)
     isempty(v.free) || (Σ[v.free, v.free] = inv(cholesky(Symmetric(v.H))))
     Σ = (Σ .+ Σ') ./ 2
-    S = Matrix{Float64}[]
-    for (k, (t, r)) in enumerate(zip(Ms.terms, _reml_ranges(Ms.terms)))
+    Js = map(enumerate(zip(Ms.terms, _reml_ranges(Ms.terms)))) do (k, (t, r))
         m = size(t.W, 1)
         L = Matrix(v.pt.st.Ls[k])
         J = zeros(m^2, length(r))
@@ -566,16 +600,57 @@ function _reml_se(fit, M::_REMLModel)
             A = Matrix(_reml_sparse_L(t, x)) * L'            # L is linear in θ
             J[:, p] .= vec(Bs[k]' * (A .+ A') * Bs[k]) .* s^2
         end
+        J
+    end
+    return Σ, Js
+end
+
+#    _reml_se(fit, M) -> (; S, σ, β, cov_β)
+#
+# Standard errors from the observed Hessian of the restricted likelihood: `S[k]` for every
+# entry of term k's S, `σ` for the residual SDs, and `β` from (XᵀV⁻¹X)⁻¹. Parameters held at
+# zero are treated as known zeros. An entry of S that is zero for that reason, or by the
+# structure of the term, has no standard error (`NaN`).
+function _reml_se(fit, M::_REMLModel)
+    Σ, Js = _reml_joint(fit, M)
+    (; v, Ms, Bs, s) = fit.inner
+    npar = length(v.pt.θ)
+    S = map(enumerate(zip(Js, _reml_ranges(Ms.terms)))) do (k, (J, r))
+        m = size(Ms.terms[k].W, 1)
+        L = Matrix(v.pt.st.Ls[k])
         se = reshape(sqrt.(max.(vec(sum((J * Σ[r, r]) .* J; dims = 2)), 0.0)), m, m)
         for i in 1:m                                        # a zero variance: its covariances too
             b = Bs[k][:, i]
             norm(L' * b) <= 1e-12 * norm(b) && (se[i, :] .= 0; se[:, i] .= 0)
         end
-        push!(S, ifelse.(se .== 0, NaN, se))
+        ifelse.(se .== 0, NaN, se)
     end
     o = npar - M.nresid
     σ = [(o + g) in v.free ? sqrt(Σ[o + g, o + g] * v.pt.st.σ²[g]) * s : NaN for g in 1:M.nresid]
     Ri = inv(v.pt.st.R)
     cov_β = Matrix(Ri * Ri') .* s^2
     return (; S, σ, β = sqrt.(diag(cov_β)), cov_β)
+end
+
+#    _reml_total_se(fit, M, ks, groups) -> Matrix
+#
+# Standard errors of Σ_{k in ks} S_k + Diagonal(σ²[groups]), all m×m; `groups[i] = 0` adds no
+# residual variance to entry i.
+function _reml_total_se(fit, M::_REMLModel, ks, groups::AbstractVector{<:Integer})
+    Σ, Js = _reml_joint(fit, M)
+    (; v, Ms, s) = fit.inner
+    m = length(groups)
+    J = zeros(m^2, size(Σ, 1))
+    for k in ks
+        J[:, _reml_ranges(Ms.terms)[k]] .= Js[k]
+    end
+    o = size(Σ, 1) - M.nresid
+    for (i, g) in enumerate(groups)
+        g > 0 && (J[(i - 1) * m + i, o + g] += 2 * v.pt.st.σ²[g] * s^2)
+    end
+    se = reshape(sqrt.(max.(vec(sum((J * Σ) .* J; dims = 2)), 0.0)), m, m)
+    for i in 1:m                                            # a zero variance: its covariances too
+        se[i, i] == 0 && (se[i, :] .= 0; se[:, i] .= 0)
+    end
+    return ifelse.(se .== 0, NaN, se)
 end

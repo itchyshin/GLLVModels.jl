@@ -714,6 +714,7 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    phylo=nothing, phylo_rank=nothing, phylo_mode=nothing,
                    species_id=nothing, Kmax=nothing, weights=nothing,
                    priors=nothing, response_names=nothing, kwargs...)
+    _refuse_reml_route("fit_gllvm", kwargs)
     Y = _ordinary_response(Y; caller = "fit_gllvm")
     _check_nonempty_Y(Y, "fit_gllvm")
     family isa Normal && (Y = _narrow_loose_response(Y, "fit_gllvm"; allow_missing = true))

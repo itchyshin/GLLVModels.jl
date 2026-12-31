@@ -459,6 +459,11 @@ Warm start: PPCA closed form (Tipping & Bishop 1999) for `Λ` and per-species
 residual variances initialised from the per-trait sample variances of `Y`.
 
 The shared-σ `fit_gaussian_gllvm` is untouched; this is a parallel variant.
+
+With `reml = true` (experimental) the variances are estimated by restricted maximum likelihood,
+and the result is a [`GaussianREMLModelFit`](@ref). `algorithm` is then `:ai_reml` (the default) or `:lbfgs`.
+Missing responses are allowed there. `method`, `em_tol`, `g_tol`,
+`aghq` and `weights` are not available there.
 """
 function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
                                    K::Integer,
@@ -471,7 +476,12 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
                                    g_tol::Real = 1e-5,
                                    em_tol::Real = 1e-8,
                                    iterations::Integer = 1000,
-                                   weights = nothing)
+                                   weights = nothing,
+                                   reml::Bool = false,
+                                   algorithm::Union{Nothing, Symbol} = nothing)
+    search = _reml_controls("fit_gaussian_pervar_gllvm", reml, algorithm, (;
+        method = (method, :em), em_tol = (em_tol, 1e-8), g_tol = (g_tol, 1e-5),
+        aghq = (aghq, false), aghq_control = (aghq_control, (;)), weights = (weights, nothing)))
     p, n = size(Y)
     K >= 1 || throw(ArgumentError(
         "fit_gaussian_pervar_gllvm: K must be at least 1 (got K = $K); this fitter has " *
@@ -488,6 +498,8 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     c² = c^2
     isfinite(c) && c >= 0 && isfinite(c²) && (c == 0 || c² > 0) ||
         throw(ArgumentError("fixed_residual_sd must be finite and nonnegative with a representable square"))
+    reml && return _fit_pervar_reml(Y; K = K, X = X, mask = mask, c = c,
+        algorithm = search, iterations = iterations)
     request = _aghq_request(aghq)
     integration_controls = _aghq_controls(aghq_control)
     # nothing and exact ones stay on the path below, so the fit is unchanged.
