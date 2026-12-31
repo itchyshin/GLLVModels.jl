@@ -79,9 +79,9 @@ _re_S(θ, D) = _RGD.term_S(θ, D)
                 push!(bad, (seed, :nearly_zero))
             (a.converged || a.status === :no_maximum) || (push!(bad, (seed, a.status)); continue)
             a.converged || continue
-            # A residual held at 1e-4 of the size of y makes the dense inverse inaccurate.
-            any(startswith("residual"), a.edges) && continue
-            abs(a.value - _RGD.value(a.theta, D)) <= 1e-7 * (1 + abs(a.value)) ||
+            # A residual held at 1e-4 of the size of y makes the dense inverse less exact.
+            tol = any(startswith("residual"), a.edges) ? 1e-5 : 1e-7
+            abs(a.value - _RGD.value(a.theta, D)) <= tol * (1 + abs(a.value)) ||
                 push!(bad, (seed, :value))
             so = _RGD.second_order(a.theta, D)
             scale = 1 + maximum(abs, so.hessian)
@@ -100,8 +100,8 @@ _re_S(θ, D) = _RGD.term_S(θ, D)
         @test n > 100
         @test bad == Any[]
         @test fallback == 0
-        # The step uses AI + T; without T, or with half of it, this median is 14 or more.
-        @test sort(steps)[length(steps) ÷ 2] <= 11
+        # The step uses AI + T; without T, or with half of it, this median is 28 or more.
+        @test sort(steps)[length(steps) ÷ 2] <= 23
         # Both searches find a local optimum; neither is always the lower one.
         @test higher <= 6
     end
@@ -110,6 +110,18 @@ _re_S(θ, D) = _RGD.term_S(θ, D)
         for seed in (269, 781, 1237)
             a = _RGP._reml_ai(_rg_model(_re_design(seed)))
             @test a.converged && !a.fallback_used && a.iterations <= 80
+        end
+    end
+
+    @testset "a residual at zero does not slow the other parameters" begin
+        for seed in (7193, 7281, 7414, 7570)
+            D, θ, _ = _RGD.random_design(seed)
+            rng = StableRNG(seed + 1)
+            rand(rng) < 0.5 && (θ = _RGD.generic(rng, D))
+            r = _RGD.resid_range(D)
+            θ[r] .= log(10) .* (-3.5 .* rand(rng, length(r)))
+            a = _RGP._reml_ai(_rg_model(_RGD.redraw(D, θ, rng)))
+            @test a.converged && !a.fallback_used
         end
     end
 
@@ -262,6 +274,115 @@ _re_S(θ, D) = _RGD.term_S(θ, D)
             @test b.converged && !b.fallback_used
             @test U * only(_re_S(b.theta, E)) * U ./ cy^2 ≈ S rtol = 1e-4
         end
+    end
+
+    # Two traits, 40 sites, 3 replicates; trait 2 in units k times as large.
+    trait2, site2 = _RGD.layout(2, 40; reps = 3)
+    function two_units(k, shape)
+        D = _RGD.design(zeros(240), _RGD.indicators(trait2, 2),
+            [_RGD.term("site", site2, _RGD.traitW(trait2, 2); shape = shape)]; resid = trait2)
+        θ = shape === :diag ? [0.8, 0.8] : [0.8, 0.8, 0.3]
+        D = _RGD.redraw(D, [θ; fill(log(0.6), 2)], StableRNG(11))
+        return merge(D, (; y = D.y .* ifelse.(trait2 .== 2, k, 1.0)))
+    end
+    @testset "traits in very different units: no variance is lost" begin
+        for shape in (:diag, :lower)
+            D = two_units(1.0, shape)
+            a = _RGP._reml_ai(_rg_model(D))
+            S = only(_re_S(a.theta, D))
+            se = _RGP._reml_se(a, _rg_model(D))
+            for k in (1e-3, 5e-4, 1e-4, 1e4)
+                E = two_units(k, shape)
+                U = Diagonal([1.0, k])
+                for θ0 in (nothing, [fill(0.1, shape === :diag ? 2 : 3); -1.0; -1.0])
+                    b = _RGP._reml_ai(_rg_model(E), θ0)
+                    @test b.status === :interior && !b.fallback_used
+                    @test b.value - 119 * log(k) ≈ a.value atol = 1e-6
+                    @test only(_re_S(b.theta, E)) ≈ U * S * U rtol = 1e-4
+                    @test (U \ only(_RGP._reml_se(b, _rg_model(E)).S) / U)[2, 2] ≈
+                        only(se.S)[2, 2] rtol = 1e-3
+                end
+            end
+        end
+    end
+
+    @testset "a small variance next to a large one is not lost" begin
+        # 15 groups of 8 subgroups of 3; everything below the group is 1e-3 of it.
+        A = repeat(1:15, inner = 24)
+        B = repeat(1:120, inner = 3)
+        for seed in 1:4
+            rng = StableRNG(seed)
+            y = randn(rng, 15)[A] .+ 1e-3 .* (0.8 .* randn(rng, 120)[B] .+ 0.6 .* randn(rng, 360))
+            D = _RGD.design(y, ones(360, 1),
+                [_RGD.term("A", A, ones(1, 360)), _RGD.term("B", B, ones(1, 360))])
+            a = _RGP._reml_ai(_rg_model(D))
+            @test a.status === :interior && !a.fallback_used
+            @test a.value <= _RGD.value([1.0, 8e-4, log(6e-4)], D) + 1e-6
+        end
+    end
+
+    @testset "a small residual SD is estimated, not called zero" begin
+        for k in (9e-4, 5e-4, 1e-4, 1e-5)
+            y = 3.0 .+ between .+ k .* within
+            v = anova(y)
+            M = _rg_model(intercept(y; shape = :common))
+            a = _RGP._reml_ai(M)
+            @test a.status === :interior && !a.fallback_used
+            @test exp(2a.theta[2]) ≈ v.within rtol = 1e-4
+            @test only(_RGP._reml_se(a, M).σ) ≈ sqrt(v.mse / 160) rtol = 1e-2
+        end
+    end
+
+    @testset "a residual that starts at zero is opened when the data need it" begin
+        rng = StableRNG(4)
+        study = repeat(1:20, inner = 3)
+        known = 0.05 .+ 0.1 .* rand(rng, 60)
+        y = 0.7 .* randn(rng, 20)[study] .+ sqrt.(0.25 .+ known) .* randn(rng, 60)
+        M = _rg_model(_RGD.design(y, ones(60, 1),
+            [_RGD.term("study", study, ones(1, 60))]; known = known))
+        best = _RGP._reml_ai(M)
+        @test best.status === :interior
+        for l in (1e-4, 3e-5, 1e-5)
+            @test _RGP._reml_ai(M, [0.5, log(l)]).value ≈ best.value atol = 1e-7
+        end
+    end
+
+    @testset "a trait with no variance at all, and reduced rank" begin
+        # Trait 1 is centred within sites, so row 1 of L is zero and L can still be rotated.
+        t3, s3 = _RGD.layout(3, 40; reps = 3)
+        for K in 1:3
+            rng = StableRNG(K)
+            y = (randn(rng, 3, K) * randn(rng, K, 40))[CartesianIndex.(t3, s3)] .+
+                0.5 .* randn(rng, 360)
+            for s in 1:40
+                i = findall((t3 .== 1) .& (s3 .== s))
+                y[i] .-= sum(y[i]) / 3
+            end
+            D = _RGD.design(y, _RGD.indicators(t3, 3),
+                [_RGD.term("site", s3, _RGD.traitW(t3, 3); K = K)])
+            a = _RGP._reml_ai(_rg_model(D))
+            @test a.status === :edge && a.edges == ["site"] && !a.fallback_used
+            @test only(_re_S(a.theta, D))[1, 1] == 0
+            @test isnan(only(_RGP._reml_se(a, _rg_model(D)).S)[1, 1])
+        end
+    end
+
+    @testset "a zero loading in the first row is a saddle, not an edge" begin
+        # Two traits' loadings vanish on the way; L-BFGS from a nudged copy must find nothing.
+        for seed in (9044, 9136, 9631)
+            D = _re_design(seed)
+            M = _rg_model(D)
+            a = _RGP._reml_ai(M)
+            near = a.theta .+ 1e-3 .* randn(StableRNG(seed), length(a.theta))
+            @test a.converged && _RGP._reml_lbfgs(M, near).value >= a.value - 5e-5
+        end
+    end
+
+    @testset "nothing to estimate" begin
+        D = _RGD.design(randn(StableRNG(2), 10), ones(10, 1), []; resid = zeros(Int, 10),
+            known = fill(0.5, 10))
+        a = _RGP._reml_ai(_rg_model(D))
+        @test a.status === :interior && isempty(a.theta) && isempty(a.edges)
     end
 
     @testset "L-BFGS takes over when the steps run out, and the fit says so" begin

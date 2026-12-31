@@ -130,59 +130,150 @@ function _reml_observed(pt, M::_REMLModel, free = eachindex(pt.θ))
     return (H .+ H') ./ 2
 end
 
-# Sets every SD that is as good as zero to exactly zero, in every direction of a loading matrix.
-function _reml_snap(θ::Vector{Float64}, M::_REMLModel)
-    out = copy(θ)
-    small = 1e-3                                            # y has SD about 1
-    for (t, r) in zip(M.terms, _reml_ranges(M.terms))
-        if t.shape === :lower
-            F = svd(Matrix(_reml_sparse_L(t, θ[r])))
-            any(<(small), F.S) || continue
-            L = _lower_triangular_loadings(F.U .* ifelse.(F.S .< small, 0.0, F.S)')
-            L[:, [norm(c) <= 1e-12 for c in eachcol(L)]] .= 0
-            out[r] .= pack_lambda(L)
-        else
-            out[r] .= ifelse.(abs.(θ[r]) .< small, 0.0, θ[r])
+# A rotation of L in which every row adds at most one new column: L[i, c] = 0 for c beyond the
+# rank of the first i rows. S = LLᵀ is unchanged.
+function _reml_echelon(A::Matrix{Float64})
+    L = copy(A)
+    m, K = size(L)
+    tiny = 1e-12 * max(1.0, norm(A))
+    c = 1
+    for i in 1:m
+        c <= K || break
+        v = L[i, c:K]
+        if norm(v) <= tiny
+            L[i, c:K] .= 0
+            continue
         end
+        L[:, c:K] = L[:, c:K] * Matrix(qr(reshape(v, :, 1)).Q * Matrix(1.0I, length(v), length(v)))
+        L[i, c] < 0 && (L[:, c] .*= -1)
+        L[i, (c + 1):K] .= 0
+        c += 1
+    end
+    L[:, c:K] .= 0
+    return L
+end
+
+# The point with every SD of term k (y has SD about 1) below 1e-3 at exactly zero, in every
+# direction of a loading matrix; one at a time, and only while f is no worse.
+function _reml_snap(pt, M::_REMLModel, k::Int)
+    t, r = M.terms[k], _reml_ranges(M.terms)[k]
+    small = 1e-3
+    function try_(x)
+        x == pt.θ[r] && return true
+        θ = copy(pt.θ)
+        θ[r] .= x
+        st = _reml_state(θ, M)
+        (st !== nothing && st.f <= pt.f + pt.tol) || return false
+        new = _reml_point(θ, M, st)
+        new === nothing && return false
+        pt = new
+        return true
+    end
+    if t.shape === :lower
+        F = svd(Matrix(pt.st.Ls[k]))
+        S = copy(F.S)
+        for j in length(S):-1:1
+            S[j] < small || break
+            S[j] = 0
+            try_(pack_lambda(_reml_echelon(F.U .* S'))) || break
+        end
+        for i in axes(F.U, 1)
+            L = Matrix(pt.st.Ls[k])
+            norm(view(L, i, :)) < small || continue
+            L[i, :] .= 0
+            try_(pack_lambda(_reml_echelon(L)))
+        end
+    else
+        for j in eachindex(r)
+            0 < abs(pt.θ[r[j]]) < small || continue
+            x = pt.θ[r]
+            x[j] = 0
+            try_(x)
+        end
+    end
+    return pt
+end
+
+# Entries of an echelon-form L that are held at zero: lost columns (`dS` judges those), and
+# entries that would only rotate the columns, S unchanged. Row i can use the columns that the
+# rows before it use, and one more; if it is the first to use a column, no more than that one.
+function _reml_beyond_rank(L::Matrix{Float64})
+    m, K = size(L)
+    out = falses(m, K)
+    c = 0
+    for i in 1:m
+        first_use = c < K && L[i, c + 1] != 0
+        first_use && (c += 1)
+        for j in (c + (first_use ? 1 : 2)):min(i, K)
+            out[i, j] = L[i, j] == 0
+        end
+    end
+    for j in 1:K
+        all(iszero, view(L, :, j)) && (out[j:m, j] .= true)
     end
     return out
 end
 
-# Where term k has room for one more variance direction and `dS` says that adding it lowers f:
-# the new θ for a given SD, or `nothing`.
-function _reml_opening(pt, M::_REMLModel, k::Int)
+# The variance directions of term k that are zero and that lower f when opened, by `dS`:
+# pairs of (SD -> θ) and the slope of f by the variance.
+function _reml_openings(pt, M::_REMLModel, k::Int)
     t, r = M.terms[k], _reml_ranges(M.terms)[k]
     D = pt.dS[k]
+    out = Tuple{Function, Float64}[]
     if t.shape === :lower
-        L = Matrix(pt.st.Ls[k])
-        F = svd(L)
-        F.S[end] <= 1e-9 || return nothing
+        F = svd(Matrix(pt.st.Ls[k]))
+        F.S[end] <= 1e-9 || return out
         e = eigen(Symmetric(D))
-        e.values[1] < 0 || return nothing
-        return function (sd)
+        e.values[1] < 0 || return out
+        push!(out, (function (sd)
             A = F.U .* F.S'
             A[:, end] .= sd .* e.vectors[:, 1]
             θ = copy(pt.θ)
-            θ[r] .= pack_lambda(_lower_triangular_loadings(A))
+            θ[r] .= pack_lambda(_reml_echelon(A))
             return θ
+        end, e.values[1]))
+    else
+        for j in findall(==(0), pt.θ[r])
+            slope = t.shape === :diag ? D[j, j] : tr(D)
+            slope < 0 && push!(out, (sd -> (θ = copy(pt.θ); θ[r[j]] = sd; θ), slope))
         end
+        sort!(out; by = last)
     end
-    zero_ = findall(==(0), pt.θ[r])
-    isempty(zero_) && return nothing
-    slope, j = t.shape === :diag ? findmin(j -> D[j, j], zero_) : (tr(D), 1)
-    slope < 0 || return nothing
-    return sd -> (θ = copy(pt.θ); θ[r[zero_[j]]] = sd; θ)
+    return out
 end
 
-# A residual SD (y has SD about 1) that ends at zero is held at this log SD. Far below it, f is
-# too inexact for the other parameters to converge. The value of f is then at most about 5e-5
-# above its limit at zero (the slope allowed by `_reml_settled`, over 2).
+# Residual SDs are judged against the size of y in their own group (log scale, `u`). One that
+# ends at zero is held at 1e-4 of that, or lower if it got there: far below it, f is too inexact
+# for the other parameters to converge. The value of f is then above its limit at zero by half
+# the slope, so by at most 5e-5, or 5e-7 per observation if that is more.
 const _REML_FLOOR = log(1e-4)
 
-# The slope of f per log SD vanishes if zero is as good, and tends to a positive constant if
-# the likelihood is unbounded there.
-_reml_settled(pt, p::Int, M::_REMLModel) =
-    p > length(pt.θ) - M.nresid && pt.θ[p] < log(1e-2) && abs(pt.g[p]) <= 1e-4 * max(1, length(M.y) / 100)
+# Has residual group g no effect left? Its slope is σ² tr(P_gg) − σ² |α_g|². At σ = 0 each part
+# vanishes; at an ordinary optimum, however small σ is, they are large and cancel.
+function _reml_gone(pt, g::Int, M::_REMLModel)
+    small = 1e-4 * max(1, length(M.y) / 100)
+    abs(pt.g[end - M.nresid + g]) <= small || return false
+    return pt.st.σ²[g] * sum(abs2, view(pt.st.α, M.resid .== g)) <= small
+end
+
+# Is residual group g held at zero?
+_reml_held(pt, g::Int, M::_REMLModel, u) =
+    pt.θ[end - M.nresid + g] <= u[g] + _REML_FLOOR && _reml_gone(pt, g, M)
+
+# Moves each residual SD without effect to the floor, if f is no worse there.
+function _reml_to_floor(pt, M::_REMLModel, u, slack::Real)
+    for g in 1:M.nresid
+        p = length(pt.θ) - M.nresid + g
+        pt.θ[p] != u[g] + _REML_FLOOR && _reml_gone(pt, g, M) || continue
+        θ = copy(pt.θ)
+        θ[p] = u[g] + _REML_FLOOR
+        st = _reml_state(θ, M)
+        st !== nothing && st.f <= pt.f + slack * pt.tol || continue
+        new = _reml_point(θ, M, st)
+        new === nothing || (pt = new)
+    end
+    return pt
+end
 
 # The lowest of the points `f(c)`, if one is lower than `pt` by more than the tolerance.
 function _reml_try(f, cs, pt, M::_REMLModel)
@@ -197,51 +288,67 @@ end
 
 # Is this a (local) minimum of f? Returns (status, point, H, free, edges); status is
 # `:interior`, `:edge` (a minimum with some variance at zero), `:moved` (a better point was
-# found), `:not_yet`, or `:no_maximum` (the likelihood keeps rising as a residual variance
-# goes to zero). `free` are the parameters that are not held at zero.
-function _reml_verdict(pt, M::_REMLModel)
+# found), `:not_yet`, or `:no_maximum` (f still falls at the smallest residual SD that can be
+# computed: the likelihood is unbounded, or its maximum is out of reach). `free` are the
+# parameters that are not held at zero.
+function _reml_verdict(pt, M::_REMLModel, u)
     fail(status, p = pt) = (; status, pt = p, H = zeros(0, 0), free = Int[], edges = String[])
-    φ = _reml_snap(pt.θ, M)
-    if φ != pt.θ
-        st = _reml_state(φ, M)
-        if st !== nothing && st.f <= pt.f + pt.tol
-            pt = _reml_point(φ, M, st)
-            pt === nothing && return fail(:not_yet)
-        end
+    for k in eachindex(M.terms)
+        pt = _reml_snap(pt, M, k)
     end
-    steps = (0.5, 0.2, 0.05, 0.01, 2e-3)
+    pt = _reml_to_floor(pt, M, u, 1)
+    sds = (0.5, 0.2, 0.05, 0.01, 2e-3)
     npar = length(pt.θ)
     edges = String[]
     held = falses(npar)
     ranges = _reml_ranges(M.terms)
     for (k, t) in enumerate(M.terms)
-        open_ = _reml_opening(pt, M, k)
-        if open_ !== nothing
-            new = _reml_try(open_, steps, pt, M)
+        for (open_, slope) in _reml_openings(pt, M, k)
+            new = _reml_try(open_, sds, pt, M)
+            sd = sds[end] / 4
+            # A negative slope means that some SD is better, however small.
+            while new === nothing && -slope * sd^2 > pt.tol
+                new = _reml_try(open_, (sd,), pt, M)
+                sd /= 4
+            end
             new === nothing || return fail(:moved, new)
         end
         r = ranges[k]
         if t.shape === :lower
             L = Matrix(pt.st.Ls[k])
-            lost = [all(iszero, c) for c in eachcol(L)]
-            any(lost) || continue
-            for c in findall(lost), i in c:size(L, 1)
-                held[r[i == c ? c : _lower_index(size(L, 1), t.K, i, c)]] = true
+            m = size(L, 1)
+            out = _reml_beyond_rank(L)
+            for c in 1:t.K, i in c:m
+                out[i, c] && (held[r[i == c ? c : _lower_index(m, t.K, i, c)]] = true)
             end
+            zero_rows = findall(i -> all(iszero, view(L, i, :)), 1:m)
+            # The free entries of a zero row reach only some of its directions: try each.
+            for i in zero_rows, j in 1:t.K
+                all(iszero, view(L, :, j)) && continue
+                new = _reml_try((sds..., (-).(sds)...), pt, M) do sd
+                    A = copy(L)
+                    A[i, j] = sd
+                    θ = copy(pt.θ)
+                    θ[r] .= pack_lambda(_reml_echelon(A))
+                    return θ
+                end
+                new === nothing || return fail(:moved, new)
+            end
+            any(out) || !isempty(zero_rows) || continue
         else
             all(!iszero, pt.θ[r]) && continue
             held[r[pt.θ[r] .== 0]] .= true
         end
         push!(edges, t.name)
     end
-    # A residual SD near zero.
     for g in 1:M.nresid
         p = npar - M.nresid + g
-        pt.θ[p] < log(1e-3) || continue
-        if _reml_settled(pt, p, M)
+        if _reml_held(pt, g, M, u)
+            new = _reml_try(sd -> (θ = copy(pt.θ); θ[p] = u[g] + log(sd); θ), sds, pt, M)
+            new === nothing || return fail(:moved, new)
             held[p] = true
             push!(edges, M.nresid == 1 ? "residual" : "residual group $g")
-        elseif pt.g[p] > 0
+        elseif pt.θ[p] < u[g] + log(1e-3) && pt.g[p] > 1e-4 * max(1, length(M.y) / 100)
             θ = copy(pt.θ)
             θ[p] -= 1
             return fail(_reml_state(θ, M) === nothing ? :no_maximum : :not_yet)
@@ -249,34 +356,40 @@ function _reml_verdict(pt, M::_REMLModel)
     end
     free = findall(.!held)
     H = _reml_observed(pt, M, free)
-    isempty(free) && return (; status = :edge, pt, H, free, edges)
+    label = isempty(edges) ? :interior : :edge
+    isempty(free) && return (; status = label, pt, H, free, edges)
     all(isfinite, H) || return fail(:not_yet)
     F, s = _reml_scaled_eigen(H, abs.(diag(H)))
     if F.values[1] < -1e-7
         v = zeros(npar)
         v[free] = F.vectors[:, 1] ./ s
         v ./= maximum(abs, v)
-        new = _reml_try(c -> pt.θ .+ c .* v, (steps..., (-).(steps)...), pt, M)
+        new = _reml_try(c -> pt.θ .+ c .* v, (sds..., (-).(sds)...), pt, M)
         new === nothing || return fail(:moved, new)
     end
     # Flat or still bent downwards: no usable optimum here.
     F.values[1] > 1e-9 || return fail(:not_yet)
     z = F.vectors' * (pt.g[free] ./ s)
     sum(abs2.(z) ./ F.values) / 2 <= pt.tol || return fail(:not_yet)
-    return (; status = isempty(edges) ? :interior : :edge, pt, H, free, edges)
+    return (; status = label, pt, H, free, edges)
 end
 
 # Damped steps on AI + T from θ0, in the coordinates of `M` (y with SD about 1).
-function _reml_search(θ0::Vector{Float64}, M::_REMLModel; max_steps::Integer = 100)
+function _reml_search(θ0::Vector{Float64}, M::_REMLModel, u; max_steps::Integer = 100)
     pt = _reml_point(θ0, M)
     pt === nothing && return nothing, 0
     μ, steps, moves, checks = 1e-4, 0, 0, 0
     while steps < max_steps
         steps += 1
+        pt = _reml_to_floor(pt, M, u, 1e-3)
         AI = _reml_average_information(pt.st, M)
         T = _reml_T(pt.g, pt.dS, M)
         # A residual at the floor stays there: its flat slope would slow the other parameters.
-        keep = [p for p in eachindex(pt.θ) if !(pt.θ[p] <= _REML_FLOOR && _reml_settled(pt, p, M))]
+        keep = trues(length(pt.θ))
+        for g in 1:M.nresid
+            keep[end - M.nresid + g] = !_reml_held(pt, g, M, u)
+        end
+        keep = findall(keep)
         A, size_ = (AI .+ T)[keep, keep], (diag(AI) .+ abs.(diag(T)))[keep]
         if steps > 20                                       # a narrow ridge: exact curvature
             H = _reml_observed(pt, M, keep)
@@ -294,9 +407,6 @@ function _reml_search(θ0::Vector{Float64}, M::_REMLModel; max_steps::Integer = 
             big = maximum(abs, view(step, (length(step) - M.nresid + 1):length(step)); init = 0.0)
             big > 2 && (step .*= 2 / big)
             θ = pt.θ .- step
-            for p in (length(θ) - M.nresid + 1):length(θ)
-                _reml_settled(pt, p, M) && pt.g[p] > 0 && (θ[p] = _REML_FLOOR)
-            end
             st = _reml_state(θ, M)
             if st !== nothing && st.f <= pt.f + pt.tol / 1000
                 new = _reml_point(θ, M, st)
@@ -312,15 +422,15 @@ function _reml_search(θ0::Vector{Float64}, M::_REMLModel; max_steps::Integer = 
             μ = μ <= 1e-4 ? 0.0 : μ / 10
         end
         if stuck || gain <= pt.tol / 10
-            v = _reml_verdict(pt, M)
+            v = _reml_verdict(pt, M, u)
             v.status in (:interior, :edge, :no_maximum) && return v, steps
             pt = v.pt
             checks += 1
             v.status === :moved ? (moves += 1) : (stuck || checks > 5) && return v, steps
-            moves <= 10 || return v, steps
+            moves <= 10 + length(pt.θ) || return v, steps
         end
     end
-    return _reml_verdict(pt, M), steps
+    return _reml_verdict(pt, M, u), steps
 end
 
 # A start from the data: with only residual variance in the model, the directions in which
@@ -331,9 +441,12 @@ function _reml_start(M::_REMLModel)
     s² = sum(abs2, e) / (N - q)
     (isfinite(s²) && s² > 0) || (s² = 1.0)
     θ = zeros(_reml_npar(M))
-    θ[(end - M.nresid + 1):end] .= log(s²) / 2
+    for g in 1:M.nresid                                     # groups can differ in units
+        r = M.resid .== g
+        θ[end - M.nresid + g] = log(max(sum(abs2, e[r]) / max(count(r), 1), 1e-8 * s²)) / 2
+    end
     pt = _reml_point(copy(θ), M)
-    θ[(end - M.nresid + 1):end] .= log(s² / 2) / 2
+    θ[(end - M.nresid + 1):end] .-= log(2) / 2
     for (k, (t, r)) in enumerate(zip(M.terms, _reml_ranges(M.terms)))
         m = size(t.W, 1)
         weight = sum(abs2, t.W; dims = 2)[:] ./ N .* max(sum(M.cdiag[k]) / N, floatmin())
@@ -350,35 +463,60 @@ function _reml_start(M::_REMLModel)
     return θ
 end
 
-#    _reml_ai(M::_REMLModel, theta0 = _reml_start(M); max_steps = 100)
+#    _reml_ai(M::_REMLModel, theta0 = `_reml_start` on scaled data; max_steps = 100)
 #        -> (; theta, value, converged, status, algorithm, fallback_used, iterations,
 #              edges, inner)
 #
 # Minimise `_reml_value` by AI-REML; if that cannot finish, by L-BFGS from the best point,
-# judged by the same test. The search runs on y / s and weights of size 1 (`_reml_basis`), so
-# the result does not depend on the units of y, W or C. `status` is `:interior`, `:edge` (a
-# maximum of the likelihood with the variances named in `edges` at zero), `:no_maximum` or
-# `:failed`; `converged` is true for the first two. It finds a local maximum; there can be several.
-function _reml_ai(M::_REMLModel, θ0::AbstractVector = _reml_start(M); max_steps::Integer = 100)
+# judged by the same test. The search runs on y / s and scaled weights, so the
+# result does not depend on the units of y, W or C, or of each trait. `status` is `:interior`,
+# `:edge` (a maximum of the likelihood with the variances named in `edges` at zero),
+# `:no_maximum` or `:failed`; `converged` is true for the first two. It finds a local maximum;
+# there can be several. `iterations` counts every search; `fallback_used` says that the answer
+# is from L-BFGS.
+function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
+        max_steps::Integer = 100)
     N, q = size(M.X)
     e = q > 0 ? M.y .- M.X * (M.X \ M.y) : M.y
-    s = sqrt(sum(abs2, e) / N)
+    # Residuals at rounding level say nothing about scale; known variances do.
+    s = norm(e) > 1e-10 * norm(M.y) ? norm(e) / sqrt(N) : sqrt(sum(M.known) / N)
     (isfinite(s) && s > 0) || (s = 1.0)
-    Bs = [_reml_basis(t, M.cdiag[k]) for (k, t) in enumerate(M.terms)]
+    # Weights of size 1, times the size of y where each one acts: traits can differ in units.
+    size_(w) = clamp(norm(w .* e) / max(norm(w), floatmin()) / s, 1e-8, Inf)
+    Bs = map(enumerate(M.terms)) do (k, t)
+        B = _reml_basis(t, M.cdiag[k])
+        t.shape === :common ? B : Diagonal([size_(w) for w in eachrow(B * t.W)]) * B
+    end
+    u = [log(clamp(sqrt(sum(abs2.(e[r]) .+ M.known[r]) / max(count(r), 1)) / s, 1e-8, Inf))
+         for r in (M.resid .== g for g in 1:M.nresid)]
     Ms = _reml_rebase(M, Bs, s)
-    φ = _reml_change(θ0, M, [inv(B') for B in Bs], s)
-    v, steps = _reml_search(φ, Ms; max_steps)
+    φ = θ0 === nothing ? _reml_start(Ms) : _reml_change(θ0, M, [inv(B') for B in Bs], s)
+    v, steps = _reml_search(φ, Ms, u; max_steps)
     fallback = false
     if v === nothing || !(v.status in (:interior, :edge, :no_maximum))
         fallback = true
         r = _reml_lbfgs(Ms, v === nothing ? φ : v.pt.θ)
         steps += r.iterations
         pt = _reml_point(r.theta, Ms)
-        pt === nothing || (v = _reml_verdict(pt, Ms))
+        pt === nothing || (v = _reml_verdict(pt, Ms, u))
     end
-    v === nothing && return (; theta = Vector{Float64}(θ0), value = Inf, converged = false,
+    v === nothing && return (; theta = _reml_change(φ, M, [Matrix(B') for B in Bs], 1 / s),
+        value = Inf, converged = false,
         status = :failed, algorithm = :lbfgs, fallback_used = true, iterations = steps,
         edges = String[], inner = nothing)
+    if v.status === :edge
+        # A variance at zero is where a better maximum most often hides: one more start, with
+        # larger variances and smaller residuals. The better answer is kept.
+        φ = _reml_start(Ms)
+        o = length(φ) - M.nresid
+        φ[1:o] .*= 1.35
+        φ[(o + 1):end] .-= 1
+        w, more = _reml_search(φ, Ms, u; max_steps)
+        steps += more
+        if w !== nothing && w.status in (:interior, :edge) && w.pt.f < v.pt.f - v.pt.tol
+            v, fallback = w, false
+        end
+    end
     ok = v.status in (:interior, :edge)
     return (; theta = _reml_change(v.pt.θ, M, [Matrix(B') for B in Bs], 1 / s),
         value = v.pt.f + (N - q) * log(s), converged = ok,
