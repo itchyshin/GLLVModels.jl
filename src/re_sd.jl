@@ -189,7 +189,8 @@ function _laplace_re_sd(family, Y::AbstractMatrix, N::AbstractMatrix,
                                        mask = mi, offset = oi, hessian = hessian)
         Ainv = try
             inv(A)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             fill(NaN, K, K)
         end
         R === nothing || (Ainv = R' * Ainv * R)
