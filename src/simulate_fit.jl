@@ -832,11 +832,14 @@ function simulate(fit::ZIBFit, n::Integer; rng::AbstractRNG = default_rng())
 end
 
 # Recover the right-censoring rule stored in `fit.Nc` (`0` = exact count, `C ≥ 1`
-# = right-censored at `C`). A single positive limit is a scalar threshold and is
-# applied to every trait. Distinct per-trait limits are kept per trait; a trait
-# with no censored training cell then stays uncensored. Mixed limits within a
-# trait are per-site and cannot be mapped onto a new site count.
-function _censpois_recover_limits(Nc::AbstractMatrix{<:Integer})
+# = right-censored at `C`), with `fit.Yc` holding the exact counts. A limit is a
+# threshold of its trait only when every exact count of that trait is below it;
+# otherwise the limits belong to single cells. A single positive limit is applied
+# to every trait, unless some trait without a censored cell has an exact count at
+# or above it. Distinct per-trait limits are kept per trait; a trait with no
+# censored training cell then stays uncensored. Per-cell limits cannot be mapped
+# onto a new site count.
+function _censpois_recover_limits(Nc::AbstractMatrix{<:Integer}, Yc::AbstractMatrix{<:Integer})
     p, ntrain = size(Nc)
     Ct = zeros(Int, p)
     mixed_trait = false
@@ -856,11 +859,15 @@ function _censpois_recover_limits(Nc::AbstractMatrix{<:Integer})
             end
         end
         Ct[t] = seen
+        seen == 0 && continue
+        for s in 1:ntrain
+            Nc[t, s] == 0 && Yc[t, s] ≥ seen && (mixed_trait = true)
+        end
     end
     isempty(positives) && return (:none, Ct)
     mixed_trait && return (:cell, Ct)
     uniq = unique(positives)
-    if length(uniq) == 1
+    if length(uniq) == 1 && all(s -> Nc[s] != 0 || Yc[s] < uniq[1], eachindex(Nc, Yc))
         fill!(Ct, uniq[1])
         return (:scalar, Ct)
     end
@@ -886,7 +893,7 @@ function _censpois_sim_design(fit::CensoredPoissonFit, n::Integer; N = nothing, 
         "simulate: pass either N or censored, not both"))
     N !== nothing && return _censpois_check_N(N, p, n)
 
-    kind, Ct = _censpois_recover_limits(fit.Nc)
+    kind, Ct = _censpois_recover_limits(fit.Nc, fit.Yc)
     if censored !== nothing
         size(censored) == (p, n) || throw(DimensionMismatch(
             "simulate: censored must be $(p)×$(n); got $(size(censored))"))
@@ -935,16 +942,17 @@ The limits come from `N` (`0` = uncensored, `C ≥ 1` = right-censored at `C`),
 from a Boolean `censored` matrix together with the recovered training limits,
 or from the fit itself:
 
-- one shared positive limit in `fit.Nc` is a scalar threshold and is applied
-  to every trait and every requested site, including when `n` differs from
-  the training site count;
-- otherwise a trait with one positive training limit keeps that per-trait
-  threshold at any `n`; a trait with no censored training cell stays
-  uncensored;
-- mixed limits within a trait are per-site. At the training site count the
-  stored `fit.Nc` is reused. Any other `n` throws an `ArgumentError` unless
-  `N` is given: those limits cannot be mapped onto new sites, and the draw
-  is not silently left uncensored.
+- a limit counts as a threshold only when every exact training count of the
+  trait is below it;
+- one shared threshold in `fit.Nc` is applied to every trait and every
+  requested site, including when `n` differs from the training site count;
+- otherwise a trait with one threshold keeps it at any `n`; a trait with no
+  censored training cell stays uncensored;
+- otherwise (mixed limits within a trait, or exact counts at or above the
+  limit) the limits are per-site. At the training site count the stored
+  `fit.Nc` is reused. Any other `n` throws an `ArgumentError` unless `N` is
+  given: those limits cannot be mapped onto new sites, and the draw is not
+  silently left uncensored.
 
 `offset` follows the other Laplace simulators: an explicit p×n matrix wins;
 with none given, a fit made with an offset is simulated at its training site

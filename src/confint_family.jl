@@ -436,9 +436,10 @@ function _ci_offset(offset, Y::AbstractMatrix, mask)
     return O
 end
 
-# Whether `confint(fit, Y; method = :bootstrap)` has a route for this fit. `QuadraticFit`,
-# `RowEffectFit` and `CensoredPoissonFit` have no simulator, and a Student-t fit with
-# estimated ν is refused in `confint`.
+# Whether `confint(fit, Y; method = :bootstrap)` has a route for this fit. `QuadraticFit`
+# and `RowEffectFit` have no simulator; `CensoredPoissonFit` has one, but the censoring
+# limits of its uncensored cells are not known, so a replicate cannot reuse the training
+# design; a Student-t fit with estimated ν is refused in `confint`.
 _ci_has_bootstrap(fit) = !(fit isa Union{QuadraticFit, RowEffectFit, CensoredPoissonFit} ||
                            (fit isa StudentTFit && fit.estimated_nu))
 
