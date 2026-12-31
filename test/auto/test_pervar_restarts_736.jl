@@ -24,3 +24,29 @@ end
         @test gaussian_pervar_marginal_loglik(Yc, fit.Λ, fit.φ²) ≈ fit.loglik atol = 1e-6
     end
 end
+
+# A sixth variable that is the first one in other units, rounded. At a unique variance of eps()
+# the fit's own log-likelihood formulas break down and can return a huge positive number, so a
+# restart must not be accepted on that number. The check is a 512-bit recomputation.
+function _pervar736_big_loglik(Yc, Λ, ψ²)
+    setprecision(BigFloat, 512) do
+        L = BigFloat.(Λ)
+        Y = BigFloat.(Yc)
+        F = cholesky(Symmetric(L * L' + Diagonal(BigFloat.(ψ²))))
+        p, n = size(Y)
+        return Float64(-(n * p * log(2 * BigFloat(pi)) + n * logdet(F) + sum(Y .* (F \ Y))) / 2)
+    end
+end
+
+@testset "pervar restarts never accept a garbage log-likelihood (#736)" begin
+    r = Xoshiro(1)
+    L = 0.8 .* randn(r, 5, 2)
+    ψ = 0.2 .+ 0.8 .* rand(r, 5)
+    B = L * randn(r, 2, 60) .+ sqrt.(ψ) .* randn(r, 5, 60)
+    Y = vcat(B, round.(2.54 .* B[1:1, :]; digits = 3))
+    fit = fit_gaussian_pervar_gllvm(Y; K = 2)
+    Yc = Y .- mean(Y, dims = 2)
+    true_ll = _pervar736_big_loglik(Yc, fit.Λ, fit.ψ²)
+    @test fit.loglik ≈ true_ll atol = 1e-2
+    @test true_ll > 9.4          # the single-start fit reaches 9.45
+end
