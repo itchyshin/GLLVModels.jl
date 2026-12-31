@@ -161,3 +161,34 @@ end
     @test size(S_train) == (p, n) && all(≤(C), S_train)
     @test size(S_other) == (p, 5) && all(≤(C), S_other)
 end
+
+@testset "one censored cell is not a threshold when exact counts exceed it (refs #1534)" begin
+    p, n = 2, 6
+    β = fill(log(20.0), p)
+    Y0 = fill(20, p, n)
+    Y0[1, 2] = 36
+    Nc = zeros(Int, p, n)
+    Y0[1, 1] = 3; Nc[1, 1] = 3
+    fit = _cp1534_fit(; β = β, Λ = zeros(p, 1), Yc = Y0, Nc = Nc)
+
+    S = simulate(fit, n; rng = MersenneTwister(31))
+    @test S[1, 1] ≤ 3                              # the censored cell keeps its limit
+    @test all(>(3), S[1, 2:end])                   # exact cells are not capped
+    @test all(>(3), S[2, :])
+    @test_throws ArgumentError simulate(fit, n + 2; rng = MersenneTwister(31))
+    N = zeros(Int, p, n + 2)
+    @test all(>(3), simulate(fit, n + 2; N = N, rng = MersenneTwister(31)))
+end
+
+@testset "a threshold is not carried to a trait whose exact counts exceed it (refs #1534)" begin
+    p, n = 2, 6
+    β = fill(log(20.0), p)
+    Y0 = vcat(fill(2, 1, n), fill(20, 1, n))
+    Nc = zeros(Int, p, n)
+    Y0[1, 1] = 3; Nc[1, 1] = 3
+    fit = _cp1534_fit(; β = β, Λ = zeros(p, 1), Yc = Y0, Nc = Nc)
+
+    S = simulate(fit, n + 2; rng = MersenneTwister(32))
+    @test all(≤(3), S[1, :])
+    @test all(>(3), S[2, :])
+end
