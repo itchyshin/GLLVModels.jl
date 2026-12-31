@@ -158,14 +158,32 @@ function _anova_core(npar_v::AbstractVector{<:Integer}, loglik_v::AbstractVector
         throw(ArgumentError("npar_v, loglik_v, and d_v must have the same length"))
     n >= 2 ||
         throw(ArgumentError("gllvm_anova needs at least two fits to compare; got $n"))
+    all(k -> !(k isa Bool) && 0 <= k <= typemax(Int), npar_v) ||
+        throw(ArgumentError("npar_v must contain nonnegative integer parameter counts representable as Int"))
     allunique(npar_v) ||
         throw(ArgumentError("two or more fits have the same free-parameter count ($(npar_v)); gllvm_anova cannot order them for a sequential comparison"))
+    if p !== missing
+        !(p isa Bool) && 1 <= p <= typemax(Int) ||
+            throw(ArgumentError("species/trait count p must be a positive integer representable as Int; got $p"))
+        p = Int(p)
+    end
+    for d in d_v
+        d === missing && continue
+        d isa Integer && !(d isa Bool) && 0 <= d <= typemax(Int) ||
+            throw(ArgumentError("latent ranks in d_v must be nonnegative integers representable as Int or missing; got $d"))
+        p !== missing && d > p &&
+            throw(ArgumentError("latent rank $d exceeds the species/trait count p = $p"))
+    end
 
     ord = sortperm(collect(npar_v))
     npar_s = collect(Int, npar_v)[ord]
     loglik_s = collect(Float64, loglik_v)[ord]
+    all(isfinite, loglik_s) ||
+        throw(ArgumentError("loglik_v must contain finite log-likelihoods representable as Float64"))
     d_s = collect(Union{Missing,Int}, d_v)[ord]
     deviance_s = -2 .* loglik_s
+    all(isfinite, deviance_s) ||
+        throw(ArgumentError("gllvm_anova requires finite deviances; -2 * loglik overflowed"))
 
     df_v      = Vector{Union{Missing,Int}}(missing, n)
     lrt_v     = Vector{Union{Missing,Float64}}(missing, n)
@@ -176,6 +194,8 @@ function _anova_core(npar_v::AbstractVector{<:Integer}, loglik_v::AbstractVector
     for i in 2:n
         df_v[i]  = npar_s[i] - npar_s[i - 1]
         lrt_v[i] = deviance_s[i - 1] - deviance_s[i]
+        isfinite(lrt_v[i]) ||
+            throw(ArgumentError("likelihood-ratio statistic overflowed between models $(i - 1) and $i"))
 
         d_prev, d_curr = d_s[i - 1], d_s[i]
         d_up_by_one = d_prev !== missing && d_curr !== missing && (d_curr - d_prev) == 1
@@ -258,7 +278,9 @@ not a per-row note) when:
   families, e.g. `GllvmCovFit`) do not all carry the same `family`;
 - a determinable species/trait count (`p`, from `_loadings`) differs across
   fits;
-- any fit is a `GaussianREMLFit` (R's ML-only restriction).
+- any fit is a `GaussianREMLFit` (R's ML-only restriction);
+- counts or ranks are invalid, or log-likelihoods, deviances or likelihood-ratio
+  statistics are not finite in the returned table's `Float64` representation.
 
 It does NOT verify identical data (GLLVModels.jl fit structs do not retain
 the number of sites/rows `n`, or the response `Y` itself; see the file-level
