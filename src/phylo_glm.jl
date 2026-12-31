@@ -94,7 +94,8 @@ function _phylo_glm_mode(family, Y, N, η0, link, Q, leaf_pos, n_block;
         H = Q + sparse(leaf_pos, leaf_pos, W_tot, n_block, n_block)
         try
             cholH = cholesky(Symmetric(H))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return nothing, nothing
         end
         Δ = cholH \ grad
@@ -169,7 +170,8 @@ function phylo_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
     local cholQ
     try
         cholQ = cholesky(Symmetric(Q))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return -Inf
     end
     û, cholH = _phylo_glm_mode(family, Y, N, η0, link, Q, leaf_pos, n_block;
@@ -208,7 +210,8 @@ function phylo_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
         # construction: fail to -Inf rather than return a meaningless log-det.
         cholL = try
             cholesky(Symmetric(Hobs))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return -Inf
         end
     end
@@ -354,7 +357,8 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         v = try
             -phylo_glm_marginal_loglik(fam, Y, Ntr, zero_β, σ²_phy, phy; offset = η0,
                                        link = link, maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

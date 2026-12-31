@@ -59,6 +59,8 @@ link is `LogLink()`. For `StudentTFamily` it is `IdentityLink()` (the response i
 a location on the real line). For `Beta` the default is `LogitLink()`. `Ordinal` defaults
 to a cumulative `LogitLink()` and also supports `ProbitLink()`. Beta-binomial
 supports `LogitLink()` (default), `ProbitLink()`, and `CLogLogLink()`.
+The Beta-binomial fitters refuse any other link with an
+`ArgumentError`.
 
 ## Supported families
 
