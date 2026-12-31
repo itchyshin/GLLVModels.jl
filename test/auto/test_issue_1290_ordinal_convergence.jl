@@ -365,3 +365,29 @@ end
           fit.status === :degenerate
     @test hasproperty(fit, :status)
 end
+
+# 6 species x 32 sites drawn with a phylogenetic intercept of variance 0.5, one string per species.
+const _I1290_PHY_6x32 = _i1290_literal(join(split(
+    "43241341114413132221411342231242 44244121124314244433341411313322 " *
+    "21313314214214121141411421142132 21133111232213112221112142314111 " *
+    "11312111222122121112412211133121 44232412331243422423232124123432"), '\n'))
+
+@testset "issue 1290 phylo X_lv interior sigma2_phy returns one consistent fit" begin
+    phy = _I1290.augmented_phy("(((A:0.3,B:0.3):0.2,(C:0.3,D:0.3):0.2):0.2,(E:0.4,F:0.4):0.2);")
+    Y = permutedims(_I1290_PHY_6x32)     # the helper reads one string per column
+    p, n = size(Y)
+    @test (p, n) == (6, 32)
+    X_lv = reshape(collect(range(-1.0, 1.0; length = n)), n, 1)
+    fit = _I1290._fit_phylo_ordinal_xlv(Y, phy; K = 1, X_lv = X_lv)
+    @test fit.sigma2_phy > 0.1
+    @test fit.converged
+    @test fit.status === :converged
+    @test fit.stop_reason === :converged
+    @test fit.convergence.status === :converged
+    @test fit.convergence.pd_hessian
+    @test fit.convergence.relative_gradient <= 1e-6
+    # `loglik` is the likelihood of the returned estimates, which the profile routine relies on.
+    nll = _I1290._phylo_ordinal_xlv_nll_packed(fit.theta_packed, Y, p, 1, fit.C, phy, X_lv;
+                                               q_lv = 1)
+    @test fit.loglik ≈ -nll
+end

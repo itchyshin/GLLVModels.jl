@@ -1087,8 +1087,13 @@ function _ordinal_boundary_params(Λ::AbstractMatrix, τ, Y::AbstractMatrix, C, 
     return params
 end
 
-function _ordinal_fd_diagnostics(res, objective, g_tol::Real; boundary_params = String[])
-    θ̂ = Optim.minimizer(res)
+_ordinal_fd_diagnostics(res, objective, g_tol::Real; boundary_params = String[]) =
+    _ordinal_fd_diagnostics_at(Optim.minimizer(res), Optim.converged(res), objective, g_tol;
+        boundary_params = boundary_params)
+
+# The same check at a given point, for a route whose search does not return an `Optim` result.
+function _ordinal_fd_diagnostics_at(θ̂::AbstractVector, optimizer_finished::Bool, objective,
+        g_tol::Real; boundary_params = String[])
     nll = try
         objective(θ̂)
     catch e
@@ -1101,7 +1106,7 @@ function _ordinal_fd_diagnostics(res, objective, g_tol::Real; boundary_params = 
     hessian = failed ? fill(NaN, length(θ̂), length(θ̂)) : _fit_fd_hessian(objective, θ̂)
     tol = Float64(g_tol)
     isfinite(tol) && tol > 0 || (tol = 1e-5)
-    return _fit_convergence(optimizer_finished = Optim.converged(res),
+    return _fit_convergence(optimizer_finished = optimizer_finished,
         objective = ll, logLik = ll, gradient = gradient, hessian = hessian,
         boundary_params = boundary_params, boundary_check_available = true,
         relative_gradient_tol = tol)

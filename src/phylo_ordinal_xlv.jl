@@ -375,36 +375,28 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     theta_hat = fit.theta
     Lambda_hat, alpha_hat, tau_hat, sigma2_hat =
         _phylo_ordinal_xlv_unpack_packed(theta_hat, p, K, q_lv, C)
-    boundary = _ordinal_boundary_params(Lambda_hat, tau_hat, Y, C, nothing;
-                                        sigma2_phy = sigma2_hat)
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta_hat, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    diagnostics = _ordinal_fd_diagnostics(res, nll, g_tol; boundary_params = boundary)
-    loglik, _, iterations = _fit_verdict(Optim.minimum(res),
-        diagnostics.status === :converged, Optim.iterations(res))
-    conv_fd = diagnostics.status === :converged && isfinite(loglik)
-    σ_at_zero = _phylo_variance_at_zero(sigma2_hat, phy)
+    # The zero-variance verdict (#1645) comes first. Any other fit is judged at the returned
+    # point by the finite-difference gradient and Hessian, so `loglik`, `theta_packed` and the
+    # verdict all describe the same estimates (#1290).
     gate = _phylo_zero_variance_verdict("_fit_phylo_ordinal_xlv", sigma2_hat, phy,
-        loglik, σ_at_zero ? fit.converged : conv_fd, Optim.g_residual(res))
-    converged = if σ_at_zero
-        gate.converged
-    else
-        gate.converged && conv_fd
-    end
-    convergence = if σ_at_zero
+        fit.loglik, fit.converged, fit.g_residual)
+    convergence = if _phylo_variance_at_zero(sigma2_hat, phy)
         gate.convergence
     else
-        merge(gate.convergence, (converged = converged,))
+        boundary = _ordinal_boundary_params(Lambda_hat, tau_hat, Y, C, nothing;
+                                            sigma2_phy = sigma2_hat)
+        _ordinal_fd_diagnostics_at(theta_hat, fit.converged, nll, g_tol;
+                                   boundary_params = boundary)
     end
+    converged = convergence.status === :converged
     reason = convergence.status === :boundary ? :boundary :
-             converged ? :converged : fit.reason
+             converged || fit.reason !== :converged ? fit.reason : convergence.status
     return (Lambda = Matrix(Lambda_hat), alpha_lv = Matrix(alpha_hat),
             tau = Vector{Float64}(tau_hat), C = C, sigma2_phy = sigma2_hat,
-            loglik = loglik,
-            converged = converged, iterations = iterations,
+            loglik = fit.loglik,
+            converged = converged, iterations = fit.iterations,
             theta_packed = theta_hat, stop_reason = reason, starts = fit.starts,
-            convergence = convergence, status = diagnostics.status)
+            convergence = convergence, status = convergence.status)
 end
 
 function _phylo_ordinal_xlv_profile_indices(indices, nb::Integer)
