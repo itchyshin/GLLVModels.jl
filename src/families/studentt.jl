@@ -776,15 +776,16 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     # A fit that is not converged is not at a maximum wherever it stopped. If the data give
     # the likelihood no upper limit, say so: this uses the data and ν alone, so it does not
     # change with the Julia version or platform.
-    if collapse === nothing && !conv && iterations > 0
-        collapse = _studentt_unbounded(Y, nu, K, ndisp)
-    end
-    if collapse !== nothing
-        @warn "fit_studentt_gllvm: the search did not settle at a maximum of the likelihood in the scale $(disp_group === :shared ? "σ = $(σ̂)" : "σ = $(σ̂[collapse.trait]) of trait $(collapse.trait)"): $(collapse.reason). With one site, or with many exactly equal responses in a trait, the likelihood can rise without limit as σ goes to zero, and then it has no maximum and the search can stop at any σ. With many equal responses, a larger fixed nu, such as nu = 4, can give it one. Otherwise the search stopped too early; refitting with β_init and Λ_init from this fit and σ_init at half its σ can help. The fit is reported as not converged."
+    unbounded = collapse !== nothing ? collapse :
+                !conv && iterations > 0 ? _studentt_unbounded(Y, nu, K, ndisp) : nothing
+    if unbounded !== nothing
+        @warn "fit_studentt_gllvm: the search did not settle at a maximum of the likelihood in the scale $(disp_group === :shared ? "σ = $(σ̂)" : "σ = $(σ̂[unbounded.trait]) of trait $(unbounded.trait)"): $(unbounded.reason). With one site, or with many exactly equal responses in a trait, the likelihood can rise without limit as σ goes to zero, and then it has no maximum and the search can stop at any σ. With many equal responses, a larger fixed nu, such as nu = 4, can give it one. Otherwise the search stopped too early; refitting with β_init and Λ_init from this fit and σ_init at half its σ can help. The fit is reported as not converged."
         conv = false
     end
     # A stuck fit whose cause is the observed curvature: name it and the other setting.
-    # The verdict and the estimates are not touched.
+    # The verdict and the estimates are not touched. Given also beside the warning from the
+    # count of equal responses (tied data can have both), but not beside the comparisons at
+    # the fitted scale.
     if !conv && collapse === nothing && hessian === :observed && K > 0 && iterations > 0
         λmin, site = _studentt_flattest_site(Y, β̂, Λ̂, ν̂, σ̂, link;
                                              maxiter = newton_maxiter, tol = newton_tol)
