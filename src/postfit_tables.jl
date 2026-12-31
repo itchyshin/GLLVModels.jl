@@ -789,8 +789,9 @@ or were never reached). `keep_fits::Bool` additionally returns the raw
 refit results.
 
 The refit result's fields are read by best-effort duck typing:
-log-likelihood from `:logLik` or `:loglik`; convergence from `:converged`
-(defaults to `false` when absent); `pd_hessian` from `:pd_hessian` (defaults
+log-likelihood from `:logLik`, `:loglik` or `:reml_loglik`; convergence from `:converged`
+(defaults to `false` when absent; a [`GaussianREMLTermsFit`](@ref) with a variance at zero counts as
+converged here, because its value is still the maximum); `pd_hessian` from `:pd_hessian` (defaults
 to `true` when absent — most refit targets here have no Hessian check yet).
 `best_rho` is taken only among `:ok` rows with `converged`, `pd_hessian`, and
 a finite `logLik`.
@@ -838,8 +839,9 @@ function profile_cross_rho(A_H, A_P, W, refit;
             K = make_cross_kernel(A_H, A_P, W; rho = rho_vals[i], eps = eps)
             f = refit(K, rho_vals[i])
             fits[i] = f
-            logLik[i] = Float64(_cross_rho_field(f, (:logLik, :loglik), NaN))
-            convergence[i] = Bool(_cross_rho_field(f, (:converged,), false))
+            logLik[i] = Float64(_cross_rho_field(f, (:logLik, :loglik, :reml_loglik), NaN))
+            convergence[i] = Bool(_cross_rho_field(f, (:converged,), false)) ||
+                f isa GaussianREMLTermsFit && f.status === :boundary
             pd_hessian[i] = Bool(_cross_rho_field(f, (:pd_hessian,), true))
             status[i] = :ok
             if metrics !== nothing

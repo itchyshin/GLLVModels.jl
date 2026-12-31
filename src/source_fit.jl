@@ -276,7 +276,7 @@ GaussianSourcesFit(beta,sigma_eps,trait_covariances,sources,parameters,loglik,
                          psi_sd_priors=nothing, priors=nothing,
                          trait_names=nothing, reml=false, algorithm=nothing)
 
-Fit finite complete Gaussian data `Y` (traits × units) with independent
+Fit finite Gaussian data `Y` (traits × units; complete unless `reml = true`) with independent
 residual noise and additive [`SourceCovariance`](@ref) blocks. The covariance
 of `vec(Y)` is `sigma_eps² I + sum(kron(P*C*P', B))`. `X=nothing` preserves the
 default trait-intercept mean model, with coefficients named `trait1`, `trait2`,
@@ -330,15 +330,17 @@ the result is a [`GaussianREMLTermsFit`](@ref), with one term per source under i
 to the maximum likelihood search and are refused. REML refuses a model whose variances it cannot
 separate and says which, for example an identity relatedness with one unit per level next to a
 free residual SD. With complete data and one relatedness matrix (any number of sources may share it) a
-fit is fast. Several different matrices, or missing cells, need a slower route: minutes for 10
-traits and 120 levels.
+fit takes seconds for 10 traits and 120 levels. Several different matrices, or missing cells, use a
+slower route: two matrices at that size took more than five minutes. A variance at zero gives `status = :boundary` and
+`converged = false`, with the other estimates usable. Compare `loglikelihood`, `aic` and `bic` only
+between REML fits with the same mean model and observed cells.
 
 This development interface is limited to fixed Gaussian source matrices. Its
 dense covariance has quadratic memory and cubic factorization cost in the
 number of observed cells. Fixed slopes and explicit-source Gaussian formula
 models use this complete mean-design route. It does not implement random source
 slopes, R source-term grammar, the R/Julia bridge, tree/pedigree/mesh parsing,
-estimated source kernels, missing responses, loading masks, non-Gaussian
+estimated source kernels, missing responses (except under REML), loading masks, non-Gaussian
 families or intervals. These remain required programme work; this API is not a
 full R-parity claim.
 """

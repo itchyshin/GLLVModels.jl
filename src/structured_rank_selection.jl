@@ -893,6 +893,7 @@ densities are valid. A failed required fold withholds the winner.
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:_RankSourceSpec};
                    ranks=nothing, criterion::Symbol=:bic, max_candidates=nothing,
                    site_groups=nothing, kwargs...)
+    _refuse_reml_route("select_lv", kwargs)
     new_interface = ranks === nothing || ranks isa Tuple || ranks isa AbstractVector ||
         any(s -> s isa _AutoRankSource, sources)
     resolved, ranks = _normalize_rank_search(sources, ranks, size(Y, 1),
@@ -1448,6 +1449,7 @@ finds no eligible rank combination or the full-data refit fails, return
 """
 function fit_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:_RankSourceSpec};
                    ranks=nothing, criterion=:bic, return_selection::Bool=false, kwargs...)
+    _refuse_reml_route("fit_gllvm", kwargs)
     selection = select_lv(Y, sources; ranks, criterion, kwargs...)
     best = selection.best
     message = if best === nothing

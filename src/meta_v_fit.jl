@@ -52,7 +52,8 @@ sampling variances differ much, so 60 values of `σ` are tried first. The fields
 `loglik` the restricted log-likelihood, `se_beta` from generalised least squares at the estimated
 `σ²`, and four more: `reml = true`, `status`, `algorithm` and `fallback_used`. With no variation beyond `V`,
 `status` is `:boundary`, `sigma2` is exactly zero and every other number is that of the
-fixed-effect meta-analysis.
+fixed-effect meta-analysis. The diagonal added to `V` is `1e-8` of each sampling variance, not `1e-8`, so
+the units of `y` do not matter.
 """
 function _fit_gaussian_known_v(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Real},
         V::AbstractMatrix{<:Real}, marker::MetaVTerm; reml::Bool=false,
@@ -77,10 +78,10 @@ function _fit_gaussian_known_v(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Re
     Vsym = _symmetric_admit(V, "known_V")
     Vridge = Matrix{Float64}(Vsym)
     for i in 1:n
-        Vridge[i, i] += _KNOWN_V_LAPLACE_RIDGE
+        Vridge[i, i] += reml ? _known_v_reml_ridge(Vsym, i) : _KNOWN_V_LAPLACE_RIDGE
     end
     Cridge = cholesky(Symmetric(Vridge); check=false)
-    issuccess(Cridge) || throw(ArgumentError(
+    issuccess(Cridge) || throw(ArgumentError(reml ? _KNOWN_V_REML_NOT_PD :
         "known_V + $( _KNOWN_V_LAPLACE_RIDGE )*I must be positive definite. " *
         "gllvmTMB adds this diagonal before inverting V on the Laplace equalto path."))
     reml && return _known_v_reml(y64, X64, Vridge, marker, search)
@@ -121,6 +122,11 @@ function _fit_gaussian_known_v(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Re
         marker_type = marker.type,
     )
 end
+
+# Under REML the diagonal is relative, so that the answer does not depend on the units of y: 1e-8 of
+# each sampling variance, or of their mean where one is zero. gllvmTMB adds 1e-8 itself.
+_known_v_reml_ridge(V, i) = 1e-8 * (V[i, i] > 0 ? V[i, i] : sum(V[j, j] for j in axes(V, 1)) / size(V, 1))
+const _KNOWN_V_REML_NOT_PD = "known_V must be positive definite, or singular only to rounding."
 
 # The rows are rotated by the eigenvectors of each block of V, which leaves independent rows
 # with known variances, the same restricted likelihood and only σ to estimate.

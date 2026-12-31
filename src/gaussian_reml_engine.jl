@@ -535,7 +535,13 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
     function lbfgs(φ, most = iterations)
         r = _reml_lbfgs(Ms, φ; iterations = most)
         pt = _reml_point(r.theta, Ms)
-        return pt === nothing ? nothing : _reml_verdict(pt, Ms, u), r.iterations
+        pt === nothing && return nothing, r.iterations
+        got = _reml_verdict(pt, Ms, u)
+        (got.status === :not_yet && r.iterations < most) || return got, r.iterations
+        # On a flat likelihood the slope can pass the usual tolerance short of the maximum.
+        r2 = _reml_lbfgs(Ms, got.pt.θ; g_tol = 1e-8, iterations = most - r.iterations)
+        pt = _reml_point(r2.theta, Ms)
+        return pt === nothing ? got : _reml_verdict(pt, Ms, u), r.iterations + r2.iterations
     end
     ai(φ, most = max_steps) = _reml_search(φ, Ms, u; max_steps = most)
     first_ = algorithm === :lbfgs ? lbfgs : ai

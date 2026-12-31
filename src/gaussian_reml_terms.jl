@@ -49,8 +49,7 @@ estimates are usable, and the standard errors hold the named variances at zero.
 
 The likelihood can have several maxima. Where this was found to matter, the fit is run from several
 starts, some only for a few steps, and the best answer is kept: groupings with `unique = true` or with two or
-more latent terms, slopes on two or more columns of `Z`, `||` column coefficients, and sources that
-are unstructured, have `unique = true` or are two or more. The other
+more latent terms, slopes on two or more columns of `Z`, `||` column coefficients, and all sources. The other
 models have one start, and one more when a variance is at zero. None of this guarantees the highest maximum.
 
 `algorithm` is the search that gave the result (`:ai_reml` or `:lbfgs`), and `fallback_used` says
@@ -112,6 +111,8 @@ _REMLNamedTerm(name, rows, level, W, K, diag, unstructured) =
 function _reml_rotate(M::_REMLModel, p::Int, n::Int)
     N = length(M.y)
     N == p * n && any(t.C !== nothing for t in M.terms) || return M
+    # With many columns per level the eigenvectors cost more than they save.
+    n <= 4 * p * sum(length(unique(t.level)) for t in M.terms if t.C !== nothing) || return M
     first_(i) = (i - 1) % p + 1
     all(i -> M.known[i] == M.known[first_(i)] && M.resid[i] == M.resid[first_(i)], 1:N) &&
         all(t -> all(i -> view(t.W, :, i) == view(t.W, :, first_(i)) &&
@@ -350,8 +351,8 @@ function _fit_sources_reml(Y::AbstractMatrix; sources, X = nothing, coefficient_
             s.mode === :indep || s.unique ? (s.common ? :common : :diag) : :none,
             s.mode === :dep, Matrix(Symmetric(S)), nodes)
     end
-    spread = any(s -> s.mode === :dep && p > 1, ss) ? _REML_SLOPE_SPREAD :
-        length(ss) > 1 || any(s -> s.unique, ss) ? _REML_MODEL_SPREAD : 0
+    # Even one source with a variance per trait can have several maxima when the levels are few.
+    spread = isempty(ss) ? 0 : _REML_SLOPE_SPREAD
     return _reml_terms_fit(caller, :sources, Yf, seen, (D, Matrix(1.0I, q, q), String.(names)),
         _REMLNamedTerm[named...]; spread, algorithm = search, iterations, fixed_sd)
 end

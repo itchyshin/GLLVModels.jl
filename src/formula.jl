@@ -386,7 +386,8 @@ Grouping identifiers may be vectors or symbols naming data columns, for example
 Beta-logit and NB2-log responses; do not also supply `K`, `sources`, `X`, or
 `pervar`. Unsupported links and covariance combinations fail explicitly.
 Gaussian `grouping` terms without `phylo` also take `reml = true` (experimental) and return a
-[`GaussianREMLTermsFit`](@ref); see [`fit_gllvm`](@ref).
+[`GaussianREMLTermsFit`](@ref); see [`fit_gllvm`](@ref). Explicit `sources`, and formula source
+terms with numeric ranks, take `reml = true` too; see [`fit_gaussian_sources`](@ref).
 With `phylo=precision`, the same complete-design route supports Gaussian
 precision-only or precision-plus-grouping fits; `species_id=:tip_column`
 resolves the observation-to-tip map from `data`. Use `phylo_rank` for the
@@ -1412,7 +1413,9 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
         throw(ArgumentError("provide one fixed relatedness term, or pair one relatedness term with one latent term"))
     has_fixed_covariance = any(t -> t.args[1] in fixed_covariance_terms, model_terms)
     if has_fixed_covariance
-        all(y -> y isa Real && isfinite(y), Y) && get(kwargs, :mask, nothing) === nothing ||
+        # REML takes missing cells.
+        (get(kwargs, :reml, false) === true || all(y -> y isa Real && isfinite(y), Y)) &&
+            get(kwargs, :mask, nothing) === nothing ||
             throw(ArgumentError("fixed relatedness formulas require complete Gaussian responses"))
         kwargs = Base.structdiff((; kwargs...), NamedTuple{(:mask,)})
     end
@@ -1444,7 +1447,7 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
     elseif has_fixed_covariance
         (return_selection || haskey(kwargs, :criterion)) && throw(ArgumentError(
             "rank selection options require an automatic latent term in a fixed relatedness formula"))
-        eltype(Y) <: Real || (Y = Matrix{Float64}(Y))
+        eltype(Y) <: Real || any(ismissing, Y) || (Y = Matrix{Float64}(Y))
     end
     if family isa Normal && haskey(kwargs, :link)
         kwargs[:link] isa Union{Nothing,IdentityLink} ||

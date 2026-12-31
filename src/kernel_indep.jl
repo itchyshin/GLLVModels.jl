@@ -28,6 +28,10 @@ columns. `@formula` `kernel_indep()` syntax is not currently available.
 Engine knobs `K`, `num_lv`, `K_phy`, `Σ_phy`, and `sources` are fail-loud. Non-
 default twin `rho` is not available.
 
+`reml = true` (experimental) estimates the variances by restricted maximum likelihood and returns a
+[`GaussianREMLTermsFit`](@ref); `Y` may then have `missing` cells. See
+[`fit_gaussian_sources`](@ref) for `algorithm`, refusals, boundaries and speed.
+
 ```julia
 p, n = 3, 12
 Y = randn(p, n)
