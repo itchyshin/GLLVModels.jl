@@ -1254,9 +1254,9 @@ stores only the parameters (`β`, `Λ`, `families`, `links`, `dispersion`, plus
 the usual `loglik` / `converged` / `iterations`), not the latent scores, so each
 extractor re-solves the per-site Laplace mode from `Y` and works forward from
 there. Mixed-family fits have **no confidence-interval engine yet**: no
-`MixedFamilyFit` method appears in the `confint` dispatch, and the R-bridge CI
-route skips such fits with an explicit "not routed" note rather than returning
-intervals.
+`confint`, `vcov`, `stderror` and `coeftable` raise an `ArgumentError` that says
+so (with or without `Y`), and the R-bridge CI route skips such fits with an
+explicit "not routed" note rather than returning intervals.
 
 ## Two-part and mixture families (occurrence/zero × value)
 
