@@ -519,8 +519,9 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
         spread::Integer = 0)
     N, q = size(M.X)
     e = q > 0 ? M.y .- M.X * (M.X \ M.y) : M.y
+    known = _reml_known_variance(M)
     # Residuals at rounding level say nothing about scale; known variances do.
-    s = norm(e) > 1e-10 * norm(M.y) ? norm(e) / sqrt(N) : sqrt(sum(M.known) / N)
+    s = norm(e) > 1e-10 * norm(M.y) ? norm(e) / sqrt(N) : sqrt(sum(known) / N)
     (isfinite(s) && s > 0) || (s = 1.0)
     # Weights of size 1, times the size of y where each one acts: traits can differ in units.
     size_(w) = clamp(norm(w .* e) / max(norm(w), floatmin()) / s, 1e-8, Inf)
@@ -528,7 +529,7 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
         B = _reml_basis(t, M.cdiag[k])
         t.shape === :common ? B : Diagonal([size_(w) for w in eachrow(B * t.W)]) * B
     end
-    u = [log(clamp(sqrt(sum(abs2.(e[r]) .+ M.known[r]) / max(count(r), 1)) / s, 1e-8, Inf))
+    u = [log(clamp(sqrt(sum(abs2.(e[r]) .+ known[r]) / max(count(r), 1)) / s, 1e-8, Inf))
          for r in (M.resid .== g for g in 1:M.nresid)]
     Ms = _reml_rebase(M, Bs, s)
     function lbfgs(φ, most = iterations)
