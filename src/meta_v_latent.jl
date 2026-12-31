@@ -19,7 +19,7 @@
 
 """
     _fit_gaussian_known_v_latent(y, X, trait, unit, V, marker::MetaVTerm;
-                                 d=1, unique=true)
+                                 d=1, unique=true, reml=false, algorithm=nothing)
 
 Internal maximum-likelihood fit of a Gaussian latent-factor model with a
 known sampling covariance `V`, matching gllvmTMB's
@@ -50,10 +50,22 @@ gllvmTMB's behaviour in that case has not been checked.
 Not exported. `@formula` does not call this function. Returns a named
 tuple with `beta`, `se_beta`, `Lambda`, `LLt`, `psi`, `sigma2`,
 `sigma_estimated`, `loglik`, `converged`, and `marker_type`.
+
+`reml = true` (experimental) maximises the restricted likelihood instead, by AI-REML or, with
+`algorithm = :lbfgs`, by L-BFGS, from several starts. The result has the same fields, with `loglik` the
+restricted log-likelihood, and also `se_LLt_psi` (standard errors of `ΛΛ' + Ψ`), `reml = true`,
+`status`, `boundary`, `algorithm` and `fallback_used`. It differs in two ways. `σ` is also fixed when `d = T`,
+`unique = false` and no cell is replicated: `ΛΛ'` is then any covariance between the traits, as in a
+bivariate meta-analysis, and takes up the residual. And a model whose parts cannot be separated
+is refused, for example two traits with the defaults `d = 1, unique = true`; use `d = 2,
+unique = false`. The fixed `σ` depends on `sd(y)`, so put traits with very different means or
+units on a common scale first.
 """
 function _fit_gaussian_known_v_latent(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Real},
         trait::AbstractVector{<:Integer}, unit::AbstractVector{<:Integer},
-        V::AbstractMatrix{<:Real}, marker::MetaVTerm; d::Integer=1, unique::Bool=true)
+        V::AbstractMatrix{<:Real}, marker::MetaVTerm; d::Integer=1, unique::Bool=true,
+        reml::Bool=false, algorithm::Union{Nothing,Symbol}=nothing)
+    search = _reml_controls("_fit_gaussian_known_v_latent", reml, algorithm)
     n, q = _known_v_checks(y, X, V, marker)
     length(trait) == n && length(unit) == n || throw(ArgumentError(
         "trait and unit must have one entry per observation."))
@@ -79,6 +91,8 @@ function _fit_gaussian_known_v_latent(y::AbstractVector{<:Real}, X::AbstractMatr
     single_cells = allunique(zip(un, tr))
     sigma_estimated = !(unique && single_cells)
     sigma_fixed = max(1e-3 * std(y64), 1e-6)
+    reml && return _known_v_latent_reml(y64, X64, tr, un, Vridge, marker, search; T, d=Int(d), unique,
+        sigma_fixed = single_cells && (unique || d == T) ? sigma_fixed : nothing)
     spec = (n=n, T=T, d=Int(d), unique=unique, sigma_estimated=sigma_estimated,
         sigma_fixed=sigma_fixed, trait=tr, same=[un[i] == un[j] for i in 1:n, j in 1:n])
 
@@ -108,6 +122,50 @@ function _fit_gaussian_known_v_latent(y::AbstractVector{<:Real}, X::AbstractMatr
         converged = Optim.converged(opt) && pd && isfinite(nll),
         marker_type = marker.type,
     )
+end
+
+function _known_v_latent_reml(y, X, trait, unit, Vridge, marker, search; T::Int, d::Int,
+        unique::Bool, sigma_fixed::Union{Nothing,Float64})
+    caller = "_fit_gaussian_known_v_latent"
+    N, q = size(X)
+    W = [Float64(trait[i] == t) for t in 1:T, i in 1:N]
+    level = _code_grouping(unit)[1]
+    terms = [_REMLTerm("between units: loadings", level, W; K = d)]
+    unique && push!(terms, _REMLTerm("between units: per trait", level, W; shape = :diag))
+    fixed = sigma_fixed !== nothing
+    known = fixed ? Vridge + sigma_fixed^2 * I : Vridge
+    M = _REMLModel(y, X, terms; known, resid = fill(fixed ? 0 : 1, N))
+    try
+        _reml_check(M)
+    catch e
+        e isa ArgumentError && unique || rethrow()
+        throw(ArgumentError("$caller: " * e.msg * " With unique = true, try a smaller d, or " *
+            "d = $T with unique = false for an unrestricted covariance between the traits."))
+    end
+    a = _reml_ai(M; algorithm = search, spread = _REML_SLOPE_SPREAD)
+    st = _reml_state(a.theta, M)
+    r = _reml_ranges(terms)
+    L = unpack_lambda(a.theta[r[1]], T, d)
+    L = L .* [L[c, c] < 0 ? -1.0 : 1.0 for c in 1:d]'
+    psi = unique ? a.theta[r[2]] .^ 2 : zeros(T)
+    boundary = String[]
+    if a.status === :edge
+        lost = _reml_rank_lost(L)
+        lost > 0 && push!(boundary, "LLt (rank $(d - lost) of $d)")
+        append!(boundary, "psi[$t]" for t in 1:T if unique && psi[t] == 0)
+        !fixed && !(length(a.theta) in a.inner.v.free) && push!(boundary, "sigma2")
+    end
+    status = a.status === :edge ? :boundary : a.status
+    _reml_report(caller, status, boundary)
+    return (beta = st === nothing ? fill(NaN, q) : st.β,
+        se_beta = a.converged ? _reml_se(a, M).β : fill(NaN, q),
+        Lambda = L, LLt = L * L', psi = psi,
+        sigma2 = fixed ? sigma_fixed^2 : "sigma2" in boundary ? 0.0 : exp(2 * a.theta[end]),
+        sigma_estimated = !fixed, loglik = -a.value, converged = status === :interior,
+        marker_type = marker.type,
+        se_LLt_psi = a.converged ? _reml_total_se(a, M, eachindex(terms), zeros(Int, T)) : fill(NaN, T, T),
+        reml = true, status = status, boundary = boundary, algorithm = a.algorithm,
+        fallback_used = a.fallback_used)
 end
 
 _kvl_nlam(T, d) = sum(T - j + 1 for j in 1:d)

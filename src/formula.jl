@@ -428,7 +428,8 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                sources = nothing, grouping=nothing,
                pervar::Bool = false,
                contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)
-    grouping !== nothing && get(kwargs, :phylo, nothing) === nothing && family isa Normal ||
+    (grouping !== nothing || sources !== nothing) && get(kwargs, :phylo, nothing) === nothing &&
+        family isa Normal ||
         _refuse_reml_route("gllvm", kwargs)
     _refuse_offset_term(formula.rhs)
     haskey(kwargs, :numlv) && throw(ArgumentError(
@@ -1119,7 +1120,7 @@ their `SourceCovariance`s, and fits them via [`fit_gaussian_sources`](@ref).
 extension. `kwargs` forward to `fit_gaussian_sources` (e.g. `X`,
 `sigma_eps_fixed`, `start`). Not exported.
 """
-function _fit_gaussian_structured_sources(Y::AbstractMatrix{<:Real}, data, term_exprs;
+function _fit_gaussian_structured_sources(Y::AbstractMatrix, data, term_exprs;
         kernel_env=NamedTuple(), kwargs...)
     specs = SourceTermSpec[_recognize_source_term(e) for e in term_exprs]
     _check_source_term_exclusions(specs)
@@ -1176,7 +1177,7 @@ takes no `family` argument at all). Any other `family` value throws a named
 - `kernel_env=NamedTuple()`: named kernel matrices referenced by
   `kernel_*(...)` terms' `K=` keyword (e.g. `(K = phylogenetic_kernel,)`).
 - `kwargs...`: forwarded to [`fit_gaussian_sources`](@ref) (e.g. `X`,
-  `sigma_eps_fixed`, `start`, `g_tol`, `iterations`).
+  `sigma_eps_fixed`, `start`, `g_tol`, `iterations`, `reml`, `algorithm`).
 
 # Example
 
@@ -1216,10 +1217,19 @@ function fit_gaussian_structured(Y::AbstractMatrix{<:Real}, data;
     return _fit_gaussian_structured_sources(Y, data, structure; kernel_env=kernel_env, kwargs...)
 end
 
+# REML takes missing cells.
+function _fit_gaussian_structured_reml(Y::AbstractMatrix, data; structure::Vector{Expr},
+        family::Distribution = Normal(), kernel_env = NamedTuple(), kwargs...)
+    family isa Normal || throw(ArgumentError(
+        "fit_gaussian_structured supports family=Normal() only; got $(family)"))
+    return _fit_gaussian_structured_sources(Y, data, structure; kernel_env, reml = true, kwargs...)
+end
+
 # `AbstractMatrix{<:Real}` does not accept `Union{Missing,T}`. Missing/NaN is refused;
 # a Union eltype with nothing missing is converted and passed to the Real method (#1147).
 function fit_gaussian_structured(Y::AbstractMatrix{<:Union{Missing,Real}}, data;
-        kwargs...)
+        reml::Bool = false, kwargs...)
+    reml && return _fit_gaussian_structured_reml(Y, data; kwargs...)
     return fit_gaussian_structured(_complete_response("fit_gaussian_structured", Y), data; kwargs...)
 end
 
@@ -1443,6 +1453,7 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
         kwargs = Base.structdiff((; kwargs...), NamedTuple{(:link,)})
     end
     if !kernel_pair && automatic && :animal in names
+        _refuse_reml_route("gllvm", kwargs)
         rho = something(animal_rho, 1)
         rho isa Real && !(rho isa Bool) && rho == 1 ||
             throw(ArgumentError("automatic animal rank selection requires rho=1"))
@@ -1498,6 +1509,9 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
         throw(ArgumentError("gaussian_restarts requires automatic kernel ranks"))
     !automatic && haskey(kwargs, :ranks) &&
         throw(ArgumentError("numeric formula ranks are fixed; omit ranks"))
+    reml = get(kwargs, :reml, false) === true
+    reml && (automatic || return_selection || !(family isa Normal) ||
+        any(key -> haskey(kwargs, key), (:mask, :criterion))) && _refuse_reml_route("gllvm", kwargs)
     if family isa Normal && get(kwargs, :sigma_eps_fixed, nothing) === nothing
         ntraits = size(Y, 1)
         check_sources = resolved
@@ -1515,7 +1529,7 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
             "Gaussian residual variance is confounded with source $(check_sources[aliased].name); supply sigma_eps_fixed"))
     end
     automatic && return fit_gllvm(Y, sources; family, return_selection, kwargs...)
-    if family isa Normal && eltype(Y) <: Real && !return_selection &&
+    if family isa Normal && (reml || eltype(Y) <: Real) && !return_selection &&
             !any(key -> haskey(kwargs, key), (:mask, :criterion))
         if kernel_pair && get(kwargs, :gaussian_restarts, nothing) === false
             kwargs = Base.structdiff((; kwargs...), NamedTuple{(:gaussian_restarts,)})

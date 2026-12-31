@@ -15,7 +15,7 @@
 const _KNOWN_V_LAPLACE_RIDGE = 1e-8
 
 """
-    _fit_gaussian_known_v(y, X, V, marker::MetaVTerm)
+    _fit_gaussian_known_v(y, X, V, marker::MetaVTerm; reml=false, algorithm=nothing)
 
 Internal maximum-likelihood fit of the Gaussian known-sampling-covariance
 marginal used by gllvmTMB's `meta_V` / `meta_known_V` + `known_V` route.
@@ -45,9 +45,19 @@ times the smallest eigenvalue of `V` if that is larger. It then warns once and
 returns `converged = false` with `se_log_sigma` and `se_sigma2` equal to `NaN`.
 Every other number is kept: `beta`, `se_beta`, `sigma2` as the search left it,
 and `loglik`.
+
+`reml = true` (experimental) maximises the restricted likelihood instead, by AI-REML or, with
+`algorithm = :lbfgs`, by L-BFGS. This likelihood can have several maxima when the
+sampling variances differ much, so 60 values of `σ` are tried first. The fields are the same, with
+`loglik` the restricted log-likelihood, `se_beta` from generalised least squares at the estimated
+`σ²`, and four more: `reml = true`, `status`, `algorithm` and `fallback_used`. With no variation beyond `V`,
+`status` is `:boundary`, `sigma2` is exactly zero and every other number is that of the
+fixed-effect meta-analysis.
 """
 function _fit_gaussian_known_v(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Real},
-        V::AbstractMatrix{<:Real}, marker::MetaVTerm)
+        V::AbstractMatrix{<:Real}, marker::MetaVTerm; reml::Bool=false,
+        algorithm::Union{Nothing,Symbol}=nothing)
+    search = _reml_controls("_fit_gaussian_known_v", reml, algorithm)
     marker.type == "exact" || throw(ArgumentError(
         "known-V Gaussian fit supports meta_V type \"exact\" only; got \"$(marker.type)\"."))
     n = length(y)
@@ -73,6 +83,7 @@ function _fit_gaussian_known_v(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Re
     issuccess(Cridge) || throw(ArgumentError(
         "known_V + $( _KNOWN_V_LAPLACE_RIDGE )*I must be positive definite. " *
         "gllvmTMB adds this diagonal before inverting V on the Laplace equalto path."))
+    reml && return _known_v_reml(y64, X64, Vridge, marker, search)
     opt = _known_v_optimize_sigma(y64, X64, Vridge)
     log_sigma = Float64(Optim.minimizer(opt))
     nll, beta = _known_v_profile(log_sigma, y64, X64, Vridge)
@@ -109,6 +120,40 @@ function _fit_gaussian_known_v(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Re
         converged = converged,
         marker_type = marker.type,
     )
+end
+
+# The rows are rotated by the eigenvectors of each block of V, which leaves independent rows
+# with known variances, the same restricted likelihood and only σ to estimate.
+function _known_v_reml(y::Vector{Float64}, X::Matrix{Float64}, Vridge::Matrix{Float64}, marker, search)
+    y, X, v = copy(y), copy(X), diag(Vridge)
+    for idx in _reml_blocks(Vridge)
+        length(idx) > 1 || continue
+        E = eigen(Symmetric(Vridge[idx, idx]))
+        y[idx] = E.vectors' * y[idx]
+        X[idx, :] = E.vectors' * X[idx, :]
+        v[idx] = E.values
+    end
+    N, q = size(X)
+    M = _REMLModel(y, X, _REMLTerm[]; known = v)
+    _reml_check(M)
+    s = log(max(norm(y - X * (X \ y)) / sqrt(N), sqrt(minimum(v))))
+    grid = range(s - 12, s + 2; length = 60)
+    a = _reml_ai(M, [argmin(t -> _reml_value([t], M), grid)]; algorithm = search)
+    boundary = a.status === :edge
+    # At σ² = 0 the model has no parameters left: evaluate it there.
+    st = boundary ? _reml_state(Float64[], _REMLModel(y, X, _REMLTerm[]; known = v, resid = zeros(Int, N))) :
+        _reml_state(a.theta, M)
+    status = boundary ? :boundary : a.status
+    _reml_report("_fit_gaussian_known_v", status, ["sigma2"])
+    ok = a.converged && st !== nothing
+    σ = boundary ? 0.0 : exp(a.theta[1])
+    se_log = ok && !boundary ? _reml_se(a, M).σ[1] / σ : NaN
+    return (beta = st === nothing ? fill(NaN, q) : st.β,
+        se_beta = ok ? vec(sqrt.(sum(abs2, inv(st.R); dims = 2))) : fill(NaN, q),
+        sigma2 = σ^2, se_log_sigma = se_log, se_sigma2 = 2 * σ^2 * se_log,
+        loglik = st === nothing ? -Inf : -st.f, converged = status === :interior,
+        marker_type = marker.type, reml = true, status = status, algorithm = a.algorithm,
+        fallback_used = a.fallback_used)
 end
 
 function _known_v_optimize_sigma(y::AbstractVector{Float64}, X::AbstractMatrix{Float64},

@@ -37,6 +37,7 @@ end
 
 # `source_fit.jl` is included before this file. The Real method is more specific than this
 # Union method, so a plain `Matrix{Float64}` still hits `AbstractMatrix{<:Real}`.
-function fit_gaussian_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; kwargs...)
+function fit_gaussian_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; reml::Bool = false, kwargs...)
+    reml && return _fit_sources_reml(Y; kwargs...)          # REML takes missing cells
     return fit_gaussian_sources(_complete_response("fit_gaussian_sources", Y); kwargs...)
 end

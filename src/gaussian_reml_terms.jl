@@ -1,34 +1,38 @@
 # REML for the Gaussian models written as a list of named random terms with one residual SD
-# (issue #2172): explicit groupings, a random SD per trait and covariate, and response-column
-# coefficients. One builder, one result type. The search is `_reml_ai` (gaussian_reml_engine.jl).
+# (issue #2172): explicit groupings, a random SD per trait and covariate, response-column
+# coefficients, and sources with a known relatedness matrix. One builder, one result type. The search is `_reml_ai` (gaussian_reml_engine.jl).
 #
 # Rows of the engine are the observed cells of Y. A random term k has a group for every cell and
-# a weight vector w for every cell, and adds wᵀ b with b ~ N(0, Σ_k), independent between groups:
+# a weight vector w for every cell, and adds wᵀ b with b ~ N(0, Σ_k), independent between groups
+# or with covariance C_k[g, h] Σ_k between groups g and h:
 #
 #   model              term k                    group              w (cell: trait t, column i)
 #   :grouped           one GroupingTerm          label of column i  unit vector of trait t
 #   :per_trait_slope   one column k of Z         group of column i  Z[i, k] in place t, else 0
 #   :column_coef       the coefficient basis     trait t            basis row of column i
+#   :sources           one SourceCovariance      node of column i   unit vector of trait t
 
 """
     GaussianREMLTermsFit
 
 EXPERIMENTAL. REML fit of a Gaussian model with named random terms and one residual SD, from
 `reml = true` in [`fit_gllvm`](@ref) and [`gllvm`](@ref) with Gaussian `grouping` terms,
-[`fit_per_trait_random_slope_gaussian`](@ref) or [`fit_gaussian_column_coef`](@ref). `model` is
-`:grouped`, `:per_trait_slope` or `:column_coef`.
+[`fit_per_trait_random_slope_gaussian`](@ref), [`fit_gaussian_column_coef`](@ref) or
+[`fit_gaussian_sources`](@ref) and the functions that call it. `model` is `:grouped`,
+`:per_trait_slope`, `:column_coef` or `:sources`.
 
 It is a type of its own, so that functions which recompute the maximum likelihood (intervals,
 profiles, standard errors) stop with an error and do not mix the two.
 
 Term `k` is `term_names[k]`: `:unit`, `:cluster` and so on for groupings, the name of a column of
-`Z` for the slopes, `:column_coef` for the column coefficients. Its covariance is
+`Z` for the slopes, `:column_coef` for the column coefficients, the name of the source for
+sources. Its covariance is
 `Σ[k] = Λ[k] Λ[k]ᵀ + diag(ψ²[k])`, with rows named by `row_names[k]`: traits, or for
 `:column_coef` the coefficients. `Λ[k]` has columns only for a term with loadings, and `ψ²[k]`
 is empty for a term without variances per row. For an unstructured covariance both are empty.
 [`extract_Sigma`](@ref) reads these by name. `se_Σ[k]` has the standard errors of the entries of
 `Σ[k]`, from the observed information of the restricted likelihood; `NaN` where an entry is zero.
-`sigma_eps` is the residual SD. [`slope_sd_ci`](@ref) gives intervals for the SDs of the slopes, and
+`sigma_eps` is the residual SD, held at a given value if `sigma_fixed`. [`slope_sd_ci`](@ref) gives intervals for the SDs of the slopes, and
 [`column_coef`](@ref) the table of fixed effects of a `:column_coef` fit.
 
 Means: `β`, `coefnames` and `vcov_β` (generalised least squares at the estimated variances; it
@@ -45,7 +49,8 @@ estimates are usable, and the standard errors hold the named variances at zero.
 
 The likelihood can have several maxima. Where this was found to matter, the fit is run from several
 starts, some only for a few steps, and the best answer is kept: groupings with `unique = true` or with two or
-more latent terms, slopes on two or more columns of `Z`, and `||` column coefficients. The other
+more latent terms, slopes on two or more columns of `Z`, `||` column coefficients, and sources that
+are unstructured, have `unique = true` or are two or more. The other
 models have one start, and one more when a variance is at zero. None of this guarantees the highest maximum.
 
 `algorithm` is the search that gave the result (`:ai_reml` or `:lbfgs`), and `fallback_used` says
@@ -66,6 +71,7 @@ struct GaussianREMLTermsFit <: _GaussianREMLVarianceFit
     se_Σ::Vector{Matrix{Float64}}
     n_levels::Vector{Int}
     sigma_eps::Float64
+    sigma_fixed::Bool
     reml_loglik::Float64
     status::Symbol
     converged::Bool
@@ -79,7 +85,9 @@ end
 
 # One random term of the model. `level` and the columns of `W` run over all p·n cells of Y.
 # `K` is the number of loadings, `diag` is `:none`, `:diag` or `:common`. A term with both is two
-# terms in the engine. `unstructured`: the loadings (`K = size(W, 1)`) only parameterise Σ.
+# terms in the engine. `unstructured`: the loadings (`K = size(W, 1)`) only parameterise Σ. `C` is
+# the covariance between levels (`nothing`: independent), `n_levels` a count that replaces the
+# number of levels with data where the levels are not the groups the user gave.
 struct _REMLNamedTerm
     name::Symbol
     rows::Vector{String}
@@ -88,12 +96,49 @@ struct _REMLNamedTerm
     K::Int
     diag::Symbol
     unstructured::Bool
+    C::Union{Nothing, Matrix{Float64}}
+    n_levels::Union{Nothing, Int}
+end
+_REMLNamedTerm(name, rows, level, W, K, diag, unstructured) =
+    _REMLNamedTerm(name, rows, level, W, K, diag, unstructured, nothing, nothing)
+
+# With complete data and one relatedness matrix, a term with a dense C couples every column of Y and
+# a fit with many traits takes minutes. Let S_k be the n×n covariance between the columns in term
+# k. If one orthogonal U makes every UᵀS_kU diagonal, the columns of Y U are independent with
+# variances from those diagonals: the same model (|det U| = 1 and XᵀX is unchanged, so the
+# restricted likelihood is the same number) with independent levels. Returns `M` itself where
+# that does not hold: missing cells, weights that change between columns, no C, or relatedness
+# matrices without common eigenvectors.
+function _reml_rotate(M::_REMLModel, p::Int, n::Int)
+    N = length(M.y)
+    N == p * n && any(t.C !== nothing for t in M.terms) || return M
+    first_(i) = (i - 1) % p + 1
+    all(i -> M.known[i] == M.known[first_(i)] && M.resid[i] == M.resid[first_(i)], 1:N) &&
+        all(t -> all(i -> view(t.W, :, i) == view(t.W, :, first_(i)) &&
+            t.level[i] == t.level[i - first_(i) + 1], 1:N), M.terms) || return M
+    S = map(M.terms) do t
+        g = t.level[1:p:N]
+        t.C === nothing ? Float64.(g .== g') : t.C[g, g]
+    end
+    U = eigen(Symmetric(sum(sqrt(k) .* A ./ max(tr(A), floatmin()) for (k, A) in enumerate(S)))).vectors
+    column = [(i - 1) ÷ p + 1 for i in 1:N]
+    terms = _REMLTerm[]
+    for (t, A) in zip(M.terms, S)
+        R = U' * A * U
+        v = diag(R)
+        norm(R - Diagonal(v)) <= 1e-12 * norm(A) || return M
+        v[v .<= n * eps() * maximum(v)] .= 0
+        push!(terms, _REMLTerm(t.name, column, t.W .* sqrt.(v[column])'; K = t.K, shape = t.shape))
+    end
+    turn(x) = vec(reshape(x, p, n) * U)
+    X = reduce(hcat, [turn(x) for x in eachcol(M.X)])
+    return _REMLModel(turn(M.y), X, terms; resid = M.resid, known = M.known)
 end
 
 # `design` is (D, A, names) as in `_reml_trait_design`.
 function _reml_terms_fit(caller::AbstractString, model::Symbol, Y::Matrix{Float64},
         seen::BitMatrix, design, terms::Vector{_REMLNamedTerm}; spread::Integer,
-        algorithm::Symbol, iterations::Integer)
+        algorithm::Symbol, iterations::Integer, fixed_sd::Union{Nothing, Float64} = nothing)
     iterations >= 1 || throw(ArgumentError("$caller: iterations must be at least 1."))
     D, A, names = design
     size(D, 2) > 0 || throw(ArgumentError(
@@ -101,7 +146,7 @@ function _reml_terms_fit(caller::AbstractString, model::Symbol, Y::Matrix{Float6
     allunique(t.name for t in terms) || throw(ArgumentError(
         "$caller: the random terms need different names with reml = true."))
     cells = findall(vec(seen))
-    n_levels = [length(unique(view(t.level, cells))) for t in terms]
+    n_levels = [something(t.n_levels, length(unique(view(t.level, cells)))) for t in terms]
     for (t, L) in zip(terms, n_levels)
         L >= 2 || throw(ArgumentError(
             "$caller: the number of groups with observed cells in the term $(t.name) is $L. REML needs at least 2."))
@@ -111,13 +156,17 @@ function _reml_terms_fit(caller::AbstractString, model::Symbol, Y::Matrix{Float6
         level, W = t.level[cells], t.W[:, cells]
         both = t.K > 0 && t.diag !== :none
         first_ = length(engine) + 1
-        t.K > 0 && push!(engine, _REMLTerm(both ? "$(t.name): loadings" : "$(t.name)", level, W; K = t.K))
+        t.K > 0 && push!(engine, _REMLTerm(both ? "$(t.name): loadings" : "$(t.name)", level, W; C = t.C, K = t.K))
         t.diag === :none ||
-            push!(engine, _REMLTerm(both ? "$(t.name): per row" : "$(t.name)", level, W; shape = t.diag))
+            push!(engine, _REMLTerm(both ? "$(t.name): per row" : "$(t.name)", level, W; C = t.C, shape = t.diag))
         first_:length(engine)
     end
-    M = _REMLModel(vec(Y)[cells], D[cells, :], engine)
+    N = length(cells)
+    M = fixed_sd === nothing ? _REMLModel(vec(Y)[cells], D[cells, :], engine) :
+        _REMLModel(vec(Y)[cells], D[cells, :], engine; resid = zeros(Int, N), known = fill(fixed_sd^2, N))
+    # The check is made before the rotation, which would blur a covariate far from zero.
     _reml_check(M)
+    M = _reml_rotate(M, size(Y)...)
     a = _reml_ai(M; algorithm, iterations, max_steps = min(iterations, 100), spread)
     st = _reml_state(a.theta, M)
     β = st === nothing ? fill(NaN, size(D, 2)) : A * st.β
@@ -137,13 +186,13 @@ function _reml_terms_fit(caller::AbstractString, model::Symbol, Y::Matrix{Float6
         push!(Λ, t.unstructured ? zeros(m, 0) : L)
         a.status === :edge && append!(boundary, _reml_term_boundary(t, L, v))
     end
-    a.status === :edge && !(length(a.theta) in a.inner.v.free) && push!(boundary, "σ_eps")
+    a.status === :edge && fixed_sd === nothing && !(length(a.theta) in a.inner.v.free) && push!(boundary, "σ_eps")
     V = a.converged ? A * _reml_se(a, M).cov_β * A' : fill(NaN, length(β), length(β))
     status = a.status === :edge ? :boundary : a.status
     _reml_report(caller, status, boundary)
     return GaussianREMLTermsFit(model, β, String.(names), Matrix(Symmetric((V .+ V') ./ 2)),
         [t.name for t in terms], [t.rows for t in terms], Λ, ψ², Σ, se_Σ, n_levels,
-        exp(a.theta[end]), -a.value, status, status === :interior, boundary, a.algorithm,
+        something(fixed_sd, M.nresid == 0 ? NaN : exp(a.theta[end])), fixed_sd !== nothing, -a.value, status, status === :interior, boundary, a.algorithm,
         a.fallback_used, a.iterations, length(β) + _reml_npar(M), length(cells))
 end
 
@@ -253,6 +302,60 @@ function _fit_column_coef_reml(Y::AbstractMatrix, Z::Matrix{Float64}, fixed::Mat
         spread = !term.correlated && q > 1 ? _REML_SLOPE_SPREAD : 0, algorithm, iterations)
 end
 
+# `fit_gaussian_sources(Y; sources, reml = true)`; Y may have missing cells.
+function _fit_sources_reml(Y::AbstractMatrix; sources, X = nothing, coefficient_names = nothing,
+        start = nothing, sigma_eps_fixed = nothing, g_tol::Real = 1e-6, iterations::Integer = 500,
+        optimizer = nothing, psi_sd_priors = nothing, priors = nothing, trait_names = nothing,
+        algorithm::Union{Nothing, Symbol} = nothing)
+    caller = "fit_gaussian_sources"
+    search = _reml_controls(caller, true, algorithm, (; start = (start, nothing),
+        g_tol = (g_tol, 1e-6), optimizer = (optimizer, nothing),
+        psi_sd_priors = (psi_sd_priors, nothing), priors = (priors, nothing)))
+    p, n = size(Y)
+    p > 0 && n >= 2 || throw(ArgumentError("source fitting needs at least one trait and two units"))
+    Yf, seen = _reml_response(caller, Y)
+    ss = _source_snapshots(sources, n)
+    any(s -> s.name === :residual, ss) && throw(ArgumentError(
+        "$caller: with reml = true a source cannot be named :residual."))
+    traits = trait_names === nothing ? ["trait$t" for t in 1:p] : String.(collect(trait_names))
+    length(traits) == p && allunique(traits) || throw(ArgumentError(
+        "$caller: trait_names needs $p different names, one per row of Y."))
+    D = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
+    q = size(D, 2)
+    names = _source_coefficient_names(coefficient_names, q; default_trait_names = X === nothing)
+    fixed_sd = sigma_eps_fixed === nothing ? nothing : _source_fixed_sigma(sigma_eps_fixed)
+    cells = findall(vec(seen))
+    y = vec(Yf)[cells]
+    e = q == 0 ? y : y .- D[cells, :] * (D[cells, :] \ y)
+    spread_y = norm(e) / sqrt(length(e))
+    if fixed_sd === nothing
+        spread_y > 1e-12 * norm(y) / sqrt(length(y)) || throw(ArgumentError(
+            "$caller: the means fit Y exactly, so there is no residual variance to estimate; " *
+            "sigma_eps_fixed is required."))
+    elseif fixed_sd < 1e-5 * spread_y
+        throw(ArgumentError("$caller: sigma_eps_fixed = $fixed_sd is too small for reml = true, " *
+            "less than 1e-5 of the residual spread of Y ($(round(spread_y; sigdigits = 3)))."))
+    end
+    W = repeat(Matrix(1.0I, p, p), 1, n)
+    observed = vec(any(seen; dims = 1))
+    named = map(ss) do s
+        _source_nparams(s, p)                               # checks the rank
+        P = s.projection
+        one_node = all(r -> count(!iszero, r) == 1 && sum(r) == 1, eachrow(P))
+        level = one_node ? [findfirst(!iszero, r) for r in eachrow(P)] : collect(1:n)
+        S = one_node ? s.covariance : P * s.covariance * P'
+        nodes = count(c -> any(!iszero, view(c, observed)), eachcol(P))
+        _REMLNamedTerm(s.name, traits, repeat(level; inner = p), W,
+            s.mode === :dep ? p : s.mode === :latent ? s.rank : 0,
+            s.mode === :indep || s.unique ? (s.common ? :common : :diag) : :none,
+            s.mode === :dep, Matrix(Symmetric(S)), nodes)
+    end
+    spread = any(s -> s.mode === :dep && p > 1, ss) ? _REML_SLOPE_SPREAD :
+        length(ss) > 1 || any(s -> s.unique, ss) ? _REML_MODEL_SPREAD : 0
+    return _reml_terms_fit(caller, :sources, Yf, seen, (D, Matrix(1.0I, q, q), String.(names)),
+        _REMLNamedTerm[named...]; spread, algorithm = search, iterations, fixed_sd)
+end
+
 # ---------------------------------------------------------------------------
 # Reading a fit
 # ---------------------------------------------------------------------------
@@ -260,6 +363,7 @@ end
 function Base.show(io::IO, f::GaussianREMLTermsFit)
     print(io, "GaussianREMLTermsFit(:", f.model, ", terms=", join(f.term_names, ","),
         ", σ_eps=", round(f.sigma_eps; sigdigits = 4),
+        f.sigma_fixed ? " (fixed)" : "",
         ", reml_loglik=", round(f.reml_loglik; sigdigits = 7), _reml_show_status(f), ")")
 end
 
@@ -269,7 +373,7 @@ Base.summary(f::GaussianREMLTermsFit) = sprint(show, f)
     extract_Sigma(fit::GaussianREMLTermsFit; level, part = :total) -> NamedTuple
 
 Covariance of the random term `level` of a REML fit, one of `fit.term_names`; `level = :residual`
-gives the residual covariance of a `:grouped` fit. `part` is `:total`, `:shared` (`Λ Λᵀ`) or
+gives the residual covariance of a `:grouped` or `:sources` fit. `part` is `:total`, `:shared` (`Λ Λᵀ`) or
 `:unique` (the variances per trait). An unstructured covariance is all `:shared`.
 
 A `:column_coef` fit has one term, the default `level`. As for maximum likelihood, its `part` is
@@ -281,12 +385,13 @@ function extract_Sigma(f::GaussianREMLTermsFit;
     f.model === :column_coef && return _reml_column_coef_Sigma(f, level, part)
     part in (:total, :shared, :unique) || throw(ArgumentError(
         "part must be one of :total, :shared, :unique; got :$part"))
-    residual = level === :residual && f.model === :grouped
+    residual = level === :residual && f.model in (:grouped, :sources)
     k = findfirst(==(level), f.term_names)
     k === nothing && !residual && throw(ArgumentError(
         "level must be one of $(join(repr.(f.term_names), ", "))" *
-        (f.model === :grouped ? " or :residual" : "") *
+        (f.model in (:grouped, :sources) ? " or :residual" : "") *
         (level === nothing ? "; none was given" : "; got :$level")))
+    isempty(f.term_names) && throw(ArgumentError("this fit has no random terms; read fit.sigma_eps"))
     m = length(f.row_names[1])
     Λ, ψ², Σ = residual ? (zeros(m, 0), fill(f.sigma_eps^2, m), Matrix(f.sigma_eps^2 * I, m, m)) :
         (f.Λ[k], f.ψ²[k], f.Σ[k])
