@@ -73,6 +73,9 @@ intercepts `β` (length p), the RRR coefficient matrix `B` (q×K — column `k` 
 mapping the latent axes onto species), `dispersion` (`r`/`φ`/`α`, or `NaN` when the
 family has none), `link`, the maximised Laplace `loglik`, `converged`, and
 `iterations`.
+
+`size_flagged` is `true` when `converged` is `false` only because the NB2 size is at its
+Poisson limit.
 """
 struct ConstrainedOrdinationFit
     family::Distribution
@@ -84,7 +87,12 @@ struct ConstrainedOrdinationFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#780, #2020)
 end
+
+# A fit whose size is not flagged (the positional form without the last field).
+ConstrainedOrdinationFit(family, β, Λ, B, dispersion, link, loglik, converged, iterations) =
+    ConstrainedOrdinationFit(family, β, Λ, B, dispersion, link, loglik, converged, iterations, false)
 
 function Base.show(io::IO, f::ConstrainedOrdinationFit)
     p, K = size(f.Λ); q = size(f.B, 1)
@@ -268,6 +276,8 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
     β̂ = θ̂[1:p] .- Λ̂ * (B̂' * x_centre)
     disp̂ = has_disp ? exp(θ̂[p + rr + qK + 1]) : NaN
     ll, conv, iters = _fit_verdict(res)
+    size_flagged = conv && _cov_nb2_at_poisson_limit(family, disp̂)
     conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_constrained_gllvm")
-    return ConstrainedOrdinationFit(family, β̂, Λ̂, B̂, disp̂, lk, ll, conv, iters)
+    return ConstrainedOrdinationFit(family, β̂, Λ̂, B̂, disp̂, lk, ll, conv, iters,
+        size_flagged)
 end

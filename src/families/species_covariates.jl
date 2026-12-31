@@ -44,6 +44,9 @@ per-species intercepts `β` (length p), the species-specific coefficient matrix 
 (p×q, row `t` are species `t`'s slopes), loadings `Λ` (p×K), `dispersion`
 (`r`/`φ`/`α`, or `NaN` when the family has none), `link`, the maximised Laplace
 `loglik`, `converged`, and `iterations`.
+
+`size_flagged` is `true` when `converged` is `false` only because the NB2 size is at its
+Poisson limit.
 """
 struct GllvmSpeciesCovFit
     family::Distribution
@@ -55,7 +58,12 @@ struct GllvmSpeciesCovFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#780, #2020)
 end
+
+# A fit whose size is not flagged (the positional form without the last field).
+GllvmSpeciesCovFit(family, β, B, Λ, dispersion, link, loglik, converged, iterations) =
+    GllvmSpeciesCovFit(family, β, B, Λ, dispersion, link, loglik, converged, iterations, false)
 
 function Base.show(io::IO, f::GllvmSpeciesCovFit)
     p, K = size(f.Λ); q = size(f.B, 2)
@@ -239,6 +247,8 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     Λ̂ = unpack_lambda(θ̂[(p + p * q + 1):(p + p * q + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + p * q + rr + 1]) : NaN
     ll, conv, iters = _fit_verdict(res)
+    size_flagged = conv && _cov_nb2_at_poisson_limit(family, disp̂)
     conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_gllvm_speciescov")
-    return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, ll, conv, iters)
+    return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, ll, conv, iters,
+        size_flagged)
 end

@@ -19,9 +19,13 @@ using Test, GLLVModels, Random
 
     stopped = fit_gaussian_gllvm(Y; K = 1, X = X, iterations = 1)
     @test !stopped.converged
-    # The refusal itself stays: natively and through the bridge.
+    # The refusal itself stays. The bridge gives no Wald table and says why, without
+    # failing the call (refs #780).
     @test_throws "did not converge" confint(stopped, Y; X = X)
-    @test_throws "did not converge" bridge_ci(stopped, "wald")
+    refused = bridge_ci(stopped, "wald")
+    @test refused.ci_method == "wald" && isempty(refused.ci_param_names)
+    @test isempty(refused.ci_lower) && isempty(refused.ci_upper)
+    @test occursin("did not converge", refused.ci_note)
 
     healthy = fit_gaussian_gllvm(Y; K = 1, X = X)
     @test healthy.converged

@@ -607,7 +607,8 @@ available for the fit and `parm`. It never returns a Wald interval for a profile
 or bootstrap request, and a keyword the route does not use is refused by name
 rather than ignored. For the model parameters, `method = :wald` is also refused, with
 an `ArgumentError` that says the fit did not converge, when `fit.converged` is
-`false`; `:profile` and `:bootstrap` are not refused for that reason.
+`false`; `:profile` and `:bootstrap` are not refused for that reason. The `:wald`
+intervals of the derived quantities below are refused in the same way.
 
 `r_defaults = true` makes `:profile` the default, as in gllvmTMB's `confint()`; a
 `method` that is given still decides.
@@ -1151,6 +1152,7 @@ function _confint_derived(fit::GllvmFit, targets::Vector, y, level::Real, X, Σ_
     θ̂ = fit.pars.θ_packed
 
     if method === :wald
+        _require_converged_for_wald!(fit, "confint")
         transforms = [tg.kind === :rho ? :fisher_z : :logit for tg in targets]
         # One observed information serves every target (the single-target wrappers
         # form the same matrix); it is skipped when no estimate is interior.

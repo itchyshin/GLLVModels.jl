@@ -143,8 +143,13 @@ end
         @test bic(fit, M) ≈ k * log(M) - 2 * fit.loglik
     end
 
+    # A fit that did not converge gets no Wald interval (refs #780). The two testsets
+    # below are about the table, so the flag is set by hand.
+    wald_fit = typeof(fit)((k === :converged ? true : getfield(fit, k)
+                            for k in fieldnames(typeof(fit)))...)
+
     @testset "confint_spde_latent (Wald)" begin
-        ci = confint_spde_latent(fit, Y, locs)
+        ci = confint_spde_latent(wald_fit, Y, locs)
         nterm = p + GLLVModels.rr_theta_len(p, K) + 2     # β + Λ + κ + τ (Poisson: no dispersion)
         @test length(ci.term) == nterm
         @test ci.method == :wald
@@ -164,7 +169,7 @@ end
     end
 
     @testset "coef_table for SPDELatentFit" begin
-        ct = coef_table(fit, Y, locs)
+        ct = coef_table(wald_fit, Y, locs)
         @test ct isa GllvmCoefTable
         @test length(ct.term) == p + GLLVModels.rr_theta_len(p, K) + 2
     end

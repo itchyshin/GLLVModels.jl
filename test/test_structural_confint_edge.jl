@@ -8,6 +8,11 @@ using GLLVModels, Test, Random, Distributions
 
 # Per model: fit, Wald CI (forwarding kwargs), and the expected `estimate` column
 # in term order built from the fit's own fields.
+# The fits here stop early. These tests are about the interval arithmetic, so the flag is
+# set by hand: a fit that did not converge gets no Wald interval (refs #780).
+_sce_flag_converged(f) = typeof(f)((k === :converged ? true : getfield(f, k)
+                                    for k in fieldnames(typeof(f)))...)
+
 function _sce_models(Y, family, q, r; K, N = nothing, Xsite = nothing)
     p, n = size(Y)
     Nkw = N === nothing ? NamedTuple() : (N = N,)
@@ -19,6 +24,7 @@ function _sce_models(Y, family, q, r; K, N = nothing, Xsite = nothing)
     ff = fit_fourthcorner_gllvm(Y; family = family, Xenv = Xenv, TR = TR, K = K, iterations = 60, Nkw...)
     fr = fit_rrr_gllvm(Y; family = family, X = X, K = K, iterations = 60, Nkw...)
     fc = fit_constrained_gllvm(Y; family = family, X = X, K = K, iterations = 60, Nkw...)
+    fs, ff, fr, fc = _sce_flag_converged.((fs, ff, fr, fc))
     return [
         (name = "speciescov", fit = fs, bprefix = "B[",
          ci = (; kw...) -> confint_speciescov(fs, Y, Xs; Nkw..., kw...),
