@@ -442,6 +442,13 @@ exact Gaussian likelihood of the `G · p` blocks
 `min(m_g, q)` for a group of `m_g` observations. The optimiser is LBFGS on
 `[intercepts; vec(beta); vec(log σ); log σ_eps]`, run from three starts; the best is kept.
 
+When the median within-trait residual SD of `Y` (after `[1 X]`) is far from unit size (below
+about 1/90 or above about 90), a second set of three starts is run in a power-of-two unit, and
+that fit is returned if it is better. Such fits take longer. This does not make the fit
+independent of the units of `Y`: with a very small random-intercept SD and a large slope SD,
+different units can still end at different log-likelihoods, some reported as
+`converged = true`.
+
 A design in which `σ_eps` cannot be separated from the random effects, such as a random
 intercept with one observation in every group, throws an `ArgumentError`. When the residual
 SD runs to zero on the data given, the fit reports `converged = false` with a warning.
