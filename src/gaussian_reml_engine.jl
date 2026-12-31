@@ -118,8 +118,11 @@ function _reml_observed(pt, M::_REMLModel, free = eachindex(pt.θ))
     H = zeros(length(free), length(free))
     o = npar - M.nresid
     gp, gm = zeros(npar), zeros(npar)
+    # The step is small against the distance over which f changes, also for a tiny loading.
+    curve = diag(_reml_average_information(pt.st, M)) .+ abs.(diag(_reml_T(pt.g, pt.dS, M)))
     for (j, p) in enumerate(free)
         h = 1e-4 * (p > o ? 1.0 : max(abs(pt.θ[p]), 0.1))
+        p > o || (h = min(h, 1e-2 / sqrt(max(curve[p], floatmin()))))
         θ = copy(pt.θ)
         θ[p] += h
         up = _reml_value_grad!(gp, θ, M)
@@ -335,6 +338,18 @@ function _reml_verdict(pt, M::_REMLModel, u)
                 new === nothing || return fail(:moved, new)
             end
             any(out) || !isempty(zero_rows) || continue
+            # With a zero or dependent row, L of this shape cannot move in every direction to
+            # first order. The slope by the whole matrix can.
+            G = pt.dS[k] * L
+            if maximum(abs, G) > 1e-6
+                G ./= maximum(abs, G)
+                new = _reml_try(sds, pt, M) do sd
+                    θ = copy(pt.θ)
+                    θ[r] .= pack_lambda(_reml_echelon(L .- sd .* G))
+                    return θ
+                end
+                new === nothing || return fail(:moved, new)
+            end
         else
             all(!iszero, pt.θ[r]) && continue
             held[r[pt.θ[r] .== 0]] .= true
@@ -348,7 +363,9 @@ function _reml_verdict(pt, M::_REMLModel, u)
             new === nothing || return fail(:moved, new)
             held[p] = true
             push!(edges, M.nresid == 1 ? "residual" : "residual group $g")
-        elseif pt.θ[p] < u[g] + log(1e-3) && pt.g[p] > 1e-4 * max(1, length(M.y) / 100)
+        elseif pt.θ[p] < u[g] + log(1e-3) && pt.g[p] > 1e-4 * max(1, length(M.y) / 100) &&
+               pt.st.σ²[g] * sum(abs2, view(pt.st.α, M.resid .== g)) <= pt.g[p] / 10
+            # f falls, and the residuals of this group no longer hold it back.
             θ = copy(pt.θ)
             θ[p] -= 1
             return fail(_reml_state(θ, M) === nothing ? :no_maximum : :not_yet)
@@ -550,6 +567,10 @@ function _reml_se(fit, M::_REMLModel)
             J[:, p] .= vec(Bs[k]' * (A .+ A') * Bs[k]) .* s^2
         end
         se = reshape(sqrt.(max.(vec(sum((J * Σ[r, r]) .* J; dims = 2)), 0.0)), m, m)
+        for i in 1:m                                        # a zero variance: its covariances too
+            b = Bs[k][:, i]
+            norm(L' * b) <= 1e-12 * norm(b) && (se[i, :] .= 0; se[:, i] .= 0)
+        end
         push!(S, ifelse.(se .== 0, NaN, se))
     end
     o = npar - M.nresid

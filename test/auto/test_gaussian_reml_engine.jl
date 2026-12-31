@@ -321,8 +321,83 @@ _re_S(θ, D) = _RGD.term_S(θ, D)
         end
     end
 
+    @testset "tiny nested variance: standard errors, and no false `:no_maximum`" begin
+        A = repeat(1:15, inner = 24)
+        B = repeat(1:120, inner = 3)
+        for k in (1e-3, 1e-4, 4e-5, 3e-5), seed in 1:3
+            rng = StableRNG(seed)
+            y = randn(rng, 15)[A] .+ k .* (0.8 .* randn(rng, 120)[B] .+ 0.6 .* randn(rng, 360))
+            mean_by(x, g, n) = [sum(x[g .== i]) / n for i in 1:maximum(g)]
+            low = y .- mean_by(y, A, 24)[A]                  # exact in y's small part
+            b = mean_by(low, B, 3)
+            msb = 3 * sum(abs2, b) / 105
+            mse = sum(abs2, low .- b[B]) / 240
+            M = _rg_model(_RGD.design(y, ones(360, 1),
+                [_RGD.term("A", A, ones(1, 360)), _RGD.term("B", B, ones(1, 360))]))
+            a = _RGP._reml_ai(M)
+            @test a.status === :interior
+            a.converged || continue
+            @test a.theta[2]^2 ≈ (msb - mse) / 3 rtol = 1e-3
+            @test only(_RGP._reml_se(a, M).S[2]) ≈
+                sqrt(2msb^2 / 105 + 2mse^2 / 240) / 3 rtol = 2e-2
+        end
+    end
+
+    # The search alone: `_reml_ai` starts twice, which can hide a search that stops too early.
+    alone(D, θ0) = first(_RGP._reml_search(θ0, _rg_model(D), zeros(maximum(D.resid; init = 0))))
+    @testset "one search leaves every false optimum by itself" begin
+        for shape in (:lower, :diag, :common)
+            D = intercept(3.0 .+ 0.8 .* between .+ within; shape = shape)
+            v = alone(D, [0.0, 0.0])
+            @test v.status === :interior
+            @test v.pt.θ[1]^2 ≈ anova(D.y).between rtol = 1e-6
+        end
+        # One of three loadings at zero is a saddle, not an edge.
+        t3, s3 = _RGD.layout(3, 60; reps = 2)
+        D = _RGD.design(zeros(360), _RGD.indicators(t3, 3),
+            [_RGD.term("site", s3, _RGD.traitW(t3, 3); K = 1)])
+        D = _RGD.redraw(D, [0.9, 0.7, -0.6, log(0.6)], StableRNG(5))
+        for θ0 in ([0.0, 0.7, -0.6, log(0.6)], [0.9, 0.0, -0.6, log(0.6)])
+            v = alone(D, θ0)
+            @test v.status === :interior
+            @test v.pt.f ≈ _RGP._reml_ai(_rg_model(D)).value atol = 1e-6
+        end
+        # A residual at its floor next to known variances that are too small.
+        rng = StableRNG(6)
+        study = repeat(1:20, inner = 3)
+        D = _RGD.design(0.7 .* randn(rng, 20)[study] .+ 0.6 .* randn(rng, 60), ones(60, 1),
+            [_RGD.term("study", study, ones(1, 60))]; known = fill(0.05, 60))
+        v = alone(D, [0.5, _RGP._REML_FLOOR])
+        @test v.status === :interior && v.pt.θ[2] > log(0.1)
+    end
+
+    @testset "a dependent row of L does not hide a saddle" begin
+        # Row 2 is proportional to row 1 and y is moved until every score is zero there. The
+        # slope by L[2, 3], which the packed form does not have, is not zero.
+        t4, s4 = _RGD.layout(4, 40; reps = 2)
+        D = _RGD.design(zeros(320), _RGD.indicators(t4, 4),
+            [_RGD.term("site", s4, _RGD.traitW(t4, 4); K = 3)])
+        θ = [0.8, 0, 0, 0.7, 0.3, -0.4, 0.7, 0.3, 0.6, log(0.6)]
+        Vi = inv(_RGD.covariance(θ, D))
+        P = Vi - Vi * D.X * ((D.X' * Vi * D.X) \ (D.X' * Vi))
+        dV = [ForwardDiff.derivative(h -> _RGD.covariance(θ .+ h .* (1:10 .== i), D), 0.0)
+              for i in 1:10]
+        y = _RGD.redraw(D, θ, StableRNG(6)).y
+        for _ in 1:30
+            F = [y' * P * A * P * y - tr(P * A) for A in dV]
+            maximum(abs, F) < 1e-10 && break
+            y -= pinv(reduce(vcat, [2 * (P * A * P * y)' for A in dV]); rtol = 1e-10) * F
+        end
+        D = merge(D, (; y))
+        M = _rg_model(D)
+        pt = _RGP._reml_point(θ, M)
+        @test maximum(abs, pt.g) < 1e-6
+        @test _RGP._reml_verdict(pt, M, [0.0]).status === :moved
+    end
+
     @testset "a small residual SD is estimated, not called zero" begin
-        for k in (9e-4, 5e-4, 1e-4, 1e-5)
+        # Below about 2e-5 of the largest effect the likelihood cannot be computed (`_reml_state`).
+        for k in (9e-4, 5e-4, 1e-4, 3e-5)
             y = 3.0 .+ between .+ k .* within
             v = anova(y)
             M = _rg_model(intercept(y; shape = :common))
@@ -363,7 +438,8 @@ _re_S(θ, D) = _RGD.term_S(θ, D)
             a = _RGP._reml_ai(_rg_model(D))
             @test a.status === :edge && a.edges == ["site"] && !a.fallback_used
             @test only(_re_S(a.theta, D))[1, 1] == 0
-            @test isnan(only(_RGP._reml_se(a, _rg_model(D)).S)[1, 1])
+            se = only(_RGP._reml_se(a, _rg_model(D)).S)
+            @test all(isnan, se[1, :]) && all(isnan, se[:, 1]) && all(isfinite, se[2:3, 2:3])
         end
     end
 
