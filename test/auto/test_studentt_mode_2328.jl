@@ -50,3 +50,27 @@ end
     g = @test_logs min_level = Logging.Warn fit_studentt_gllvm(draw(1002, 4, 50); K = 1, nu = nothing)
     @test g.converged
 end
+
+@testset "Student-t keeps a finite fit when the search cannot start (#2328)" begin
+    # With one huge outlier the likelihood cannot be evaluated at the starting values, so
+    # the only finite fit comes from the retry in rescaled units. That retry does not
+    # converge; its estimates must still be returned, not the starting values.
+    function draw(seed, n)
+        r = StableRNG(seed)
+        β = 0.5 .* randn(r, 4)
+        Λ = 0.8 .* randn(r, 4, 1)
+        z = randn(r, 1, n)                               # drawn before the noise
+        t4 = randn(r, 4, n) ./ sqrt.(dropdims(sum(abs2, randn(r, 4, 4, n); dims = 1); dims = 1) ./ 4)
+        return β .+ Λ * z .+ 0.6 .* t4
+    end
+    for (seed, n, outlier, nu) in ((3, 50, 1e4, 4.0), (1, 40, 1e15, nothing))
+        Y = draw(seed, n)
+        Y[1, 1] = outlier
+        f = fit_studentt_gllvm(Y; K = 1, nu = nu, disp_group = :species)
+        @test isfinite(f.loglik)
+        @test !f.converged
+        @test f.iterations > 0
+        @test f.σ != ones(4)
+        @test f.loglik ≈ GLLVModels.studentt_marginal_loglik_laplace(Y, f.Λ, f.β, f.σ; ν = f.ν)
+    end
+end
