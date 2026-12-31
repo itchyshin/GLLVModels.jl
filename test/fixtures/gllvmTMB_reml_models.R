@@ -180,7 +180,7 @@ for (mn in names(models)) for (dn in models[[mn]]$data) {
   write_json(list(
     provenance = list(R = R.version.string, gllvmTMB = as.character(packageVersion("gllvmTMB")),
       gllvmTMB_commit = "309322dd86126c00cc967950d65bdd9a992332fc (inferred: build source identical to that checkout)",
-      library = dirname(find.package("gllvmTMB")), TMB = as.character(packageVersion("TMB")),
+      TMB = as.character(packageVersion("TMB")),
       generated = format(Sys.time(), tz = "UTC", usetz = TRUE), traits = traits,
       column_order_note = "trait, unit, obs are 1-based integers; value null = missing"),
     data = datasets, fits = res),
