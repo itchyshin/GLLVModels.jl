@@ -576,11 +576,9 @@ end
 
 # Do the traits of the groups that ran away have a likelihood with an upper bound? Yes when the
 # latent variables fit them exactly, no when they have no spread (`_zero_residual_bounded`, on
-# the link scale). `values` holds the fitted shape or precision of each group; `over` says which
-# of them are past the limit of the family.
-function _note_grouped_runaway(fit, values, Y; mask = nothing, group = fit.group,
-                               over = >(_GROUPED_SHAPE_RUNAWAY))
-    traits = findall(t -> over(values[group[t]]), axes(Y, 1))
+# the link scale). `values` holds the fitted shape or precision of each group.
+function _note_grouped_runaway(fit, values, Y; mask = nothing)
+    traits = findall(t -> values[fit.group[t]] > _GROUPED_SHAPE_RUNAWAY, axes(Y, 1))
     msk = _resolve_obs_mask(mask, Y)
     seen(t, s) = msk === nothing || msk[t, s]
     R = [seen(t, s) ? linkfun(fit.link, float(Y[t, s])) -
@@ -600,6 +598,10 @@ end
 # The same fit with another `converged`.
 _with_converged(fit::T, conv::Bool) where {T} =
     T((f === :converged ? conv : getfield(fit, f) for f in fieldnames(T))...)
+
+# For the `pd_hessian` flag of `select_lv`: a finished Gamma fit that is not converged only
+# because of the 1e8 shape limit, read as converged, so that its Wald flag is still computed.
+_before_shape_limit(fit, finished::Bool) = fit
 
 # refs #1451. On ordinary Gamma + X data the grouped covariate fit can drive one or
 # more shapes onto an interpolation ridge (α ~ 1e8 to 1e14). The outer gradient is
@@ -2283,6 +2285,10 @@ struct GammaGroupedFit
     dispersion_upper::Vector{Bool}   # per-group α > 1e5, informational only (#864)
 end
 
+_before_shape_limit(fit::Union{GammaFit, GammaGroupedFit}, finished::Bool) =
+    finished && !fit.converged && _gamma_shape_at_limit(maximum(fit.α)) &&
+    maximum(fit.α) <= _GROUPED_SHAPE_RUNAWAY ? _with_converged(fit, true) : fit
+
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
 GammaGroupedFit(β, Λ, α, group, link, loglik, converged, iterations) =
@@ -2388,11 +2394,14 @@ function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer 
         _warn_gamma_shape_unconfirmed("fit_gamma_gllvm_grouped", fit.α)
     end
     conv = _grouped_runaway_verdict(fit.converged, "fit_gamma_gllvm_grouped", "the shape α", fit.α)
-    conv = _gamma_shape_limit_verdict(conv, "fit_gamma_gllvm_grouped", fit.α)
-    conv == fit.converged && return fit
-    _note_grouped_runaway(fit, fit.α, Y; mask = get(kwargs, :mask, nothing),
-                          over = _gamma_shape_at_limit)
-    return _with_converged(fit, conv)
+    limited = _gamma_shape_limit_verdict(conv, "fit_gamma_gllvm_grouped", fit.α)
+    limited == fit.converged && return fit
+    if limited == conv      # past the runaway bound
+        _note_grouped_runaway(fit, fit.α, Y; mask = get(kwargs, :mask, nothing))
+    else                    # the 1e8 limit alone: `select_lv` can still choose the fit
+        _note_fit_at_limit()
+    end
+    return _with_converged(fit, limited)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_gamma_gllvm_grouped` body).
@@ -2693,7 +2702,7 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
                          caller = "fit_gamma_gllvm_grouped_cov")
     !stalled && any(upper) && !_gamma_shape_at_limit(maximum(α̂g)) && @warn "Gamma grouped-cov fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
     stalled && _flag_runaway && _warn_gamma_shape_unconfirmed("fit_gamma_gllvm_grouped_cov", α̂g)
-    !conv && !stalled && _gamma_shape_at_limit(maximum(α̂g)) && @warn "Gamma grouped-cov fit has shape α at or above 1e8 (largest $(round(maximum(α̂g); sigdigits = 3))) and is reported as not converged." maxlog=1
+    _flag_runaway && !conv && !stalled && _gamma_shape_at_limit(maximum(α̂g)) && @warn "Gamma grouped-cov fit has shape α at or above 1e8 (largest $(round(maximum(α̂g); sigdigits = 3))) and is reported as not converged." maxlog=1
     conv = _flag_runaway ? _grouped_runaway_verdict(conv, "fit_gamma_gllvm_grouped_cov", "the shape α", α̂g) : conv
     conv = _flag_runaway ? _gamma_shape_limit_verdict(conv, "fit_gamma_gllvm_grouped_cov", α̂g) : conv
     return GammaGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, α̂g, gidx, link,
