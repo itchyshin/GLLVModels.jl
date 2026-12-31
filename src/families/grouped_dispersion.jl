@@ -2995,11 +2995,52 @@ converged fits, with the same seeding and selection as `n_init` in
 [`fit_nb_gllvm_grouped`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
+
+When one trait carries more than 90% of a factor's squared loadings, and no `Λ_init` was
+given, the fit is also started with that factor on each other trait (at most 10 traits, one
+extra fit each); the result is replaced only when the log-likelihood is higher (refs #2353).
 `link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_nb1_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_nb1_gllvm_grouped: n_init must be at least 1; got $n_init"))
-    return _best_of_starts(_fit_nb1_gllvm_grouped_start, Y, K, n_init, kwargs)
+    best = _best_of_starts(_fit_nb1_gllvm_grouped_start, Y, K, n_init, kwargs)
+    return _nb1_grouped_single_trait_starts(best, Y, K, kwargs)
+end
+
+# A second optimum (#2353): when one trait carries nearly all of a factor, the variation can
+# often be put on another trait instead, with the dispersions trading places. The usual start
+# and the random `n_init` starts can all end on the lower one. So in that case fit once more
+# from that factor on each other trait (at most 10, the most variable first) and keep a fit only
+# if its log-likelihood is higher. A caller's `Λ_init` is left alone.
+const _NB1_SINGLE_TRAIT_SHARE = 0.9
+
+function _nb1_grouped_single_trait_starts(best, Y, K, kwargs)
+    (K >= 1 && get(kwargs, :Λ_init, nothing) === nothing) || return best
+    Λ = best.Λ
+    p = size(Λ, 1)
+    spread(t) = (v = collect(skipmissing(view(Y, t, :))); isempty(v) ? 0.0 :
+                 sum(x -> log1p(x)^2, v) / length(v) - (sum(log1p, v) / length(v))^2)
+    order = nothing
+    for k in 1:K
+        total = sum(abs2, view(Λ, :, k))
+        lead = argmax(abs2.(view(Λ, :, k)))
+        total > 0 && abs2(Λ[lead, k]) > _NB1_SINGLE_TRAIT_SHARE * total || continue
+        order === nothing && (order = sortperm([spread(t) for t in 1:p]; rev = true))
+        for t in Iterators.take(Iterators.filter(!=(lead), order), 10)
+            start = copy(Λ)
+            start[:, k] .= 0.0
+            start[t, k] = 1.0
+            cand = try
+                _fit_nb1_gllvm_grouped_start(Y; K = K, merge((; kwargs...), (Λ_init = start,))...)
+            catch e
+                e isa InterruptException && rethrow()
+                continue
+            end
+            (cand.converged || !best.converged) && cand.loglik > best.loglik + 1e-4 &&
+                (best = cand)
+        end
+    end
+    return best
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_nb1_gllvm_grouped` body).
