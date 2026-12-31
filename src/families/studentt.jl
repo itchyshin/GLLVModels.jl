@@ -728,20 +728,24 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
             scaled_start[1:(p + rr)] ./= scale
             scaled_negll = θ -> negll(θ, scaled_response)
             retry = Optim.optimize(scaled_negll, scaled_start, ls, opts; autodiff = :finite)
-            if _fit_verdict(retry)[2]
+            retry_converged = _fit_verdict(retry)[2]
+            original_nll = Optim.minimum(res)
+            # A retry that did not converge is used only when the first search never found
+            # a finite likelihood: its estimates are then the only finite fit there is.
+            if retry_converged || _nll_failed(original_nll)
                 original = copy(Optim.minimizer(retry))
                 original[1:(p + rr)] .*= scale
                 original[(p + rr + 1):(p + rr + ndisp)] .+= log(scale)
                 # Extreme responses can still overflow the original likelihood.
                 # Accept only a finite likelihood at the returned parameters.
                 retry_nll = negll(original)
-                original_nll = Optim.minimum(res)
                 if !_nll_failed(retry_nll) && retry_nll <= original_nll + 8eps(original_nll)
                     θ̂ = original
-                    settled = true
+                    settled = retry_converged
                     # The retry's estimates are kept as before; its flag gets the same test.
                     loglik, conv, iters = _fit_verdict(retry_nll,
-                        _fit_verdict(retry, scaled_negll)[2], Optim.iterations(retry))
+                        retry_converged && _fit_verdict(retry, scaled_negll)[2],
+                        Optim.iterations(retry))
                 end
             end
         end
@@ -786,7 +790,8 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     # The verdict and the estimates are not touched. Given also beside the warning from the
     # count of equal responses (tied data can have both), but not beside the comparisons at
     # the fitted scale.
-    if !conv && collapse === nothing && hessian === :observed && K > 0 && iterations > 0
+    if !conv && isfinite(loglik) && collapse === nothing && hessian === :observed &&
+       K > 0 && iterations > 0
         λmin, site = _studentt_flattest_site(Y, β̂, Λ̂, ν̂, σ̂, link;
                                              maxiter = newton_maxiter, tol = newton_tol)
         λmin < _STUDENTT_NEAR_SINGULAR && @warn "fit_studentt_gllvm: the fit is not converged, and the observed curvature is nearly singular at site (column) $site: the smallest eigenvalue of Λ'WΛ + I there is $(round(λmin; sigdigits = 3)). The log-likelihood under hessian = :observed grows without limit as this value goes to zero, so there may be no stable best answer. The estimates are returned as they are. Refitting with hessian = :fisher uses the expected curvature, which has no such singularity; it does not converge for every such fit, and its log-likelihood is not comparable with this one."
