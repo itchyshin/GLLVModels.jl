@@ -22,6 +22,21 @@ function _rm_data(rng; p = 4, L = 25, m = 3, K = 1, missing_rate = 0.0)
     missing_rate == 0 && return Y, unit
     return [rand(rng) < missing_rate ? missing : v for v in Y], unit
 end
+# Balanced data whose within-unit REML covariance is exactly C.
+function _rm_within(rng, C; L = 30, m = 4)
+    p = size(C, 1)
+    unit = repeat(1:L; inner = m)
+    E = randn(rng, p, L * m)
+    for g in 1:L
+        E[:, unit .== g] .-= mean(E[:, unit .== g]; dims = 2)
+    end
+    E = cholesky(Symmetric(C)).L * (cholesky(Symmetric(E * E' ./ (L * (m - 1)))).L \ E)
+    Z = randn(rng, p, L)
+    Z .-= mean(Z; dims = 2)
+    Z = cholesky(Symmetric(cov(Z; dims = 2))).L \ Z
+    b = fill(1.5, p)
+    return (cholesky(Symmetric(b * b' + I + C ./ m)).L * Z)[:, unit] .+ E, unit
+end
 _rm_fit(m, Y, u; kw...) = _rm_quiet() do
     m === :pervar ? fit_gaussian_pervar_gllvm(Y; K = 1, reml = true, kw...) :
     m === :latent_unique ? fit_latent_unique_unit_gaussian(Y, u; K = 1, reml = true, kw...) :
@@ -217,8 +232,12 @@ end
         T = randn(rng2, 4, 30)[:, v] .+ [0.8, 1.0, 0.7, 0.6] * randn(rng2, 1, 120) .+
             [0.5, 0, 0.5, 0.5] .* randn(rng2, 4, 120)
         @test _rm_fit(:twolevel, T, v).boundary == ["ψ²_W[2]"]
+        @test _rm_fit(:twolevel, _rm_within(StableRNG(1), Matrix(1.0I, 3, 3))...).boundary ==
+              ["Λ_W (rank 0 of 1)"]
+        a = [0.8, 0.7, 0.6, 0]
+        @test _rm_fit(:twolevel, _rm_within(StableRNG(1), a * a' + 0.5I)...).boundary == ["Λ_W[4,:]"]
         h = _rm_fit(:pervar, Y, u; fixed_residual_sd = 0.99)
-        @test h.boundary[(end - 2):end] == ["ψ²_B[$t], beyond fixed_residual_sd²" for t in 1:3]
+        @test h.boundary[(end - 2):end] == ["ψ²_B[$t] (beyond fixed_residual_sd²)" for t in 1:3]
         @test h.ψ²_B ≈ fill(0.99^2, 3) rtol = 1e-6
     end
 
@@ -233,6 +252,19 @@ end
         end
     end
 
+    @testset "signs of the loadings, and the search that was asked for" begin
+        Y, u = _rm_data(StableRNG(6); L = 14)               # the search itself ends at negative signs
+        for m in (:pervar, :latent_unique, :twolevel)
+            f = _rm_fit(m, Y, u)
+            @test f.Λ_B[1, 1] > 0
+            m === :twolevel && @test f.Λ_W[1, 1] > 0
+        end
+        Y, u = _rm_data(StableRNG(8); L = 14)
+        for m in (:dep, :indep)
+            @test _rm_fit(m, Y, u; algorithm = :lbfgs).iterations > _rm_fit(m, Y, u).iterations
+        end
+    end
+
     @testset "summaries" begin
         Y, u = _rm_data(StableRNG(12); L = 40)
         f = _rm_fit(:twolevel, Y, u)
@@ -241,6 +273,7 @@ end
         @test nobs(f) == length(Y)
         @test f.n_units == 40
         @test _rm_fit(:indep, [Y fill(missing, 4)], [u; 99]).n_units == 40
+        @test _rm_fit(:pervar, [Y fill(missing, 4)], u).n_units == size(Y, 2)
         ci = confint(f; level = 0.9)
         @test size(ci) == (4, 2)
         @test (ci[:, 1] .+ ci[:, 2]) ./ 2 ≈ coef(f)
@@ -352,6 +385,7 @@ end
                      () -> cv_gllvm(Y; K = 1, reml = true),
                      () -> ridge_path(Y; K = 1, reml = true),
                      () -> fit_animal_dep_gllvm(Y, Matrix(1.0I, 4, 4); reml = true),
+                     () -> fit_phylo_dep_gllvm(Y, augmented_phy("((A:1,B:1):1,(C:1,D:1):1);"); reml = true),
                      () -> fit_animal_latent_gllvm(Y, Matrix(1.0I, 4, 4), 1; reml = true),
                      () -> fit_lognormal_gllvm(exp.(Y); K = 1, reml = true))
             @test_throws "reml = true is not available here" call()

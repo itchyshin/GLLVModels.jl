@@ -232,7 +232,7 @@ function _reml_boundary(c, model::Symbol)
     o = length(v.pt.θ) - c.M.nresid
     for g in 1:c.M.nresid
         o + g in v.free && continue
-        fixed = any(>(0), c.M.known) ? ", beyond fixed_residual_sd²" : ""
+        fixed = any(>(0), c.M.known) ? " (beyond fixed_residual_sd²)" : ""
         push!(out, c.M.nresid == 1 ? "σ_eps" : model === :pervar ? "ψ²_B[$g]$fixed" : "ψ²_W[$g]")
     end
     return out
@@ -319,7 +319,7 @@ function _fit_pervar_reml(Y::AbstractMatrix; K::Integer, X, mask, c::Float64,
     design = X === nothing ? _reml_trait_design(p, n, nothing) : _reml_full_design(caller, X, p, n)
     fit = _reml_components(caller, Yf, seen, design; level = collect(1:n), K_B = Int(K),
         diag_B = false, per_trait = true, known = c^2, algorithm, iterations)
-    return _reml_model_fit(caller, :pervar, fit, n)
+    return _reml_model_fit(caller, :pervar, fit, count(any, eachcol(seen)))
 end
 
 # `kind` is :latent_unique, :dep or :indep; X is n_obs × q.

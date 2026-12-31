@@ -36,21 +36,23 @@ errors. The mathematics review compared them with its own dense calculation. Fix
 - `g_tol` was ignored with missing cells. It is now refused.
 - `iterations` did not limit the extra starts. It now does.
 - `n_units` counted units without data.
+- A second check of these fixes found that `n_units` was still wrong for `fit_gaussian_pervar_gllvm`, and that the test missed
+  three faults (below). Both are fixed.
 - With `fit_dep_gllvm`, `boundary` did not name the trait whose variance is zero. With `fixed_residual_sd`, the label said zero
   when the variance was at the fixed value.
-- Wrong shapes of `X`, and wrappers that pass `reml = true` on, gave unclear errors.
+- Wrong shapes of `X` in `fit_gaussian_gllvm`, and wrappers that pass `reml = true` on, gave unclear errors.
 
 ## 5. Checks
 
 On one Mac, Julia 1.13.5, one thread, unless a line says otherwise.
 
-- New test: 563 of 563, on the branch merged with `main`. The engine test: 285 of 285.
+- New test: 573 of 573, on the branch merged with `main`. The engine test: 285 of 285.
 - Log-likelihood, means and standard errors match a dense calculation that shares no code with the package. The balanced fit
   matches the ANOVA estimates.
-- gllvmTMB 0.9.3 with `REML = TRUE`: 16 fits agree, log-likelihoods within 1.1e-8 and covariances within 6.4e-6.
-- Deliberate faults: the code reviewer made 10 that the test caught and listed others that it missed. The test now also catches
-  the two of those that were run again (no extra starts; the wrong matrix in `correlation_W`). New assertions cover some of the
-  rest, but those faults were not run again.
+- gllvmTMB 0.9.3 with `REML = TRUE`: 16 fits agree, log-likelihoods within 1.1e-8 and covariances within 6.5e-6.
+- Deliberate faults, one at a time, with a run without a fault as the control: 12 on the
+  final code or the version just before it, and the test fails for each. Three of them were missed at first, so tests were added.
+  The first review tried 10 others on the first version, and those were caught too.
 - The help pages build, before the last fixes from the code review. The export check
   (`tools/true_parity_c6_classify.jl --check`) passes after its list was refreshed.
 - `bench/gaussian_reml_models/compare.jl` on Totoro, Julia 1.10, 441 simulated fits: AI-REML ended more than 1e-4 below L-BFGS
@@ -82,7 +84,8 @@ faster than AI-REML for these two.
 
 ## 6. Limits
 
-- Standard errors are not given for a variance at zero, and none are given for a fit that did not converge.
+- Standard errors are not given for a variance at zero, and none are given for a fit with status `:failed` or
+  `:no_maximum`.
 - A model with loadings only and repeated units has no Julia fitter, so three gllvmTMB fits were not compared.
 - A missing-cell fit of `fit_gaussian_gllvm` at a zero variance still reports `converged = true`, as before.
 - Penalties, loading constraints and weights are refused with `reml = true`.
