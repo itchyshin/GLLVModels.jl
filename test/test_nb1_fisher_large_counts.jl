@@ -65,3 +65,58 @@ end
         @test ok
     end
 end
+
+# NB1 score at counts above 10 000. `_nb1_rise_diffs` switched from its O(y) loop to the
+# plain differences digamma(y + r) − digamma(r) and trigamma(y + r) − trigamma(r) there.
+# With r = μ/φ far above y (toward the Poisson limit) those subtract nearly equal numbers:
+# on main the score at y = 20 200, μ = 2e4 was 0.35% off at φ = 1e-10 and 10% off at
+# φ = 1e-12, and at y = μ = 3e4, φ = 1e-8 it was 2.6e-3 where the exact score is 5e-9.
+# Reference: the defining sums Σ 1/(r+k) and −Σ 1/(r+k)² in 256-bit BigFloat.
+function _nb1_rise_big(r, y)
+    setprecision(BigFloat, 256) do
+        rb = BigFloat(r)
+        d1 = zero(BigFloat); d2 = zero(BigFloat)
+        for k in 0:(y - 1)
+            w = inv(rb + k); d1 += w; d2 -= w * w
+        end
+        return d1, d2
+    end
+end
+
+@testset "NB1 rise differences and score at counts above 10 000" begin
+    @testset "ψ and ψ′ differences against the BigFloat sums" begin
+        for r in (0.3, 5.0, 19.9, 20.0, 150.0, 1.0e4, 2.0e6, 2.0e10, 2.0e14, 2.0e16),
+            y in (10_001, 20_200, 501_000)
+            d1, d2 = GLLVModels._nb1_rise_diffs(r, y)
+            b1, b2 = _nb1_rise_big(r, y)
+            @test d1 ≈ Float64(b1) rtol = 1e-13
+            @test d2 ≈ Float64(b2) rtol = 1e-12
+        end
+    end
+
+    @testset "no jump where the loop hands over (y = 10 000 to 10 001)" begin
+        for r in (30.0, 1.0e5, 2.0e12)
+            lo = GLLVModels._nb1_rise_diffs(r, 10_000)
+            hi = GLLVModels._nb1_rise_diffs(r, 10_001)
+            @test hi[1] - lo[1] ≈ inv(r + 10_000) rtol = 1e-3
+            @test first(GLLVModels._nb1_digamma_rise(r, 10_000)) ≈ lo[1] rtol = 1e-13
+        end
+    end
+
+    @testset "score toward the Poisson limit" begin
+        for (φ, μ, y) in [(1e-4, 2.0e4, 20_200), (1e-8, 2.0e4, 20_200), (1e-10, 2.0e4, 20_200),
+                          (1e-12, 2.0e4, 20_200), (1e-10, 5.0e5, 501_000), (1e-8, 3.0e4, 30_000),
+                          (0.5, 2.0e4, 20_200)]
+            ref = setprecision(BigFloat, 256) do
+                φb = BigFloat(φ); μb = BigFloat(μ)
+                Float64(μb * (_nb1_rise_big(μb / φb, y)[1] - log1p(φb)) / φb)
+            end
+            s = GLLVModels._glm_score(GLLVModels.NB1(φ), μ, 1, μ, y)   # log link: me = μ
+            # The score is (μ/φ)·(ψ difference − log1p(φ)); each of the two terms is about
+            # φ·y/μ and is rounded to eps relative, so the floor is a few eps·y absolute.
+            @test s ≈ ref rtol = 1e-9 atol = 16 * eps() * y
+        end
+        # y = μ: the exact score is 5e-9 (it was 2.6e-3 on main)
+        @test abs(GLLVModels._glm_score(GLLVModels.NB1(1e-8), 3.0e4, 1, 3.0e4, 30_000)) < 1e-6
+    end
+end

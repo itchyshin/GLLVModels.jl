@@ -188,7 +188,8 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit, GammaGroup
         Sb = try
             isbin ? getLV(fit, Yb; N = Nm, rotate = rotate) :
                     getLV(fit, Yb; rotate = rotate)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             continue
         end
         (Sb === nothing || !all(isfinite, Sb)) && continue

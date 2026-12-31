@@ -35,6 +35,14 @@ using LinearAlgebra
 # matrix-determinant lemma + Woodbury (only an m×m factorisation; m = K or K+1).
 function _mi_lowrank_halfnll(r::AbstractVector, L::AbstractMatrix, s2::Real)
     p, m = size(L)
+    # With m ≥ p (as many factors as traits) nothing is low-rank, and the Woodbury form
+    # subtracts nearly equal numbers and divides by s2: the value and gradient are lost as
+    # s2 → 0, and the line search stops with an AssertionError. Factorise Σ (p×p) itself.
+    if m ≥ p
+        cholΣ = cholesky(Symmetric(L * L' + s2 * I); check = false)
+        issuccess(cholΣ) || return convert(promote_type(eltype(r), eltype(L), typeof(s2)), Inf)
+        return 0.5 * (p * log(2π) + logdet(cholΣ) + dot(r, cholΣ \ r))
+    end
     M = (L' * L) ./ s2 + I            # m×m
     cholM = cholesky(Symmetric(M); check = false)
     # an extreme line-search trial point can make M numerically indefinite: report +Inf so the
@@ -49,6 +57,7 @@ end
 
 # Σ⁻¹ r for Σ = L Lᵀ + s2 I (concrete post-fit use, e.g. EBLUPs).
 function _mi_lowrank_solve(r::AbstractVector, L::AbstractMatrix, s2::Real)
+    size(L, 2) ≥ size(L, 1) && return cholesky(Symmetric(L * L' + s2 * I)) \ r   # as above
     M = (L' * L) ./ s2 + I
     w = cholesky(Symmetric(M)) \ (L' * r ./ s2)
     return (r .- L * w) ./ s2
