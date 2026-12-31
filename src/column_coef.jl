@@ -486,6 +486,26 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
     end
     Z = Z ./ reshape(zscale, 1, q)
     _column_coef_fixed_overlap(Xf, Z, p, term.basis)
+    # With an intercept in the basis and a full Σ, centring a predictor only moves the origin:
+    # b₀ + b₁ x = (b₀ + m b₁) + b₁ (x - m). Uncentred, a predictor with a mean far from zero
+    # makes b₀ and b₁ almost perfectly correlated, and the search stopped up to 84
+    # log-likelihood units short with `converged = true`. A diagonal Σ, or a basis without an
+    # intercept, does depend on the origin, so those columns are left alone. `back` maps the
+    # coefficients of the columns fitted here to those of the predictors as given.
+    back = Matrix(Diagonal(1 ./ zscale))
+    one_col = findfirst(==("(Intercept)"), term.basis)
+    if term.correlated && one_col !== nothing
+        for j in 1:q
+            j == one_col && continue
+            m = mean(view(Z, :, j))
+            centred = Z[:, j] .- m
+            r = sqrt(mean(abs2, centred))
+            r > 1e-8 || continue                            # a constant predictor
+            Z[:, j] = centred ./ r
+            back[j, j] /= r
+            back[one_col, j] = -m / r
+        end
+    end
 
     k = size(Xf, 2)
     qchol = term.correlated ? _chol_cov_npar(q) : q
@@ -569,7 +589,8 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
     βhat = collect(Float64, best_θ[1:k])
     σhat = exp(best_θ[k + 1])
     Lhat = _column_coef_factor(best_θ[(k + 2):end], q, term.correlated)
-    Σ = Matrix{Float64}(Lhat * Lhat') ./ (zscale * zscale')   # back to the units of the predictors
+    factor = back * Lhat                                    # back to the predictors as given
+    Σ = Matrix{Float64}(factor * factor')
     ll = -nll(best_θ)
 
     se = fill(NaN, k)
