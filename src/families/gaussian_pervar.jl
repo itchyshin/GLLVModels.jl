@@ -406,8 +406,8 @@ complete data). A `missing` cell marked observed is an `ArgumentError`. Every
 trait needs at least one observed response.
 
 `method=:em` (default) uses EM only for the intercept-only `K < p` case;
-explicit designs use L-BFGS, as does `method=:lbfgs`. This is ML profiling,
-not REML. Rank-deficient or nonfinite designs are rejected.
+explicit designs use L-BFGS, as does `method=:lbfgs`. By default this is
+ML profiling, not REML. Rank-deficient or nonfinite designs are rejected.
 
 With `fixed_residual_sd=c > 0`, the covariance is
 `Λ*Λ' + Diagonal(ψ² .+ c^2)`, where each unique variance `ψ²` is estimated

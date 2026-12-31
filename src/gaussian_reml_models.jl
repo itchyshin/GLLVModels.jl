@@ -53,7 +53,9 @@ the best answer is kept. In 720 small simulated data sets about 1 in 100 fits st
 poorer maximum.
 
 `algorithm` is the search that gave the result (`:ai_reml` or `:lbfgs`), and `fallback_used` says
-that L-BFGS had to finish an AI-REML search. `iterations` counts the steps from every start.
+that L-BFGS had to finish an AI-REML search. `iterations` counts the steps
+from every start. The argument `iterations` of the fitters limits each start, and an AI-REML
+start stops after 100 steps at most.
 """
 struct GaussianREMLModelFit
     model::Symbol
@@ -128,15 +130,16 @@ function _reml_units(caller::AbstractString, unit::AbstractVector, n::Integer, s
     length(unit) == n || throw(ArgumentError(
         "$caller: the grouping has $(length(unit)) labels but Y has $n columns."))
     codes, levels = _code_grouping(unit)
-    length(levels) >= 2 || throw(ArgumentError("$caller: need at least 2 units."))
     counts = zeros(Int, length(levels))
     for i in 1:n
         any(view(seen, :, i)) && (counts[codes[i]] += 1)
     end
+    n_units = count(>(0), counts)                           # units with any observed cell
+    n_units >= 2 || throw(ArgumentError("$caller: need at least 2 units."))
     maximum(counts) >= 2 || throw(ArgumentError(
         "$caller: every unit is observed once, so the covariance between units and the " *
         "covariance within units cannot be separated."))
-    return codes, length(levels)
+    return codes, n_units
 end
 
 # ---------------------------------------------------------------------------
@@ -221,15 +224,16 @@ function _reml_boundary(c, model::Symbol)
         size(L, 2) > 0 || continue
         lost = short(L)
         lost > 0 && push!(out, "$name (rank $(size(L, 2) - lost) of $(size(L, 2)))")
-        lost == 0 && for t in findall(iszero, eachrow(L))
-            push!(out, "$name[$t,:]")
+        (lost == 0 || model === :dep) && for t in findall(iszero, eachrow(L))
+            push!(out, "$name[$t,$(model === :dep ? t : ":")]")
         end
     end
     append!(out, "ψ²_B[$t]" for t in findall(==(0), c.ψ²_B))
     o = length(v.pt.θ) - c.M.nresid
     for g in 1:c.M.nresid
         o + g in v.free && continue
-        push!(out, c.M.nresid == 1 ? "σ_eps" : model === :pervar ? "ψ²_B[$g]" : "ψ²_W[$g]")
+        fixed = any(>(0), c.M.known) ? ", beyond fixed_residual_sd²" : ""
+        push!(out, c.M.nresid == 1 ? "σ_eps" : model === :pervar ? "ψ²_B[$g]$fixed" : "ψ²_W[$g]")
     end
     return out
 end
@@ -283,6 +287,9 @@ function _reml_full_design(caller::AbstractString, X::AbstractArray{<:Real, 3}, 
     return reshape(Array{Float64, 3}(X), p * n, q), Matrix(1.0I, q, q), ["beta[$k]" for k in 1:q]
 end
 
+_reml_full_design(caller::AbstractString, X, p::Int, n::Int) = throw(ArgumentError(
+    "$caller: X must be a p × n × q array of numbers (here p = $p, n = $n); got $(summary(X))."))
+
 # `fit_gaussian_gllvm(Y; K, X, reml = true)`: the model of `fit_gaussian_reml`, which fits it
 # when every cell is observed.
 function _fit_gaussian_gllvm_reml(Y::AbstractMatrix; K::Integer, X = nothing, mask = nothing,
@@ -296,6 +303,8 @@ function _fit_gaussian_gllvm_reml(Y::AbstractMatrix; K::Integer, X = nothing, ma
     design = _reml_full_design(caller, X, p, n)
     Yf, seen = _reml_response(caller, Y, mask)
     all(seen) && return fit_gaussian_reml(Yf, X; K, algorithm, iterations, g_tol)
+    g_tol == 1e-6 || throw(ArgumentError(
+        "$caller: with missing cells, g_tol is not used with reml = true; leave it out."))
     c = _reml_components(caller, Yf, seen, design; level = collect(1:n), K_B = Int(K),
         diag_B = false, per_trait = false, algorithm, iterations)
     return GaussianREMLFit(c.β, c.Λ_B, sqrt(c.φ²[1]), -c.a.value, c.a.converged,
@@ -368,6 +377,8 @@ function Base.show(io::IO, f::GaussianREMLModelFit)
         f.status === :interior ? "" : f.status === :boundary ?
         ", BOUNDARY: $(join(f.boundary, ", "))" : ", NOT CONVERGED", ")")
 end
+
+Base.summary(f::GaussianREMLModelFit) = sprint(show, f)
 
 StatsAPI.coef(f::GaussianREMLModelFit) = copy(f.β)
 StatsAPI.vcov(f::GaussianREMLModelFit) = copy(f.vcov_β)

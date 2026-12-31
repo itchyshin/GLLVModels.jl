@@ -189,7 +189,9 @@ With `reml = true` the variances are estimated by restricted maximum likelihood,
 a [`GaussianREMLFit`](@ref). `algorithm` is then `:ai_reml` (the default) or `:lbfgs`. A mean
 design `X` is needed: with a zero mean, REML is the same as maximum likelihood. Complete data go to
 [`fit_gaussian_reml`](@ref). Data with missing cells or a `mask` are fitted too (experimental).
-Only `K`, `X`, `mask`, `iterations` and `g_tol` can be given with it.
+Only `K`, `X`, `mask`, `iterations` and, for complete data, `g_tol` can be given with it. A
+`GaussianREMLFit` holds `β`, `Λ` and `σ_eps` but no standard errors; the REML fit of
+[`fit_gaussian_pervar_gllvm`](@ref) has them.
 """
 function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
         mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,

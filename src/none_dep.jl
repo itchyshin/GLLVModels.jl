@@ -47,6 +47,9 @@ function fit_dep_gllvm(Y::AbstractMatrix; family = Normal(),
                       has_phy_unique::Bool = false,
                       Σ_phy = nothing,
                       kwargs...)
+    get(kwargs, :reml, false) === false || throw(ArgumentError(
+        "fit_dep_gllvm(Y): reml = true needs repeated units; " *
+        "call fit_dep_gllvm(Y, unit; reml = true)."))
     p = size(Y, 1)
     family isa Normal || throw(ArgumentError(
         "fit_dep_gllvm: this slice is a Gaussian wrapper only; got " *

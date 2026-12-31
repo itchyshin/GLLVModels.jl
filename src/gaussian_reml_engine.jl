@@ -556,8 +556,9 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
         # Further starts; the better answer is kept. A variance at zero is where a better maximum
         # most often hides, so an edge gets one with larger variances and smaller residuals.
         starts = v.status === :edge ? [_reml_larger_start(_reml_start(Ms), Ms)] : Vector{Float64}[]
+        most = algorithm === :lbfgs ? iterations : max_steps
         early = map(1:spread) do j
-            w, more = first_(_reml_spread_start(j, Ms), _REML_SCREEN)
+            w, more = first_(_reml_spread_start(j, Ms), min(_REML_SCREEN, most))
             steps += more
             w === nothing ? (Inf, Float64[]) : (w.pt.f, w.pt.θ)
         end

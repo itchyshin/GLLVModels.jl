@@ -205,7 +205,32 @@ end
         @test all(isfinite, diag(f.se_Σ_W))
         @test occursin("BOUNDARY", sprint(show, f))
         g = _rm_fit(:dep, Y, u)
-        @test g.boundary == ["Σ_B (rank 0 of 3)"]
+        @test g.boundary == ["Σ_B (rank 0 of 3)"; ["Σ_B[$t,$t]" for t in 1:3]]
+        Z = copy(Y)
+        Z[[1, 3], :] .+= 2 .* randn(rng, 2, L)[:, u]        # only trait 2 has no unit variance
+        @test "Σ_B[2,2]" in _rm_fit(:dep, Z, u).boundary
+        @test _rm_fit(:indep, Z, u).boundary == ["ψ²_B[2]"]
+        @test summary(g) == sprint(show, g)
+        # within units, trait 2 varies only with the shared factor
+        rng2 = StableRNG(31)
+        v = repeat(1:30; inner = 4)
+        T = randn(rng2, 4, 30)[:, v] .+ [0.8, 1.0, 0.7, 0.6] * randn(rng2, 1, 120) .+
+            [0.5, 0, 0.5, 0.5] .* randn(rng2, 4, 120)
+        @test _rm_fit(:twolevel, T, v).boundary == ["ψ²_W[2]"]
+        h = _rm_fit(:pervar, Y, u; fixed_residual_sd = 0.99)
+        @test h.boundary[(end - 2):end] == ["ψ²_B[$t], beyond fixed_residual_sd²" for t in 1:3]
+        @test h.ψ²_B ≈ fill(0.99^2, 3) rtol = 1e-6
+    end
+
+    @testset "the better of several maxima" begin
+        for (seed, best) in ((9, -111.93107), (11, -125.74066))         # one start: 0.5 and 1.4 lower
+            rng = StableRNG(seed)
+            u = repeat(1:10; inner = 2)
+            Y = (randn(rng, 5, 2) * randn(rng, 2, 10) .+ 0.6 .* randn(rng, 5, 10))[:, u] .+
+                0.5 .* randn(rng, 5, 20)
+            f = _rm_quiet(() -> fit_twolevel_gaussian(Y, u; K_B = 2, K_W = 1, reml = true))
+            @test f.reml_loglik >= best - 1e-4
+        end
     end
 
     @testset "summaries" begin
@@ -214,6 +239,8 @@ end
         @test loglikelihood(f) == f.reml_loglik
         @test dof(f) == 4 + 4 + 4 + 4 + 4
         @test nobs(f) == length(Y)
+        @test f.n_units == 40
+        @test _rm_fit(:indep, [Y fill(missing, 4)], [u; 99]).n_units == 40
         ci = confint(f; level = 0.9)
         @test size(ci) == (4, 2)
         @test (ci[:, 1] .+ ci[:, 2]) ./ 2 ≈ coef(f)
@@ -228,6 +255,8 @@ end
         @test_throws ArgumentError extract_Sigma(f; part = :none)
         @test all(diag(correlation_B(f)) .≈ 1)
         @test all(diag(correlation_W(f)) .≈ 1)
+        @test correlation_B(f)[1, 2] ≈ f.Σ_B[1, 2] / sqrt(f.Σ_B[1, 1] * f.Σ_B[2, 2])
+        @test correlation_W(f)[1, 2] ≈ f.Σ_W[1, 2] / sqrt(f.Σ_W[1, 1] * f.Σ_W[2, 2])
         @test f.Λ_B[1, 1] > 0
         d = _rm_fit(:dep, Y, u)
         @test size(d.Λ_B) == (4, 0)
@@ -262,6 +291,13 @@ end
         Ym = [mask[c] ? Y[c] : missing for c in CartesianIndices(Y)]
         @test -g.reml_loglik ≈ _rm_dense(g.Λ * g.Λ' + g.σ_eps^2 * I, zeros(p, p), Ym, 1:n)[1] rtol = 1e-9
         @test_throws "needs a mean design" fit_gaussian_gllvm(Y; K = 1, reml = true)
+        # no residual variance: no maximum
+        Z = convert(Matrix{Union{Missing, Float64}}, [1, 0.8, 0.5, 0.3] * randn(StableRNG(2), 1, n))
+        Z[2, 3] = missing
+        @test !_rm_quiet(() -> fit_gaussian_gllvm(Z; K = 1, X, reml = true)).converged
+        @test_throws "p × n × q array" fit_gaussian_gllvm(Y; K = 1, X = randn(n), reml = true)
+        @test_throws "g_tol is not used" fit_gaussian_gllvm(Y; K = 1, X, mask, g_tol = 1e-3, reml = true)
+        @test_throws "needs repeated units" fit_dep_gllvm(Y; reml = true)
         for bad in ((; K_W = 1), (; has_diag = true), (; offset = zeros(p, n)), (; aghq = true),
                 (; X_lv = randn(n, 1)), (; lambda_constraint = fill(NaN, p, 1)))
             @test_throws ArgumentError fit_gaussian_gllvm(Y; K = 1, X, reml = true, bad...)
@@ -302,12 +338,21 @@ end
         for X in (ones(size(Y, 2)), [x 2x], [x; 1.0], fill(NaN, size(Y, 2)))
             @test_throws ArgumentError fit_indep_gllvm(Y, u; X, reml = true)
         end
+        # `iterations` limits every start
+        for algorithm in (:ai_reml, :lbfgs)
+            f = _rm_fit(:twolevel, Y, u; iterations = 1, algorithm)
+            @test f.status === :failed
+            @test f.iterations <= 10
+            @test all(isnan, f.se_Σ_B)
+        end
         # functions that go on to use a maximum likelihood fit say so
         for call in (() -> fit_gllvm(Y; K = 1, reml = true),
                      () -> fit_gllvm(Y; K = 1, pervar = true, reml = true),
                      () -> select_lv(Y; Kmax = 1, reml = true),
                      () -> cv_gllvm(Y; K = 1, reml = true),
                      () -> ridge_path(Y; K = 1, reml = true),
+                     () -> fit_animal_dep_gllvm(Y, Matrix(1.0I, 4, 4); reml = true),
+                     () -> fit_animal_latent_gllvm(Y, Matrix(1.0I, 4, 4), 1; reml = true),
                      () -> fit_lognormal_gllvm(exp.(Y); K = 1, reml = true))
             @test_throws "reml = true is not available here" call()
         end
