@@ -108,6 +108,13 @@ generator (scripts not in the repository):
   variances.
 - 3,000 designs with covariates at offsets of 100 to 1.7e9 (1,243 with a loss): no loss missed, 86 valid models refused.
   Most have nearly collinear weights that cannot be centred. The names were short or too long in 64.
+- Full suite on Totoro, Julia 1.10.12 and 1.13.1, 8 parts each. It ran before two late changes: a tie-break in the column
+  order of the lost-variance check, and the new test reference. The changed files were rerun on both versions (above).
+  Julia 1.10: all 8 parts pass. Julia 1.13: 5 of 8 pass, 6 checks fail. Five also fail on `main` at `a5dfb3a09a`
+  (`test/auto/test_spdekappa_1215.jl` lines 45, 47, 50 and 51, and `test/test_bridge_gaussian_offset.jl:73`). The sixth is
+  the faulty test reference described above, now replaced.
+- With `main` at `25984e641c`, which includes the parity work of #2299: eight test files (both sides' REML tests and the
+  grouped Gamma test) pass on the Mac, 1,214 checks. The full suite was not run on that combination.
 
 ## 6. Time and memory
 
