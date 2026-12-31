@@ -291,6 +291,7 @@ function _reml_factor_H(M::SparseMatrixCSC{Float64, Int}, d::Vector{Float64},
 end
 
 # Σ_j M[i, j]² for each row: the variance the random terms give that cell.
+_reml_row_ss(M::Matrix) = vec(sum(abs2, M; dims = 2))
 function _reml_row_ss(M::SparseMatrixCSC)
     out = zeros(size(M, 1))
     for (i, v) in zip(rowvals(M), nonzeros(M))
@@ -466,6 +467,11 @@ function _reml_value_grad!(G::AbstractVector, θ::AbstractVector, M::_REMLModel;
         fill!(G, NaN)
         return Inf
     end
+    return _reml_grad!(G, st, M, dS)
+end
+
+# The gradient at an evaluated point.
+function _reml_grad!(G::AbstractVector, st, M::_REMLModel, dS)
     N = length(M.y)
     d, α, c, Mm = st.d, st.α, st.c, st.Mm
     Xw = (st.E ./ sqrt.(d)) / st.R                          # P = V⁻¹ − Xw Xwᵀ
