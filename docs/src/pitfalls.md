@@ -125,10 +125,13 @@ to ±∞ (complete separation). `fit_binomial_gllvm` clamps the linear predictor
 for numerical safety, but a non-convergence flag or an extreme intercept is a
 sign to inspect that response.
 
-The Binomial Laplace path bounds `μ` to `[1e-12, 1 − 1e-12]` and `η` to `±30`. Beyond
-`|η| = 30` the objective is flat, and each saturated misfit cell contributes at
-least `log(1e-12) ≈ −27.6` to the log-likelihood instead of its true, more negative
-value. A fit that sits on these bounds therefore reports an optimistic
+The Binomial Laplace path bounds `η` to `±30`, and beyond that the objective is
+flat. With the logit link, the shared Laplace core puts no further bound on `μ`
+inside that range. Some routes that have their own likelihood code (for example
+the covariate, constrained-ordination, mixed-family and phylogenetic fits) still
+bound `μ` to `[1e-12, 1 − 1e-12]`; there each saturated misfit cell contributes
+at least `log(1e-12) ≈ −27.6` to the log-likelihood instead of its true, more
+negative value. A fit that sits on these bounds reports an optimistic
 log-likelihood; check `fit.saturation` and `converged`.
 
 ### Quasi-separation: the two engines flag it differently
