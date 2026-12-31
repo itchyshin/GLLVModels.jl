@@ -43,22 +43,32 @@ The faults were in the end check, and these are fixed:
 
 On one Mac, Julia 1.13.5, one thread, unless a line says otherwise.
 
-- Engine test: 279 of 279, with and without bounds checks.
+- Engine test: 285 of 285. The same on Totoro with Julia 1.10 and 1.13, on the final source.
 - Score, AI, T and the observed curvature match a dense calculation that shares no code with the package.
-- `bench/gaussian_reml_engine/compare.jl`, 500 designs from seed 15001. The plan asks for at least 99% without L-BFGS:
-  2 used it, and both ended `:failed`. Every converged answer is a local maximum.
-- The same run misses a rule that is not in the plan but was set for this bench: at most 15 of 500 may end below the likelihood that
-  L-BFGS reaches. 17 did, and 14 ended above it. These are different local maxima.
-- Time in that run, compilation included: 12.9 s for AI-REML and 50.7 s for L-BFGS.
+- `bench/gaussian_reml_engine/compare.jl`, two runs of 500 designs on the final source. The plan asks for at least 99% without
+  L-BFGS. Every converged answer is a local maximum.
 
-Not finished when this was written:
+| First seed | Used L-BFGS | Below L-BFGS | Above L-BFGS | Seconds, AI-REML | Seconds, L-BFGS |
+|:--|--:|--:|--:|--:|--:|
+| 15001 | 2 | 17 | 14 | 12.9 | 50.7 |
+| 17001 | 2 | 18 | 12 | 14.3 | 28.3 |
 
-- the deliberate faults, one at a time, with a run without a fault as the control (an earlier round had no valid control, so
-  it is not counted);
-- the neighbouring REML tests and a second set of 500 designs on the final source;
-- the final engine source and tests on Totoro, Julia 1.10 and 1.13;
-- the full suite on Totoro, both versions. It runs `3892a6a91b` merged with `main` at `e9435a713e`, before the
-  last engine fixes.
+- Both runs miss a rule that is not in the plan but was set for this bench: at most 15 of 500 may end below the likelihood that
+  L-BFGS reaches. These are different local maxima. The times include compilation.
+- 28 deliberate faults, one at a time, with a run without a fault as the control (it passes). 27 make the test fail, a wrong T
+  included. Two of the 27 were missed at first, so two tests were added (data in units of 1e-10, and traits up to 1000 times apart).
+  The one still missed is the rule for which loadings a zero row may use. Without it, 720 fits did not change, because
+  the slope check for dependent rows covers the same case.
+- Neighbouring REML tests with bounds checks on: `test_gaussian_reml_general.jl` 691 (also on Totoro, both versions),
+  `test_aireml_2172.jl` 258, `test_reml.jl` 40, `test_reml_default_search.jl` 12, `test_reml_grad_2172.jl` 74,
+  `test_reml_small_residual_2172.jl` 98 and `test_w64_reml_contrasts.jl` 28. All pass.
+- Merged with `main` at `06fe8e455e` (Mac): the engine test (285) and `test_gaussian_reml_general.jl` (691) pass.
+- Full suite on Totoro: no failure from this branch. It ran commit `3892a6a91b` merged with `main` at `e9435a713e`, in eight parts on
+  each Julia version, so it holds the engine and its test before their last fixes. The final versions were rerun alone (above). Failures:
+  - Both versions: `test_news_fragments.jl:14`. `news/aireml-contrast-closed-form-2172.md` has no final newline on `main`. The fix is
+    commit `d648f8a175` on `claude/bug-batch-gl-20261230`.
+  - Julia 1.13 only: `test_spdekappa_1215.jl` lines 45, 47, 50 and 51, and `test_bridge_gaussian_offset.jl:73`. These fail on
+    `main` too.
 
 ## 6. Limits
 
