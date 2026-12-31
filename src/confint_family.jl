@@ -3294,7 +3294,7 @@ function _family_ci(fit::ZIBFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_zib_gllvm(Yb; K = K, N = Ntr, offset = offset) catch e; _ci_swallowed(e); return nothing end
+        fb = try fit_zib_gllvm(Yb; K = K, N = Ntr, offset = offset, _warn_zero_columns = false) catch e; _ci_swallowed(e); return nothing end
         return (θ = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc)), converged = fb.converged,
                 loglik = fb.loglik)
     end

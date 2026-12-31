@@ -2803,12 +2803,16 @@ SVD loadings.
 `:fisher`); the mode search does not depend on it. For this family no observed
 count-part weight is implemented yet, so both selectors give the identical
 Fisher-weight objective, which differs from TMB's.
+
+A species with no non-zero count has no finite intercept estimate: the fit keeps its
+numbers, warns, and is reported `converged = false` (#2348).
 """
 function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_zero_columns::Bool = true)
     Y = _ordinary_response(Y; caller = "fit_zib_gllvm")
     _refuse_mask_route("fit_zib_gllvm", mask)
     p, n = size(Y)
@@ -2817,6 +2821,7 @@ function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N:
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zib_gllvm: hessian must be :observed or :fisher; got :$hessian"))
     _check_twopart_counts("fit_zib_gllvm", Y, "integer counts 0..N")
+    _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zib_gllvm")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zib_warmstart(Y, N, K; offset = offset)
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0))
@@ -2838,7 +2843,9 @@ function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N:
     θ̂ = Optim.minimizer(res)
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
-    return ZIBFit(βz, βc, Λc, Int(N), _fit_verdict(res)..., _stored_offset(offset))
+    ll, conv, iters = _fit_verdict(res)
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
+    return ZIBFit(βz, βc, Λc, Int(N), ll, conv, iters, _stored_offset(offset))
 end
 
 """
@@ -2894,11 +2901,15 @@ RCall Δ is out of scope (twin ZIP/ZINB cut; no live twin ZIB).
 `:fisher`); the mode search does not depend on it. As for the no-covariate
 fitter, no observed count-part weight is implemented yet, so both selectors
 give the identical Fisher-weight objective.
+
+A species with no non-zero count has no finite intercept estimate: the fit keeps its
+numbers, warns, and is reported `converged = false` (#2348).
 """
 function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, N::Integer, γ_fixed = nothing, hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_zero_columns::Bool = true)
     _refuse_mask_route("fit_zib_gllvm_cov", mask)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zib_gllvm_cov: hessian must be :observed or :fisher; got :$hessian"))
@@ -2911,6 +2922,7 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
     _check_twopart_counts("fit_zib_gllvm_cov", Y, "integer counts 0..N")
+    _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zib_gllvm_cov")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zib_warmstart(Y, N, K)
     # Search on a centred and scaled copy of the design (an exact reparametrisation of
@@ -2947,6 +2959,8 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     Λĉ = unpack_lambda(θ̂[(2p + 2q + 1):(2p + 2q + rr)], p, K)
     γẑ = collect(Float64, _expand_fixed_zero(γz_free, γ_fixed_mask))
     γĉ = collect(Float64, _expand_fixed_zero(γc_free, γ_fixed_mask))
+    ll, conv, iters = _fit_verdict(res)
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
     return ZIBCovFit(βẑ, γẑ, βĉ, γĉ, collect(Bool, γ_fixed_mask), Λĉ, Int(N),
-                     _fit_verdict(res)...)
+                     ll, conv, iters)
 end
