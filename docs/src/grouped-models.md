@@ -1,3 +1,23 @@
+## REML for Gaussian groupings
+
+Maximum likelihood takes no account of the means that were estimated, so its variances come out too
+small when there are few groups. `reml = true` corrects for this. It is experimental, and Gaussian only.
+
+```julia
+fit = fit_gllvm(Y; grouping=[GroupingTerm(:unit; rank=1, unique=true),
+                             GroupingTerm(:cluster; mode=:indep)],
+                unit=site, cluster=block, reml=true)
+fit.status                              # :interior, :boundary, :no_maximum or :failed
+extract_Sigma(fit; level=:unit).Sigma   # covariance between traits
+fit.se_Σ[1]                             # its standard errors
+confint(fit)                            # means
+```
+
+Here `Y` may have `missing` cells. At `:boundary`, some variances are zero and `fit.boundary` names
+them; the other estimates are usable. The result is a [`GaussianREMLTermsFit`](@ref), and the intervals and
+profiles described on this page for maximum likelihood fits do not accept it. Compare the
+likelihoods, `aic` or `bic` of two REML fits only if they have the same means and the same observed cells.
+
 # Joint named grouping models
 
 This development route fits shared random effects jointly for Gaussian,

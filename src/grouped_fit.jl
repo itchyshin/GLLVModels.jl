@@ -443,12 +443,19 @@ Grouping labels supply incidence only; each random covariance requires a
 with central finite-difference derivatives because CHOLMOD does not accept
 forward-mode dual numbers. Use `fit_gllvm` or the grouping formula route for
 public fitting and `grouped_gaussian_intervals` for marginal interval diagnostics.
+With `reml = true` the result is a `GaussianREMLTermsFit`; see `fit_gllvm`.
 This development implementation does not establish R parity or recovery.
 """
 function fit_grouped_gaussian(Y::AbstractMatrix{<:Real}; mask = nothing, terms,
         unit=nothing, unit_obs=nothing, cluster=nothing, cluster2=nothing,
         X=nothing, coefficient_names=nothing, start=nothing,
-        g_tol::Real=1e-5, iterations::Integer=100)
+        g_tol::Real=1e-5, iterations::Union{Nothing,Integer}=nothing,
+        reml::Bool=false, algorithm=nothing)
+    search = _reml_controls("fit_grouped_gaussian", reml, algorithm,
+        (; start=(start, nothing), g_tol=(g_tol, 1e-5)))
+    reml && return _fit_grouped_reml("fit_grouped_gaussian", Y; terms, unit, unit_obs, cluster,
+        cluster2, X, coefficient_names, mask, algorithm=search, iterations)
+    iterations = something(iterations, 100)
     _refuse_mask_route("fit_grouped_gaussian", mask)
     _refuse_na_response("fit_grouped_gaussian", Y; nan = true)
     p, n = size(Y)
@@ -505,6 +512,19 @@ function fit_grouped_gaussian(Y::AbstractMatrix{<:Real}; mask = nothing, terms,
         termvec, estimate, valid ? -value : -Inf, converged, gradient_norm,
         min_eigenvalue, pd_hessian, Optim.iterations(result), reason, D, names,
         _grouped_parameter_labels(names, p, termvec), (p, n), copy(data), copy.(incidences))
+end
+
+# REML leaves missing cells out; maximum likelihood refuses them.
+function fit_grouped_gaussian(Y::AbstractMatrix{<:Union{Missing,Real}}; reml::Bool=false,
+        algorithm=nothing, start=nothing, g_tol::Real=1e-5, kwargs...)
+    if reml
+        search = _reml_controls("fit_grouped_gaussian", reml, algorithm,
+            (; start=(start, nothing), g_tol=(g_tol, 1e-5)))
+        return _fit_grouped_reml("fit_grouped_gaussian", Y; algorithm=search, kwargs...)
+    end
+    _refuse_mask_route("fit_grouped_gaussian", nothing, Y)
+    return fit_grouped_gaussian(convert(Matrix{nonmissingtype(eltype(Y))}, Y);
+        reml, algorithm, start, g_tol, kwargs...)
 end
 
 function _grouped_primary_targets(fit::GroupedGaussianFit)

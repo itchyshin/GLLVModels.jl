@@ -192,7 +192,7 @@ for _f in (:fit_row_random_gllvm, :fit_rrr_gllvm, :fit_constrained_gllvm, :fit_q
            :fit_studentt_gllvm, :fit_beta_hurdle_gllvm, :fit_delta_lognormal_gllvm,
            :fit_hurdle_poisson_gllvm, :fit_hurdle_nb_gllvm, :fit_delta_gamma_gllvm,
            :fit_zip_gllvm, :fit_zip_gllvm_cov, :fit_zinb_gllvm, :fit_zinb_gllvm_cov,
-           :fit_zib_gllvm, :fit_zib_gllvm_cov, :fit_grouped_gaussian, :fit_grouped_nongaussian,
+           :fit_zib_gllvm, :fit_zib_gllvm_cov, :fit_grouped_nongaussian,
            :fit_lognormal_gllvm)
     @eval function $_f(Y::AbstractMatrix{<:Union{Missing, Real}}; kwargs...)
         _refuse_mask_route($(string(_f)), nothing, Y)
@@ -659,7 +659,11 @@ random effects. Supply `unit`, `unit_obs`, `cluster`, and/or `cluster2` labels
 for selected terms; labels alone never add a random effect. Do not also supply
 `K`, `num_lv`, `row_eff`, `disp_group`, or `pervar`. Each term owns its covariance
 and rank. Gaussian models have one shared residual variance and return
-`GroupedGaussianFit`. Poisson-log, Binomial-logit, Beta-logit and NB2-log return
+`GroupedGaussianFit`. With `reml = true` (experimental) a Gaussian model with groupings is fitted by
+restricted maximum likelihood and returns a [`GaussianREMLTermsFit`](@ref); `algorithm` is then
+`:ai_reml` (the default) or `:lbfgs`, missing responses and a `mask` are allowed, and `start` and `g_tol`
+are not available. REML refuses a model in which a variance cannot be estimated, for example a
+grouping with one group or with one column in every group. Poisson-log, Binomial-logit, Beta-logit and NB2-log return
 `GroupedNonGaussianFit` from one joint Laplace objective. Beta and NB2 estimate
 trait-specific dispersion by default; use `dispersion=:shared` for a shared
 value. Binomial requires a response-shaped trials matrix `N`. These development
@@ -714,7 +718,9 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    phylo=nothing, phylo_rank=nothing, phylo_mode=nothing,
                    species_id=nothing, Kmax=nothing, weights=nothing,
                    priors=nothing, response_names=nothing, kwargs...)
-    _refuse_reml_route("fit_gllvm", kwargs)
+    # Gaussian grouping terms are the one route here with REML.
+    grouping !== nothing && phylo === nothing && family isa Normal ||
+        _refuse_reml_route("fit_gllvm", kwargs)
     Y = _ordinary_response(Y; caller = "fit_gllvm")
     _check_nonempty_Y(Y, "fit_gllvm")
     family isa Normal && (Y = _narrow_loose_response(Y, "fit_gllvm"; allow_missing = true))

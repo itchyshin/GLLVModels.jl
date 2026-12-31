@@ -268,6 +268,7 @@ include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussian
 include("temporal_methods.jl")           # extract_temporal and the temporal helper routes
 include("formula.jl")                    # @formula front-end (v1: fixed effects → engine)
 include("column_coef.jl")                # column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef
+include("gaussian_reml_terms.jl")        # reml = true for groupings, per-trait slopes and column coefficients
 include("gllvm_tmb_wide.jl")             # gllvm_tmb_wide (not exported): Gaussian default of R's gllvmTMB_wide
 include("bridge.jl")                      # R→Julia bridge_fit (JuliaCall flat contract); LAST
 include("bridge_precision_multivariate.jl") # explicit multivariate precision bridge candidate
@@ -319,6 +320,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        GroupedNonGaussianFit, grouped_nongaussian_intervals,
        fit_gaussian_structured,
        gaussian_reml_loglik, fit_gaussian_reml, GaussianREMLFit, GaussianREMLModelFit,
+       GaussianREMLTermsFit,
        fit_gaussian_random_slope, GaussianRandomSlopeFit, gaussian_grouped_intercept_loglik,
        fit_per_trait_random_slope_gaussian, PerTraitRandomSlopeFit,
        fit_twolevel_gaussian, TwoLevelFit, twolevel_marginal_loglik,

@@ -12,6 +12,9 @@
 #   :indep          diag(ψ²_B) by unit                               one σ
 #   :twolevel       Λ_B and diag(ψ²_B) by unit       Λ_W by column   one σ per trait
 
+# REML results that hold means, variances and a status; the readers below serve them all.
+abstract type _GaussianREMLVarianceFit end
+
 """
     GaussianREMLModelFit
 
@@ -57,7 +60,7 @@ that L-BFGS had to finish an AI-REML search. `iterations` counts the steps
 from every start. The argument `iterations` of the fitters limits each start, and an AI-REML
 start stops after 100 steps at most.
 """
-struct GaussianREMLModelFit
+struct GaussianREMLModelFit <: _GaussianREMLVarianceFit
     model::Symbol
     β::Vector{Float64}
     coefnames::Vector{String}
@@ -214,15 +217,35 @@ function _reml_components(caller::AbstractString, Y::Matrix{Float64}, seen::BitM
         φ² = (per_trait ? σ² : fill(σ²[1], p)) .+ known)
 end
 
+# How many columns of the loadings L are linearly dependent on the others.
+function _reml_rank_lost(L::Matrix{Float64})
+    S = svdvals(L)
+    return count(<=(1e-9 * max(maximum(S), floatmin())), S)
+end
+
+# The warning for a fit that is not an interior maximum.
+function _reml_report(caller::AbstractString, status::Symbol, boundary::Vector{String})
+    if status === :boundary
+        @warn "$caller: the REML estimate has a variance at zero: $(join(boundary, ", ")). The " *
+            "fit is reported with status = :boundary and converged = false. Its estimates are " *
+            "usable; the standard errors hold these variances at zero."
+    elseif status !== :interior
+        @warn "$caller: " * (status === :no_maximum ?
+            "the restricted likelihood rises without limit, or up to a residual variance too " *
+            "small to compute." : "the REML search did not find a maximum.") *
+            " Do not use the estimates."
+    end
+    return nothing
+end
+
 # The variances at zero, by name.
 function _reml_boundary(c, model::Symbol)
     c.a.status === :edge || return String[]
     v = c.a.inner.v
     out = String[]
-    short(L) = (S = svdvals(L); count(<=(1e-9 * max(maximum(S), floatmin())), S))
     for (L, name) in ((c.Λ_B, model === :dep ? "Σ_B" : "Λ_B"), (c.Λ_W, "Λ_W"))
         size(L, 2) > 0 || continue
-        lost = short(L)
+        lost = _reml_rank_lost(L)
         lost > 0 && push!(out, "$name (rank $(size(L, 2) - lost) of $(size(L, 2)))")
         (lost == 0 || model === :dep) && for t in findall(iszero, eachrow(L))
             push!(out, "$name[$t,$(model === :dep ? t : ":")]")
@@ -256,16 +279,7 @@ function _reml_model_fit(caller::AbstractString, model::Symbol, c, n_units::Int)
         V = c.A * _reml_se(a, M).cov_β * c.A'
     end
     boundary = _reml_boundary(c, model)
-    if status === :boundary
-        @warn "$caller: the REML estimate has a variance at zero: $(join(boundary, ", ")). The " *
-            "fit is reported with status = :boundary and converged = false. Its estimates are " *
-            "usable; the standard errors hold these variances at zero."
-    elseif status !== :interior
-        @warn "$caller: " * (status === :no_maximum ?
-            "the restricted likelihood rises without limit, or up to a residual variance too " *
-            "small to compute." : "the REML search did not find a maximum.") *
-            " Do not use the estimates."
-    end
+    _reml_report(caller, status, boundary)
     return GaussianREMLModelFit(model, c.β, c.names, Matrix(Symmetric((V .+ V') ./ 2)),
         c.Λ_B, pervar ? c.φ² : c.ψ²_B, Matrix(Symmetric(Σ_B)), se_B,
         c.Λ_W, pervar ? zeros(p) : c.φ², Matrix(Symmetric(Σ_W)), se_W,
@@ -374,21 +388,23 @@ function Base.show(io::IO, f::GaussianREMLModelFit)
     size(f.Λ_B, 2) > 0 && print(io, ", K_B=", size(f.Λ_B, 2))
     size(f.Λ_W, 2) > 0 && print(io, ", K_W=", size(f.Λ_W, 2))
     print(io, ", n_units=", f.n_units, ", reml_loglik=", round(f.reml_loglik; sigdigits = 7),
-        f.status === :interior ? "" : f.status === :boundary ?
-        ", BOUNDARY: $(join(f.boundary, ", "))" : ", NOT CONVERGED", ")")
+        _reml_show_status(f), ")")
 end
+
+_reml_show_status(f::_GaussianREMLVarianceFit) = f.status === :interior ? "" :
+    f.status === :boundary ? ", BOUNDARY: $(join(f.boundary, ", "))" : ", NOT CONVERGED"
 
 Base.summary(f::GaussianREMLModelFit) = sprint(show, f)
 
-StatsAPI.coef(f::GaussianREMLModelFit) = copy(f.β)
-StatsAPI.vcov(f::GaussianREMLModelFit) = copy(f.vcov_β)
-StatsAPI.stderror(f::GaussianREMLModelFit) = sqrt.(diag(f.vcov_β))
-StatsAPI.coefnames(f::GaussianREMLModelFit) = copy(f.coefnames)
-StatsAPI.loglikelihood(f::GaussianREMLModelFit) = f.reml_loglik
-StatsAPI.dof(f::GaussianREMLModelFit) = f.npar
-StatsAPI.nobs(f::GaussianREMLModelFit) = f.nobs
+StatsAPI.coef(f::_GaussianREMLVarianceFit) = copy(f.β)
+StatsAPI.vcov(f::_GaussianREMLVarianceFit) = copy(f.vcov_β)
+StatsAPI.stderror(f::_GaussianREMLVarianceFit) = sqrt.(diag(f.vcov_β))
+StatsAPI.coefnames(f::_GaussianREMLVarianceFit) = copy(f.coefnames)
+StatsAPI.loglikelihood(f::_GaussianREMLVarianceFit) = f.reml_loglik
+StatsAPI.dof(f::_GaussianREMLVarianceFit) = f.npar
+StatsAPI.nobs(f::_GaussianREMLVarianceFit) = f.nobs
 
-function StatsAPI.confint(f::GaussianREMLModelFit; level::Real = 0.95)
+function StatsAPI.confint(f::_GaussianREMLVarianceFit; level::Real = 0.95)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     z = quantile(Normal(), 0.5 + level / 2)
     se = StatsAPI.stderror(f)
@@ -398,12 +414,12 @@ end
 _reml_warn_ic() = @warn "aic and bic of a REML fit use the restricted likelihood. Compare them " *
     "only between REML fits with the same mean model and the same observed cells." maxlog = 1
 
-function StatsAPI.aic(f::GaussianREMLModelFit)
+function StatsAPI.aic(f::_GaussianREMLVarianceFit)
     _reml_warn_ic()
     return 2 * f.npar - 2 * f.reml_loglik
 end
 
-function StatsAPI.bic(f::GaussianREMLModelFit)
+function StatsAPI.bic(f::_GaussianREMLVarianceFit)
     _reml_warn_ic()
     return f.npar * log(f.nobs) - 2 * f.reml_loglik
 end
@@ -442,6 +458,6 @@ correlation_B(f::GaussianREMLModelFit) = _to_correlation(f.Σ_B)
 correlation_W(f::GaussianREMLModelFit) =
     _to_correlation(_reml_two_levels(f, "correlation_W").Σ_W)
 
-gllvm_anova(::GaussianREMLModelFit, rest...; kwargs...) = throw(ArgumentError(
+gllvm_anova(::_GaussianREMLVarianceFit, rest...; kwargs...) = throw(ArgumentError(
     "gllvm_anova (likelihood-ratio comparison) is not defined for REML fits; refit with " *
     "reml = false before comparing"))

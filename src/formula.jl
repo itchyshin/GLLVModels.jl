@@ -426,7 +426,8 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                sources = nothing, grouping=nothing,
                pervar::Bool = false,
                contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)
-    _refuse_reml_route("gllvm", kwargs)
+    grouping !== nothing && get(kwargs, :phylo, nothing) === nothing && family isa Normal ||
+        _refuse_reml_route("gllvm", kwargs)
     _refuse_offset_term(formula.rhs)
     haskey(kwargs, :numlv) && throw(ArgumentError(
         "gllvm: keyword `numlv` is not accepted; use `K` for the number of latent variables"))

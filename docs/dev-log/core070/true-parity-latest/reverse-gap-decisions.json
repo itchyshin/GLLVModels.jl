@@ -50,6 +50,7 @@
   "GaussianPerVarFit": {"decision": "KEPT_AS_JULIA_EXTRA", "basis": "not classed internal by tools/parity_ledger.py --ref 9539352f6; has a docstring, rendered in an @docs block on docs/src/api.md"},
   "GaussianREMLFit": {"decision": "KEPT_AS_JULIA_EXTRA", "basis": "not classed internal by tools/parity_ledger.py --ref 9539352f6; has a docstring, rendered in an @docs block on docs/src/api.md"},
   "GaussianREMLModelFit": {"decision": "KEPT_AS_JULIA_EXTRA", "basis": "not classed internal by tools/parity_ledger.py --ref 9539352f6; has a docstring, rendered in an @docs block on docs/src/api.md"},
+  "GaussianREMLTermsFit": {"decision": "KEPT_AS_JULIA_EXTRA", "basis": "not classed internal by tools/parity_ledger.py --ref 9539352f6; has a docstring, rendered in an @docs block on docs/src/api.md"},
   "GaussianRandomSlopeFit": {"decision": "KEPT_AS_JULIA_EXTRA", "basis": "not classed internal by tools/parity_ledger.py --ref 9539352f6; has a docstring, rendered in an @docs block on docs/src/api.md"},
   "GaussianSourcesFit": {"decision": "KEPT_AS_JULIA_EXTRA", "basis": "not classed internal by tools/parity_ledger.py --ref 9539352f6; has a docstring, rendered in an @docs block on docs/src/structured-dependence.md"},
   "GenGammaFit": {"decision": "KEPT_AS_JULIA_EXTRA", "basis": "not classed internal by tools/parity_ledger.py --ref 9539352f6; has a docstring, rendered in an @docs block on docs/src/api.md"},

@@ -381,8 +381,8 @@ end
 
 """
     fit_per_trait_random_slope_gaussian(Y, grouping, Z; X=nothing,
-        terms=nothing, trait_names=nothing, g_tol=1e-6, iterations=500)
-        -> PerTraitRandomSlopeFit
+        terms=nothing, trait_names=nothing, g_tol=1e-6, iterations=500,
+        reml=false, algorithm=nothing) -> PerTraitRandomSlopeFit
 
 Maximum likelihood for the per-trait diagonal Gaussian random-slope model.
 
@@ -412,13 +412,27 @@ exact Gaussian likelihood of the `G · p` blocks
 A design in which `σ_eps` cannot be separated from the random effects, such as a random
 intercept with one observation in every group, throws an `ArgumentError`. When the residual
 SD runs to zero on the data given, the fit reports `converged = false` with a warning.
+
+With `reml = true` (experimental) the SDs are estimated by restricted maximum likelihood, and the
+result is a [`GaussianREMLTermsFit`](@ref) with one term per column of `Z`. `algorithm` is then
+`:ai_reml` (the default) or `:lbfgs`. Missing responses are allowed there, and `g_tol` is not
+available. [`slope_sd_ci`](@ref) works on both results.
+
+The model depends on the origin of a slope covariate, because the intercept and the slope are
+independent: adding a constant to a column of `Z` gives another model. Centring the covariate is
+usually the sensible choice.
 """
 function fit_per_trait_random_slope_gaussian(Y::AbstractMatrix,
         grouping::AbstractVector, Z::AbstractMatrix;
         X::Union{Nothing, AbstractMatrix} = nothing,
         terms::Union{Nothing, AbstractVector{<:AbstractString}} = nothing,
         trait_names::Union{Nothing, AbstractVector{<:AbstractString}} = nothing,
-        g_tol::Real = 1e-6, iterations::Integer = 500)
+        g_tol::Real = 1e-6, iterations::Integer = 500, reml::Bool = false,
+        algorithm::Union{Nothing, Symbol} = nothing)
+    search = _reml_controls("fit_per_trait_random_slope_gaussian", reml, algorithm,
+        (; g_tol = (g_tol, 1e-6)))
+    reml && return _fit_per_trait_slope_reml(Y, grouping, Z; X, terms, trait_names,
+        algorithm = search, iterations)
     obj, codes, nlevels, tnames, trnames = _per_trait_rs_prepare(
         "fit_per_trait_random_slope_gaussian", Y, grouping, Z, X, terms, trait_names)
     iterations >= 1 || throw(ArgumentError(

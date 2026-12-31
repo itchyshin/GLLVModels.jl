@@ -728,6 +728,7 @@ TwoLevelFit
 UnitLatentUniqueGaussianFit
 GaussianREMLFit
 GaussianREMLModelFit
+GaussianREMLTermsFit
 GaussianRandomSlopeFit
 PerTraitRandomSlopeFit
 PoissonRandomSlopeFit

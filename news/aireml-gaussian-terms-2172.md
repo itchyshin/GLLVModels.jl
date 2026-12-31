@@ -1,0 +1,2 @@
+- **REML for Gaussian groupings, per-trait random slopes and column coefficients: `reml = true` (experimental, refs #2172).** It works in `fit_gllvm` and the formula form `gllvm` with Gaussian `grouping` terms, in `fit_per_trait_random_slope_gaussian` and in `fit_gaussian_column_coef`. Maximum likelihood stays the default.
+  The result is a new type, `GaussianREMLTermsFit`, with a covariance and its standard errors for each random term. `extract_Sigma`, `slope_sd_ci`, `column_coef`, `confint` and `vcov` read it. Missing responses are allowed.
