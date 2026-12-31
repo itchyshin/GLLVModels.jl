@@ -704,6 +704,17 @@ function _check_twopart_counts(fname::AbstractString, Y::AbstractMatrix,
     return nothing
 end
 
+# Post-fit calls on the count fits. The mode search converts a positive response with `Int(y)`
+# (`_tp_pieces`), so a positive value that is not a whole number stopped with an
+# `InexactError`; it now gets the fitters' `ArgumentError`. Zero, negative and NaN values are
+# not converted there and still return what they returned, so they do not trigger the check.
+# (The `residuals` methods convert every cell and check every cell themselves.)
+function _check_twopart_postfit_counts(fname::AbstractString, Y::AbstractMatrix,
+                                       support::AbstractString)
+    any(y -> y > 0 && !isinteger(y), Y) && _check_twopart_counts(fname, Y, support)
+    return nothing
+end
+
 # Log sdlog for the occurrence-anchored point of the `:shared` fitter: with the one shared
 # predictor held at `β` (the occurrence logits), the sdlog that maximises the lognormal part
 # is the root mean square of `log y - β - offset` over the positive cells (per species, or
