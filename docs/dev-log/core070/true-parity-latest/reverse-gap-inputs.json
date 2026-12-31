@@ -1,7 +1,7 @@
 {
  "schema": "true-parity-reverse-gap-inputs/v1",
  "note": "Inputs for reverse-gap.json. julia_exports is names(GLLVModels) at glvmodels_commit (module name dropped); r_names are the export() names and S3 generic names in gllvmTMB's NAMESPACE at P1, read with git show and checked against the namespace contract's sha256.",
- "glvmodels_commit": "35e7127ac63a501a41b2a85981f2060aebb1c69e",
+ "glvmodels_commit": "a5dfb3a09a6182b77f86cfaf7f396ec5fd81f214",
  "reference_commit": "9539352f66f2db2cc26b1c393e67212a359b60c9",
  "r_namespace_sha256": "c1e91cd75bf29966932bcaec4a2b15234b23c7f60e1e39b3ce0917c6537f0f0c",
  "r_names": [
@@ -958,6 +958,10 @@
    "kind": "Function"
   },
   {
+   "name": "calibrated_confset",
+   "kind": "Function"
+  },
+  {
    "name": "check_auto_residual",
    "kind": "Function"
   },
@@ -1211,6 +1215,14 @@
   },
   {
    "name": "extract_Sigma",
+   "kind": "Function"
+  },
+  {
+   "name": "extract_Sigma_B",
+   "kind": "Function"
+  },
+  {
+   "name": "extract_Sigma_W",
    "kind": "Function"
   },
   {
