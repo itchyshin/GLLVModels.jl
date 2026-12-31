@@ -265,7 +265,7 @@ _re_S(θ, D) = _RGD.term_S(θ, D)
         D = first(x[2] for x in _RGD.fit_cases() if x[1] == "random slopes")
         a = _RGP._reml_ai(_rg_model(D))
         S = only(_re_S(a.theta, D))
-        for (cy, cw) in ((1e6, 1.0), (1e-6, 1.0), (1.0, 1e5), (1e3, 1e-4))
+        for (cy, cw) in ((1e6, 1.0), (1e-10, 1.0), (1.0, 1e5), (1e3, 1e-4))
             t = D.terms[1]
             U = Diagonal([1.0, cw])
             E = merge(D, (; y = cy .* D.y, X = D.X * U,
@@ -303,6 +303,23 @@ _re_S(θ, D) = _RGD.term_S(θ, D)
                         only(se.S)[2, 2] rtol = 1e-3
                 end
             end
+        end
+    end
+
+    @testset "traits in very different units: the same optimum" begin
+        # In raw units, or from a start built in them, seed 58 ends at a lower maximum.
+        for seed in (57, 58, 59)
+            rng = StableRNG(seed)
+            p = rand(rng, 2:4)
+            t, s = _RGD.layout(p, rand(rng, 15:40); reps = 2)
+            D = _RGD.design(zeros(length(t)), _RGD.indicators(t, p),
+                [_RGD.term("site", s, _RGD.traitW(t, p); K = rand(rng, 1:min(p, 2)))]; resid = t)
+            D = _RGD.redraw(D, _RGD.generic(rng, D), rng)
+            a = _RGP._reml_ai(_rg_model(D))
+            c = 10 .^ (3 .* (0:(p - 1)) ./ (p - 1))
+            b = _RGP._reml_ai(_rg_model(merge(D, (; y = D.y .* c[t]))))
+            @test b.converged && !b.fallback_used
+            @test b.value - sum(log, c[t]) + sum(log, c) ≈ a.value atol = 1e-6
         end
     end
 
