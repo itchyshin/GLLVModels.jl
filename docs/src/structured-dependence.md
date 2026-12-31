@@ -458,7 +458,7 @@ these data give no sign of that variation, not that it is absent in nature. `fit
 
 **Speed.** With complete data and one relatedness matrix (any number of sources may share it), a fit
 of 10 traits on 120 lines takes seconds. Several different matrices, or missing cells, use a slower
-route. Two different matrices at that size took longer than five minutes, and 5 traits on 60 lines took 10 to 30 seconds.
+route. Two different matrices at that size took longer than five minutes, and 5 traits on 60 lines took 10 to 40 seconds.
 
 **Comparing with R.** gllvmTMB adds `1e-8` to the diagonal of `K`, and GLLVModels does not. Expect
 very small differences, and add `1e-8I` to `K` yourself for a closer comparison.

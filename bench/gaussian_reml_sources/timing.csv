@@ -1,19 +1,11 @@
 case,p,levels,reps,method,seconds,loglik,status,fallback,load
 kernel_latent2,5,60,1,ml,14.0491,-450.981839,converged,,28.9
-kernel_latent2,5,60,1,ai_reml,0.0273,-456.329199,interior,false,28.9
-kernel_latent2,5,60,1,lbfgs,0.0322,-456.329199,interior,false,28.9
 kernel_dep,5,60,1,ml,32.2678,-443.997663,converged,,32.4
 kernel_dep,5,60,1,ai_reml,0.2646,-449.566957,boundary,false,32.4
 kernel_dep,5,60,1,lbfgs,0.4658,-449.566957,boundary,false,32.4
 kernel_indep,5,60,1,ml,8.0348,-500.062454,converged,,33.9
-kernel_indep,5,60,1,ai_reml,0.0109,-504.926193,interior,false,33.9
-kernel_indep,5,60,1,lbfgs,0.0176,-504.926193,interior,false,33.9
 latent2_unique,5,60,1,ml,42.5720,-444.243485,converged,,30.7
-latent2_unique,5,60,1,ai_reml,0.1873,-449.822523,boundary,false,30.7
-latent2_unique,5,60,1,lbfgs,0.4251,-449.822523,boundary,false,30.7
 two_kernels,5,60,1,ml,42.5188,-437.807810,converged,,30.5
-two_kernels,5,60,1,ai_reml,9.7484,-443.593483,boundary,false,29.8
-two_kernels,5,60,1,lbfgs,12.6803,-443.593483,boundary,false,28.6
 known_v_diagV,5,60,1,ml,0.3591,-387.950654,converged,,28.6
 known_v_diagV,5,60,1,ai_reml,0.0025,-394.174430,interior,false,28.6
 known_v_diagV,5,60,1,lbfgs,0.0029,-394.174430,interior,false,28.6
@@ -33,32 +25,18 @@ known_v_latent2_blockV,5,60,1,ml,26.5060,-325.572392,converged,,24.1
 known_v_latent2_blockV,5,60,1,ai_reml,0.5504,-332.921427,boundary,false,24.1
 known_v_latent2_blockV,5,60,1,lbfgs,1.4861,-332.921427,boundary,false,25.5
 kernel_latent2,5,60,3,ml,over 5 min,,,,
-kernel_latent2,5,60,3,ai_reml,0.0702,-1133.281779,interior,false,23.3
-kernel_latent2,5,60,3,lbfgs,0.0340,-1133.281779,interior,false,23.3
 kernel_dep,5,60,3,ml,over 5 min,,,,
 kernel_dep,5,60,3,ai_reml,0.4726,-1028.145325,interior,false,60.8
 kernel_dep,5,60,3,lbfgs,0.8233,-1028.145325,interior,false,60.8
 kernel_indep,5,60,3,ml,151.3829,-1037.616798,converged,,50.8
-kernel_indep,5,60,3,ai_reml,0.0505,-1044.247353,interior,false,50.8
-kernel_indep,5,60,3,lbfgs,0.0790,-1044.247353,interior,false,50.8
 latent2_unique,5,60,3,ml,over 5 min,,,,
-latent2_unique,5,60,3,ai_reml,0.3674,-1028.156221,interior,false,24.6
-latent2_unique,5,60,3,lbfgs,0.9030,-1028.156221,interior,false,24.6
 two_kernels,5,60,3,ml,over 5 min,,,,
-two_kernels,5,60,3,ai_reml,26.5046,-1028.927526,interior,false,26.2
-two_kernels,5,60,3,lbfgs,29.5668,-1028.927526,interior,false,28.1
 kernel_latent2,10,120,1,ml,over 5 min,,,,
-kernel_latent2,10,120,1,ai_reml,0.2513,-1673.256611,interior,false,37.4
-kernel_latent2,10,120,1,lbfgs,0.1445,-1673.256611,interior,false,37.4
 kernel_dep,10,120,1,ml,over 5 min,,,,
 kernel_dep,10,120,1,ai_reml,4.7598,-1646.327663,boundary,false,51.3
 kernel_dep,10,120,1,lbfgs,7.4004,-1646.327663,boundary,false,52.8
 kernel_indep,10,120,1,ml,over 5 min,,,,
-kernel_indep,10,120,1,ai_reml,0.0560,-1832.589522,interior,false,25.9
-kernel_indep,10,120,1,lbfgs,0.0801,-1832.589522,interior,false,25.9
 latent2_unique,10,120,1,ml,over 5 min,,,,
-latent2_unique,10,120,1,ai_reml,2.6397,-1660.385089,boundary,false,31.4
-latent2_unique,10,120,1,lbfgs,2.5577,-1660.385089,boundary,false,30.6
 two_kernels,10,120,1,ml,over 5 min,,,,
 two_kernels,10,120,1,ai_reml,over 5 min,,,,
 two_kernels,10,120,1,lbfgs,over 5 min,,,,
@@ -66,17 +44,39 @@ coevolution_d2,10,120,1,ml,0.0021,-1737.277687,converged,,34.1
 coevolution_d2,10,120,1,ai_reml,0.0019,-1753.392468,converged,,34.1
 coevolution_d2,10,120,1,lbfgs,0.0089,-1753.392468,converged,,34.1
 kernel_latent2,10,120,3,ml,over 5 min,,,,
-kernel_latent2,10,120,3,ai_reml,0.6197,-4617.835200,interior,false,26.6
-kernel_latent2,10,120,3,lbfgs,0.3802,-4617.835200,interior,false,26.6
 kernel_dep,10,120,3,ml,over 5 min,,,,
 kernel_dep,10,120,3,ai_reml,6.8286,-4258.069902,interior,false,33.1
 kernel_dep,10,120,3,lbfgs,9.2253,-4258.069902,interior,false,34.9
 kernel_indep,10,120,3,ml,over 5 min,,,,
-kernel_indep,10,120,3,ai_reml,0.1702,-4506.388645,interior,false,20.9
-kernel_indep,10,120,3,lbfgs,0.2770,-4506.388645,interior,false,20.9
 latent2_unique,10,120,3,ml,over 5 min,,,,
-latent2_unique,10,120,3,ai_reml,2.6251,-4269.716333,interior,false,26.4
-latent2_unique,10,120,3,lbfgs,4.4153,-4269.716333,interior,false,28.0
 two_kernels,10,120,3,ml,over 5 min,,,,
 two_kernels,10,120,3,ai_reml,over 5 min,,,,
 two_kernels,10,120,3,lbfgs,over 5 min,,,,
+kernel_latent2,5,60,1,ai_reml,0.1275,-456.329199,interior,false,32.8
+kernel_latent2,5,60,1,lbfgs,0.1495,-456.329199,interior,false,32.8
+kernel_indep,5,60,1,ai_reml,0.0692,-504.926193,interior,false,32.8
+kernel_indep,5,60,1,lbfgs,0.1100,-504.926193,interior,false,32.8
+latent2_unique,5,60,1,ai_reml,0.2957,-449.822523,boundary,false,32.8
+latent2_unique,5,60,1,lbfgs,0.5418,-449.822523,boundary,false,32.8
+two_kernels,5,60,1,ai_reml,12.1522,-443.593483,boundary,false,33.9
+two_kernels,5,60,1,lbfgs,17.1967,-443.593483,boundary,false,34.0
+kernel_latent2,5,60,3,ai_reml,0.3735,-1133.281779,interior,false,34.0
+kernel_latent2,5,60,3,lbfgs,0.3269,-1133.281779,interior,false,34.0
+kernel_indep,5,60,3,ai_reml,0.1576,-1044.247353,interior,false,34.5
+kernel_indep,5,60,3,lbfgs,0.2816,-1044.247353,interior,false,34.5
+latent2_unique,5,60,3,ai_reml,0.6440,-1028.156221,interior,false,34.5
+latent2_unique,5,60,3,lbfgs,1.1214,-1028.156221,interior,false,34.5
+two_kernels,5,60,3,ai_reml,37.2775,-1028.927526,interior,false,37.9
+two_kernels,5,60,3,lbfgs,39.9885,-1028.927526,interior,false,42.5
+kernel_latent2,10,120,1,ai_reml,0.9806,-1673.256611,interior,false,42.5
+kernel_latent2,10,120,1,lbfgs,0.7948,-1673.256611,interior,false,41.3
+kernel_indep,10,120,1,ai_reml,0.5828,-1832.589522,interior,false,41.3
+kernel_indep,10,120,1,lbfgs,0.7661,-1832.589522,interior,false,41.3
+latent2_unique,10,120,1,ai_reml,3.3055,-1660.385089,boundary,false,43.7
+latent2_unique,10,120,1,lbfgs,3.1332,-1660.385089,boundary,false,43.5
+kernel_latent2,10,120,3,ai_reml,2.6234,-4617.835200,interior,false,43.1
+kernel_latent2,10,120,3,lbfgs,2.1453,-4617.835200,interior,false,43.2
+kernel_indep,10,120,3,ai_reml,1.1269,-4506.388645,interior,false,43.2
+kernel_indep,10,120,3,lbfgs,1.9604,-4506.388645,interior,false,43.1
+latent2_unique,10,120,3,ai_reml,4.6128,-4269.716333,interior,false,44.2
+latent2_unique,10,120,3,lbfgs,6.3814,-4269.716333,interior,false,45.3

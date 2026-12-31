@@ -1,5 +1,5 @@
 Julia 1.13.5, GLLVModels 0.3.0, 1 thread, apple-m1; other jobs were running.
-1-minute load average during the timed fits: 21 to 61 (per row in timing.csv), so read
+1-minute load average during the timed fits: 24 to 61 (per row in timing.csv), so read
 the times as rough and "over 5 min" as under that load.
 
 Seconds after warm-up (the faster of two runs under 10 s). diff = AI-REML minus L-BFGS log-likelihood,
@@ -11,26 +11,26 @@ kernel_dep                 5     60    1 | 32.268       0.265        0.466      
 kernel_dep                 5     60    3 | over 5 min   0.473        0.823        | +0.0e+00   - / interior / interior
 kernel_dep                10    120    1 | over 5 min   4.760        7.400        | +0.0e+00   - / boundary / boundary
 kernel_dep                10    120    3 | over 5 min   6.829        9.225        | +0.0e+00   - / interior / interior
-kernel_indep               5     60    1 | 8.035        0.011        0.018        | +0.0e+00   converged / interior / interior
-kernel_indep               5     60    3 | 151.383      0.051        0.079        | +0.0e+00   converged / interior / interior
-kernel_indep              10    120    1 | over 5 min   0.056        0.080        | +0.0e+00   - / interior / interior
-kernel_indep              10    120    3 | over 5 min   0.170        0.277        | +0.0e+00   - / interior / interior
-kernel_latent2             5     60    1 | 14.049       0.027        0.032        | +0.0e+00   converged / interior / interior
-kernel_latent2             5     60    3 | over 5 min   0.070        0.034        | +0.0e+00   - / interior / interior
-kernel_latent2            10    120    1 | over 5 min   0.251        0.144        | +0.0e+00   - / interior / interior
-kernel_latent2            10    120    3 | over 5 min   0.620        0.380        | +0.0e+00   - / interior / interior
+kernel_indep               5     60    1 | 8.035        0.069        0.110        | +0.0e+00   converged / interior / interior
+kernel_indep               5     60    3 | 151.383      0.158        0.282        | +0.0e+00   converged / interior / interior
+kernel_indep              10    120    1 | over 5 min   0.583        0.766        | +0.0e+00   - / interior / interior
+kernel_indep              10    120    3 | over 5 min   1.127        1.960        | +0.0e+00   - / interior / interior
+kernel_latent2             5     60    1 | 14.049       0.128        0.149        | +0.0e+00   converged / interior / interior
+kernel_latent2             5     60    3 | over 5 min   0.373        0.327        | +0.0e+00   - / interior / interior
+kernel_latent2            10    120    1 | over 5 min   0.981        0.795        | +0.0e+00   - / interior / interior
+kernel_latent2            10    120    3 | over 5 min   2.623        2.145        | +0.0e+00   - / interior / interior
 known_v_blockV             5     60    1 | 0.353        0.003        0.003        | +0.0e+00   converged / interior / interior
 known_v_diagV              5     60    1 | 0.359        0.003        0.003        | +0.0e+00   converged / interior / interior
 known_v_latent1_blockV     5     60    1 | 9.061        0.358        0.671        | +0.0e+00   converged / interior / interior
 known_v_latent1_diagV      5     60    1 | 8.831        0.288        0.328        | +0.0e+00   converged / interior / interior
 known_v_latent2_blockV     5     60    1 | 26.506       0.550        1.486        | +0.0e+00   converged / boundary / boundary
 known_v_latent2_diagV      5     60    1 | 18.943       0.242        0.481        | +0.0e+00   converged / interior / interior
-latent2_unique             5     60    1 | 42.572       0.187        0.425        | +0.0e+00   converged / boundary / boundary
-latent2_unique             5     60    3 | over 5 min   0.367        0.903        | +0.0e+00   - / interior / interior
-latent2_unique            10    120    1 | over 5 min   2.640        2.558        | +0.0e+00   - / boundary / boundary
-latent2_unique            10    120    3 | over 5 min   2.625        4.415        | +0.0e+00   - / interior / interior
-two_kernels                5     60    1 | 42.519       9.748        12.680       | +0.0e+00   converged / boundary / boundary
-two_kernels                5     60    3 | over 5 min   26.505       29.567       | +0.0e+00   - / interior / interior
+latent2_unique             5     60    1 | 42.572       0.296        0.542        | +0.0e+00   converged / boundary / boundary
+latent2_unique             5     60    3 | over 5 min   0.644        1.121        | +0.0e+00   - / interior / interior
+latent2_unique            10    120    1 | over 5 min   3.305        3.133        | +0.0e+00   - / boundary / boundary
+latent2_unique            10    120    3 | over 5 min   4.613        6.381        | +0.0e+00   - / interior / interior
+two_kernels                5     60    1 | 42.519       12.152       17.197       | +0.0e+00   converged / boundary / boundary
+two_kernels                5     60    3 | over 5 min   37.278       39.989       | +0.0e+00   - / interior / interior
 two_kernels               10    120    1 | over 5 min   over 5 min   over 5 min   | -          - / - / -
 two_kernels               10    120    3 | over 5 min   over 5 min   over 5 min   | -          - / - / -
 

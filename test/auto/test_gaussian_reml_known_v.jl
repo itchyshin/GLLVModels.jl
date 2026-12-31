@@ -363,6 +363,23 @@ _kv_data(r) = (y = Float64.(r.value), tr = Int.(r.trait), un = Int.(r.study),
         end
     end
 
+    @testset "latent model: variances at zero and several maxima" begin
+        sim(seed, U, unique) = _kv_sim(StableRNG(seed); T = 4, U, d = 1, unique, rho = 0.3, vlo = 0.1, vhi = 1.5)
+        for algorithm in _KV_ALGORITHMS
+            (; y, X, V, tr, un) = sim(1, 12, true)
+            f = _kv_latent(y, X, tr, un, V; d = 1, unique = true, algorithm)
+            @test f.status === :boundary && !f.converged && f.boundary == ["psi[1]"] && f.psi[1] == 0
+            (; y, X, V, tr, un) = sim(2, 8, false)
+            f = _kv_latent(y, X, tr, un, V; d = 2, unique = false, algorithm)
+            @test f.status === :boundary && "sigma2" in f.boundary && f.sigma2 === 0.0
+            # From one start the search stops 0.63 and 1.68 below these values, the best of 40 starts.
+            for (seed, U, best) in ((15, 8, -47.0952405), (211, 12, -70.7663184))
+                (; y, X, V, tr, un) = sim(seed, U, true)
+                @test _kv_latent(y, X, tr, un, V; d = 1, unique = true, algorithm).loglik ≈ best atol = 1e-5
+            end
+        end
+    end
+
     @testset "two traits: the defaults are refused" begin
         (; y, X, V, tr, un) = _kv_sim(StableRNG(8); T = 2, U = 30, d = 2, unique = false, rho = 0.5)
         err = try

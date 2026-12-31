@@ -200,6 +200,42 @@ end
         long = repeat(1:3, 40)
         M = _rs_engine(randn(StableRNG(8), 2, 120), [S(Matrix(1.0I, 3, 3) .+ 0.3, long; name = :a)])
         @test _RS._reml_rotate(M, 2, 120) === M
+        # levels or weights that differ between the rows of one column
+        level = repeat(1:4; inner = 6)
+        mixed = [mod1(level[i] + (i % 3 == 0), 4) for i in 1:24]
+        W1 = repeat(Matrix(1.0I, 3, 3), 1, 8)
+        W2 = W1 .* range(0.5, 2; length = 24)'
+        C = Matrix(1.0I, 4, 4) .+ 0.3
+        for (l, W) in ((mixed, W1), (level, W2))
+            M = _RS._REMLModel(randn(StableRNG(9), 24), repeat(Matrix(1.0I, 3, 3), 8),
+                [_RS._REMLTerm("t", l, W; C, K = 1)])
+            @test _RS._reml_rotate(M, 3, 8) === M
+        end
+    end
+
+    @testset "projections: $name" for name in (:mixed_membership, :weighted_nodes)
+        rng = StableRNG(12)
+        Yr, gr, Kr, _ = _rs_data(rng)
+        P = name === :mixed_membership ? rand(rng, 30, 10) .* (rand(rng, 30, 10) .< 0.4) :
+            [(0.5 + i / 20) * (gr[i] == j) for i in 1:30, j in 1:10]
+        nodes = name === :mixed_membership ? 9 : 10
+        P[:, (nodes + 1):10] .= 0                             # no unit reaches the last node
+        ss = [SourceCovariance(Kr, P; name = :k, mode = :dep)]
+        Ym = Matrix{Union{Missing, Float64}}(Yr)
+        Ym[2, 5] = missing
+        for Z in (Yr, Ym)
+            f = _rs_quiet(() -> fit_gaussian_sources(Z; sources = ss, reml = true))
+            v, β, V = _rs_dense(Z, _rs_parts(f, ss), f.sigma_eps)
+            @test f.reml_loglik ≈ -v atol = 1e-7
+            @test coef(f) ≈ β atol = 1e-7
+            @test vcov(f) ≈ V rtol = 1e-6
+            @test f.n_levels == [nodes]
+            # no nearby covariance does better
+            for _ in 1:10
+                L = cholesky(Symmetric(f.Σ[1] + 1e-10I)).L .+ 0.02 .* LowerTriangular(randn(rng, 3, 3))
+                @test _rs_dense(Z, [(_rs_S(ss[1]), L * L')], f.sigma_eps)[1] >= v - 1e-7
+            end
+        end
     end
 
     @testset "one source, few levels, several maxima" begin
@@ -222,6 +258,12 @@ end
         r = profile_cross_rho(A8, A8, rand(rng, 8, 8), refit; rho_grid = [0.0, 0.3, 0.6], keep_fits = true)
         @test r.table.logLik == [f.reml_loglik for f in r.fits]
         @test all(r.table.convergence) && r.best_rho == r.table.rho[argmax(r.table.logLik)]
+        # a fit at the edge has a usable value too
+        edge = _rs_quiet() do
+            profile_cross_rho(A8, A8, ones(8, 8), (K, r) -> fit_kernel_dep_gllvm(Y2, K, g2; reml = true);
+                rho_grid = [0.0, 0.3], keep_fits = true)
+        end
+        @test any(f.status === :boundary for f in edge.fits) && all(edge.table.convergence)
     end
 
     @testset "missing cells" begin
@@ -294,6 +336,10 @@ end
     end
 
     @testset "variances at zero are named" begin
+        # a residual SD that is given, and too large, leaves nothing for the source
+        f0 = _rs_quiet(() -> fit_gaussian_sources(Y; sources = models.indep(g), reml = true, sigma_eps_fixed = 5.0))
+        @test f0.status === :boundary && f0.sigma_eps == 5.0
+        @test f0.boundary == ["ψ²[k] at trait$t" for t in 1:p] || f0.boundary == ["ψ²[k]"]
         Z = randn(StableRNG(41), p, n)
         Z .-= reduce(hcat, [mean(Z[:, g .== j]; dims = 2) for j in g])      # equal level means
         for (kw, name) in (((mode = :indep,), ["ψ²[k] at trait$t" for t in 1:p]),
