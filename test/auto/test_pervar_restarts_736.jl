@@ -50,3 +50,18 @@ end
     @test fit.loglik ≈ true_ll atol = 1e-2
     @test true_ll > 9.4          # the single-start fit reaches 9.45
 end
+
+# A fifth variable that is twice the second one. The line search of the polish after a random
+# start can throw on such data; that must not lose the fit (main returns -194.0976).
+@testset "pervar restarts survive a failed line search (#736)" begin
+    r = Xoshiro(504021)
+    L = 0.8 .* randn(r, 4, 1)
+    ψ = 0.2 .+ 0.8 .* rand(r, 4)
+    B = L * randn(r, 1, 30) .+ sqrt.(ψ) .* randn(r, 4, 30)
+    Y = vcat(B, 2 .* B[2:2, :])
+    fit = fit_gaussian_pervar_gllvm(Y; K = 1)
+    Yc = Y .- mean(Y, dims = 2)
+    true_ll = _pervar736_big_loglik(Yc, fit.Λ, fit.ψ²)
+    @test fit.loglik ≈ true_ll atol = 1e-2
+    @test true_ll > -194.11
+end

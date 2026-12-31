@@ -388,7 +388,8 @@ end
 # the best optimum on MASS::biopsy, K = 2). When the fit ends unconverged or with a unique
 # variance at zero, try EM from a few seeded random starts. A restart replaces the fit only if
 # `_pervar_stable_loglik` agrees with its log-likelihood and is higher than for the fit. A
-# constant trait is left alone: its likelihood has no upper limit.
+# constant trait is left alone: its likelihood has no upper limit. An error in one start (other
+# than an interrupt) skips that start, or its polish, so that the fit is never lost.
 const _PERVAR_RESTARTS = 5
 const _PERVAR_AGREE_TOL = 1e-4   # reported against recomputed log-likelihood
 
@@ -404,8 +405,8 @@ function _pervar_restart(fit::GaussianPerVarFit, Yc, K; em_tol, g_tol, iteration
             em_fa(Yc, K; λ_init = start, ψ_init = v ./ 2, tol = em_tol,
                   max_iter = max(Int(iterations), 2000))
         catch err
-            err isa PosDefException || rethrow()
-            continue
+            err isa InterruptException && rethrow()
+            continue                   # a failed start must not lose the fit
         end
         push!(starts, (stable = _pervar_stable_loglik(Yc, em[1], em[2]), em = em))
     end
@@ -419,33 +420,38 @@ function _pervar_restart(fit::GaussianPerVarFit, Yc, K; em_tol, g_tol, iteration
         stable > floor_ll || break
         Λ, ψ², ll, iters, conv = em
         if !conv                       # the same L-BFGS polish as for the first start
-            rrlen = rr_theta_len(p, K)
-            function nll(θ)
-                L = unpack_lambda(θ[1:rrlen], p, K)
-                d = exp.(θ[(rrlen + 1):end])
-                all(x -> isfinite(x) && x > 0, d) || return oftype(first(θ), Inf)
-                try
-                    return -gaussian_pervar_marginal_loglik(Yc, L, d)
-                catch err
-                    err isa PosDefException || rethrow()
-                    return oftype(first(θ), Inf)
+            # The line search can throw (#736); the EM point of this start is then kept.
+            try
+                rrlen = rr_theta_len(p, K)
+                function nll(θ)
+                    L = unpack_lambda(θ[1:rrlen], p, K)
+                    d = exp.(θ[(rrlen + 1):end])
+                    all(x -> isfinite(x) && x > 0, d) || return oftype(first(θ), Inf)
+                    try
+                        return -gaussian_pervar_marginal_loglik(Yc, L, d)
+                    catch err
+                        err isa PosDefException || rethrow()
+                        return oftype(first(θ), Inf)
+                    end
                 end
-            end
-            R = Matrix{Float64}(qr(Matrix{Float64}(Λ)').R')
-            θ0 = vcat(pack_lambda(R), log.(max.(ψ², eps())))
-            if isfinite(nll(θ0))
-                res = Optim.optimize(nll, θ0, Optim.LBFGS(),
-                    Optim.Options(g_tol = g_tol, iterations = Int(iterations));
-                    autodiff = :forward)
-                θ = Optim.minimizer(res)
-                Λp = unpack_lambda(θ[1:rrlen], p, K)
-                ψp = exp.(θ[(rrlen + 1):end])
-                llp = -nll(θ)
-                if llp >= ll && accept(Λp, ψp, llp)
-                    Λ, ψ², ll = Λp, ψp, llp
-                    _, conv, polish_iters = _fit_verdict(res)
-                    iters += polish_iters
+                R = Matrix{Float64}(qr(Matrix{Float64}(Λ)').R')
+                θ0 = vcat(pack_lambda(R), log.(max.(ψ², eps())))
+                if isfinite(nll(θ0))
+                    res = Optim.optimize(nll, θ0, Optim.LBFGS(),
+                        Optim.Options(g_tol = g_tol, iterations = Int(iterations));
+                        autodiff = :forward)
+                    θ = Optim.minimizer(res)
+                    Λp = unpack_lambda(θ[1:rrlen], p, K)
+                    ψp = exp.(θ[(rrlen + 1):end])
+                    llp = -nll(θ)
+                    if llp >= ll && accept(Λp, ψp, llp)
+                        Λ, ψ², ll = Λp, ψp, llp
+                        _, conv, polish_iters = _fit_verdict(res)
+                        iters += polish_iters
+                    end
                 end
+            catch err
+                err isa InterruptException && rethrow()
             end
         end
         accept(Λ, ψ², ll) || continue
@@ -491,7 +497,8 @@ trait needs at least one observed response.
 
 On that EM route, a fit that ends unconverged or with a unique variance at zero is also
 started from 5 random points with fixed seeds. A restart replaces the fit only when a numerically
-stable recomputation of its log-likelihood agrees with it and is higher than for the fit. Such a
+stable recomputation of its log-likelihood agrees with it and is higher than for the fit. A start
+that fails is skipped, and one whose L-BFGS polish fails is judged at its EM point. Such a
 fit can still be a local optimum, and the log-likelihood of the first start is not rechecked.
 
 `method=:em` (default) uses EM only for the intercept-only `K < p` case;
