@@ -124,9 +124,22 @@ end
         path(σ) = GLLVModels.studentt_marginal_loglik_laplace(Y, Λ, β, σ * maximum(Y); ν = 1.0001)
         @test f.loglik < path(1e-9) < path(1e-12) - 10
     end
+    # The warning must not depend on where the search stops, which differs between Julia
+    # versions and platforms. A short iteration limit stops it at other points.
+    for Y in (Y60, Y75, Ymix), iterations in (5, 10, 20)
+        f = @test_logs (:warn, _STT_COLLAPSE) match_mode = :any fit_studentt_gllvm(
+            Y; K = 1, iterations = iterations)
+        @test !f.converged
+    end
     # The same data with a bounded likelihood: 60% zeros and ν = 4.
     g = @test_logs fit_studentt_gllvm(Y60; K = 1, nu = 4.0)
     @test g.converged
+    # Bounded and stopped short: not converged, but not called collapsed.
+    logs, h = Test.collect_test_logs() do
+        fit_studentt_gllvm(Y60; K = 1, nu = 4.0, iterations = 5)
+    end
+    @test !h.converged
+    @test !any(l -> occursin(_STT_COLLAPSE, l.message), logs)
 end
 
 @testset "Student-t ordinary fits are not called collapsed" begin
