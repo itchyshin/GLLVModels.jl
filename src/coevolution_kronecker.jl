@@ -18,7 +18,7 @@
 #             + tr(Σ_T⁻¹ Ỹ diag(1/d_j) Ỹᵀ)
 # The GLS trait mean μ̂ = Y K*⁻¹ 1 / (1ᵀ K*⁻¹ 1) does not depend on Σ_T (the mean
 # is μ_t 1 for every species), so the profile likelihood is this same expression
-# evaluated at the centred Y − μ̂ 1ᵀ. logLik is that profiled ML value, not REML.
+# evaluated at the centred Y − μ̂ 1ᵀ. logLik is that profiled ML value; `reml = true` gives REML.
 # Cost: one n×n eigendecomposition (constant) + a T×T cholesky per NLL eval.
 #
 # Complete-data slice; block-NA (host species lacking partner traits) and
@@ -57,8 +57,8 @@ function _coevolution_kron_nll(params, Y, V, dv, T::Int, n::Int, d::Int)
 end
 
 """
-    fit_coevolution_gaussian(Y, K_star; d, g_tol=1e-8, iterations=1000)
-        -> NamedTuple
+    fit_coevolution_gaussian(Y, K_star; d, g_tol=1e-8, iterations=1000,
+                             reml=false, algorithm=nothing) -> NamedTuple
 
 Fit the matrix-normal cross-lineage coevolution model
 `Y (T × n) ~ MN(μ 1ᵀ, Λ Λᵀ + σ² I, K_star)` by maximum likelihood, where `Y` is
@@ -77,10 +77,21 @@ Returns a NamedTuple with `Λ` (`T × d`), `σ`, `logLik`, `converged`, and `mu`
 `μ`, `Λ`, `σ`. The `T` means are not counted by any parameter count here (this
 fit reports none). Slice the host×partner block of `Λ Λᵀ` for `Γ`. Complete-data
 only; block-NA and replication are deferred.
+
+With `reml = true` (experimental) the variances are estimated by restricted maximum likelihood.
+Every trait has its own mean, so `Λ Λᵀ` and `σ²` are the maximum likelihood estimates times
+`n / (n - 1)`: correlations do not change, and the difference matters only for few species. The
+answer is computed exactly where it has a closed form (`algorithm = :closed_form` in the result);
+`algorithm = :lbfgs` searches for it instead. The result has the same fields, plus `reml = true` and
+`algorithm`, and `logLik` is then the restricted log-likelihood. Compare it only with other REML
+fits to the same `Y`, for example over kernels in [`profile_cross_rho`](@ref). REML needs `d < T`, and
+refuses a `K_star` that is singular to rounding and a `Y` that `d` axes fit exactly.
 """
 function fit_coevolution_gaussian(Y::AbstractMatrix, K_star::AbstractMatrix;
                                   d::Integer, g_tol::Real = 1e-8,
-                                  iterations::Integer = 1000)
+                                  iterations::Integer = 1000, reml::Bool = false,
+                                  algorithm::Union{Nothing, Symbol} = nothing)
+    search = _reml_controls("fit_coevolution_gaussian", reml, algorithm, (; g_tol = (g_tol, 1e-8)))
     _refuse_na_response("fit_coevolution_gaussian", Y; nan = true)
     Missing <: eltype(Y) && (Y = Matrix{nonmissingtype(eltype(Y))}(Y))   # concrete eltype: BLAS path on Julia 1.10
     T, n = size(Y)
@@ -114,6 +125,8 @@ function fit_coevolution_gaussian(Y::AbstractMatrix, K_star::AbstractMatrix;
         "fit_coevolution_gaussian: Y has no variation around its trait means to fit " *
         "(kernel-whitened mean square $s2); such a response has an unbounded likelihood."))
     s = sqrt(s2)
+    reml && return _coevolution_reml(Ỹ ./ (s .* sqrt.(dv)'), V, dv, vec(μ), s, sqrt(s2_raw / s2);
+        d, algorithm = search, iterations)
     Y = Y ./ s
     S = Symmetric(S0 ./ s2)
     E = eigen(S)
@@ -132,4 +145,29 @@ function fit_coevolution_gaussian(Y::AbstractMatrix, K_star::AbstractMatrix;
     _ll, _cv, _it = _fit_verdict(res)
     # `mu` is in the units of `Y` as supplied (computed before the rescaling).
     return (Λ = Λ, σ = σ, logLik = _ll - T * n * log(s), converged = _cv, mu = vec(μ))
+end
+
+# REML of the same model. `Z` is the centred response whitened by K* and divided by `s`. Its
+# columns are independent with covariance (ΛΛᵀ + σ²I) / s², and the mean of trait t is a multiple of
+# the whitened 1, so this is `fit_gaussian_reml` with one site covariate. Whitening adds
+# -T/2 log det K* to the restricted log-likelihood and the units -(n - 1)T log s. `raw` is the size
+# of the response before centring, relative to `s`.
+function _coevolution_reml(Z::AbstractMatrix, V, dv, μ, s, raw; d::Integer, algorithm::Symbol,
+        iterations::Integer)
+    T, n = size(Z)
+    caller = "fit_coevolution_gaussian"
+    d < T || throw(ArgumentError("$caller: reml = true needs d < T = $T; got d = $d."))
+    minimum(dv) > n * eps() * maximum(dv) || throw(ArgumentError(
+        "$caller: K_star is singular to rounding (eigenvalues from $(minimum(dv)) to " *
+        "$(maximum(dv))), for example because two species are identical."))
+    S = svdvals(Z)
+    (length(S) > d && S[d + 1] > max(T, n) * eps() * max(S[1], raw * sqrt(n))) || throw(ArgumentError(
+        "$caller: d = $d axes fit Y exactly, so the restricted likelihood has no maximum. " *
+        "Use a smaller d or more species, and check for constant or duplicated traits."))
+    z = V' * ones(n) ./ sqrt.(dv)
+    X = [t == u ? z[j] : 0.0 for t in 1:T, j in 1:n, u in 1:T]
+    f = fit_gaussian_reml(Z, X; K = d, algorithm, iterations)
+    logLik = f.reml_loglik - T * sum(log, dv) / 2 - (n - 1) * T * log(s)
+    return (Λ = s .* f.Λ, σ = s * f.σ_eps, logLik = logLik, converged = f.converged, mu = μ,
+        reml = true, algorithm = f.algorithm)
 end

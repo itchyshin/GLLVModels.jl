@@ -779,7 +779,8 @@ fitted parameter; it re-derives `K = make_cross_kernel(A_H, A_P, W; rho, eps)`
 at each grid value and calls the caller-supplied `refit(K, rho)` in a
 `try`/`catch` (so one failing grid point does not abort the sweep). `refit`
 targets e.g. [`fit_coevolution_gaussian`](@ref) / `fit_coevolution_blockna`,
-which take `K_star` directly.
+which take `K_star` directly. Use the same estimator in every `refit`: restricted
+(`reml = true`) and maximum likelihood values cannot be compared.
 
 `rho_grid` entries must be finite and in `[-1, 1]`. `metrics`, when given, is
 a function `f -> NamedTuple` called on each successful refit result and its
