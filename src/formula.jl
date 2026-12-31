@@ -385,6 +385,8 @@ Grouping identifiers may be vectors or symbols naming data columns, for example
 `unit=:plot`. Grouped support covers Gaussian, Poisson-log, Binomial-logit,
 Beta-logit and NB2-log responses; do not also supply `K`, `sources`, `X`, or
 `pervar`. Unsupported links and covariance combinations fail explicitly.
+Gaussian `grouping` terms without `phylo` also take `reml = true` (experimental) and return a
+[`GaussianREMLTermsFit`](@ref); see [`fit_gllvm`](@ref).
 With `phylo=precision`, the same complete-design route supports Gaussian
 precision-only or precision-plus-grouping fits; `species_id=:tip_column`
 resolves the observation-to-tip map from `data`. Use `phylo_rank` for the

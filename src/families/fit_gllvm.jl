@@ -663,7 +663,8 @@ and rank. Gaussian models have one shared residual variance and return
 restricted maximum likelihood and returns a [`GaussianREMLTermsFit`](@ref); `algorithm` is then
 `:ai_reml` (the default) or `:lbfgs`, missing responses and a `mask` are allowed, and `start` and `g_tol`
 are not available. REML refuses a model in which a variance cannot be estimated, for example a
-grouping with one group or with one column in every group. Poisson-log, Binomial-logit, Beta-logit and NB2-log return
+grouping with one group, or an `:indep`, `:dep` or `unique = true` term with one column in every
+group. Poisson-log, Binomial-logit, Beta-logit and NB2-log return
 `GroupedNonGaussianFit` from one joint Laplace objective. Beta and NB2 estimate
 trait-specific dispersion by default; use `dispersion=:shared` for a shared
 value. Binomial requires a response-shaped trials matrix `N`. These development

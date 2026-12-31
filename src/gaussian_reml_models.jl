@@ -117,11 +117,12 @@ function _refuse_reml_route(caller::AbstractString, kwargs)
 end
 
 # (Y as Float64 with zeros in unobserved cells, observed cells as a Bool matrix).
-function _reml_response(caller::AbstractString, Y::AbstractMatrix, mask = nothing)
-    msk = _derive_obs_mask(mask, Y; caller = caller)
+function _reml_response(caller::AbstractString, Y::AbstractMatrix, mask = nothing;
+        every_trait::Bool = true)
+    msk = every_trait ? _derive_obs_mask(mask, Y; caller = caller) : observed_mask(Y)
     _check_response_support(:finite, Y, msk; caller = caller)
     seen = msk === nothing ? trues(size(Y)) : BitMatrix(msk)
-    _check_every_trait_observed(seen, Y)
+    every_trait && _check_every_trait_observed(seen, Y)
     Yf = zeros(size(Y))
     for c in eachindex(IndexCartesian(), Y)
         seen[c] && (Yf[c] = Float64(Y[c]))

@@ -43,9 +43,10 @@ only between fits with the same mean model and the same observed cells, and so c
 `:no_maximum` or `:failed`. `converged` is `true` only for `:interior`. At a `:boundary` the
 estimates are usable, and the standard errors hold the named variances at zero.
 
-The likelihood can have several maxima. Models with several variances per trait are fitted from
-several starts, some only for a few steps, and the best answer is kept. That does not guarantee
-the highest maximum.
+The likelihood can have several maxima. Where this was found to matter, the fit is run from several
+starts, some only for a few steps, and the best answer is kept: groupings with `unique = true` or with two or
+more latent terms, slopes on two or more columns of `Z`, and `||` column coefficients. The other
+models have one start, and one more when a variance is at zero. None of this guarantees the highest maximum.
 
 `algorithm` is the search that gave the result (`:ai_reml` or `:lbfgs`), and `fallback_used` says
 that L-BFGS had to finish an AI-REML search. `iterations` counts the steps from every start. The
@@ -77,8 +78,8 @@ struct GaussianREMLTermsFit <: _GaussianREMLVarianceFit
 end
 
 # One random term of the model. `level` and the columns of `W` run over all p·n cells of Y.
-# `K` is the number of loadings (`size(W, 1)` for an unstructured covariance), `diag` is
-# `:none`, `:diag` or `:common`. A term with both is two terms in the engine.
+# `K` is the number of loadings, `diag` is `:none`, `:diag` or `:common`. A term with both is two
+# terms in the engine. `unstructured`: the loadings (`K = size(W, 1)`) only parameterise Σ.
 struct _REMLNamedTerm
     name::Symbol
     rows::Vector{String}
@@ -86,9 +87,8 @@ struct _REMLNamedTerm
     W::Matrix{Float64}
     K::Int
     diag::Symbol
+    unstructured::Bool
 end
-
-_reml_unstructured(t::_REMLNamedTerm) = t.K == size(t.W, 1) && t.diag === :none
 
 # `design` is (D, A, names) as in `_reml_trait_design`.
 function _reml_terms_fit(caller::AbstractString, model::Symbol, Y::Matrix{Float64},
@@ -104,7 +104,7 @@ function _reml_terms_fit(caller::AbstractString, model::Symbol, Y::Matrix{Float6
     n_levels = [length(unique(view(t.level, cells))) for t in terms]
     for (t, L) in zip(terms, n_levels)
         L >= 2 || throw(ArgumentError(
-            "$caller: the term $(t.name) has one group with observed cells. REML needs at least 2."))
+            "$caller: the number of groups with observed cells in the term $(t.name) is $L. REML needs at least 2."))
     end
     engine = _REMLTerm[]
     parts = map(terms) do t                                # the engine terms of each named term
@@ -134,7 +134,7 @@ function _reml_terms_fit(caller::AbstractString, model::Symbol, Y::Matrix{Float6
         push!(Σ, Matrix(Symmetric(full)))
         push!(se_Σ, a.converged ? _reml_total_se(a, M, ks, zeros(Int, m)) : fill(NaN, m, m))
         push!(ψ², v)
-        push!(Λ, _reml_unstructured(t) ? zeros(m, 0) : L)
+        push!(Λ, t.unstructured ? zeros(m, 0) : L)
         a.status === :edge && append!(boundary, _reml_term_boundary(t, L, v))
     end
     a.status === :edge && !(length(a.theta) in a.inner.v.free) && push!(boundary, "σ_eps")
@@ -150,7 +150,7 @@ end
 # The variances of one term that are at zero, by name.
 function _reml_term_boundary(t::_REMLNamedTerm, L::Matrix{Float64}, v::Vector{Float64})
     out = String[]
-    what = _reml_unstructured(t) ? "Σ" : "Λ"
+    what = t.unstructured ? "Σ" : "Λ"
     if t.K > 0
         lost = _reml_rank_lost(L)
         lost > 0 && push!(out, "$what[$(t.name)] (rank $(t.K - lost) of $(t.K))")
@@ -193,7 +193,8 @@ function _fit_grouped_reml(caller::AbstractString, Y::AbstractMatrix; terms, uni
         codes, _ = _code_grouping(values)
         _REMLNamedTerm(t.name, traits, repeat(codes; inner = p), W,
             t.mode === :dep ? p : t.rank,
-            t.mode === :indep || t.unique ? (t.common ? :common : :diag) : :none)
+            t.mode === :indep || t.unique ? (t.common ? :common : :diag) : :none,
+            t.mode === :dep)
     end
     loadings = count(t -> t.mode === :latent, termvec)
     several = loadings > 1 || any(t -> t.unique, termvec)
@@ -230,7 +231,7 @@ function _fit_per_trait_slope_reml(Y::AbstractMatrix, grouping::AbstractVector,
         for i in 1:n, t in 1:p
             W[t, (i - 1) * p + t] = Zf[i, k]
         end
-        _REMLNamedTerm(Symbol(names[k]), traits, level, W, 0, :diag)
+        _REMLNamedTerm(Symbol(names[k]), traits, level, W, 0, :diag, false)
     end
     return _reml_terms_fit(caller, :per_trait_slope, Yf, seen, _reml_trait_design(p, n, Xf),
         named; spread = q > 1 ? _REML_SLOPE_SPREAD : 0, algorithm, iterations)
@@ -241,11 +242,12 @@ function _fit_column_coef_reml(Y::AbstractMatrix, Z::Matrix{Float64}, fixed::Mat
         term, fixed_names::Vector{String}; algorithm::Symbol, iterations::Integer)
     caller = "fit_gaussian_column_coef"
     p, n = size(Y)
-    Yf, seen = _reml_response(caller, Y)
+    # Every coefficient is shared by the traits, so a trait without data does no harm.
+    Yf, seen = _reml_response(caller, Y; every_trait = false)
     k, q = size(fixed, 2), size(Z, 2)
     named = _REMLNamedTerm(:column_coef, copy(term.basis), repeat(1:p, n),
         repeat(Matrix(Z'); inner = (1, p)), term.correlated ? q : 0,
-        term.correlated ? :none : :diag)
+        term.correlated ? :none : :diag, term.correlated)
     return _reml_terms_fit(caller, :column_coef, Yf, seen,
         (repeat(fixed; inner = (p, 1)), Matrix(1.0I, k, k), fixed_names), [named];
         spread = !term.correlated && q > 1 ? _REML_SLOPE_SPREAD : 0, algorithm, iterations)
@@ -268,27 +270,47 @@ Base.summary(f::GaussianREMLTermsFit) = sprint(show, f)
 
 Covariance of the random term `level` of a REML fit, one of `fit.term_names`; `level = :residual`
 gives the residual covariance of a `:grouped` fit. `part` is `:total`, `:shared` (`Λ Λᵀ`) or
-`:unique` (the variances per trait). An unstructured covariance has only `:total`. A
-`:column_coef` fit has one term, the default `level`.
+`:unique` (the variances per trait). An unstructured covariance is all `:shared`.
+
+A `:column_coef` fit has one term, the default `level`. As for maximum likelihood, its `part` is
+`:total`, `:dep` (a `|` term) or `:indep` (a `||` term), and the result also has `basis`.
 """
 function extract_Sigma(f::GaussianREMLTermsFit;
-        level::Symbol = f.model === :column_coef ? :column_coef : :none, part::Symbol = :total)
+        level::Union{Nothing, Symbol} = f.model === :column_coef ? :column_coef : nothing,
+        part::Symbol = :total)
+    f.model === :column_coef && return _reml_column_coef_Sigma(f, level, part)
     part in (:total, :shared, :unique) || throw(ArgumentError(
         "part must be one of :total, :shared, :unique; got :$part"))
     residual = level === :residual && f.model === :grouped
     k = findfirst(==(level), f.term_names)
     k === nothing && !residual && throw(ArgumentError(
         "level must be one of $(join(repr.(f.term_names), ", "))" *
-        (f.model === :grouped ? " or :residual" : "") * "; got :$level"))
+        (f.model === :grouped ? " or :residual" : "") *
+        (level === nothing ? "; none was given" : "; got :$level")))
     m = length(f.row_names[1])
     Λ, ψ², Σ = residual ? (zeros(m, 0), fill(f.sigma_eps^2, m), Matrix(f.sigma_eps^2 * I, m, m)) :
         (f.Λ[k], f.ψ²[k], f.Σ[k])
     part === :total && return (Sigma = copy(Σ), R = _to_correlation(Σ), level = level, part = part)
-    size(Λ, 2) == 0 && isempty(ψ²) && throw(ArgumentError(
-        "the $level covariance is unstructured, so it has no shared and unique parts"))
-    return part === :shared ? (Sigma = Λ * Λ', level = level, part = part) :
+    unstructured = size(Λ, 2) == 0 && isempty(ψ²)
+    return part === :shared ?
+        (Sigma = unstructured ? copy(Σ) : Λ * Λ', level = level, part = part) :
         (s = isempty(ψ²) ? zeros(size(Σ, 1)) : copy(ψ²), level = level, part = part)
 end
+
+function _reml_column_coef_Sigma(f::GaussianREMLTermsFit, level, part::Symbol)
+    level === :column_coef || throw(ArgumentError(
+        "a :column_coef fit has the one level :column_coef; got $(repr(level))"))
+    bar = isempty(f.ψ²[1]) ? :dep : :indep
+    part in (:total, bar) || throw(ArgumentError(
+        "part must be :total or the fitted bar (:$bar); got :$part"))
+    return (Sigma = copy(f.Σ[1]), R = _to_correlation(f.Σ[1]), level = :column_coef, part = bar,
+        basis = copy(f.row_names[1]))
+end
+
+# `Λ` is a vector here, so the functions for one loadings matrix must not read it.
+_loadings(::GaussianREMLTermsFit) = throw(ArgumentError(
+    "loadings functions and fit diagnostics do not support GaussianREMLTermsFit. Read fit.Λ, " *
+    "fit.status and extract_Sigma(fit; level)."))
 
 """
     slope_sd_ci(fit::GaussianREMLTermsFit; level = 0.95, scale = :sd) -> Vector{NamedTuple}

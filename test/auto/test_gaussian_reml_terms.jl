@@ -3,7 +3,7 @@
 # Standalone, in an environment with the test dependencies:
 #   julia --project=<env> test/auto/test_gaussian_reml_terms.jl
 using Test, GLLVModels, LinearAlgebra
-using ForwardDiff, JSON3, StableRNGs, Statistics
+using ForwardDiff, JSON3, StableRNGs, SparseArrays, Statistics
 import StatsModels
 using Logging: with_logger, NullLogger
 using Distributions: Poisson
@@ -193,6 +193,10 @@ _rt_diag = column_coef(:(1 + x || trait))
         @test [r.lower for r in ci] ≈ exp.(u[[1, 3, 2, 4]] .- 1.959963984540054 .* se[[1, 3, 2, 4]]) rtol = 1e-5
         logs = slope_sd_ci(f; scale = :log, level = 0.9)
         @test exp.([r.estimate for r in logs]) ≈ [r.estimate for r in ci]
+        half = 1.6448536269514722 .* se[[1, 3, 2, 4]]
+        @test [r.lower for r in logs] ≈ u[[1, 3, 2, 4]] .- half rtol = 1e-5
+        @test [r.upper for r in logs] ≈ u[[1, 3, 2, 4]] .+ half rtol = 1e-5
+        @test dof(f) == 2 + 4 + 1
         @test keys(ci[1]) == keys(slope_sd_ci(fit_per_trait_random_slope_gaussian(Y, g, [ones(n) x]))[1])
 
         Y, unit, cl = _rt_groups(rng; p = 2)
@@ -219,6 +223,7 @@ _rt_diag = column_coef(:(1 + x || trait))
         @test f.reml_loglik ≈ g.reml_loglik atol = 1e-7
         @test f.Σ[1] ≈ g.Σ_B rtol = 1e-4
         @test dof(f) == dof(g)
+        @test f.se_Σ[1] ≈ g.se_Σ_B rtol = 1e-3
         a = _rt_quiet(() -> fit_per_trait_random_slope_gaussian(Y, unit, ones(48, 1); reml = true))
         b = _rt_quiet(() -> fit_indep_gllvm(Y, unit; reml = true))
         @test a.reml_loglik ≈ b.reml_loglik atol = 1e-8
@@ -276,9 +281,46 @@ _rt_diag = column_coef(:(1 + x || trait))
         @test first(f.boundary) == "Σ[unit] (rank 0 of 3)"
         f = _rt_quiet(() -> fit_gllvm(Y; reml = true, unit, grouping = [GroupingTerm(:unit; rank = 1)]))
         @test f.boundary == ["Λ[unit] (rank 0 of 1)"]
+        # one trait at zero: the others keep their standard errors
+        A = Y .+ [1, 1, 0] .* randn(rng, 3, 15)[:, unit]
+        f = _rt_quiet(() -> fit_gllvm(A; reml = true, unit, grouping = [GroupingTerm(:unit; mode = :indep)]))
+        @test f.boundary == ["ψ²[unit] at trait3"]
+        @test isnan.(diag(f.se_Σ[1])) == [false, false, true]
+        A[2, :] .= Y[2, :]                              # and now only trait 1 varies
+        f = _rt_quiet(() -> fit_gllvm(A; reml = true, unit, grouping = [GroupingTerm(:unit; mode = :dep)]))
+        @test f.boundary == ["Σ[unit] (rank 1 of 3)", "Σ[unit] at trait2", "Σ[unit] at trait3"]
         f = _rt_quiet(() -> fit_per_trait_random_slope_gaussian(Y, unit, ones(n, 1); reml = true))
         ci = slope_sd_ci(f)
         @test all(r -> r.method === :failed && r.estimate == 0 && isnan(r.upper), ci)
+    end
+
+    @testset "extra starts" begin
+        # Without the extra starts these two fits stop at a poorer maximum.
+        Y, unit, cl = _rt_groups(StableRNG(52))
+        f = _rt_quiet(() -> fit_gllvm(Y; grouping = _RT_CLUSTER, unit, cluster = cl, reml = true))
+        @test f.reml_loglik >= -154.92702 - 1e-4
+        Y, g, x = _rt_slopes(StableRNG(94); p = 3, L = 6, m = 2)
+        f = _rt_quiet(() -> fit_per_trait_random_slope_gaussian(Y, g, [ones(12) x]; reml = true))
+        @test f.reml_loglik >= -37.39690 - 1e-4
+    end
+
+    @testset "groups and traits without data" begin
+        Y, unit, cl = _rt_groups(StableRNG(81))
+        A = Matrix{Union{Missing, Float64}}(Y); A[:, unit .== 3] .= missing
+        fit(Y, unit, cl) = _rt_quiet(() -> fit_gllvm(Y; grouping = _RT_CLUSTER, unit, cluster = cl, reml = true))
+        f, g = fit(A, unit, cl), fit(Y[:, unit .!= 3], unit[unit .!= 3], cl[unit .!= 3])
+        @test f.n_levels == g.n_levels && f.n_levels[1] == 11
+        @test f.reml_loglik ≈ g.reml_loglik atol = 1e-8
+        W, x = _rt_coefs(StableRNG(82))
+        A = Matrix{Union{Missing, Float64}}(W); A[2, :] .= missing
+        f, g = [_rt_quiet(() -> fit_gaussian_column_coef(R, x, _rt_full; fixed = [ones(25) x], reml = true))
+                for R in (A, W[[1; 3:8], :])]
+        @test f.reml_loglik ≈ g.reml_loglik atol = 1e-8
+        @test f.Σ[1] ≈ g.Σ[1] rtol = 1e-6
+        @test f.n_levels == [7]
+        @test_throws "REML needs at least 2" fit_gaussian_column_coef(fill(missing, 8, 25), x, _rt_full; reml = true)
+        A = Matrix{Union{Missing, Float64}}(Y); A[2, :] .= missing
+        @test_throws "has no observed cell" fit(A, unit, cl)
     end
 
     @testset "exact data have no usable fit" begin
@@ -298,7 +340,9 @@ _rt_diag = column_coef(:(1 + x || trait))
               Diagonal(extract_Sigma(f; level = :unit, part = :unique).s) ≈ S.Sigma
         @test iszero(extract_Sigma(f; level = :cluster, part = :shared).Sigma)
         @test extract_Sigma(f; level = :residual).Sigma ≈ f.sigma_eps^2 * I
-        @test_throws "level must be one of" extract_Sigma(f)
+        @test_throws "none was given" extract_Sigma(f)
+        @test_throws "do not support GaussianREMLTermsFit" getLoadings(f)
+        @test_throws "do not support GaussianREMLTermsFit" check_gllvmTMB(f)
         @test_throws "level must be one of" extract_Sigma(f; level = :phy)
         @test_throws "part must be" extract_Sigma(f; level = :unit, part = :all)
         @test f.Λ[1][1, 1] > 0
@@ -313,13 +357,30 @@ _rt_diag = column_coef(:(1 + x || trait))
         @test_throws "slope_sd_ci needs" slope_sd_ci(f)
         @test_throws "column_coef needs" column_coef(f)
         d = _rt_quiet(() -> fit_gllvm(Y; grouping = [GroupingTerm(:unit; mode = :dep)], unit, reml = true))
-        @test_throws "unstructured" extract_Sigma(d; level = :unit, part = :shared)
+        @test isempty(d.Λ[1])
+        @test extract_Sigma(d; level = :unit, part = :shared).Sigma == d.Σ[1]
+        @test iszero(extract_Sigma(d; level = :unit, part = :unique).s)
+        # as many loadings as traits: the same covariance, and the loadings are kept
+        l = _rt_quiet(() -> fit_gllvm(Y; grouping = [GroupingTerm(:unit; rank = 3)], unit, reml = true))
+        @test l.reml_loglik ≈ d.reml_loglik atol = 1e-6
+        @test size(l.Λ[1]) == (3, 3) && extract_Sigma(l; level = :unit, part = :shared).Sigma ≈ l.Σ[1]
+        X = [Float64(t == s) for t in 1:3, i in 1:48, s in 1:3]
+        f = _rt_quiet(() -> fit_gllvm(Y; grouping = _RT_CLUSTER, unit, cluster = cl, reml = true, X,
+            coefficient_names = ["a", "b", "c"]))
+        @test StatsModels.coefnames(f) == ["a", "b", "c"]
 
         Y, x = _rt_coefs(StableRNG(62))
         f = fit_gaussian_column_coef(Y, x, _rt_full; fixed = [ones(25) x], fixed_names = ["one", "x"], reml = true)
         t = column_coef(f)
         @test t.term == ["one", "x"] && t.Estimate == coef(f) && t.StdErr ≈ stderror(f)
-        @test extract_Sigma(f).Sigma == f.Σ[1]
+        S = extract_Sigma(f)
+        @test S.Sigma == f.Σ[1] && S.part === :dep && S.basis == ["(Intercept)", "x"]
+        @test extract_Sigma(f; part = :dep) == S
+        @test_throws "fitted bar" extract_Sigma(f; part = :indep)
+        @test_throws "the one level" extract_Sigma(f; level = :unit)
+        @test dof(f) == 2 + 3 + 1
+        d = _rt_quiet(() -> fit_gaussian_column_coef(Y, x, _rt_diag; reml = true))
+        @test extract_Sigma(d).part === :indep && dof(d) == 1 + 2 + 1
         @test f.row_names == [["(Intercept)", "x"]]
     end
 
@@ -343,6 +404,8 @@ _rt_diag = column_coef(:(1 + x || trait))
         C = [rand(StableRNG(i), Poisson(2.0)) for i in reshape(1:3n, 3, n)]
         @test_throws "reml = true is not available" fit_gllvm(C; family = Poisson(), grouping = g, unit, reml = true)
         @test_throws "reml = true is not available" fit_gllvm(Y; K = 1, reml = true)
+        tree = sparse(1.0I, 3, 3)
+        @test_throws "reml = true is not available" fit_gllvm(Y; grouping = g, unit, phylo = tree, reml = true)
         @test_throws "reml = true is not available" gllvm(StatsModels.@formula(y ~ 1), Y, (; z = randn(n)); K = 1, reml = true)
         # a mask leaves cells out in the same way as `missing`
         M = trues(3, n); M[2, 5] = false
@@ -360,6 +423,10 @@ _rt_diag = column_coef(:(1 + x || trait))
         W, x = _rt_coefs(StableRNG(72))
         coefs(; W = W, kw...) = fit_gaussian_column_coef(W, x, _rt_full; reml = true, kw...)
         @test_throws "g_tol is not used" coefs(g_tol = 1e-3)
+        # one step is not enough, and is not called a fit
+        for f in _rt_quiet(() -> (grouped(reml = true, iterations = 1), slope(iterations = 1), coefs(iterations = 1)))
+            @test f.status === :failed && !f.converged
+        end
         @test_throws "no mean coefficients" coefs(fixed = zeros(25, 0))
         @test_throws "REML needs at least 2" coefs(W = W[1:1, :])
         @test_throws "missing" fit_gaussian_column_coef(_rt_holes(StableRNG(3), W), x, _rt_full)

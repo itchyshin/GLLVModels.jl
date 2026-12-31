@@ -398,7 +398,7 @@ refuses them: those sources are not the estimand of `fit_phylo_dep_gllvm`,
 With `reml = true` (experimental) `Σ` and the residual SD are estimated by restricted maximum
 likelihood, and the result is a [`GaussianREMLTermsFit`](@ref). `algorithm` is then `:ai_reml` (the default)
 or `:lbfgs`. Missing responses are allowed there, and `g_tol` is not available. `column_coef(fit)`
-and `extract_Sigma(fit)` work on both results.
+and `extract_Sigma(fit)` work on both results; the latter gives fewer fields for a REML fit.
 
 ```julia
 term = column_coef(:(0 + x | trait))
