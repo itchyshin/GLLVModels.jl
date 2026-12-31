@@ -173,19 +173,31 @@ function _gaussian_limit_verdict(model::GllvmModel, pars, loglik::Real, res, sto
         (stop_ok ? :converged : :not_converged), false
     end
     boundary = status === :boundary ? ["Λ_phy"] : String[]
+    # With per-trait variances a constant trait that the model can fit leaves the log-likelihood
+    # without an upper limit (#2324). Bootstrap refits keep their draw, as for the other limits.
+    unbounded = flag_limits && model.has_diag ?
+        _unbounded_constant_traits(y, nothing, X, findall(!, pars.β_fixed), phylo) : Int[]
+    # Set when the boundary is only the constant traits, which have their own warning.
+    constant_only = false
     if flag_limits && status === :converged
-        boundary = _gaussian_phy_at_boundary(pars, Σ_phy) ?
-            vcat(model.K_phy > 0 ? ["Λ_phy"] : String[],
-                 model.has_phy_unique ? ["σ_phy"] : String[]) :
-            [string("trait ", t) for t in _heywood_traits_from(pars, model)]
+        if _gaussian_phy_at_boundary(pars, Σ_phy)
+            boundary = vcat(model.K_phy > 0 ? ["Λ_phy"] : String[],
+                            model.has_phy_unique ? ["σ_phy"] : String[])
+        else
+            constant_only = model.has_diag
+            boundary = [string("trait ", t) for t in (model.has_diag ? unbounded :
+                                                      _heywood_traits_from(pars, model))]
+        end
         isempty(boundary) || (status = :boundary)
     end
     status === :converged && !loadings &&
         return true, _fit_unavailable_convergence(loglik)
     if flag_limits
-        _warn_gaussian_limit(status, boundary, phylo)
-        status in (:boundary, :degenerate) && _gaussian_residual_left(pars) &&
-            _note_fit_at_limit()
+        # The constant-trait warning of `fit_gaussian_gllvm` already names these rows.
+        constant_only && status === :boundary || _warn_gaussian_limit(status, boundary, phylo)
+        # No upper limit, so no limit note: `select_lv` must not compare this log-likelihood.
+        status in (:boundary, :degenerate) && isempty(unbounded) &&
+            _gaussian_residual_left(pars) && _note_fit_at_limit()
     end
     record = loadings ?
         _gaussian_phylo_fit_convergence(status, pd, loglik, res, pars; boundary = boundary) :
@@ -268,12 +280,16 @@ heywood_traits(fit::GllvmFit) = _heywood_traits_from(fit.pars, fit.model)
 
 Parameters of a Gaussian fit that sit at a limit, one `(name, kind)` for each. A Heywood
 trait is `(name = "trait 8", kind = :heywood)`; a phylogenetic block that ended at zero is
-`(name = "Λ_phy", kind = :zero_variance)`, and the same for `σ_phy`. Empty when there is none.
+`(name = "Λ_phy", kind = :zero_variance)`, and the same for `σ_phy`. With `has_diag = true`, a
+constant trait that the model can fit, which leaves the log-likelihood without an upper limit
+(#2324), is `(name = "trait 3", kind = :constant_trait)`. Empty when there is none.
 """
 function boundary_params(fit::GllvmFit)
     out = [(name = string("trait ", t), kind = :heywood) for t in heywood_traits(fit)]
     for name in fit.convergence.boundary_params
         name in ("Λ_phy", "σ_phy") && push!(out, (name = name, kind = :zero_variance))
+        fit.model.has_diag && startswith(name, "trait ") &&
+            push!(out, (name = name, kind = :constant_trait))
     end
     return out
 end
