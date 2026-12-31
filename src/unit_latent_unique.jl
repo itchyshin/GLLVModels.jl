@@ -404,6 +404,9 @@ that `log(d_B)` are `NaN`, and the others hold it at zero. `npar` is
 `length(theta)`. [`coef`](@ref), [`stderror`](@ref), [`vcov`](@ref), and
 [`confint`](@ref) read that packed vector. [`aic`](@ref) and [`bic`](@ref)
 use `n = p * n_obs` observed cells.
+
+`confint` and `vcov` throw an `ArgumentError` when `converged` is `false`, the boundary
+case above included. The stored `se` and `vcov` fields are still filled in.
 """
 struct UnitLatentUniqueGaussianFit
     intercepts::Vector{Float64}
@@ -572,7 +575,10 @@ function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector
 end
 
 StatsAPI.coef(fit::UnitLatentUniqueGaussianFit) = copy(fit.theta)
-StatsAPI.vcov(fit::UnitLatentUniqueGaussianFit) = copy(fit.vcov)
+function StatsAPI.vcov(fit::UnitLatentUniqueGaussianFit)
+    _require_converged_for_wald!(fit, "vcov")
+    return copy(fit.vcov)
+end
 StatsAPI.stderror(fit::UnitLatentUniqueGaussianFit) = copy(fit.se)
 StatsAPI.loglikelihood(fit::UnitLatentUniqueGaussianFit) = fit.loglik
 StatsAPI.dof(fit::UnitLatentUniqueGaussianFit) = fit.npar
@@ -583,6 +589,7 @@ StatsAPI.bic(fit::UnitLatentUniqueGaussianFit) = fit.bic
 function confint(fit::UnitLatentUniqueGaussianFit; level::Real = 0.95)
     0 < level < 1 || throw(ArgumentError(
         "level must lie in (0, 1); got $level."))
+    _require_converged_for_wald!(fit, "confint")
     z = quantile(Normal(), 0.5 + level / 2)
     est = fit.theta
     se = fit.se

@@ -61,7 +61,12 @@ using Distributions: NegativeBinomial
             safenll = v -> (val = try nll(v) catch err; err isa InterruptException && rethrow(); 1e12 end; isfinite(val) ? val : 1e12)
             H = G._fd_hessian(safenll, collect(Float64, fit.theta_packed))
             ispd = all(isfinite, H) && isposdef(Symmetric((H .+ H') ./ 2))
-            r = confint_lv_effects(fit, Y, X_lv)
+            # The stopped fit gets no interval (refs #780). The flag is then set by hand, to
+            # reach the positive-definiteness test at this point.
+            @test_throws "did not converge" confint_lv_effects(fit, Y, X_lv)
+            flagged = typeof(fit)((k === :converged ? true : getfield(fit, k)
+                                   for k in fieldnames(typeof(fit)))...)
+            r = confint_lv_effects(flagged, Y, X_lv)
             @test r.pd_hessian == ispd
             if !ispd
                 n_indef += 1

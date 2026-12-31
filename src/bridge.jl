@@ -462,6 +462,12 @@ function _bridge_ci_from_native(method::AbstractString, level::Real, ci;
     )
 end
 
+# `ci_note` of a Wald request on a fit that did not converge (refs #780). `confint` throws
+# there; the bridge returns the fit with an empty CI table instead of failing the call.
+const _BRIDGE_WALD_REFUSED_NOTE =
+    "Wald intervals were not computed: the fit did not converge (converged = false). " *
+    "The point estimates are returned."
+
 # Non-Gaussian one-part families (PoissonFit/BinomialFit/...): the
 # unified confint(fit, Y; method, level, N, mask, n_boot, seed) covers all three
 # methods, so route every method through it directly.
@@ -469,6 +475,8 @@ function _bridge_compute_ci_ng(fit, Ydata, N, method::AbstractString,
                                level::Real, nboot::Integer, seed::Integer;
                                mask = nothing)
     method == "none" && return _bridge_ci_payload("none", level, "")
+    method == "wald" && _wald_refused(fit) &&
+        return _bridge_ci_payload(method, level, _BRIDGE_WALD_REFUSED_NOTE)
     msym = method == "wald" ? :wald : (method == "profile" ? :profile : :bootstrap)
     ci = confint(fit, Ydata; method = msym, level = level, N = N,
                  mask = mask, n_boot = nboot, seed = seed)
@@ -482,6 +490,8 @@ function _bridge_compute_ci_cov(fit::Union{GllvmCovFit, NBGroupedCovFit, NB1Grou
                                 method::AbstractString, level::Real,
                                 nboot::Integer, seed::Integer)
     method == "none" && return _bridge_ci_payload("none", level, "")
+    method == "wald" && _wald_refused(fit) &&
+        return _bridge_ci_payload(method, level, _BRIDGE_WALD_REFUSED_NOTE)
     msym = method == "wald" ? :wald : (method == "profile" ? :profile : :bootstrap)
     ci = confint(fit, Ydata; method = msym, level = level, N = N, X = X,
                  n_boot = nboot, seed = seed)
@@ -507,6 +517,8 @@ function _bridge_compute_ci_gaussian(fit::GllvmFit, ydata, method::AbstractStrin
             "vector, e.g. a REML fit); a documented follow-up.")
     end
     if method == "wald"
+        _wald_refused(fit) &&
+            return _bridge_ci_payload(method, level, _BRIDGE_WALD_REFUSED_NOTE)
         ci = confint(fit; y = ydata, level = level, X = X)
         return _bridge_ci_from_native("wald", level, ci)
     elseif method == "bootstrap"
@@ -545,6 +557,16 @@ function _bridge_lv_ci_fields(ci, q_lv::Integer)
             lv_effects_ci_level = float(ci.level),
             lv_effects_ci_method = "wald",
             lv_effects_ci_pd = ci.pd_hessian)
+end
+
+# Wald fields of an X_lv row. A fit that did not converge gets no interval (refs #780):
+# the row keeps its point estimates, carries no `lv_effects_*` interval field, and says why
+# in `ci_note`, so that the R caller does not lose the whole fit.
+function _bridge_lv_wald(interval, fit, ci_method::AbstractString, level::Real,
+                         q_lv::Integer)
+    ci_method == "wald" || return NamedTuple()
+    _wald_refused(fit) && return _bridge_ci_payload("wald", level, _BRIDGE_WALD_REFUSED_NOTE)
+    return _bridge_lv_ci_fields(interval(), q_lv)
 end
 
 # --- public entry point ----------------------------------------------------
@@ -597,6 +619,9 @@ Confidence intervals are routed through `options` (all optional):
     file header. These reuse the NATIVE confint / `profile_ci` / `bootstrap_ci`
     engines on the fit object the bridge already produced (no CI math is
     re-implemented), so bounds are identical to the equivalent native call.
+    A `"wald"` request on a fit that did not converge does not fail the call: the
+    fit is returned with an empty CI table (no `lv_effects_*` interval fields with
+    `X_lv`) and the reason in `ci_note`.
   - `"ci_level"` — nominal coverage (default `0.95`).
   - `"ci_nboot"` — bootstrap replicates (default `200`).
   - `"ci_seed"`  — bootstrap RNG seed (default `0`; fixed → reproducible).
@@ -1122,9 +1147,9 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             # Yres − ΛBᵀx_s = Yc − ΛBᵀ(x_s − x̄).
             alpha = ybar .- Matrix{Float64}(extract_lv_effects(fit)) * xbar
             Yres = Yf .- alpha
-            ci_extra = ci_method == "wald" ?
-                _bridge_lv_ci_fields(confint_lv_effects(fit, Yc, Xc; level = ci_level),
-                                     size(Xlv, 2)) : NamedTuple()
+            ci_extra = _bridge_lv_wald(fit, ci_method, ci_level, size(Xlv, 2)) do
+                confint_lv_effects(fit, Yc, Xc; level = ci_level)
+            end
             Sigma = Matrix{Float64}(sigma_y_site(fit))
             corr  = Matrix{Float64}(correlation(fit))
             comm  = Vector{Float64}(communality(fit; denominator = :site))  # same denominator as Sigma
@@ -1321,9 +1346,9 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
             fit = fit_poisson_gllvm(Yi; K = K, X_lv = Xlv)
-            ci_extra = ci_method == "wald" ?
-                _bridge_lv_ci_fields(confint_lv_effects(fit, Yi, Xlv; level = ci_level),
-                                     size(Xlv, 2)) : NamedTuple()
+            ci_extra = _bridge_lv_wald(fit, ci_method, ci_level, size(Xlv, 2)) do
+                confint_lv_effects(fit, Yi, Xlv; level = ci_level)
+            end
             scores_total = Matrix{Float64}(
                 getLV(fit, Yi; X_lv = Xlv, component = :total, rotate = true))
             scores_mean = Matrix{Float64}(
@@ -1446,9 +1471,9 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
             fit = fit_binomial_gllvm(Yi; K = K, N = Ni, link = link, X_lv = Xlv)
-            ci_extra = ci_method == "wald" ?
-                _bridge_lv_ci_fields(confint_lv_effects(fit, Yi, Xlv; N = Ni, level = ci_level),
-                                     size(Xlv, 2)) : NamedTuple()
+            ci_extra = _bridge_lv_wald(fit, ci_method, ci_level, size(Xlv, 2)) do
+                confint_lv_effects(fit, Yi, Xlv; N = Ni, level = ci_level)
+            end
             scores_total = Matrix{Float64}(
                 getLV(fit, Yi; N = Ni, X_lv = Xlv, component = :total,
                       rotate = true))
@@ -1494,9 +1519,9 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             # X_lv route uses the shared-dispersion NB2 fitter (not the per-trait
             # grouped route) — a narrow point-estimate predictor-informed slice.
             fit = fit_nb_gllvm(Yi; K = K, X_lv = Xlv)
-            ci_extra = ci_method == "wald" ?
-                _bridge_lv_ci_fields(confint_lv_effects(fit, Yi, Xlv; level = ci_level),
-                                     size(Xlv, 2)) : NamedTuple()
+            ci_extra = _bridge_lv_wald(fit, ci_method, ci_level, size(Xlv, 2)) do
+                confint_lv_effects(fit, Yi, Xlv; level = ci_level)
+            end
             scores_total = Matrix{Float64}(
                 getLV(fit, Yi; X_lv = Xlv, component = :total, rotate = true))
             scores_mean = Matrix{Float64}(
@@ -1555,9 +1580,9 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             # X_lv route uses the shared-precision Beta fitter (not the per-trait
             # grouped route) — a narrow point-estimate slice.
             fit = fit_beta_gllvm(Yf; K = K, X_lv = Xlv)
-            ci_extra = ci_method == "wald" ?
-                _bridge_lv_ci_fields(confint_lv_effects(fit, Yf, Xlv; level = ci_level),
-                                     size(Xlv, 2)) : NamedTuple()
+            ci_extra = _bridge_lv_wald(fit, ci_method, ci_level, size(Xlv, 2)) do
+                confint_lv_effects(fit, Yf, Xlv; level = ci_level)
+            end
             scores_total = Matrix{Float64}(
                 getLV(fit, Yf; X_lv = Xlv, component = :total, rotate = true))
             scores_mean = Matrix{Float64}(
@@ -1603,9 +1628,9 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             # X_lv route uses the shared-shape Gamma fitter (a narrow
             # point-estimate slice; the no-X route is per-trait).
             fit = fit_gamma_gllvm(Yf; K = K, X_lv = Xlv)
-            ci_extra = ci_method == "wald" ?
-                _bridge_lv_ci_fields(confint_lv_effects(fit, Yf, Xlv; level = ci_level),
-                                     size(Xlv, 2)) : NamedTuple()
+            ci_extra = _bridge_lv_wald(fit, ci_method, ci_level, size(Xlv, 2)) do
+                confint_lv_effects(fit, Yf, Xlv; level = ci_level)
+            end
             scores_total = Matrix{Float64}(
                 getLV(fit, Yf; X_lv = Xlv, component = :total, rotate = true))
             scores_mean = Matrix{Float64}(

@@ -747,6 +747,8 @@ flag used at fit time.
 Returns a `NamedTuple` per trait with fields `estimate` (`R_t`), `lower`,
 `upper`, `se_transformed` (SE on the log-odds scale), `transform = :logit`,
 `pd_hessian`, `method`.
+
+Throws an `ArgumentError` when `fit.converged` is `false`.
 """
 function repeatability_wald_ci(fit::TwoLevelFit, y::AbstractMatrix,
                                individual::AbstractVector;
@@ -767,6 +769,7 @@ function repeatability_wald_ci(fit::TwoLevelFit, y::AbstractMatrix,
     L = maximum(codes)
     ind_idx = [findall(==(g), codes) for g in 1:L]
 
+    _require_converged_for_wald!(fit, "repeatability_wald_ci")
     θ̂ = _twolevel_theta_at_mle(fit)
     nll = θ -> begin
         Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)

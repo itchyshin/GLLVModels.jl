@@ -12,6 +12,10 @@ the point estimate sits on or outside its natural boundary — those cases come
 back as `method = :failed` with `NaN` bounds rather than a fabricated
 interval.
 
+Every Wald interval on this page needs a converged fit: on a fit with `converged = false` it
+throws an `ArgumentError`. Profile and bootstrap intervals are not refused for that reason (see
+[Confidence intervals](confidence-intervals.md)).
+
 ## Standardized-loading and raw-loading intervals
 
 `standardized_loading_wald_ci` is a Fisher-z Wald interval on the

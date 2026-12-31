@@ -49,6 +49,9 @@ per-species intercepts `β` (length p), the fourth-corner coefficient matrix `C`
 (q×r, entry `C[k,l]` couples site covariate `k` to species trait `l`), loadings
 `Λ` (p×K), `dispersion` (`r`/`φ`/`α`, or `NaN` when the family has none), `link`,
 the maximised Laplace `loglik`, `converged`, and `iterations`.
+
+`size_flagged` is `true` when `converged` is `false` only because the NB2 size is at its
+Poisson limit.
 """
 struct FourthCornerFit
     family::Distribution
@@ -60,7 +63,12 @@ struct FourthCornerFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#780, #2020)
 end
+
+# A fit whose size is not flagged (the positional form without the last field).
+FourthCornerFit(family, β, C, Λ, dispersion, link, loglik, converged, iterations) =
+    FourthCornerFit(family, β, C, Λ, dispersion, link, loglik, converged, iterations, false)
 
 function Base.show(io::IO, f::FourthCornerFit)
     p, K = size(f.Λ); q, r = size(f.C)
@@ -254,6 +262,8 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
     disp̂ = has_disp ? exp(θ̂[p + q * r + rr + 1]) : NaN
     # A stop on "no change" is tested for a real optimum (refs #505).
     ll, conv, iters = _fit_verdict(res, negll)
+    size_flagged = conv && _cov_nb2_at_poisson_limit(family, disp̂)
     conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_fourthcorner_gllvm")
-    return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, ll, conv, iters)
+    return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, ll, conv, iters,
+        size_flagged)
 end

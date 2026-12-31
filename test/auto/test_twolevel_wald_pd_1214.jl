@@ -30,6 +30,11 @@ using GLLVModels, Test, Random, LinearAlgebra, ForwardDiff, StableRNGs
     @test all(isfinite, H)
     @test minimum(eigvals(H)) < -1e-3          # indefinite, and invertible
     @test isfinite(cond(Matrix(H)))
+    # The fit as it is gets no interval (refs #780). The flag is then set by hand, to reach
+    # the positive-definiteness test at this point.
+    @test_throws "did not converge" repeatability_wald_ci(early, Y, ind)
+    early = typeof(early)((k === :converged ? true : getfield(early, k)
+                           for k in fieldnames(typeof(early)))...)
     ci = repeatability_wald_ci(early, Y, ind)
     @test length(ci) == p
     for t in 1:p

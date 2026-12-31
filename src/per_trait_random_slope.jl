@@ -519,6 +519,8 @@ A random-effect SD at or below `1e-8`, a non-finite residual SD, or an
 observed Hessian that is not positive definite returns finite point estimates
 where the SD is positive, with `NaN` bounds, `pd_hessian = false`, and
 `method = :failed`.
+
+Throws an `ArgumentError` when `fit.converged` is `false`.
 """
 function slope_sd_ci(fit::PerTraitRandomSlopeFit, Y::AbstractMatrix,
         grouping::AbstractVector, Z::AbstractMatrix;
@@ -570,6 +572,7 @@ function slope_sd_ci(fit::PerTraitRandomSlopeFit, Y::AbstractMatrix,
     L = maximum(codes)
     L == fit.nlevels || throw(ArgumentError(
         "slope_sd_ci: grouping has $L groups but fit.nlevels = $(fit.nlevels)"))
+    _require_converged_for_wald!(fit, "slope_sd_ci")
     collapsed = !isfinite(fit.sigma_eps) || fit.sigma_eps <= _PER_TRAIT_RS_SD_FLOOR ||
         any(s -> !isfinite(s) || s <= _PER_TRAIT_RS_SD_FLOOR, fit.sigma)
     collapsed && return _per_trait_rs_failed_rows(fit, scale)
