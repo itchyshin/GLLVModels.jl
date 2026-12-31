@@ -26,3 +26,12 @@ route; multivariate precision allow-list unchanged in `bridge_precision_multivar
 ## Rose
 
 Julia-only behavioural gate; does not claim R twin Δ or ledger promotion.
+## Follow-up (31 Dec): no-op values
+
+- `phylo_model = "diagnostic"`, `reml = false` (also 0 or "false") and `coef_fixed`
+  or an alias set to `nothing` are accepted on every route, including the
+  multivariate precision route.
+- On the sources and phylo diagnostic routes the "CIs not supported" message runs
+  before the allow-list.
+- The tests are in `test/auto/test_bridge_options_allowlist_936.jl`. The PR body
+  lists the refusals that remain.
