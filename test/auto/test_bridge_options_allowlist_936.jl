@@ -40,7 +40,7 @@ end
             options = Dict("reml" => true))
         @test br.model == "gaussian_reml_rr"
         @test_throws ArgumentError bridge_fit(; y = Y, family = "gaussian", d = 1,
-            options = Dict("reml" => true, "phylo_model" => "diagnostic"))
+            options = Dict("reml" => true, "row_eff" => "fixed"))
     end
 
     @testset "mixed-family rejects unlisted CI extras" begin
@@ -65,7 +65,7 @@ end
         @test isfinite(br.loglik)
         @test_throws ArgumentError bridge_fit(; y = Y, family = "gaussian", d = 1,
             sources = [spec],
-            options = Dict("ci_method" => "none", "reml" => false))
+            options = Dict("ci_method" => "none", "row_eff" => "fixed"))
     end
 
     @testset "phylo diagnostic rejects unknown keys" begin
@@ -130,4 +130,83 @@ end
             X_lv = reshape(randn(n), n, 1), options = ci("wald"))
         @test isfinite(br.loglik)
     end
+end
+
+# A value that asks for nothing is accepted on every route: the default
+# `phylo_model`, `reml = false`, and `coef_fixed` (or an alias) set to `nothing`.
+const _BOA936_NOOPS = (
+    "phylo_model" => "diagnostic", "reml" => false, "coef_fixed" => nothing,
+    "xcoef_fixed" => nothing, "beta_fixed" => nothing, "gamma_fixed" => nothing)
+
+@testset "bridge_fit accepts no-op option values on every route (#936)" begin
+    Random.seed!(1341)
+    p, n = 3, 30
+    Y = [0.9, 0.7, -0.8] * randn(1, n) .+ 0.5 .* randn(p, n)
+    Yc = Float64.(rand(0:5, p, n))
+    Ymix = vcat(Y[1:1, :], Yc[1:1, :], Float64.(rand(0:1, 1, n)))
+    X = repeat(reshape(randn(n), 1, n, 1), p, 1, 1)
+    Xl = reshape(randn(n), n, 1)
+    M = trues(p, n)
+    M[1, 1] = false
+    routes = (
+        (y = Y, family = "gaussian"),
+        (y = Y, family = "gaussian", X = X),
+        (y = Y, family = "gaussian", X_lv = Xl),
+        (y = Y, family = "gaussian", offset = fill(0.1, p, n)),
+        (y = Yc, family = "poisson"),
+        (y = Yc, family = "poisson", X = X),
+        (y = Yc, family = "poisson", X_lv = Xl),
+        (y = Yc, family = "poisson", mask = M),
+        (y = Ymix, family = ["gaussian", "poisson", "binomial"]),
+        (y = Y, family = "gaussian", sources = [_boa936_gaussian_ord_source(n)]),
+    )
+    for route in routes
+        base = bridge_fit(; route..., d = 1)
+        br = bridge_fit(; route..., d = 1, options = Dict{String, Any}(_BOA936_NOOPS...))
+        @test isequal(br.loglik, base.loglik)
+        # JuliaCall sends Symbol keys.
+        br = bridge_fit(; route..., d = 1,
+            options = Dict{Symbol, Any}(Symbol(k) => v for (k, v) in _BOA936_NOOPS))
+        @test isequal(br.loglik, base.loglik)
+    end
+
+    pp = PrecisionPhy(augmented_phy(
+        "(((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1):0.1,((E:0.1,F:0.1):0.1,(G:0.1,H:0.1):0.1):0.1);");
+        correlation = false)
+
+    @testset "phylo diagnostic" begin
+        yv = randn(pp.n_leaves)
+        base = bridge_fit(; y = yv, family = "gaussian", phylo = pp)
+        br = bridge_fit(; y = yv, family = "gaussian", phylo = pp,
+            options = Dict{String, Any}(_BOA936_NOOPS...))
+        @test isequal(br.loglik, base.loglik)
+    end
+
+    @testset "multivariate precision" begin
+        Yp = randn(p, pp.n_leaves)
+        opts = Dict{String, Any}("phylo_model" => "multivariate",
+            "species_id" => collect(1:pp.n_leaves), "iterations" => 0)
+        base = bridge_fit(; y = Yp, family = "gaussian", d = 1, phylo = pp,
+            options = opts)
+        noops = Dict{String, Any}(k => v for (k, v) in _BOA936_NOOPS if k != "phylo_model")
+        br = bridge_fit(; y = Yp, family = "gaussian", d = 1, phylo = pp,
+            options = merge(opts, noops))
+        @test isequal(br.loglik, base.loglik)
+    end
+end
+
+@testset "bridge_fit says CIs are unsupported before naming a CI key (#936)" begin
+    Random.seed!(1341)
+    Y = randn(3, 20)
+    pp = PrecisionPhy(augmented_phy(
+        "(((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1):0.1,((E:0.1,F:0.1):0.1,(G:0.1,H:0.1):0.1):0.1);");
+        correlation = false)
+    opts = Dict("ci_method" => "wald", "ci_level" => 0.9)
+    err = @test_throws ArgumentError bridge_fit(; y = Y, family = "gaussian", d = 1,
+        sources = [_boa936_gaussian_ord_source(20)], options = opts)
+    @test occursin("ci_method = \"none\" only", _boa936_argerror_msg(err.value))
+    err = @test_throws ArgumentError bridge_fit(; y = randn(pp.n_leaves),
+        family = "gaussian", phylo = pp, options = opts)
+    @test occursin("does not compute confidence intervals",
+        _boa936_argerror_msg(err.value))
 end
