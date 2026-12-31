@@ -773,6 +773,12 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     # Gaussian limit while another trait's σ collapses.
     collapse = settled ? _studentt_scale_collapse(negll, θ̂, (p + rr + 1):(p + rr + ndisp), Y, nu, K,
         θ -> Optim.minimizer(Optim.optimize(negll, θ, ls, opts; autodiff = :finite))) : nothing
+    # A fit that is not converged is not at a maximum wherever it stopped. If the data give
+    # the likelihood no upper limit, say so: this uses the data and ν alone, so it does not
+    # change with the Julia version or platform.
+    if collapse === nothing && !conv && iterations > 0
+        collapse = _studentt_unbounded(Y, nu, K, ndisp)
+    end
     if collapse !== nothing
         @warn "fit_studentt_gllvm: the search did not settle at a maximum of the likelihood in the scale $(disp_group === :shared ? "σ = $(σ̂)" : "σ = $(σ̂[collapse.trait]) of trait $(collapse.trait)"): $(collapse.reason). With one site, or with many exactly equal responses in a trait, the likelihood can rise without limit as σ goes to zero, and then it has no maximum and the search can stop at any σ. With many equal responses, a larger fixed nu, such as nu = 4, can give it one. Otherwise the search stopped too early; refitting with β_init and Λ_init from this fit and σ_init at half its σ can help. The fit is reported as not converged."
         conv = false
@@ -849,6 +855,8 @@ end
 # varies, `search` (the fitter's own optimiser, from a given θ) starts once more at σ/√e, and a
 # fit to whose σ it returns (at most 10% below) is not reported. The slope at θ̂ would not do in
 # its place: fits that stop beside a jump of the objective have a large slope and return too.
+# These comparisons are made at the fitted σ, so their outcome depends on where the search
+# stopped. A fit that is not converged is also tested by `_studentt_unbounded`, which does not.
 function _studentt_scale_collapse(negll, θ̂::AbstractVector, iσ, Y::AbstractMatrix, nu, K::Integer, search)
     f0 = negll(θ̂)
     function returns(i)
@@ -856,11 +864,8 @@ function _studentt_scale_collapse(negll, θ̂::AbstractVector, iσ, Y::AbstractM
         return !_nll_failed(negll(θs)) && search(θs)[i] > θ̂[i] - 0.1
     end
     p, n = size(Y)
-    common = map(_most_common, eachrow(Y))
-    d = abs.(Y .- common)
-    gain = vec(sum(ifelse.(iszero.(d), 1.0, .-(nu === nothing ? 1.0 : nu)); dims = 2))
+    (; common, d, gain, carried) = _studentt_ties(Y, nu, K, length(iσ))
     shared = length(iσ) == 1
-    carried = shared ? sort(filter(r -> gain[r] < 0, sortperm(gain)[1:K])) : Int[]
     for (t, i) in enumerate(iσ)
         rows = shared ? axes(Y, 1) : (t:t)
         others = filter(>(0), vec(view(d, rows, :)))
@@ -885,6 +890,28 @@ function _studentt_scale_collapse(negll, θ̂::AbstractVector, iσ, Y::AbstractM
         rise = f0 - negll(θs)
         rise > 0.5 && !returns(i) && return (trait = t,
             reason = "the log-likelihood is higher by $(round(rise; sigdigits = 3)) at a point with σ divided by e² that fits the equal responses exactly")
+    end
+    return nothing
+end
+
+# The count behind "Ties" above: the most common response of each trait, the distances from
+# it, the gain of each trait, and the traits that the latent variables carry.
+function _studentt_ties(Y::AbstractMatrix, nu, K::Integer, ndisp::Integer)
+    common = map(_most_common, eachrow(Y))
+    d = abs.(Y .- common)
+    gain = vec(sum(ifelse.(iszero.(d), 1.0, .-(nu === nothing ? 1.0 : nu)); dims = 2))
+    carried = ndisp == 1 ? sort(filter(r -> gain[r] < 0, sortperm(gain)[1:K])) : Int[]
+    return (; common, d, gain, carried)
+end
+
+# The first σ for which that count shows that the likelihood has no upper limit, in the same
+# form as `_studentt_scale_collapse` returns, or `nothing`. It needs no fitted value.
+function _studentt_unbounded(Y::AbstractMatrix, nu, K::Integer, ndisp::Integer)
+    (; d, gain, carried) = _studentt_ties(Y, nu, K, ndisp)
+    for t in 1:ndisp
+        rows = ndisp == 1 ? axes(Y, 1) : (t:t)
+        sum(gain[setdiff(rows, carried)]) > 0 || continue
+        return (trait = t, reason = "$(count(iszero, view(d, rows, :))) of $(length(rows) * size(Y, 2)) responses equal the most common value of their trait, so the likelihood has no upper limit as σ goes to zero")
     end
     return nothing
 end
