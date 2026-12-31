@@ -1,4 +1,4 @@
-using Test, GLLVModels, Random, LinearAlgebra
+using Test, GLLVModels, Random, LinearAlgebra, StableRNGs
 
 # The per-trait random-slope fit must not depend on the units of Y: with Y multiplied by s,
 # every estimate is multiplied by s and loglik + length(Y) * log(s) is unchanged. At extreme
@@ -34,7 +34,7 @@ end
 
 # 3 traits, 30 groups of 6, design [1 x], plus a fixed-effect covariate w.
 function _units_2335_sim(seed; sa = 0.6, sb = 0.4, se = 0.6)
-    rng = MersenneTwister(seed)
+    rng = StableRNG(seed)
     p = 3
     g = repeat(1:30, inner = 6)
     n = length(g)
@@ -72,7 +72,7 @@ end
 
 # A slope SD near zero beside large intercept SDs must not blank the whole interval table.
 @testset "a near-zero slope SD keeps the intervals of large-unit data (#2335)" begin
-    @testset "seed = $seed" for seed in (2, 5, 6, 8)
+    @testset "seed = $seed" for seed in (6, 13, 15, 23)
         Y, g, Z, _ = _units_2335_sim(seed; sa = 300.0, sb = 0.01, se = 1.0)
         ci = slope_sd_ci(fit_per_trait_random_slope_gaussian(Y, g, Z))
         @test count(row -> row.pd_hessian, ci) == 6
