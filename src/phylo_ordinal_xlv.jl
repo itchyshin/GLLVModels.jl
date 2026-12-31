@@ -381,8 +381,9 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     res = Optim.optimize(nll, theta_hat, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     diagnostics = _ordinal_fd_diagnostics(res, nll, g_tol; boundary_params = boundary)
-    loglik, conv_fd, iterations = _ordinal_fd_verdict(res, nll, g_tol;
-                                                      boundary_params = boundary)
+    loglik, _, iterations = _fit_verdict(Optim.minimum(res),
+        diagnostics.status === :converged, Optim.iterations(res))
+    conv_fd = diagnostics.status === :converged && isfinite(loglik)
     σ_at_zero = _phylo_variance_at_zero(sigma2_hat, phy)
     gate = _phylo_zero_variance_verdict("_fit_phylo_ordinal_xlv", sigma2_hat, phy,
         loglik, σ_at_zero ? fit.converged : conv_fd, Optim.g_residual(res))

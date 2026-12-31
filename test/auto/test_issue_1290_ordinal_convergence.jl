@@ -287,18 +287,22 @@ end
     @test fit.alpha_lv !== nothing
 end
 
-@testset "issue 1290 shared-cutpoint unobserved category is a bound, not interior" begin
-    Y = _I1290_CONTROL_60x10
-    @test maximum(Y) == 4
-    fit = fit_ordinal_gllvm(Y; K = 1, C = 5)
-    @test isfinite(fit.loglik)
-    @test fit.C == 5
-    @test !fit.converged
+@testset "issue 1290 unobserved category stays a boundary fit" begin
+    Y = copy(_I1290_CONTROL_60x10)
+    Y[Y .== 2] .= 3
+    fit = fit_ordinal_gllvm(Y; K = 1)
+    @test fit.converged
+    @test convergence_status(fit) === :boundary
     boundary = _I1290._ordinal_boundary_params(fit.Λ, fit.τ, Y, fit.C, nothing)
     @test any(p -> occursin("unobserved", p), boundary)
-    negll, θ = _i1290_shared_objective(fit, Y)
-    diag = _i1290_status(negll, θ, 1e-5, boundary)
-    @test diag.status === :boundary
+end
+
+@testset "issue 1290 mode check uses the fit's own intercepts (shifted covariate)" begin
+    Y = _I1290_CONTROL_60x10
+    X = _i1290_cov_design(Y) .+ 100.0
+    fit = @test_logs min_level = Base.CoreLogging.Warn fit_ordinal_gllvm_pertrait_cov(
+        Y; X = X, K = 1)
+    @test fit.converged
 end
 
 @testset "issue 1290 per-trait-covariate Optim.converged alone is not enough" begin

@@ -874,9 +874,10 @@ that nobody chose still gets a cutpoint (same cutpoints as a fit on data that in
 it). A category with no observation is weakly identified: an unobserved top category has
 its cutpoint estimated at the boundary of the search, and the fit may then fail to
 converge (check `converged`). An empty category below the largest observed code gives a
-warning, whatever `C` is. `converged` is true only at an interior optimum, checked by
-the finite-difference gradient and Hessian of the Laplace objective; bound and Heywood
-fits report `converged = false`. With `X_lv`, the fitted latent-score
+warning, whatever `C` is. `converged` is checked by the finite-difference gradient and
+Hessian of the Laplace objective, and is `false` for a runaway (Heywood) loading. A fit
+with an unobserved category or coinciding cutpoints keeps the optimiser's verdict; see
+[`convergence_status`](@ref). With `X_lv`, the fitted latent-score
 mean is `X_lv * alpha_lv`, `alpha_lv_init` can seed that q×K coefficient matrix,
 and [`extract_lv_effects`](@ref) / [`confint_lv_effects`](@ref) target the
 rotation-stable `B_lv = Λ * alpha_lv'` product. Finite-difference gradient; warm
@@ -1069,27 +1070,8 @@ function _ordinal_unobserved_category_params(Y::AbstractMatrix, C::AbstractVecto
     return params
 end
 
-function _ordinal_cutpoint_boundary_params(τ::AbstractVector; floor::Real = 1e-8)
-    params = String[]
-    vals = Float64.(τ)
-    all(isfinite, vals) || push!(params, "cutpoints:nonfinite")
-    length(vals) >= 2 || return params
-    spacings = diff(vals)
-    any(d -> !(isfinite(d) && d > floor), spacings) && push!(params, "cutpoints:collapsed")
-    return params
-end
-
-function _ordinal_cutpoint_boundary_params(τ::AbstractMatrix; floor::Real = 1e-8)
-    params = String[]
-    p = size(τ, 1)
-    @inbounds for t in 1:p
-        vals = Float64[τ[t, j] for j in 1:size(τ, 2) if isfinite(τ[t, j])]
-        length(vals) >= 2 || continue
-        spacings = diff(vals)
-        any(d -> !(d > floor), spacings) && push!(params, "cutpoints[$t]:collapsed")
-    end
-    return params
-end
+# The same cutpoint bound as `boundary_params` (#1833), as names.
+_ordinal_cutpoint_boundary_params(τ) = String[b.name for b in _ordinal_boundary_params(τ)]
 
 function _ordinal_boundary_params(Λ::AbstractMatrix, τ, Y::AbstractMatrix, C, mask;
         sigma2_phy = nothing)
@@ -1125,18 +1107,22 @@ function _ordinal_fd_diagnostics(res, objective, g_tol::Real; boundary_params = 
         relative_gradient_tol = tol)
 end
 
-function _ordinal_fd_verdict(res, objective, g_tol::Real; boundary_params = String[])
-    diagnostics = _ordinal_fd_diagnostics(res, objective, g_tol;
-                                          boundary_params = boundary_params)
-    nll = Optim.minimum(res)
-    ll, _, iters = _fit_verdict(nll, diagnostics.status === :converged, Optim.iterations(res))
+# `flag` is the optimiser verdict of the route. A runaway loading is never an interior
+# optimum. Cutpoints at a bound keep `flag`, so that `convergence_status` names the fit
+# `:boundary` and its Wald intervals stay available (#1833). Every other fit is judged by
+# the finite-difference gradient and Hessian.
+function _ordinal_interior_verdict(res, flag::Bool, objective, g_tol, Λ, τ, Y, C, mask)
+    ll, conv, iters = _fit_verdict(Optim.minimum(res), flag, Optim.iterations(res))
+    isempty(_binomial_runaway_loadings(Λ)) || return ll, false, iters
+    isempty(_ordinal_cutpoint_boundary_params(τ)) &&
+        isempty(_ordinal_unobserved_category_params(Y, C, mask)) || return ll, conv, iters
+    diagnostics = _ordinal_fd_diagnostics(res, objective, g_tol)
     return ll, diagnostics.status === :converged && isfinite(ll), iters
 end
 
-function _ordinal_shared_verdict(res, objective, g_tol, Λ, τ, Y, C, mask)
-    boundary = _ordinal_boundary_params(Λ, τ, Y, C, mask)
-    return _ordinal_fd_verdict(res, objective, g_tol; boundary_params = boundary)
-end
+_ordinal_shared_verdict(res, objective, g_tol, Λ, τ, Y, C, mask) =
+    _ordinal_interior_verdict(res, Optim.converged(res) && _nb1_grouped_g_met(res, g_tol),
+        objective, g_tol, Λ, τ, Y, C, mask)
 
 """
     fit_ordinal_gllvm_pertrait(Y; K, link=LogitLink(), C=nothing, …) -> OrdinalPerTraitFit
@@ -1295,9 +1281,10 @@ Only `LogitLink()` and `ProbitLink()` are supported;
 other links throw `ArgumentError` before response access. `Y` may also be a
 `Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats are converted to
 `Int`; a non-whole or non-finite observed cell is an `ArgumentError`).
-`converged` is true only at an interior optimum, checked by the finite-difference
-gradient and Hessian of the Laplace objective; bound and Heywood fits report
-`converged = false`.
+`converged` is checked by the finite-difference gradient and Hessian of the Laplace
+objective, and is `false` for a runaway (Heywood) loading. A fit with an unobserved
+category or coinciding cutpoints keeps the optimiser's verdict; see
+[`convergence_status`](@ref).
 
 The optimiser works on a centred and scaled copy of `X` and the estimates are
 transformed back, so the fit does not depend on the units or origin of a covariate;
@@ -1383,10 +1370,10 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
     Λ̂ = unpack_lambda(@view(θ̂[(p + q + 1):(p + q + rr)]), p, K)
     τ̂ = _unpack_cutpoints_pertrait(@view(θ̂[(p + q + rr + 1):(p + q + rr + ncut)]), C)
     _warn_runaway_loadings(Λ̂, "Ordinal")
-    boundary = _ordinal_boundary_params(Λ̂, τ̂, Y, C, mask)
-    ll, conv, iters = _ordinal_fd_verdict(res, negll, g_tol; boundary_params = boundary)
+    ll, conv, iters = _ordinal_interior_verdict(res, _fit_verdict(res)[2], negll, g_tol,
+        Λ̂, τ̂, Y, C, mask)
     conv = _ordinal_mode_verdict(conv, "fit_ordinal_gllvm_pertrait_cov", Y, Λ̂,
-        β̂, τ̂, C, link; mask = mask, offset = _build_offset(X_std, @view(θ̂[(p + 1):(p + q)])),
+        θ̂[1:p], τ̂, C, link; mask = mask, offset = _build_offset(X_std, @view(θ̂[(p + 1):(p + q)])),
         maxiter = newton_maxiter, tol = newton_tol)
     return OrdinalPerTraitCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, τ̂, C, link,
                                  ll, conv, iters, _fit_gradient_norm(res))
