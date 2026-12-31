@@ -48,7 +48,9 @@ coefficients).
 - `test/auto/test_random_slope_origin_units.jl`: 119 of 199 fail before the fix, all pass after.
 - On Totoro, 22 test files that use these fitters pass on Julia 1.10 and 1.13 with bounds checks on, the two new ones among them.
 - `test_news_fragments.jl` has one failure, from `main`: `news/aireml-contrast-closed-form-2172.md` does not end with one newline.
-- The full suite was not run.
+- Full suite on Totoro at `d593f9b2ee`, Julia 1.10 and 1.13: no failure from this branch. All failures are also on `main`: the
+  news-file check above, and on 1.13 `test_spdekappa_1215.jl` lines 45, 47, 50 and 51, `test_bridge_gaussian_offset.jl:73` and
+  `test_studentt_n_init_1153.jl` lines 112 and 113.
 
 ## 6. Not covered
 
