@@ -431,6 +431,9 @@ function fit_per_trait_random_slope_gaussian(Y::AbstractMatrix,
         "random-effect SDs with this `grouping` and `Z`, because the random effects alone can give " *
         "the same covariance. This happens, for example, with a random intercept and one " *
         "observation in every group. Provide groups with more observations, or drop a column of `Z`."))
+    given = obj                                             # search on centred and scaled X
+    Xs, shift, unit = _per_trait_rs_scaled_X(given.X)
+    obj = _PerTraitRSObjective(given.Y, given.groups, Xs, given.p, given.r, given.q)
     intercepts0, beta0, sigma0, σe0 = _per_trait_rs_start(obj)
     θ0 = Vector{Float64}(undef, obj.p + obj.p * obj.r + obj.p * obj.q + 1)
     θ0[1:obj.p] = intercepts0
@@ -479,11 +482,20 @@ function fit_per_trait_random_slope_gaussian(Y::AbstractMatrix,
     end
     p, r, q = obj.p, obj.r, obj.q
     intercepts = Vector{Float64}(θhat[1:p])
-    beta = reshape(Vector{Float64}(θhat[(p + 1):(p + p * r)]), p, r)
+    beta = reshape(Vector{Float64}(θhat[(p + 1):(p + p * r)]), p, r) ./ unit'
+    intercepts .-= beta * shift                             # back to X as given
     sigma = exp.(reshape(Vector{Float64}(θhat[(p + p * r + 1):(length(θhat) - 1)]), p, q))
     sigma_eps = exp(θhat[end])
     return PerTraitRandomSlopeFit(intercepts, beta, sigma, sigma_eps, nlevels, q,
-        loglik, converged, iters, obj.Y, codes, Matrix{Float64}(Z), obj.X, tnames, trnames)
+        loglik, converged, iters, given.Y, codes, Matrix{Float64}(Z), given.X, tnames, trnames)
+end
+
+# Fixed covariates centred and scaled to SD 1, with the means and SDs. The intercept per trait
+# takes up the shift, so the model is the same. `Z` is not centred: its covariance is diagonal.
+function _per_trait_rs_scaled_X(X::Matrix{Float64})
+    shift = vec(sum(X; dims = 1)) ./ size(X, 1)
+    unit = [sqrt(sum(abs2, c .- m) / length(c)) for (c, m) in zip(eachcol(X), shift)]
+    return (X .- shift') ./ unit', shift, unit
 end
 
 const _PER_TRAIT_RS_SD_FLOOR = 1e-8
@@ -594,10 +606,11 @@ function slope_sd_ci(fit::PerTraitRandomSlopeFit, Y::AbstractMatrix,
         any(s -> !isfinite(s) || s <= _PER_TRAIT_RS_SD_FLOOR, fit.sigma)
     collapsed && return _per_trait_rs_failed_rows(fit, scale)
 
-    obj = _PerTraitRSObjective(Yf, _per_trait_rs_groups(Zf, codes, L), Xf, p, r, q)
+    Xs, shift, unit = _per_trait_rs_scaled_X(Xf)
+    obj = _PerTraitRSObjective(Yf, _per_trait_rs_groups(Zf, codes, L), Xs, p, r, q)
     θhat = Vector{Float64}(undef, p + p * r + p * q + 1)
-    θhat[1:p] = fit.intercepts
-    θhat[(p + 1):(p + p * r)] = vec(fit.beta)
+    θhat[1:p] = fit.intercepts .+ fit.beta * shift
+    θhat[(p + 1):(p + p * r)] = vec(fit.beta .* unit')
     θhat[(p + p * r + 1):(length(θhat) - 1)] = vec(log.(fit.sigma))
     θhat[end] = log(fit.sigma_eps)
     H = try

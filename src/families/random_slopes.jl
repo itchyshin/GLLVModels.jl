@@ -134,7 +134,9 @@ per group). `η_{ts} = β_t + (Λ z_s)_t + Z[s,:]·b_{g(s)}`; `Y` is `p×n` (spe
 integer counts; `Z` the `n×q` site design (col 1 conventionally all-ones for the random
 intercept, further cols covariates). Optimises `[β; pack_lambda(Λ); logCholesky(Σ_b)]`
 by L-BFGS (finite-difference gradient) on the per-group Laplace super-site marginal
-([`random_slope_marginal_loglik_laplace`](@ref)); groups are iid.
+([`random_slope_marginal_loglik_laplace`](@ref)); groups are iid. The columns of `Z` are
+scaled and centred for the search as in [`fit_gaussian_random_slope`](@ref), and `σ_b_init` is
+the starting SD of a coefficient of the scaled columns.
 
 Supports `q = 1` (random intercept) and `q ≥ 2` (intercept + correlated slopes). At
 `q = 1`, `Z = ones`, the model is a grouped Poisson random intercept. Random-SLOPE
@@ -165,7 +167,7 @@ function fit_poisson_random_slope(Y::AbstractMatrix{<:Real}, grouping::AbstractV
     nc = _chol_cov_npar(q)
     Yc = Integer.(Y)
     N1 = ones(Int, p, n)
-    Zf = Matrix{Float64}(Z)
+    Zf, back = _slope_basis(Matrix{Float64}(Z); centre = true)
 
     # warm start: per-species empirical link-scale means for β, an SVD (PPCA-style)
     # loadings init, and a small diagonal log-Cholesky Σ_b init.
@@ -209,6 +211,7 @@ function fit_poisson_random_slope(Y::AbstractMatrix{<:Real}, grouping::AbstractV
     β̂ = th[1:p]
     Λ̂ = unpack_lambda(th[(p + 1):(p + rr)], p, K)
     Σ_b̂, _ = _unpack_chol_cov(th[(p + rr + 1):(p + rr + nc)], q)
-    return PoissonRandomSlopeFit(β̂, Λ̂, Matrix{Float64}(Σ_b̂), L, q, link,
+    Σ_b̂ = Matrix(Symmetric(back * Σ_b̂ * back'))             # back to the columns of Z as given
+    return PoissonRandomSlopeFit(β̂, Λ̂, Σ_b̂, L, q, link,
                                  _fit_verdict(res)...)
 end

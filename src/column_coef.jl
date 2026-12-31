@@ -472,40 +472,14 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
             Z[:, j] = P[:, name_to_col[bname]]
         end
     end
-    # Fit on basis columns of unit root mean square. The covariance starts below
-    # (0.25, 0.5 and 1 times the residual SD) are coefficient SDs, so their size
-    # relative to the data depends on the units of each predictor: with x in units
-    # of 1e-6 (or 1e5) every start sat on a flat part of the likelihood and the fit
-    # came back `converged` with Σ ≈ 0, 42.6 log-likelihood units short on the test
-    # design. Z b = (Z D⁻¹)(D b), so the model is unchanged and Σ is mapped back
-    # after the fit. An intercept column has scale exactly 1.
-    zscale = ones(Float64, q)
-    for j in 1:q
-        rms = sqrt(sum(abs2, view(Z, :, j)) / n)
-        (isfinite(rms) && rms > 0) && (zscale[j] = rms)
-    end
-    Z = Z ./ reshape(zscale, 1, q)
-    _column_coef_fixed_overlap(Xf, Z, p, term.basis)
-    # With an intercept in the basis and a full Σ, centring a predictor only moves the origin:
-    # b₀ + b₁ x = (b₀ + m b₁) + b₁ (x - m). Uncentred, a predictor with a mean far from zero
-    # makes b₀ and b₁ almost perfectly correlated, and the search stopped up to 84
-    # log-likelihood units short with `converged = true`. A diagonal Σ, or a basis without an
-    # intercept, does depend on the origin, so those columns are left alone. `back` maps the
-    # coefficients of the columns fitted here to those of the predictors as given.
-    back = Matrix(Diagonal(1 ./ zscale))
-    one_col = findfirst(==("(Intercept)"), term.basis)
-    if term.correlated && one_col !== nothing
-        for j in 1:q
-            j == one_col && continue
-            m = mean(view(Z, :, j))
-            centred = Z[:, j] .- m
-            r = sqrt(mean(abs2, centred))
-            r > 1e-8 || continue                            # a constant predictor
-            Z[:, j] = centred ./ r
-            back[j, j] /= r
-            back[one_col, j] = -m / r
-        end
-    end
+    # Fit on scaled basis columns. The covariance starts below (0.25, 0.5 and 1 times the
+    # residual SD) are coefficient SDs, so their size relative to the data depends on the units
+    # of each predictor: with x in units of 1e-6 (or 1e5) every start sat on a flat part of the
+    # likelihood and the fit came back `converged` with Σ ≈ 0, 42.6 log-likelihood units short on
+    # the test design. With `|` and an intercept the predictors are centred too: with a mean far
+    # from zero the fits stopped up to 84 units short. `back` maps the coefficients back.
+    _column_coef_fixed_overlap(Xf, _slope_basis(Z; centre=false)[1], p, term.basis)
+    Z, back = _slope_basis(Z; centre=term.correlated)
 
     k = size(Xf, 2)
     qchol = term.correlated ? _chol_cov_npar(q) : q

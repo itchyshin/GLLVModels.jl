@@ -106,6 +106,40 @@ function _unpack_chol_cov(theta::AbstractVector, q::Integer)
 end
 _chol_cov_npar(q::Integer) = q * (q + 1) ÷ 2
 
+# The columns of a random-effect design, scaled to root mean square 1 and, with `centre` and a
+# constant column present, the other columns centred first. Returns (Zs, back): coefficients c
+# of Zs are coefficients `back * c` of Z, so Z has the covariance `back * Σ * back'`.
+#
+# With a full Σ this changes the coordinates and not the model: the constant column takes up
+# the shift, b₀ + b₁ x = (b₀ + m b₁) + b₁ (x - m). Left as given, a covariate far from zero makes
+# b₀ and b₁ almost perfectly correlated, and one in very small or large units puts the starts on
+# a flat part of the likelihood; the searches then stopped short with `converged = true`. A
+# diagonal Σ, or a design without a constant column, does depend on the origin: do not centre.
+function _slope_basis(Z::AbstractMatrix{Float64}; centre::Bool)
+    q = size(Z, 2)
+    Zs, back = copy(Z), Matrix{Float64}(I, q, q)
+    rms(c) = sqrt(sum(abs2, c) / length(c))
+    one_col = findfirst(c -> first(c) != 0 && all(==(first(c)), c), eachcol(Z))
+    for j in 1:q
+        z = Z[:, j]
+        size_ = rms(z)
+        isfinite(size_) && size_ > 0 || continue
+        if centre && one_col !== nothing && j != one_col
+            m = sum(z) / length(z)
+            spread = rms(z .- m)
+            if spread > 1e-8 * size_                        # not a second constant column
+                Zs[:, j] = (z .- m) ./ spread
+                back[j, j] = 1 / spread
+                back[one_col, j] = -m / Z[1, one_col] / spread
+                continue
+            end
+        end
+        Zs[:, j] = z ./ size_
+        back[j, j] = 1 / size_
+    end
+    return Zs, back
+end
+
 function _grouped_slope_loglik(y::AbstractMatrix, group_idx::Vector{Vector{Int}},
         Z::AbstractMatrix, Λ_B::AbstractMatrix, σ_eps::Real, Σ_b::AbstractMatrix)
     p, n = size(y); K = size(Λ_B, 2); q = size(Z, 2)
@@ -177,6 +211,10 @@ cols are covariates). Optimises `[vec(Λ); log σ_eps; logCholesky(Σ_b)]` on th
 block-Woodbury marginal (direct ForwardDiff; guarded BackTracking line search). Groups
 are iid.
 
+The columns of `Z` are scaled for the search, and centred when `Z` has a constant column, so
+the units and the origin of a covariate do not matter; `Σ_b` is for `Z` as given. `σ_b_init` is
+the starting SD of a coefficient of the scaled columns.
+
 At q=1 with `Z = ones(n, 1)` the marginal reduces (rtol 1e-8) to
 [`gaussian_grouped_intercept_loglik`](@ref). Random-SLOPE variances at q≥2 are
 boundary-prone (they can collapse into the residual); the optimiser stays on the
@@ -198,7 +236,7 @@ function fit_gaussian_random_slope(y::AbstractMatrix, grouping::AbstractVector,
     L = maximum(codes)
     group_idx = [findall(==(g), codes) for g in 1:L]
     rr = rr_theta_len(p, K)
-    yf = Matrix{Float64}(y); Zf = Matrix{Float64}(Z)
+    yf = Matrix{Float64}(y); Zf, back = _slope_basis(Matrix{Float64}(Z); centre = true)
     Λ0, σ0 = ppca_init(yf, K)
     chol0 = zeros(_chol_cov_npar(q))                 # log-Cholesky init: diag = log σ_b_init
     let idx = 1
@@ -228,6 +266,7 @@ function fit_gaussian_random_slope(y::AbstractMatrix, grouping::AbstractVector,
     res = Optim.optimize(nll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations); autodiff = :forward)
     th = Optim.minimizer(res)
     Σ_b̂, _ = _unpack_chol_cov(th[(rr + 2):(rr + 1 + nc)], q)
-    return GaussianRandomSlopeFit(unpack_lambda(th[1:rr], p, K), exp(th[rr + 1]), Matrix{Float64}(Σ_b̂),
+    Σ_b̂ = Matrix(Symmetric(back * Σ_b̂ * back'))             # back to the columns of Z as given
+    return GaussianRandomSlopeFit(unpack_lambda(th[1:rr], p, K), exp(th[rr + 1]), Σ_b̂,
                                   L, q, _fit_verdict(res)...)
 end
