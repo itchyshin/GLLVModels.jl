@@ -57,7 +57,14 @@ On one Mac, Julia 1.13.5, one thread, unless a line says otherwise.
   (`tools/true_parity_c6_classify.jl --check`) passes after its list was refreshed.
 - `bench/gaussian_reml_models/compare.jl` on Totoro, Julia 1.10, 441 simulated fits: AI-REML ended more than 1e-4 below L-BFGS
   once and above it once, both two-level fits with 4 traits. It needed L-BFGS once.
-- Full suite on Totoro: SUITE_RESULT
+- Full suite on Totoro: no failure from this branch. It ran commit `3c27ac6def` (merged with `main` at `ef86ee2704`), in eight parts on
+  each Julia version, before the last small fixes. The final versions of the new test and the engine test were then run on both
+  versions and pass (573 and 285). Failures in the suite:
+  - Both versions: `test_news_fragments.jl:14`. `news/aireml-contrast-closed-form-2172.md` has no final newline on `main`.
+  - Julia 1.13 only: `test_spdekappa_1215.jl` lines 45, 47, 50 and 51, and `test_bridge_gaussian_offset.jl:73`. These fail on
+    `main` too.
+  - Julia 1.13 only: `test_studentt_n_init_1153.jl` lines 112 and 113. This was new, so it was run alone on `main` at
+    `ef86ee2704` and on this branch. Both fail with `--check-bounds=auto` and both pass with `--check-bounds=yes`.
 
 Median seconds per fit, compilation excluded:
 
