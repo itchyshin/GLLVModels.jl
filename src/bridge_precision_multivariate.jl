@@ -13,6 +13,7 @@ function _bridge_pmv_option_dict(options)
     parsed = Dict{String,Any}()
     for (raw_key, value) in pairs(options)
         key = String(raw_key)
+        key != "phylo_model" && _bridge_noop_option(key, value) && continue
         key in _PMV_BRIDGE_OPTION_KEYS || throw(ArgumentError(
             "multivariate precision bridge: unsupported option \"$(key)\""))
         haskey(parsed, key) && throw(ArgumentError(

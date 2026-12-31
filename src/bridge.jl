@@ -136,13 +136,24 @@ function _bridge_option_key_string(k)
     return k isa Symbol ? String(k) : String(k)
 end
 
+# A value that asks for nothing is accepted on every route, whether or not the route
+# reads the key: the default `phylo_model`, `reml = false` (or 0 / "false"), and
+# `coef_fixed` or an alias set to `nothing`.
+function _bridge_noop_option(key::AbstractString, value)
+    key == "phylo_model" &&
+        return value isa Union{AbstractString,Symbol} && String(value) == "diagnostic"
+    key == "reml" && return isequal(value, false) ||
+        (value isa AbstractString && lowercase(strip(value)) == "false")
+    return key in _BRIDGE_COEF_FIXED_OPTION_KEYS && value === nothing
+end
+
 function _bridge_assert_options_allowed(options, allowed::AbstractSet{String},
                                         route::AbstractString)
     options === nothing && return nothing
     options isa AbstractDict || return nothing
-    for (raw_key, _) in pairs(options)
+    for (raw_key, value) in pairs(options)
         key = _bridge_option_key_string(raw_key)
-        key in allowed && continue
+        (key in allowed || _bridge_noop_option(key, value)) && continue
         throw(ArgumentError(
             "bridge_fit ($(route)): unsupported option \"$(key)\""))
     end
@@ -691,13 +702,14 @@ function bridge_fit(; y,
             return _bridge_fit_precision_multivariate(y, phylo;
                 family=family, d=d, X=X, options=options)
         end
-        # ci_method, reml and coef_fixed are known keys here: the check below
-        # accepts their no-op values and refuses the rest.
+        _bridge_reject_ignored_phylo_diagnostic(; d = d, X = X, X_lv = X_lv, mask = mask,
+            N = N, trait_names = trait_names, unit_names = unit_names, options = options)
+        # After the check above, so a CI request gets its "not computed" message
+        # rather than a complaint about `ci_level`. ci_method, reml and coef_fixed
+        # are known keys here: that check refuses the values that ask for something.
         _bridge_assert_options_allowed(options,
             Set(["phylo_model", "ci_method", "reml", _BRIDGE_COEF_FIXED_OPTION_KEYS...]),
             "phylo precision (diagnostic)")
-        _bridge_reject_ignored_phylo_diagnostic(; d = d, X = X, X_lv = X_lv, mask = mask,
-            N = N, trait_names = trait_names, unit_names = unit_names, options = options)
         return _bridge_fit_phylo_precision(y, phylo; family = family, options = options)
     end
     family === nothing && throw(ArgumentError("bridge_fit: family is required"))
@@ -2392,8 +2404,6 @@ end
 
 function _bridge_fit_sources(y, family, K::Integer, sources;
         X, X_lv, mask, N, trait_names, unit_names, options)
-    _bridge_assert_options_allowed(
-        options, Set(["ci_method", "g_tol", "iterations"]), "gaussian sources")
     fam = _bridge_family_key(String(family))
     fam == "gaussian" || throw(ArgumentError(
         "bridge_fit: sources are supported for the gaussian family only"))
@@ -2409,6 +2419,8 @@ function _bridge_fit_sources(y, family, K::Integer, sources;
     ci_method == "none" || throw(ArgumentError(
         "bridge_fit: sources support ci_method = \"none\" only " *
         "(fit_gaussian_sources has no bridge CI engine yet)"))
+    _bridge_assert_options_allowed(
+        options, Set(["ci_method", "g_tol", "iterations"]), "gaussian sources")
     specs = collect(sources)
     isempty(specs) && throw(ArgumentError("bridge_fit: sources is empty"))
     length(specs) == 1 || throw(ArgumentError(
