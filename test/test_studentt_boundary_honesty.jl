@@ -193,6 +193,14 @@ end
         Λ = zeros(5, 1); Λ[w, 1] = std(Y[w, :]); c[w] = mean(Y[w, :])
         @test GLLVModels.studentt_marginal_loglik_laplace(Y, Λ, c, 1e-9; ν = 1.0001) > ll + 10
     end
+    # Three categories (default call): not converged, the likelihood unbounded by the count
+    # of equal responses, and one site nearly singular. Both warnings are given, so the
+    # advice to refit with hessian = :fisher is not lost.
+    for seed in (5, 7, 15)
+        Y = clamp.(round.(0.7 .* ordinary(seed, 4, 40) .+ 2), 1.0, 3.0)
+        g = @test_logs (:warn, _STT_COLLAPSE) (:warn, r"nearly singular.*hessian = :fisher") fit_studentt_gllvm(Y; K = 1)
+        @test !g.converged
+    end
 end
 
 @testset "Student-t scale collapse rule" begin
