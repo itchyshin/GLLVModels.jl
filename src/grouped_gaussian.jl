@@ -81,23 +81,25 @@ function _grouped_gaussian_factor_nll(Y::AbstractMatrix{<:Real},
     end
 
     m = p * n
-    sigma2 = sigma_eps^2
-    residual = vec(Y .- beta)
-    nsources == 0 && return (m * log(2pi) + m * log(sigma2) +
-                              dot(residual, residual) / sigma2) / 2
+    # Work in residual SD units before forming products. Squaring a finite
+    # sigma_eps can underflow or overflow even when W/sigma_eps is moderate.
+    normalizer = m * (log(2pi) + 2 * log(sigma_eps))
+    residual = vec((Y .- beta) ./ sigma_eps)
+    nsources == 0 && return (normalizer + dot(residual, residual)) / 2
 
     W = reduce(hcat, designs)
+    nonzeros(W) ./= sigma_eps
     random_dimension = size(W, 2)
-    precision = spdiagm(0 => ones(Float64, random_dimension)) + (W' * W) / sigma2
+    precision = spdiagm(0 => ones(Float64, random_dimension)) + W' * W
     factor_precision = cholesky(Symmetric(precision))
-    h = W' * residual / sigma2
+    h = W' * residual
     # Algebraically this equals r'r/sigma² - h'K⁻¹h, but that form subtracts
     # two enormous nearly equal values when residual noise is tiny. Evaluating
     # at the posterior random-effect mode is positive and stable instead.
     mode = factor_precision \ h
     mode_residual = residual - W * mode
-    quadratic = dot(mode_residual, mode_residual) / sigma2 + dot(mode, mode)
-    return (m * log(2pi) + m * log(sigma2) + logdet(factor_precision) + quadratic) / 2
+    quadratic = dot(mode_residual, mode_residual) + dot(mode, mode)
+    return (normalizer + logdet(factor_precision) + quadratic) / 2
 end
 
 """
