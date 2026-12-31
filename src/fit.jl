@@ -158,15 +158,11 @@ function _warn_zero_mean_large_trait_means!(y::AbstractMatrix, mask = nothing, o
     return nothing
 end
 
-# A trait whose observed cells are all equal (all zero, for example) shows nothing about how the traits vary
-# together (#1568). If the model can fit the value (it is 0, or the trait has an intercept), the trait pulls a
-# residual variance towards zero; if not, the value goes into the loadings and the residual SD. The fit still
-# runs, so this is a warning; `consequence` says what the calling fitter does with such a trait. An offset is
-# subtracted first, as it is part of the mean.
-function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; caller::AbstractString,
-                                consequence::AbstractString)
+# Traits with more than one observed cell, all with the same value once the offset is taken off, as
+# (trait, value) pairs.
+function _constant_traits(y::AbstractMatrix, mask, offset)
     p, n = size(y)
-    constant = Int[]
+    constant = Tuple{Int,Float64}[]
     for t in 1:p
         first_value = nothing
         cnt = 0
@@ -182,8 +178,35 @@ function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; ca
                 break
             end
         end
-        cnt > 1 && !varies && push!(constant, t)
+        cnt > 1 && !varies && push!(constant, (t, Float64(first_value)))
     end
+    return constant
+end
+
+# Constant traits that a model with a residual variance of their own can fit exactly, so that its
+# log-likelihood has no upper limit (#2324): the value is 0, a `free` column combination of the design
+# `X` reproduces it in every observed cell, or `any_value` says that the model can hold any constant
+# (a per-trait intercept, or a phylogenetic species effect, which is constant across sites).
+function _unbounded_constant_traits(y::AbstractMatrix, mask, X, free, any_value::Bool)
+    function fits(t, c)
+        (any_value || c == 0) && return true
+        (X === nothing || isempty(free)) && return false
+        cells = [s for s in axes(y, 2) if mask === nothing || mask[t, s]]
+        A = Float64[X[t, s, k] for s in cells, k in free]
+        b = fill(c, length(cells))
+        return norm(A * (qr(A, ColumnNorm()) \ b) - b) <= 1e-8 * norm(b)
+    end
+    return [t for (t, c) in _constant_traits(y, mask, nothing) if fits(t, c)]
+end
+
+# A trait whose observed cells are all equal (all zero, for example) shows nothing about how the traits vary
+# together (#1568). If the model can fit the value (it is 0, or the trait has an intercept), the trait pulls a
+# residual variance towards zero; if not, the value goes into the loadings and the residual SD. The fit still
+# runs, so this is a warning; `consequence` says what the calling fitter does with such a trait. An offset is
+# subtracted first, as it is part of the mean.
+function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; caller::AbstractString,
+                                consequence::AbstractString)
+    constant = first.(_constant_traits(y, mask, offset))
     isempty(constant) && return nothing
     shown = join(first(constant, 5), ", ") * (length(constant) > 5 ? ", ..." : "")
     _warn_unidentified_once(key,
@@ -548,6 +571,15 @@ Optional predictor-informed latent-score mean (C1, ordinary Gaussian unit tier):
   effects `X` with `X_lv` are point-estimate only for now:
   `confint_lv_effects` currently rejects them until a separate interval
   derivation lands.
+
+With `K_phy > 0`, a fit from the default start that ends with the phylogenetic
+loadings `Λ_phy` at zero is restarted four times from lower-triangular loadings
+(two of them built from the trait means), and a
+restart is kept only if its log-likelihood is higher. An explicit `λ_phy_init`,
+`has_phy_unique = true`, `X_lv` and `iterations = 0` are not restarted. The
+restarts do not search every point: a fit, restarted or not, can be a local
+optimum and still report `converged = true`. Compare a few `λ_phy_init` values
+when the phylogenetic loadings matter.
 
 The fit's `pars` NamedTuple always contains
 `(σ_eps, Λ, β, β_fixed, alpha_lv, Λ_W, σ²_B, σ²_W, Λ_phy, σ_phy, θ_packed, n_sites)` where
@@ -1273,9 +1305,50 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     # converged, not continued.
     R_X = β_in_params ? _gaussian_design_triangle(reshape(X_fit, p * n, q)) : nothing
     blocks = !β_in_params ? () : R_X === nothing ? nothing : ((1:q, R_X, inv(R_X)),)
+
+    # #1163: the default start can walk to Λ_phy = 0, a stationary point of the
+    # objective, far below a point with nonzero loadings. Restart from four sets
+    # of lower-triangular loadings in σ_eps units (the scale of θ, so the starts
+    # do not move with the units of y): all 1; all 0.5; 2 with each trait's sign
+    # taken from its mean over sites; and half the trait means in the first
+    # column (0.3 in the others). The last two use the means of y - Xβ₀. The
+    # higher optima often need loadings of mixed sign, which the first two miss.
+    # Keep a restart only when it is higher and finite. An explicit λ_phy_init
+    # is left as the caller set it.
+    n_iter_dropped = 0   # runs not kept; `_gaussian_judge_stop!` counts the kept one
+    if K_phy > 0 && !has_phy_unique && isnothing(λ_phy_init) && iterations > 0
+        at = profile_recover(Optim.minimizer(res), y; spec = spec, X = X_fit,
+                             Σ_phy = Σ_phy, profile_beta = do_profile_beta)
+        if _gaussian_lambda_phy_at_boundary((Λ = at.Λ_B, Λ_phy = at.Λ_phy, σ_eps = at.σ_eps))
+            tril1 = [Float64(i >= k) for i in 1:p, k in 1:K_phy]
+            resid_means = [mean(view(y, t, :)) for t in 1:p]
+            for k in 1:q
+                resid_means .-= vec(mean(view(X_fit, :, :, k), dims = 2)) .* β₀[k]
+            end
+            signed = [resid_means[i] < 0 ? -2.0 : 2.0 for i in 1:p] .* tril1
+            from_means = 0.3 .* tril1
+            from_means[:, 1] .= 0.5 .* resid_means ./ σ_e₀
+            for loadings in (tril1, 0.5 .* tril1, signed, from_means)
+                start = copy(params₀)
+                start[(end - rr_phy + 1):end] .= pack_lambda(loadings)
+                alt = _gaussian_continue(() -> Optim.optimize(nll, start, outer_optimizer,
+                                                              opts; autodiff = :forward))
+                alt === nothing && continue
+                better = Optim.minimum(alt) < Optim.minimum(res) - 1e-6 &&
+                         isfinite(nll(Optim.minimizer(alt)))
+                _optimizer_stage!(stages, :phy_boundary_restart, outer_optimizer,
+                                  :forwarddiff, controls, alt; accepted = better)
+                n_iter_dropped += Optim.iterations(better ? res : alt)
+                better && (res = alt)
+            end
+            params_hat = Optim.minimizer(res)
+        end
+    end
+
     res, params_hat, stop_ok, n_iter_total =
         _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
                               g_tol = g_tol, iterations = iterations, require_gradient = K_phy > 0)
+    n_iter_total += n_iter_dropped
     t1 = time()
 
     # Recover user-facing parameters

@@ -1,5 +1,5 @@
 # refs #1568 (D-388, items 2 and 12): a trait with the same value in every observed cell gives a
-# warning, once per session. The fit and its `converged` flag are not changed.
+# warning, once per session. This alone does not change the fit; the `converged` rule is #2324.
 using GLLVModels, Test, Random, Distributions, LinearAlgebra, Statistics
 
 const _CT_RESET = GLLVModels._reset_unidentified_warnings!
