@@ -178,7 +178,8 @@ _laplace_mode_should_backtrack(::TruncatedNegBin2) = true
 # eigenvalue of 8e-6 to 1.3e-4 and a Laplace value 40 to 139 units above the exact
 # marginal (4001-point quadrature). On one draw the breakdown point was the global
 # maximum of the Laplace objective (-1663.1 vs -1686.3 at the healthy optimum, whose
-# exact marginal is 55 units higher).
+# exact marginal is 55 units higher). Those figures predate `_truncnb2_site_mode` (#503);
+# that point now evaluates to -1677.05 (-1681.9 at fully converged modes).
 #
 # Floor = 0.1, as on the zi_* route. Healthy truncated-NB2 optima measured 0.79 to
 # 9.6 (audit) and the sweep in docs/dev-log/decisions/
