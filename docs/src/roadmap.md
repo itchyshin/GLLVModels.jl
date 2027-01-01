@@ -12,9 +12,11 @@ current release scope.
 Current sequencing is R-first. Native `gllvmTMB` functionality and the R user
 workflow define the reference behavior; `GLLVModels.jl` adds a Julia route only
 after its point estimates, log-likelihood, confidence intervals (or their
-availability status), documentation, and tests agree at the stated scope. REML
-is Gaussian-only; AI-REML is future work for exact Gaussian cells, not
-non-Gaussian Laplace.
+availability status), documentation, and tests agree at the stated scope.
+For complete non-phylogenetic Gaussian data, [`fit_gaussian_reml`](@ref) offers
+opt-in AI-REML with one shared residual standard deviation. The fit has an
+exact solution when each trait has its own coefficients on the same site
+design, or when there are no fixed effects.
 
 ## Phase → release map
 
@@ -35,9 +37,8 @@ non-Gaussian Laplace.
 - One-part Laplace families through `fit_gllvm`: Binomial, Poisson,
   NegativeBinomial, Beta, Ordinal, and Gamma.
 - Wald/profile/bootstrap confidence-interval routes for scalar-dispersion
-  one-part Laplace families and grouped NB2/NB1/Beta/Gamma; grouped Tweedie and
-  per-trait ordinal endpoints remain explicit unavailable status rows while
-  parity and bridge exposure are audited.
+  one-part Laplace families, grouped NB2/NB1/Beta/Gamma/Tweedie, and per-trait
+  ordinal (`OrdinalPerTraitFit` / `OrdinalPerTraitCovFit`).
 - Native ordinary `X_lv` trait-effect inference for Gaussian, Poisson, NB2,
   Binomial, Beta, Gamma, and shared-cutpoint Ordinal fits, including
   selected-entry profile-likelihood canaries for `B_lv`.
