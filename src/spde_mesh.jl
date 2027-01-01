@@ -28,8 +28,8 @@ Node indexing is column-major in the grid sense: `idx(i, j) = (j-1)*nx + i` for
 triangles `[a, b, d]` and `[a, d, c]` are emitted (both counter-clockwise), so
 `tris` is `(2*(nx-1)*(ny-1)) × 3` of `Int`.
 
-Requires at least one row of finite real coordinates, finite `pad ≥ 0`,
-`nx ≥ 2`, and `ny ≥ 2`.
+Requires at least one row of finite real coordinates, a finite `pad`,
+`nx ≥ 2`, and `ny ≥ 2`. A negative `pad` shrinks the box inside the point range.
 
 Returns `(nodes::Matrix{Float64}, tris::Matrix{Int})`.
 """
@@ -37,8 +37,7 @@ function spde_mesh_grid(points::AbstractMatrix; nx::Integer = 20, ny::Integer = 
                         pad = 0.1)
     size(points, 2) == 2 || throw(ArgumentError("points must be P × 2; got $(size(points))"))
     size(points, 1) ≥ 1 || throw(ArgumentError("points must have at least one row"))
-    pad isa Real && isfinite(pad) && pad ≥ 0 ||
-        throw(ArgumentError("pad must be finite and nonnegative"))
+    pad isa Real && isfinite(pad) || throw(ArgumentError("pad must be a finite real number"))
 
     x, y = eachcol(points)
     xmin, xmax = extrema(_spde_coordinate, x)
@@ -54,8 +53,9 @@ end
 
 Mesh an explicit axis-aligned box `xlim = (xmin, xmax)`, `ylim = (ymin, ymax)`
 with an `nx × ny` lattice, using the same node indexing and triangle splitting as
-the point-set method. Each limit must contain two strictly increasing finite
-real values. Both grid dimensions must be at least two. No padding is applied.
+the point-set method. Each limit must contain two different finite real values
+(usually increasing). Both grid dimensions must be at least two. No padding is
+applied.
 """
 function spde_mesh_grid(xlim::Tuple, ylim::Tuple; nx::Integer = 20, ny::Integer = 20)
     return _spde_mesh_box(xlim, ylim, nx, ny)
@@ -70,10 +70,10 @@ end
 function _spde_grid_axis(limits, n, name)
     length(limits) == 2 || throw(ArgumentError("$name must have two endpoints"))
     lo, hi = map(_spde_coordinate, limits)
-    lo < hi || throw(ArgumentError("$name must be strictly increasing"))
+    lo != hi || throw(ArgumentError("$name endpoints must differ"))
     axis = range(lo, hi; length = n)
     # Distinct endpoints can still round adjacent nodes to the same Float64.
-    all(i -> axis[i - 1] < axis[i], 2:n) ||
+    all(i -> axis[i - 1] != axis[i], 2:n) ||
         throw(ArgumentError("$name is too narrow for $n distinct grid nodes"))
     return axis
 end

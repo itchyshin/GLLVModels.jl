@@ -21,7 +21,10 @@ using Test
             end
             @test_throws ArgumentError spde_mesh_grid(points; pad = bad)
         end
-        @test_throws ArgumentError spde_mesh_grid(points; pad = -0.01)
+        # A negative pad meshes an inner box; a reversed limit meshes the same box.
+        @test extrema(spde_mesh_grid(points; pad = -0.1)[1][:, 1])[1] > minimum(points[:, 1])
+        @test sortslices(spde_mesh_grid((1, 0), (0, 1))[1]; dims = 1) ==
+              sortslices(spde_mesh_grid((0, 1), (0, 1))[1]; dims = 1)
         @test spde_mesh_grid(points) == spde_mesh_grid(points; pad = 0.1)
         @test spde_mesh_grid([0 0; 10 20]; pad = 0.05) ==
               spde_mesh_grid((-0.5, 10.5), (-1, 21))
@@ -37,7 +40,7 @@ using Test
     end
 
     @testset "limits and dimensions" begin
-        for limits in ((), (0,), (0, 1, 2), (1, 0), (1, 1), (1.0, nextfloat(1.0)))
+        for limits in ((), (0,), (0, 1, 2), (1, 1), (1.0, nextfloat(1.0)))
             @test_throws ArgumentError spde_mesh_grid(limits, unit)
             @test_throws ArgumentError spde_mesh_grid(unit, limits)
         end
