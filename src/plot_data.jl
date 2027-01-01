@@ -138,15 +138,17 @@ _plot_interval_state(v::AbstractVector{Bool}) = !any(v) ? "none" : all(v) ? "pro
 
 function _plot_trait_names(names, p::Int)
     names === nothing && return ["trait_$i" for i in 1:p]
-    names isa Union{Tuple, AbstractVector} && length(names) == p && all(x -> x isa _PlotName, names) ||
+    v = names isa _PlotName ? nothing : collect(names)
+    v !== nothing && length(v) == p && all(x -> x isa _PlotName, v) ||
         throw(ArgumentError("`trait_names` must have one name per trait ($p)"))
-    return String[String(x) for x in names]
+    return String[String(x) for x in v]
 end
 
 function _plot_levels(fit, fname, arg, level)
     levels = level isa AbstractVector ? level : [level]
     if length(levels) == 1 && first(levels) isa _PlotName && Symbol(first(levels)) === :all
-        both = fit isa TwoLevelFit || fit.model.K_W > 0 || fit.model.has_diag
+        # A has_diag, K_W = 0 fit has no separate within-unit tier.
+        both = fit isa TwoLevelFit || _r_tier_present(fit, :unit_obs)
         return both ? [:unit, :unit_obs] : [:unit]
     end
     choices = arg === :tier ? (:unit, :unit_obs, :B, :W) : (:unit, :unit_obs, :B, :W, :site)

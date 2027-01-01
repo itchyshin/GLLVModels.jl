@@ -53,6 +53,9 @@ using Test, Random, GLLVModels
         @test length(a.data) == length(b.data) == n
     end
     @test length(plot_correlations(fit; tier="all").data) == 6
+    diag_fit = fit_gaussian_gllvm(Y; K=1, has_diag=true)
+    @test unique(getproperty.(plot_correlations(diag_fit).data, :tier)) == ["unit"]
+    @test plot_Sigma_table(fit; trait_names=("t$i" for i in 1:4)).data[1].trait_i isa String
     @test length(plot_correlations(fit; tier=[:B, "unit"], pair=(:trait_1, :trait_2)).data) == 1
     @test isequal(plot_correlations(fit; pair=[2.0, 1.0]).data,
                   plot_correlations(fit; pair=("trait_1", "trait_2")).data)
