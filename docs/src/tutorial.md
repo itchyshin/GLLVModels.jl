@@ -829,6 +829,11 @@ divided by its shortest edge. At a lower limit the field is almost flat over the
 upper limit the field changes between neighbouring mesh nodes. `"range"` is then in
 `fit.boundary`, `κ` is that limit and has no standard error. The other standard errors hold it there.
 
+An `:interior` fit can also have no limit on one side. The fit then warns: the restricted
+likelihood at that end of the search is within 0.5 of the best value, which is the drop that gives
+one standard error. The estimate stands and `fit.converged` is `true`, but do not trust the
+standard error of the range.
+
 **Comparing fits.** [`aic`](@ref) and [`bic`](@ref) of REML fits warn. Compare them only between
 REML fits with the same mean model and the same observed cells.
 

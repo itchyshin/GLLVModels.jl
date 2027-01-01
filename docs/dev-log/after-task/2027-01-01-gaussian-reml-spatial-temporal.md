@@ -40,20 +40,36 @@ No new exported names. The three hash-locked files are unchanged.
 
 **[GAP: the eight core repairs.]**
 
+A review of the fitters at `0fd3f37aa4` found no wrong number in a converged fit, and nine smaller faults. All nine were
+repaired:
+
+1. An interior fit with no limit to the range, correlation or rate on one side now warns.
+2. REML refuses the per-row fixed `sigma_eps` when it exceeds 0.2 times the SD of the residuals from the means.
+3. `extract_ordination(fit, Y)` refuses by name, for both REML result types. It was an ambiguity error.
+4. The docstring of `vcov_β` says what uncertainty it includes.
+5. `NaN` or `nothing` in the temporal response says to use `missing`. A wrong response name says so.
+6. `NaN` or `Inf` in a covariate is refused by name. Dependence caused by missing responses mentions the missing rows.
+7. A response that the means fit exactly is refused.
+8. The least-squares means are taken out before the search, so large means cost no precision.
+9. `algorithm` as a string, a `mask` that is not Boolean, `reml` that is not Boolean, `aicc` and extra keywords of
+   `confint` now give clear errors. The `spatial_scalar` docstring mentions REML.
+
 **[GAP: final review.]**
 
 ## 5. Checks
 
-On one Mac, Julia 1.13.5, at `0fd3f37aa4`, before the core repairs. **[GAP: repeat after the repairs.]**
+On one Mac, Julia 1.13.5, after the core repairs and the repairs of section 4.
 
-- New tests: `test_gaussian_reml_spatial.jl` 215, `test_gaussian_reml_temporal.jl` 185, `test_gaussian_reml_profile.jl`
-  299. All pass. The public fits are compared with dense restricted likelihoods written in the test files, which use no
-  package likelihood code. The temporal file includes a fit with all composed terms together.
-- 62 test files pass (14,835 tests): all `test_gaussian_reml_*.jl`, `test_coevolution_reml.jl` and the test files with
-  spatial, spde or temporal in their names. They were run in one process.
-- ML: 60 fits of the touched fitters give identical printed results before (`75457c12ad`) and after. The numeric, string
-  and symbol fields of each result were compared, not nested objects.
-- 13 deliberate faults in the wiring, one at a time. All make a test fail, one only after a test was added.
+- `test_gaussian_reml_spatial.jl` 237 and `test_gaussian_reml_temporal.jl` 206 pass. The public fits are compared with
+  dense restricted likelihoods written in the test files, which use no package likelihood code. The temporal file
+  includes a fit with all composed terms together. The new tests for the repairs fail on the source before them.
+- 62 test files pass (14,924 tests): all `test_gaussian_reml_*.jl`, `test_coevolution_reml.jl` and the test files with spatial, spde
+  or temporal in their names. They were run in one process.
+- ML: 60 fits of the touched fitters give identical printed results before (`75457c12ad`) and after. The numeric,
+  string and symbol fields of each result were compared, not nested objects.
+- `Test.detect_ambiguities` reports nothing.
+- 13 deliberate faults in the wiring, one at a time, at `0fd3f37aa4`. All make a test fail, one only after a test was
+  added. Not repeated since.
 - The examples on the help pages were run once. The help pages were not built.
 - No reference values from gllvmTMB or DRModels.jl were made for these REML fits.
 
@@ -76,6 +92,10 @@ On one Mac, Julia 1.13.5, at `0fd3f37aa4`, before the core repairs. **[GAP: repe
 
 ## 7. Found, not changed
 
+- The internal latent fitter with a known sampling covariance (`_fit_gaussian_known_v_latent`, an earlier PR) fixes
+  `sigma_eps` at `1e-3 sd(y)` by the same rule. With one trait mean 10,000 above the others, both ML and REML returned
+  zero loadings and variances on one simulated data set. ML reported `converged = true`, REML `false`. The grouped REML
+  fitters estimate the residual SD and do not have this rule.
 - `spatial_indep` with ML and a `missing` cell stops with a `MethodError`, not a clear message.
 
 ## 8. Not done

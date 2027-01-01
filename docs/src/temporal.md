@@ -181,11 +181,22 @@ difference between series, with no term for it, can push `phi` towards 1. Consid
 `unit` term. When every gap between occasions with data is even, `phi` and `-phi` give the same model, so
 `phi` is not negative.
 
+**An open end.** An `:interior` fit can still have no limit on one side. The fit then warns: the
+restricted likelihood at that end of the search is within 0.5 of the best value, which is the drop
+that gives one standard error. The estimate stands and `fit.converged` is `true`, but do not trust
+its standard error. The lower end of an AR1 search at `phi = 0` (even gaps) does not warn.
+
+**A fixed residual SD.** Where a term has one row per trait and level in a replicated design,
+`sigma_eps` is fixed at `1e-3 * sd(y)`, as under ML. Trait means that differ a lot make `sd(y)`
+large. REML refuses when the fixed SD is more than 0.2 times the SD of the residuals from a
+least-squares fit of the means. Subtract a constant from each trait and fit again.
+
 **Comparing fits.** [`aic`](@ref) and [`bic`](@ref) of REML fits warn. Compare them only between
 REML fits with the same mean model and the same observed cells.
 
 **Missing values.** REML allows `missing` responses, which ML temporal fits refuse. Such fits are
-slower, because a shortcut for complete data cannot be used.
+slower, because a shortcut for complete data cannot be used. `NaN` and `nothing` are refused in
+the response and `NaN` or `Inf` in a covariate.
 
 **What REML refuses.** [`extract_temporal`](@ref), [`forecast_temporal`](@ref),
 [`profile_temporal`](@ref), [`bootstrap_temporal`](@ref), [`compare_temporal`](@ref),
