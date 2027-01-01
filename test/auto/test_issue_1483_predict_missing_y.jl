@@ -30,7 +30,8 @@ using Test, Random, Distributions, GLLVModels
         @test p == predict(fit, Y; mask = M)
         @test getLV(fit, Ym) == getLV(fit, Y; mask = M)
         @test_throws ArgumentError predict(fit, Ym; mask = trues(size(Y)))
-        @test_throws ArgumentError residuals(fit, Ym)
+        # Binomial Laplace residuals take `missing` and are NaN there (refs #1151).
+        @test isnan.(residuals(fit, Ym)) == .!M
         @test_throws ArgumentError ordination_uncertainty(fit, Ym; n_boot = 2)
         # A `Union` eltype with no `missing` still refuses a fraction rather than rounding it.
         Yf = Matrix{Union{Missing, Float64}}(Y)
