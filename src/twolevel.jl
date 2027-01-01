@@ -159,6 +159,18 @@ individual by the rotation trick on `Σ_i = I_{n_i} ⊗ Σ_W + J_{n_i} ⊗ Σ_B`
 function twolevel_marginal_loglik(y::AbstractMatrix, individual::AbstractVector,
         Λ_B::AbstractMatrix, σ²_B::AbstractVector,
         Λ_W::AbstractMatrix, σ²_W::AbstractVector)
+    p, ntot = size(y)
+    # `ind_idx` below indexes the columns of `y` by position in `individual`, so a
+    # shorter `individual` would silently leave the remaining columns out of the
+    # likelihood (and a longer one index past the end).
+    length(individual) == ntot ||
+        throw(DimensionMismatch("individual length must equal n_obs = $ntot"))
+    size(Λ_B, 1) == p && size(Λ_W, 1) == p ||
+        throw(DimensionMismatch("Λ_B and Λ_W must have one row per trait (p = $p)"))
+    length(σ²_B) == p && length(σ²_W) == p ||
+        throw(DimensionMismatch("σ²_B and σ²_W must have one entry per trait (p = $p)"))
+    all(>=(0), σ²_B) && all(>=(0), σ²_W) ||
+        throw(ArgumentError("σ²_B and σ²_W are variances and must be non-negative"))
     codes, _ = _code_grouping(individual)
     L = maximum(codes)
     ind_idx = [findall(==(g), codes) for g in 1:L]
@@ -393,7 +405,7 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
         σ²_B_init::Real = 0.5, σ²_W_init::Real = 0.5,
         g_tol::Real = 1e-8, iterations::Integer = _TWOLEVEL_ITERATIONS,
         lambda_constraint = nothing, lambda_constraint_W = nothing)
-    _refuse_na_response("fit_twolevel_gaussian", y)
+    _refuse_na_response("fit_twolevel_gaussian", y; nan = true)
     p, ntot = size(y)
     length(individual) == ntot ||
         throw(DimensionMismatch("individual length must equal n_obs = $ntot"))
@@ -767,12 +779,24 @@ function repeatability_wald_ci(fit::TwoLevelFit, y::AbstractMatrix,
         e isa InterruptException && rethrow()
         nothing
     end
+    # `pd` is the positive-definiteness of the observed information, as in
+    # `_tw_sigma_from_hessian_matrix` (src/confint_derived_wald.jl). An
+    # indefinite Hessian is still invertible, so "inv did not throw" is not
+    # that test: its inverse is not a covariance and can give a positive
+    # delta-method variance, i.e. a finite interval with no meaning.
     Σcov, pd = if H !== nothing && all(isfinite, H)
-        try
-            # pinned loadings are not parameters: invert the free block only
-            (_inv_free_block((H .+ H') ./ 2, _twolevel_pinned_indices(fit)), true)
-        catch e
-            e isa InterruptException && rethrow()
+        # Pinned loadings are not parameters: test and invert the free block only.
+        pinned = _twolevel_pinned_indices(fit)
+        free = setdiff(axes(H, 1), pinned)
+        Hs = (H .+ H') ./ 2
+        if isposdef(Symmetric(Hs[free, free]))
+            try
+                (_inv_free_block(Hs, pinned), true)
+            catch e
+                e isa InterruptException && rethrow()
+                (nothing, false)
+            end
+        else
             (nothing, false)
         end
     else

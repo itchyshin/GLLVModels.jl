@@ -110,6 +110,8 @@ end
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
@@ -187,6 +189,10 @@ bound on `K`; this is the model gllvmTMB fits for
 `y ~ 0 + trait + trait:(x) + latent(1 | unit, d = K)`. The only link is
 `IdentityLink()`; `N`, `newton_maxiter` and `newton_tol` are not used.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 # Poisson abundance with one site covariate, species-specific responses:
 X = reshape(repeat(temp', p), p, n, 1)            # X[t,s,1] = temp[s]
@@ -205,6 +211,8 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
         pervar::Bool = false)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "fit_gllvm_speciescov")
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     q = size(X, 3)
@@ -220,6 +228,7 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     # NA handling: derive the observation mask and a sanitized response matrix.
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_gllvm_speciescov"; obs = msk)
+    _refuse_identity_link("fit_gllvm_speciescov", family, link)
     _check_family_response_support(family, Y, msk; caller = "fit_gllvm_speciescov", N = N)
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
 
@@ -268,7 +277,9 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     β̂ = θ̂[1:p] .- vec(sum(x_centre .* B̂; dims = 2))
     Λ̂ = unpack_lambda(θ̂[(p + p * q + 1):(p + p * q + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + p * q + rr + 1]) : NaN
-    return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_gllvm_speciescov")
+    return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, ll, conv, iters)
 end
 
 # Normal(): the model is linear in (β, B), so it is the closed-form Gaussian fit on a
