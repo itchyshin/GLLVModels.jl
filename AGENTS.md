@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Per-trait `disp_group` on `fit_gllvm_mi` (2026-12-08, merged 2026-12-25; EXPERIMENTAL).** Opt-in `:species` and a length-p integer group vector for NB2, Gamma, and Beta; the default `:shared` keeps one dispersion. Both use the observed curvature. Agrees with gllvmTMB, Wald SEs included, except NB2 `phi.t1` and its log-scale SE (Poisson limit: no finite estimate). After-task: `docs/dev-log/after-task/2026-12-08-parity-miss-miss-control-disp-group.md`.
 - **Measured Exponential structured ranks (2026-12-15, local candidate).** The two-source log-link selector uses shape one. All four IC candidates and 16 folds qualified in both complete and measured Julia grids. After-task: `docs/dev-log/after-task/2026-12-15-structured-exponential-rank.md`.
 - **Measured ZIP structured ranks (2026-12-15, local candidate).** The intercept-only selector supports measured counts for information criteria and whole-group CV. Julia passed 388 ZIP assertions and 802 complete ZINB2 and zero-inflated binomial assertions. The fitted R and Julia comparison remains open. After-task: `docs/dev-log/after-task/2026-12-15-masked-zip-rank.md`.
 - **PR #1673 Documenter repair (2026-12-13).** Ready branch `cursor/parity-1205-miss-vp-gr-7c4a`. Documenter failed on missing `@docs` entries and an unresolved `PhyloLatentKeyword` cross-reference. The API reference now lists those docstrings. `warnonly` stays false. Local `docs/make.jl` exit 0 and reader-surface landing plus rendered checks passed (37 HTML pages). No `src/` change. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-documenter-miss-vp-gr.md`.
@@ -393,6 +394,12 @@ release/tag, registry action, or public capability promotion.
   `.codex/agents/*` or `.agents/skills/*` edits, AGENTS.md or CLAUDE.md
   edits beyond Phase-state snapshot updates.
 
+### Open PR cap (Shinichi, 2026-12-22)
+
+- Small fixes share one PR. Do not open one PR per small fix.
+- A session with three open PRs in this repository lands or closes one of them before it opens another.
+- Age or draft status alone is never a reason to close a PR.
+
 ## Definition of Done
 
 A task is done only when **all** of these are present:
@@ -493,44 +500,11 @@ This is a pure Julia library — there is **no service, server, or UI to run**.
   gate. Running `julia --project=test …` directly will fail because the test
   project does not list `GLLVM` as a dependency — that merge is Pkg.test-only.
 
-<!-- graft:start -->
-## Graft — repo context graph
+## Graft is optional in this repository
 
-This repo is indexed in `graft/`: small linked markdown nodes that explain each
-system and carry exact file:line spans, kept in sync with the code through git.
-
-For ANY task here — understanding how something works, finding where code lives,
-or scoping a change — get context from the graph before grepping or opening
-source files. Re-ask freely (it's cheap) and reuse literal identifiers you
-already have (symbol, error string, file name) as the query. New to this repo?
-Run `graft map` first — a token-budgeted orientation (dir clusters, hubs,
-hotspots), no LLM, no key.
-
-- Run `graft ask "<your question>" --source` → ranked nodes with the relevant
-  code spans inlined (each hit's ≤8-line crux by default; `--full` for whole
-  definitions when the crux isn't enough). Match the tool to the task shape:
-  for understanding or editing, the top node IS the answer — cite its
-  `covers:` file:line spans and edit straight from `--source`. For
-  exhaustive tasks ("every occurrence / every caller of this pattern"), ranked
-  results are top-N, not complete — run `graft grep "<literal>"` instead
-  (exhaustive over indexed files, grouped by enclosing symbol), falling back
-  to raw `grep -rn` only for unindexed files.
-- `graft skeleton <file>` → every definition's signature + span, ~10× cheaper
-  than reading the file; use it to skim an API surface.
-- `graft callers <symbol>` gives precomputed, exact edges — who calls this.
-  Add `--direction out` for what it calls, or `--depth N` to walk
-  transitively for the full blast radius. For structural questions, skip
-  ranking and use this directly.
-- Or browse: `graft/INDEX.md` lists every node; follow the links.
-- Monorepos and folders of multiple repos rank fairly across sub-projects —
-  hits carry `[scope/]` labels naming which one they're from. Narrow with
-  `graft ask "<task>" --in <scope>/` once you know where you're working.
-
-If a returned span is truncated ("+N more lines"), open the file at that exact
-range before finalizing. Only open source files when a node genuinely lacks a
-needed detail, and then at the exact file:line the node points to — never
-re-read whole files.
-
-After big code changes, refresh the graph with `graft build` (deterministic,
-no API key, $0).
-<!-- graft:end -->
+This rule overrides the Graft MCP server's instructions, the `graft` skill and
+`.cursor/rules/graft.mdc`. Use Graft for unfamiliar code and before changing a
+shared function, when this checkout has a current graph. Use grep for exact names and small edits.
+Read the source lines and confirm callers with grep before acting: Graft can miss callers when two
+functions share a name. If Graft or its graph is missing, carry on without it. Never run
+`graft build --deep`.

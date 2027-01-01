@@ -69,6 +69,7 @@ function loading_profile(fit::GllvmFit;
                           grid_extent::Real = 6.0,
                           conf_level::Real = 0.95,
                           y::AbstractMatrix)
+    _check_unpenalised_gaussian(fit, "loading_profile")
     level === :unit || level === :B ||
         throw(ArgumentError(
             "loading_profile Stage 1 supports level = :unit (component = :B) only; got $(level)"))

@@ -17,8 +17,9 @@
 # docstrings carry the same R-convention claim, but this PR did not fit each
 # one against a live gllvmTMB oracle. For data with missing cells, pass the
 # fit's own `mask` through explicitly (`nobs(fit, Y; mask = mask)` /
-# `bic(fit, Y; mask = mask)`, src/postfit.jl) — a fit struct does not retain
-# the mask it was fitted with, so the default (`mask = nothing`, "complete
+# `bic(fit, Y; mask = mask)`, src/postfit.jl) — most fit structs do not
+# retain the mask they were fitted with (a Gaussian `GllvmFit` with a data
+# record does), so the default (`mask = nothing`, "complete
 # data") silently overcounts `nobs` for a masked fit if `mask` is omitted.
 #
 # One care point verified while building the twin test
@@ -63,7 +64,8 @@
 function _anova_latent_rank(fit)
     try
         return size(_loadings(fit), 2)
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         return missing
     end
 end
@@ -77,7 +79,8 @@ end
 function _anova_p(fit)
     try
         return size(_loadings(fit), 1)
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         return missing
     end
 end
@@ -88,6 +91,19 @@ end
 # `nothing` when the type has no `family` field (most fit types ARE
 # themselves family-specific, e.g. `PoissonFit`, `NBGroupedFit`).
 _anova_family_key(fit) = hasfield(typeof(fit), :family) ? string(fit.family) : nothing
+
+# Refuse a likelihood-based comparison that involves a variational fit (refs #1193). Its
+# `loglik` is the ELBO, and it has the same type as a Laplace fit, so no type check catches it.
+# gllvmTMB stops on a variational fit too (`logLik` is not defined there).
+function _refuse_variational_comparison(caller, fits...; hint = "")
+    bad = findall(_is_variational, collect(Any, fits))
+    isempty(bad) && return
+    throw(ArgumentError("$caller: argument(s) $(join(bad, ", ")) made by a variational fitter " *
+        "(`fit_*_gllvm_va`). The `loglik` of such a fit is the ELBO, a lower bound on the " *
+        "log-likelihood, and the gap differs between models, so it cannot be compared with " *
+        "another ELBO or with a log-likelihood. Refit with the Laplace fitter (the same name " *
+        "without `_va`) and compare those fits." * hint))
+end
 
 """
     GllvmAnovaTable
@@ -255,7 +271,9 @@ not a per-row note) when:
   families, e.g. `GllvmCovFit`) do not all carry the same `family`;
 - a determinable species/trait count (`p`, from `_loadings`) differs across
   fits;
-- any fit is a `GaussianREMLFit` (R's ML-only restriction).
+- any fit is a `GaussianREMLFit` (R's ML-only restriction);
+- any fit is variational (made by a `fit_*_gllvm_va` fitter): its `loglik` is the
+  ELBO, a lower bound, not a log-likelihood.
 
 It does NOT verify identical data (GLLVModels.jl fit structs do not retain
 the number of sites/rows `n`, or the response `Y` itself; see the file-level
@@ -291,6 +309,7 @@ function gllvm_anova(fits::AnyGllvmFit...; test::Symbol = :chibar)
         throw(ArgumentError("gllvm_anova needs at least two fits to compare; got $(length(fits))"))
     any(f isa GaussianREMLFit for f in fits) &&
         throw(ArgumentError("gllvm_anova (likelihood-ratio comparison) is not defined for REML fits; refit with the ML fitter before comparing"))
+    _refuse_variational_comparison("gllvm_anova", fits...)
 
     # Twin of R's family/engine-mismatch refusal
     # (.gllvmTMB_anova_global_check aborts outright on differing

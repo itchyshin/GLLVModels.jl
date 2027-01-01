@@ -1,4 +1,4 @@
-using GLLVModels, Distributions, Test, Random, Logging
+using GLLVModels, Distributions, Test, Random, Logging, StableRNGs
 
 # #1107: Gaussian fitters must derive an observation mask from `missing` in Y
 # (as Poisson does) and say so once, instead of throwing MethodError.
@@ -115,4 +115,85 @@ _derived_count(text) = count("derived the observation mask", text)
         fit_garbage = fit_gaussian_pervar_gllvm(Yg; K = K, pkw...)
         @test abs(fit_garbage.loglik - fit_d.loglik) > 1e-2
     end
+end
+
+# A trait with only two or three observed cells. The masked route minimises with
+# Optim's default Hager-Zhang line search, which asserts that every trial value is
+# finite, while the objective is `Inf` wherever a unique variance has underflowed
+# to zero or the covariance does not factor. A step into that region ended the fit in a
+# raw `AssertionError: isfinite(phi_d) && isfinite(gphi)` from inside LineSearches. The
+# search is now run again with a finite barrier there.
+#
+# Where that search ends depends on rounding, so on the CPU: the same data give a fit with
+# one BLAS kernel and a covariance that cannot be factorised with another. Either is
+# accepted here (a fit, or the named error), never a raw AssertionError or PosDefException.
+# The two end states are tested at fixed points further down.
+@testset "masked pervar fit survives a sparse trait (no line-search AssertionError)" begin
+    # Trait 1 is observed at q sites only.
+    @testset "q = $q, K = $K, seed = $seed" for (q, K, seed) in
+                                                ((2, 1, 1), (2, 1, 3), (3, 2, 1), (3, 2, 3),
+                                                 (2, 1, 48), (3, 2, 31), (3, 2, 40))
+        Y = randn(StableRNG(seed), 6, 30)
+        mask = trues(6, 30)
+        mask[1, (q + 1):end] .= false
+        fit = try
+            fit_gaussian_pervar_gllvm(Y; K = K, mask = mask)
+        catch err
+            err
+        end
+        if fit isa GaussianPerVarFit
+            @test isfinite(fit.loglik)
+            @test all(isfinite, fit.β) && all(isfinite, fit.Λ)
+            @test all(v -> isfinite(v) && v >= 0, fit.φ²)
+            # The reported value is the observed-cell likelihood at the returned estimates.
+            @test fit.loglik ≈ gaussian_pervar_marginal_loglik(Y .- fit.β, fit.Λ, fit.φ²;
+                                                                 mask = mask) rtol = 1e-8
+        else
+            @test fit isa ArgumentError && occursin("Trait 1 is observed at only", fit.msg)
+        end
+    end
+    # A well-observed mask never reaches the barrier: same optimum as before the fix.
+    Y = randn(StableRNG(1), 6, 30)
+    mask = trues(6, 30)
+    mask[1, 7:end] .= false
+    fit = fit_gaussian_pervar_gllvm(Y; K = 1, mask = mask)
+    @test fit.converged
+    @test fit.loglik ≈ -215.8523 atol = 0.01
+    @test fit.φ²[1] ≈ 0.4006 atol = 0.01
+end
+
+# A search that had to be rescued has been where a unique variance underflows, so its result
+# is not called converged when one of them ended at zero, even if the optimiser reports success.
+@testset "masked pervar fit: a rescued fit with a vanished unique variance is not converged" begin
+    # This layout is rescued and ends at the boundary on every BLAS kernel tried.
+    Y = randn(StableRNG(28), 6, 30)
+    mask = trues(6, 30)
+    mask[1, 3:end] .= false
+    fit = @test_logs (:warn, r"ran to zero") match_mode = :any fit_gaussian_pervar_gllvm(
+        Y; K = 1, mask = mask)
+    @test minimum(fit.ψ²) < 1e-40
+    @test !fit.converged
+    @test isfinite(fit.loglik)
+end
+
+# The two end states of a rescued search, at points fixed by hand.
+@testset "masked pervar fit: end states of the search" begin
+    p, n = 6, 30
+    Y = randn(StableRNG(1), p, n)
+    mask = trues(p, n)
+    mask[1, 3:end] .= false
+    design = GLLVModels._trait_intercept_design(p, n)
+    sites = [findall(@view mask[:, s]) for s in 1:n]
+    endpoint(ψ²) = GLLVModels._pervar_masked_endpoint(
+        ones(p, 1), ψ², 0.0, Y, design, mask, sites, true, true)
+
+    # Unit loadings and no unique variance left: every covariance is a matrix of ones,
+    # which no Cholesky factorises. A named error, not a raw PosDefException.
+    @test_throws r"Trait 1 is observed at only 2" endpoint(fill(1e-300, p))
+
+    # One vanished unique variance at a point that does factorise: not converged.
+    _, conv = @test_logs (:warn, r"ran to zero") endpoint([1e-90; ones(p - 1)])
+    @test !conv
+    _, conv = @test_logs endpoint(ones(p))
+    @test conv
 end

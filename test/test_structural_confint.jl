@@ -13,6 +13,12 @@ using GLLVModels, Test, Random, Distributions
 
     @testset "quadratic Wald CIs + coef_table" begin
         fit = fit_quadratic_gllvm(Y; family = Poisson(), K = K, iterations = 60)
+        # Sixty iterations on these counts need not end at an optimum, and a fit that says it
+        # did not converge gets no Wald interval (refs #780). The table layout is then checked
+        # at the same estimates, with the flag set by hand.
+        fit.converged || @test_throws ArgumentError confint(fit, Y; method = :wald)
+        fit = GLLVModels.QuadraticFit(fit.family, fit.β, fit.Λ, fit.D, fit.dispersion, fit.link,
+                                      fit.loglik, true, fit.iterations, fit.N)
         ci = confint(fit, Y; method = :wald)
         nterm = p + rr + p * K                      # β + Λ + D  (Poisson: no dispersion)
         @test length(ci.term) == nterm
@@ -27,7 +33,8 @@ using GLLVModels, Test, Random, Distributions
     end
 
     @testset "row-effects Wald CIs + coef_table" begin
-        fit = fit_roweffect_gllvm(Y; family = Poisson(), K = K, iterations = 60)
+        fit = fit_roweffect_gllvm(Y; family = Poisson(), K = K, iterations = 200)
+        @test fit.converged
         ci = confint(fit, Y; method = :wald)
         nterm = p + (n - 1) + rr                     # β + ρ_2..ρ_n + Λ
         @test length(ci.term) == nterm

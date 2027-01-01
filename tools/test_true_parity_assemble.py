@@ -1428,6 +1428,31 @@ def main():
         return f
     check("n9_polished_point_without_block_refused", polished_case({"compared_point": "newton_polished"}))
 
+    # Issue #829: the two rows that must carry the block; any other row is judged as before without it.
+    def required_case(sid, extra, want_status, contains=None):
+        def f():
+            root, tmp = with_root({"case-map-family.json": [row(sid, clause="C3", tier="numeric", executable_case_ids=["C"], evidence={"receipt": [RP]})]})
+            try:
+                (root / RP).write_text(json.dumps({"comparison": GOOD_CMP, **extra}))
+                code, out = run(root)
+                st = status_of(root, sid.replace("/", "-"))
+                txt = (root / A.LEDGER / A.OUT_SCOREBOARD).read_text()
+                cout = checker_c1(root)
+                m = re.search(r"\bbound=(\d+)", cout or "")
+                want_bound = 1 if want_status == "EVIDENCED" else 0
+                ok = code == 0 and st == want_status and (contains is None or contains in txt) and (cout is None or (m and int(m.group(1)) == want_bound))
+                return ok, f"code={code} status={st} checker={cout and cout[:300]} {out[:200]}"
+            finally:
+                shutil.rmtree(tmp)
+        return f
+    good_cp = {"convergence_parity": {"gradient_bound": 1e-5, "compared_point": "newton_polished",
+                                      "engines": {"R": {"max_abs_gradient": 4.7e-7}, "julia": {"max_abs_gradient": 8.5e-6}}}}
+    for sid in A.CONVERGENCE_REQUIRED_ROWS:
+        nm = sid.split("/")[1].lower().replace("-", "_")
+        check(f"n9_{nm}_without_block_refused", required_case(sid, {}, "NUMERIC-UNVERIFIED", "needs a convergence_parity block"))
+        check(f"n9_{nm}_with_block_evidenced", required_case(sid, good_cp, "EVIDENCED"))
+    check("n9_other_row_without_block_evidenced", required_case("family/POISSON-LOG-RSZ", {}, "EVIDENCED"))
+
     # Issue #829: the checker's N1 kinds and N9 constants are the assembler's (drift test).
     def drift():
         src = (Path(__file__).parent / "true_parity_check.mjs").read_text()
@@ -1436,8 +1461,10 @@ def main():
         js_kinds = {k: (kinds[k], None if suffixes[k] == "null" else suffixes[k].strip("'")) for k in kinds}
         bound = float(re.search(r"CONVERGENCE_GRADIENT_BOUND = ([0-9e.\-]+);", src).group(1))
         pts = tuple(re.findall(r"'(\w+)'", re.search(r"CONVERGENCE_POINTS = new Set\(\[([^\]]*)\]\)", src).group(1)))
-        ok = js_kinds == A.BOUNDARY_CONTEXT_KINDS and bound == A.CONVERGENCE_GRADIENT_BOUND and pts == A.CONVERGENCE_POINTS
-        return ok, f"js_kinds={js_kinds} bound={bound} pts={pts}"
+        req = tuple(re.findall(r"'([^']+)'", re.search(r"CONVERGENCE_REQUIRED_ROWS = new Set\(\[([^\]]*)\]\)", src).group(1)))
+        ok = (js_kinds == A.BOUNDARY_CONTEXT_KINDS and bound == A.CONVERGENCE_GRADIENT_BOUND and pts == A.CONVERGENCE_POINTS
+              and req == A.CONVERGENCE_REQUIRED_ROWS)
+        return ok, f"js_kinds={js_kinds} bound={bound} pts={pts} req={req}"
     check("n1_kinds_and_n9_constants_match_the_checker", drift)
 
     # Maintainer ruling 2026-10-05 (D-319), C4: an EVIDENCED real-data row must cite a direct-engine run (a receipt
