@@ -54,7 +54,7 @@ using GLLVModels
         for d in (zeros(1), zeros(3), zeros(1, 2))
             @test_throws DimensionMismatch fit_isdm_gllvm(unique_tab; log_diag_init = d)
         end
-        for x in (Inf, -Inf, NaN, missing, "bad", true)
+        for x in (Inf, -Inf, NaN, missing, "bad")
             @test_throws ArgumentError fit_isdm_gllvm(tab; b_init = Any[0, x, 0])
             @test_throws ArgumentError fit_isdm_gllvm(unique_tab; Lambda_init = reshape(Any[x, 0], 2, 1))
             @test_throws ArgumentError fit_isdm_gllvm(unique_tab; theta_diag_B_init = Any[0, x])
@@ -65,6 +65,15 @@ using GLLVModels
                    (K = 0, newton_maxiter = 0), (iterations = 0,), (g_tol = 0,),
                    (b_init = zeros(3, 1),), (newton_tol = 0,))
             @test fit_isdm_gllvm(tab; kw...) isa GLLVModels.IsdmFit
+        end
+        # starts that worked before the checks: tuples, Booleans (such as `Matrix(I, p, K)`)
+        # and anything in the unread upper triangle of the loadings
+        for kw in ((b_init = (0.0, 0.0, 0.0),), (b_init = falses(3),))
+            @test fit_isdm_gllvm(tab; iterations = 1, kw...) isa GLLVModels.IsdmFit
+        end
+        for kw in ((Λ_init = Bool[1; 0;;],), (K = 2, Λ_init = [0.3 NaN; 0.1 0.2]),
+                   (log_diag_init = (-1, -1),))
+            @test fit_isdm_gllvm(unique_tab; iterations = 0, kw...) isa GLLVModels.IsdmFit
         end
         @test_throws ArgumentError fit_isdm_gllvm(unique_tab; Λ_init = zeros(2, 1),
                                                  Lambda_init = zeros(2, 1))

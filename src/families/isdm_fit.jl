@@ -145,9 +145,12 @@ end
 
 function _isdm_initial(name, x, dims)
     x === nothing && return nothing
+    x isa Union{Tuple,Base.Generator} && (x = collect(x))   # a tuple is a start too
     x isa AbstractArray || throw(ArgumentError("$name must be an array"))
     size(x) == dims || throw(DimensionMismatch("$name must have size $dims, got $(size(x))"))
-    all(v -> v isa Real && !(v isa Bool) && isfinite(Float64(v)), x) ||
+    # Only the lower triangle of a loading matrix is read. Booleans are the numbers 0 and 1.
+    used = length(dims) == 2 ? (x[i, k] for k in 1:dims[2] for i in k:dims[1]) : x
+    all(v -> v isa Real && isfinite(Float64(v)), used) ||
         throw(ArgumentError("$name must contain only finite real values"))
     return collect(Float64, x)
 end
