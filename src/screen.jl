@@ -98,9 +98,11 @@ function _assert_probability(x, arg::AbstractString)
 end
 
 function _assert_probability_pair(x, arg::AbstractString)
-    (x isa Union{Tuple,AbstractVector} && length(x) == 2) ||
+    # Any two-element collection, such as a tuple, vector or named tuple.
+    xv = (x === nothing || x === missing) ? () : collect(x)
+    length(xv) == 2 ||
         throw(ArgumentError("$arg must be a length-two increasing vector between 0 and 1."))
-    a, b = x
+    a, b = xv
     lo = _assert_probability(a, arg)
     hi = _assert_probability(b, arg)
     lo < hi || throw(ArgumentError("$arg must be strictly increasing."))
@@ -119,9 +121,9 @@ EXPERIMENTAL: thresholds for [`screen_gllvmtmb`](@ref). The defaults match gllvm
 `screen_control()`.
 
 The R argument `module` is `screening_module` here, because `module` is a
-Julia keyword. Names accept symbols or strings. Strong count thresholds must
-be at most their warning thresholds, strong phi at least its warning threshold,
-and the strong prevalence interval must contain the warning interval.
+Julia keyword. Names accept symbols or strings, or a unique prefix. As in
+gllvmTMB, the warning and strong thresholds are not ordered against each other;
+the strong rule is checked first.
 Only `"binomial"` is accepted. `separation = "fixed"` is
 stored but [`screen_gllvmtmb`](@ref) does not yet run that certificate.
 """
@@ -153,15 +155,6 @@ function screen_control(;
     tol = _screen_number(separation_tolerance) ? Float64(separation_tolerance) : NaN
     (isfinite(tol) && tol > 0) ||
         throw(ArgumentError("separation_tolerance must be one positive finite number."))
-
-    # Check the supplied counts before R-style integer truncation.
-    rare_strong_n <= rare_warn_n ||
-        throw(ArgumentError("rare_strong_n must be <= rare_warn_n."))
-    discordant_strong_n <= discordant_warn_n ||
-        throw(ArgumentError("discordant_strong_n must be <= discordant_warn_n."))
-    pw <= ps || throw(ArgumentError("phi_warn must be <= phi_strong."))
-    strong[1] <= warn[1] && warn[2] <= strong[2] ||
-        throw(ArgumentError("prevalence_strong must contain the prevalence_warn interval."))
     return ScreenControl(mod, rare_warn, rare_strong, warn, strong, pw, ps,
                          disc_warn, disc_strong, hamming, sep, tol)
 end

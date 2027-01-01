@@ -15,13 +15,16 @@ using GLLVModels, Random, Test
                            phi_warn = 1, phi_strong = 1, hamming_rate_warn = 0)
     @test equal.prevalence_warn == equal.prevalence_strong == (0.0, 1.0)
     @test equal.phi_warn == equal.phi_strong == 1.0
-    for kwargs in ((rare_strong_n = 11,), (rare_warn_n = 4,),
-                   (rare_warn_n = 5.1, rare_strong_n = 5.2,),
+    # Thresholds are not ordered against each other (as in gllvmTMB): these stay accepted.
+    for kwargs in ((rare_strong_n = 11,), (rare_warn_n = 0,),
                    (discordant_strong_n = 11,), (discordant_warn_n = 4,),
                    (phi_warn = 0.96,), (phi_strong = 0.89,),
                    (prevalence_strong = (0.06, 0.99),),
-                   (prevalence_strong = (0.01, 0.94),),
-                   (screening_module = :gaussian,), (separation = :both,),
+                   (prevalence_strong = (0.01, 0.94),))
+        @test screen_control(; kwargs...) isa typeof(ctl)
+    end
+    @test screen_control(prevalence_warn = (lower = 0.1, upper = 0.9)).prevalence_warn == (0.1, 0.9)
+    for kwargs in ((screening_module = :gaussian,), (separation = :both,),
                    (screening_module = 1,), (separation = missing,))
         @test_throws ArgumentError screen_control(; kwargs...)
     end
