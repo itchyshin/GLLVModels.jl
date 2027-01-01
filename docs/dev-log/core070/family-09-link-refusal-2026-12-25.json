@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "date": "2026-12-25",
+  "status": "DATED_CHANGE_RECORD_NOT_FIT_PARITY",
+  "changes": "docs/dev-log/core070/family-link-boundary-contract.json, row FAMILY-09-REJECT-LINK",
+  "id": "FAMILY-09-REJECT-LINK",
+  "reference_call": "student(link=\"log\")",
+  "reference_expected": "ERROR",
+  "source_fact_id": "family/FAMILY-09-REJECT-LINK",
+  "source_row_sha256": "46c0212c3a893bec60e920cf3cf2390a30cb8ee99668fb32488da619b3faf28f",
+  "julia_call": "fit_gllvm(Y;family=StudentTFamily(),K=1,link=LogLink())",
+  "old": {
+    "expected": "RESPONSE_READ_SENTINEL",
+    "disposition": "ADMITTED_UNVALIDATED"
+  },
+  "new": {
+    "expected": "ArgumentError",
+    "disposition": "reject"
+  },
+  "reason": "fit_studentt_gllvm refuses a link other than IdentityLink() before the responses are read (split from GLLVModels.jl PR 1864). Native Julia now agrees with the reference, which also refuses student(link=\"log\").",
+  "counts_after": {
+    "reject": 8,
+    "admitted_unvalidated": 9,
+    "missing_selector": 7
+  },
+  "fixture": "test/test_core070_link_boundaries.jl",
+  "fixture_sha256": "2c31254ceff48681452f904fa29d82221dd7338a8e605240c1f8ef757305be60",
+  "old_record_note": "The earlier contract, its evidence files and tools/core070_verify_link_boundaries.py are kept as they were. They describe the source of their own date; the contract's fixture_sha256 did not match the fixture before this change either.",
+  "scope": "Native admission only; neither fit nor public R bridge qualification"
+}
