@@ -163,8 +163,8 @@ const BB515_FIXTURE_PATH = joinpath(@__DIR__, "fixtures", "beta_binomial_verdict
             fit = GM.fit_beta_binomial_gllvm(reshape(y, p, n); K = 2,
                                              N = reshape(nn, p, n), iterations = 500)
             @test fit.converged
-            @test fit.loglik ≈ case["main_1385b0490_loglik"] atol = 1e-3
-            @test fit.φ ≈ case["main_1385b0490_phi"] atol = 1e-2
+            @test fit.loglik ≈ get(case, "raw_weight_loglik", case["main_1385b0490_loglik"]) atol = 1e-3
+            @test fit.φ ≈ get(case, "raw_weight_phi", case["main_1385b0490_phi"]) atol = 1e-2
         end
     end
 end

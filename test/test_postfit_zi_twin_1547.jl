@@ -1,5 +1,5 @@
 # refs #1547 — ZiFit post-fit API (predict, confint, aic, simulate, …).
-using Test, GLLVModels, Random, Distributions
+using Test, GLLVModels, Random, Distributions, StableRNGs
 using GLLVModels: predict, fitted, confint, aic, simulate, getLV, vcov, nobs
 
 @testset "ZiFit post-fit (#1547)" begin
@@ -18,9 +18,21 @@ using GLLVModels: predict, fitted, confint, aic, simulate, getLV, vcov, nobs
   @test nobs(fit, Y) == p * n
   @test size(getLV(fit, Y)) == (n, 1)
 
-  ci = confint(fit, Y; method = :wald, parm = "betac[1]")
+  # `Y` is noise, so this fit is not reported as converged and has no Wald interval (#1608).
+  @test !fit.converged
+  @test_throws "did not converge" confint(fit, Y; method = :wald, parm = "betac[1]")
+  # Data with an axis and structural zeros, enough of them for a fit that converges.
+  rng = StableRNG(1); p2, n2, N2 = 6, 150, 10
+  z = randn(rng, n2)
+  lam = [0.8 * (-1)^t * (0.6 + 0.1t) for t in 1:p2]
+  Y2 = [rand(rng) < 0.25 ? 0 : sum(rand(rng) < inv(1 + exp(-(0.4 + lam[t] * z[i]))) for _ in 1:N2)
+        for t in 1:p2, i in 1:n2]
+  fit2 = fit_zi_gllvm(Y2; family = ZiBinomial(), K = 1, trials = N2)
+  @test fit2.converged
+  ci = confint(fit2, Y2; method = :wald, parm = "betac[1]")
   @test ci.method == :wald
-  @test length(ci.term) >= 1
+  @test ci.term == ["betac[1]"]
+  @test ci.lower[1] < fit2.β[1] < ci.upper[1]
 
   Ys = simulate(fit, 12; rng = MersenneTwister(47))
   @test size(Ys) == (p, 12)

@@ -62,7 +62,17 @@ _glm_logpdf(::Binomial, μ, n, y)    = logpdf(Binomial(Int(n), μ), Int(y))
 # unreachable. The assembly-level PD guard in `marginal_loglik_laplace`
 # remains the correct place for any residual defence — this weight is not
 # clamped here, matching the repo-wide convention.
+#
+# CORRECTION (saturated-mode review): the cancellation IS reachable. The clamp bounds
+# μ(1−μ) at ~1e-12 but not η, so at a cell with 7.03 < |η| < ~10 on the wrong side the
+# expression above, evaluated at the clamped μ, is negative (−10.7 at η = −7.21, y = 1;
+# the exact curvature there is about 1). Once the mode search finds the true mode (it
+# stalled short of it before), such a cell can sit at the mode and make Λ'WΛ + I
+# indefinite, so the site value became −Inf. Where μ is clamped the weight therefore
+# comes from η through the same complementary-function form as the mode search
+# (`_laplace_mode_step_weight`, which is the exact observed curvature, > 0).
 _glm_obs_weight(f::Binomial, μ, n, me, y, link::ProbitLink, η) =
+    _binom_clamped(μ) ? _laplace_mode_step_weight(f, μ, n, me, y, link, η) :
     η * me * (y - n * μ) / (μ * (one(μ) - μ)) +
     me^2 * (y / μ^2 + (n - y) / (one(μ) - μ)^2)
 _default_hessian(::Binomial, ::ProbitLink) = :observed
@@ -93,6 +103,70 @@ _default_hessian(::Binomial, ::ProbitLink) = :observed
 # marginal-likelihood default — the saturation guard, not a wrong-by-default
 # likelihood value, is the correct place to police that runaway.
 _default_hessian(::Binomial, ::CLogLogLink) = :observed
+
+# ---------------------------------------------------------------------------
+# Mode search at a saturated cell (probit and cloglog).
+#
+# `_clamp_mu` pins μ to [1e-12, 1 - 1e-12]. At a cell whose linear predictor is far in a
+# tail (probit η = 8.9 gives 1 - Φ(η) = 2.8e-19, which rounds to 0), the μ-based score
+# (y - nμ)/(μ(1-μ))·me and log-density are flat or wrong, so Fisher scoring from z = 0 saw
+# a score near zero and a log posterior that did not rise, and stopped at a point whose
+# Laplace value was 25 below the exact value per such cell (issue draft
+# binomial-probit-mode-stalls-at-saturated-cell). Where μ is clamped, the score, the merit
+# term and the step weight below are computed from η with complementary-function forms that
+# do not subtract from one. Where μ is not clamped, the original expressions are used
+# unchanged, so every unsaturated objective evaluation is bit-identical (probit; cloglog to 6e-12).
+# The final log-density (probit and cloglog, `_glm_logpdf_eta`) and the final probit log-det weight
+# (`_glm_obs_weight` above) also use these forms where μ is clamped. The final cloglog log-det weight
+# does NOT: it is still the generic nested-ForwardDiff fallback, i.e. the derivative of the clamped
+# composition, which is zero at a clamped cell, so it is inconsistent with the exact log-density there.
+# ---------------------------------------------------------------------------
+_binom_clamped(μ) = μ <= 1e-12 || μ >= 1 - 1e-12
+
+# Standard normal log density and log cdf; the log cdf is the stable `logcdf`.
+_nlogpdf(x) = -0.5 * x * x - 0.9189385332046727
+_nlogcdf(x) = Distributions.logcdf(Normal(), x)
+# Inverse Mills ratio φ(x)/Φ(x), computed on the log scale.
+_nmills(x) = exp(_nlogpdf(x) - _nlogcdf(x))
+_binom_logchoose(n, y) = logpdf(Binomial(Int(n), 0.5), Int(y)) + n * log(2.0)
+
+function _glm_score_eta(f::Binomial, μ, n, me, y, link::ProbitLink, η)
+    _binom_clamped(μ) || return _glm_score(f, μ, n, me, y)
+    return y * _nmills(η) - (n - y) * _nmills(-η)
+end
+function _laplace_mode_merit_term_eta(f::Binomial, μ, n, y, link::ProbitLink, η)
+    _binom_clamped(μ) || return _glm_logpdf(f, μ, n, y)
+    return y * _nlogcdf(η) + (n - y) * _nlogcdf(-η) + _binom_logchoose(n, y)
+end
+function _laplace_mode_step_weight(f::Binomial, μ, n, me, y, link::ProbitLink, η)
+    _binom_clamped(μ) || return _glm_weight(f, μ, n, me)
+    m1 = _nmills(η); m0 = _nmills(-η)
+    return y * m1 * (m1 + η) + (n - y) * m0 * (m0 - η)    # observed curvature, > 0 (log-concave)
+end
+
+# cloglog: u = e^η, 1 - μ = e^-u, log μ = log(-expm1(-u)), log(1 - μ) = -u.
+# The same exact forms for the log-density summed into the final Laplace value: where μ is
+# clamped the μ-based density is log(1e-12) for every wrong-side cell however far in the tail
+# (1.3 too high at η = -7.2, 25 too high at η = -8.9), so the value was off even with the
+# mode found. Unclamped cells run the original `_glm_logpdf` (the merit term falls through).
+_glm_logpdf_eta(f::Binomial, μ, n, y, link::Union{ProbitLink,CLogLogLink}, η) =
+    _laplace_mode_merit_term_eta(f, μ, n, y, link, η)
+
+function _glm_score_eta(f::Binomial, μ, n, me, y, link::CLogLogLink, η)
+    _binom_clamped(μ) || return _glm_score(f, μ, n, me, y)
+    u = exp(η)
+    return y * u * exp(-u) / (-expm1(-u)) - (n - y) * u
+end
+function _laplace_mode_merit_term_eta(f::Binomial, μ, n, y, link::CLogLogLink, η)
+    _binom_clamped(μ) || return _glm_logpdf(f, μ, n, y)
+    u = exp(η)
+    return y * log(-expm1(-u)) - (n - y) * u + _binom_logchoose(n, y)
+end
+function _laplace_mode_step_weight(f::Binomial, μ, n, me, y, link::CLogLogLink, η)
+    _binom_clamped(μ) || return _glm_weight(f, μ, n, me)
+    u = exp(η); v = exp(-u); omv = -expm1(-u)
+    return y * (u * u * v / (omv * omv) - u * v / omv) + (n - y) * u
+end
 
 # Binomial-default convenience methods (back-compat: family ⇒ Binomial()), used
 # by getLV(::BinomialFit) and the Binomial tests.
@@ -149,11 +223,20 @@ raw latent-axis coefficients for the predictor-informed score mean; use
 [`extract_lv_effects`](@ref) for the rotation-stable trait-scale product
 `Λ * alpha_lv'`. `loading_ridge` records the `loading_ridge` fit kwarg (`Inf`
 when the loading ridge was off); `loglik` is always the UNPENALISED Laplace
-marginal, evaluated at the (possibly ridge-penalised) optimum. `offset` is the p×n
+marginal, evaluated at the (possibly ridge-penalised) optimum. `gradient_norm` is the
+largest absolute gradient of the optimiser's objective at the returned estimate (near 0 at
+an optimum, `Inf` when the search failed, `NaN` when not recorded, as for AGHQ fits); it is
+for information and does not enter `converged`. `offset` is the p×n
 training offset a Laplace fit was made with (`nothing` when the fit had none);
 [`predict`](@ref) and [`getLV`](@ref) use it by default. An AGHQ fit leaves
 `offset === nothing`: its offset is kept in `integration.data.offset`, which the AGHQ
-post-fit route uses.
+post-fit route uses. `trials` is the p×n training trial matrix `N` a Laplace or
+variational fit was made with, including the all-ones matrix used when `N` was
+omitted (`nothing` when a positional constructor did not retain trials). An AGHQ
+fit leaves `trials === nothing` and keeps trials in `integration.data.trials`.
+Post-fit calls that are given no `N` use it: see `N` in [`getLV`](@ref).
+`variational` is `true` for a fit from [`fit_binomial_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct BinomialFit
     β::Vector{Float64}
@@ -169,7 +252,53 @@ struct BinomialFit
     integration::Union{Nothing,AGHQFitInfo}
     loading_ridge::Float64   # the fit's `loading_ridge` kwarg; `Inf` = ridge off
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    trials::Union{Nothing,Matrix{Int}}   # training trials N (p×n); `nothing` = not retained
+    gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+
+# Trial counts for a post-fit call on `n` sites. Every post-fit method of a Laplace or
+# variational `BinomialFit` takes them from here, so they all follow one rule:
+#   * an explicit `N` wins;
+#   * otherwise the training trials, when the call has the training number of sites;
+#   * for another number of sites (a subset, or new sites), the training trials when they
+#     are the same at every site within each trait. This covers one trial per cell;
+#   * otherwise the trials of these sites are unknown, and assuming one trial would give
+#     wrong scores, so ask for them.
+# A fit that holds no trials (a positional constructor) is read as one trial per cell.
+function _binomial_trials(fit::BinomialFit, n::Integer, N, caller::AbstractString)
+    p = size(fit.Λ, 1)
+    if N !== nothing
+        size(N) == (p, n) || throw(DimensionMismatch(
+            "$caller: N is $(size(N)); it must hold one trial count for each of the " *
+            "$(p) traits and $(n) sites, $(p)×$(n)."))
+        return N
+    end
+    stored = fit.trials
+    if stored === nothing && _is_binomial_aghq(fit)       # an AGHQ fit keeps them with its data
+        stored = map(v -> isfinite(v) ? Int(v) : 0, fit.integration.data.trials)
+    end
+    stored === nothing && return fill(1, p, n)
+    size(stored) == (p, n) && return stored
+    if size(stored, 1) == p && size(stored, 2) > 0 && all(stored .== view(stored, :, 1))
+        return repeat(stored[:, 1], 1, n)
+    end
+    throw(ArgumentError(
+        "$caller: this fit was made with trial counts that differ between sites, for " *
+        "$(size(stored, 2)) sites. The call has $(n) sites, so their trial counts are not " *
+        "known. Pass them as `N`, a $(p)×$(n) matrix."))
+end
+
+# Compat tiers. Positional order: ..., offset, trials, gradient_norm, variational
+# (`variational` stays last: `_mark_variational` relies on it).
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset)=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,NaN,false)
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials::Union{Nothing,AbstractMatrix{<:Integer}})=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,NaN,false)
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,gradient_norm::Float64)=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,gradient_norm,false)
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,gradient_norm)=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,gradient_norm,false)
 # Pre-offset compat tier (12 positional args): no stored training offset.
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge)=
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,nothing)
@@ -199,7 +328,7 @@ function Base.show(io::IO, f::BinomialFit)
     p, K = size(f.Λ)
     print(io, "BinomialFit(p=", p, ", K=", K, ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED",
           (f.saturation !== nothing && (f.saturation.n_clamp > 0 || f.saturation.n_wcollapse > 0)) ?
               ", SATURATED ($(max(f.saturation.n_clamp, f.saturation.n_wcollapse)) cells)" : "", ")")
@@ -340,7 +469,7 @@ end
 # traits with m > 0 (MAD with constant 1). A trait is flagged when
 # relative_t >= 25 (`loading_runaway_thresh`) or m_t >= 8 (`loading_absolute_thresh`,
 # a link-scale latent SD this large is a fitted probability indistinguishable from
-# 0/1). Diagnostic only: estimates and `converged` are untouched.
+# 0/1). When any trait is flagged, `converged` is set to `false` (refs #1467).
 const _BINOMIAL_LOADING_RUNAWAY_THRESH = 25.0
 const _BINOMIAL_LOADING_ABSOLUTE_THRESH = 8.0
 
@@ -370,16 +499,59 @@ function _warn_runaway_loadings(Λ::AbstractMatrix, family_label::AbstractString
     return idx
 end
 
+# `Distributions.Binomial(n, p)` carries a trial count on the family instance, but every
+# binomial fitter reads trials from the `N` keyword (default all-ones). Refuse `n != 1`
+# up front rather than fitting Bernoulli and failing late at the support check (#1523).
+# A cell that is not observed (`missing` in `Y`, or `false` in `mask`) has no trial count to agree with.
+function _validate_binomial_family_trials(family::Binomial, Y::AbstractMatrix;
+        N = nothing, mask = nothing, caller::AbstractString = "fit_gllvm")
+    n_marker = family.n
+    n_marker == 1 && return nothing
+    p, n = size(Y)
+    if N === nothing
+        throw(ArgumentError(
+            "$caller: `family = Binomial($n_marker)` does not set trial counts — pass " *
+            "them with the `N` keyword (a $(p)×$(n) matrix, e.g. `N = fill($n_marker, $p, $n)`) " *
+            "and use `family = Binomial()` as the marker only."))
+    end
+    if N isa Real
+        isinteger(N) && Int(N) == n_marker && return nothing
+        throw(ArgumentError(
+            "$caller: `family = Binomial($n_marker)` conflicts with scalar `N = $(N)` — " *
+            "use `family = Binomial()` when supplying `N`, or match the marker's trial count."))
+    end
+    N isa AbstractMatrix || throw(ArgumentError(
+        "$caller: `N` must be a $(p)×$(n) matrix or a scalar; got $(typeof(N))"))
+    same = size(N) == size(Y)        # a wrong shape is for the fitter to refuse
+    for I in CartesianIndices(N)
+        same && (ismissing(Y[I]) ||
+                 (mask isa AbstractMatrix && size(mask) == size(Y) && mask[I] == false)) && continue
+        v = N[I]
+        (v isa Real && isfinite(v) && v >= 0 && isinteger(v)) ||
+            throw(ArgumentError(
+                "$caller: `N` must contain non-negative integer trial counts; got $(repr(v))"))
+        Int(v) == n_marker && continue
+        throw(ArgumentError(
+            "$caller: `family = Binomial($n_marker)` conflicts with `N` (found entry " *
+            "$(Int(v)) ≠ $n_marker) — use `family = Binomial()` when supplying a trial " *
+            "matrix, or ensure every entry equals the marker's count."))
+    end
+    return nothing
+end
+
 """
     fit_binomial_gllvm(Y; K, link=LogitLink(), N=nothing, X_lv=nothing, …) -> BinomialFit
 
 Fit a Binomial GLLVM by L-BFGS on the Laplace marginal log-likelihood
 (`binomial_marginal_loglik_laplace`). `Y` is a p×n integer response
 matrix (responses × sites); `N` the matching trial counts (default all-ones,
-i.e. Bernoulli / binary). `K` is the latent dimension. Optimises the intercepts
-`β` and loadings `Λ`.
+i.e. Bernoulli / binary).
+`N` may hold whole-valued reals, and anything at unobserved cells, as in
+[`fit_binomial_gllvm`](@ref). `K` is the latent dimension. Optimises the intercepts
+`β` and loadings `Λ`. The trial matrix actually used is stored on the fit as
+`trials`, and post-fit calls use it when they are given no `N`.
 
-`X_lv` (n×q_lv) activates the predictor-informed latent-score mean
+`X_lv` (n×`q_lv`) activates the predictor-informed latent-score mean
 `z_total[s, :] = X_lv[s, :] * alpha_lv + z_s`; this point-estimate route
 estimates `alpha_lv` jointly with `β` and `Λ`. `LogitLink`, `ProbitLink`, and
 `CLogLogLink` are all supported through the same Laplace core. Confidence
@@ -418,7 +590,7 @@ requested).
 """
 function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         link::Link = LogitLink(),
-        N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing,
+        N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing,
         offset = nothing, gradient::Symbol = :analytic,
         hessian::Symbol = _default_hessian(Binomial(), link),
         β_init = nothing, Λ_init = nothing,
@@ -439,7 +611,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         throw(ArgumentError("fit_binomial_gllvm: a non-default hessian is not yet supported " *
                             "together with X_lv"))
     end
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? fill(1, p, n) : _whole_trials(N, Y, mask; caller = "fit_binomial_gllvm")
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     rr = rr_theta_len(p, K)
 
@@ -512,7 +684,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             -binomial_marginal_loglik_laplace(Yc, Nm, Λ, β, link; mask = msk, offset = offset,
                                               hessian = hessian,
                                               maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         isfinite(v) || return 1e12
@@ -530,7 +703,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                                        mask = msk, offset = offset,
                                        loading_ridge = loading_ridge,
                                        maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12
@@ -557,7 +731,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                     g[(p + 1):(p + rr)] .+= pack_lambda(Λ) ./ ridge_τ2
                 end
                 g
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 nothing
             end
         end
@@ -574,6 +749,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         cursor += q_lv * K
         Λ̂ = unpack_lambda(@view(θ̂[(cursor + 1):(cursor + rr)]), p, K)
         ll, conv, iters = _fit_verdict(res)
+        conv = _zero_lambda_init_verdict(conv, Λ_init, Λ̂; caller = "fit_binomial_gllvm")
         # `_fit_verdict`'s `ll` is `-Optim.minimum(res)`, the (possibly ridge-)
         # PENALISED objective at θ̂. The fit's `loglik` must be the unpenalised
         # Laplace marginal (gllvmTMB's `logLik` semantics) — recompute it at the
@@ -584,7 +760,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                                         X_lv = X_lv_fit, q_lv = q_lv,
                                         mask = msk, offset = offset, loading_ridge = Inf,
                                         maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 -Inf
             end
         end
@@ -595,29 +772,33 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         sat = isfinite(ll) ?
             _warn_saturation(_laplace_saturation_health(Yc, Nm, Λ̂, β̂, link, hessian;
                                                         mask = msk, offset = sat_off), link, Λ̂) : nothing
-        _warn_runaway_loadings(Λ̂)
+        runaway = _warn_runaway_loadings(Λ̂)
+        conv = conv && isempty(runaway)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters,
                            alpha_hat, collect(Float64, θ̂), hessian, sat, nothing, loading_ridge,
-                           _stored_offset(offset))
+                           _stored_offset(offset), Matrix{Int}(Nm), _fit_gradient_norm(res))
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         ll, conv, iters = _fit_verdict(res)
+        conv = _zero_lambda_init_verdict(conv, Λ_init, Λ̂; caller = "fit_binomial_gllvm")
         # Same unpenalised-loglik correction as above, non-X_lv route.
         if ridge_on && isfinite(ll)
             ll = try
                 binomial_marginal_loglik_laplace(Yc, Nm, Λ̂, β̂, link; mask = msk, offset = offset,
                                                  hessian = hessian,
                                                  maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 -Inf
             end
         end
         sat = isfinite(ll) ?
             _warn_saturation(_laplace_saturation_health(Yc, Nm, Λ̂, β̂, link, hessian;
                                                         mask = msk, offset = offset), link, Λ̂) : nothing
-        _warn_runaway_loadings(Λ̂)
+        runaway = _warn_runaway_loadings(Λ̂)
+        conv = conv && isempty(runaway)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters, nothing, Float64[], hessian, sat, nothing, loading_ridge,
-                           _stored_offset(offset))
+                           _stored_offset(offset), Matrix{Int}(Nm), _fit_gradient_norm(res))
     end
 end
