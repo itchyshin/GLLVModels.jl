@@ -459,7 +459,7 @@ function _delta_rank_held_point(theta, family, log_Y, candidate, geometry, log_t
              joint_mode_gradient=joint.mode_gradient)
 end
 
-_delta_rank_iterations_valid(n) = n isa Integer && !(n isa Bool) && 0 <= n <= typemax(Int)
+_delta_rank_iterations_valid(n) = n isa Real && isinteger(n) && 0 <= n <= typemax(Int)
 
 # Admission check for `delta_restarts=true`, raised before any fit.
 function _check_delta_gamma_restarts(sources, ranks, criterion, mask, Y, optimizer, iterations, folds, site_groups)
@@ -604,15 +604,14 @@ function _delta_rank_options(; criterion, folds, predictor, link, mask, X, coeff
         throw(ArgumentError("structured Delta rank selection uses one shared intercept per trait"))
     N === nothing && sigma_eps_fixed === nothing ||
         throw(ArgumentError("structured Delta rank selection estimates one positive-part dispersion per trait and uses no trial counts"))
-    g_tol isa Real && !(g_tol isa Bool) && isfinite(g_tol) && g_tol > 0 ||
+    g_tol isa Real && isfinite(g_tol) && g_tol > 0 ||
         throw(ArgumentError("structured Delta g_tol must be finite and positive"))
     _delta_rank_iterations_valid(iterations) ||
         throw(ArgumentError("structured Delta iterations must be a nonnegative integer"))
     if site_groups isa AbstractVector
         for group in site_groups
-            if ismissing(group) || group === nothing || (group isa Real && !isfinite(group)) ||
-               (group isa Union{AbstractString,Symbol} && isempty(strip(string(group))))
-                throw(ArgumentError("structured Delta site_groups labels must be finite and nonblank"))
+            if ismissing(group) || group === nothing || (group isa Real && !isfinite(group))
+                throw(ArgumentError("structured Delta site_groups labels must be finite and not missing"))
             end
         end
     end

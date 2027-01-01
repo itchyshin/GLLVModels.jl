@@ -31,13 +31,18 @@ end
     @test_throws r"shared intercept" options(coefficient_names=["a"])
     @test_throws r"trial counts" options(N=2)
     @test_throws r"dispersion" options(sigma_eps_fixed=1.0)
-    for tol in (0, -1, Inf, NaN, true, missing, "small")
+    for tol in (0, -1, Inf, NaN, missing, "small")
         @test_throws ArgumentError options(g_tol=tol)
     end
-    for n in (-1, 1.5, true, missing, "500", UInt(typemax(Int)) + UInt(1))
+    for n in (-1, 1.5, missing, "500", UInt(typemax(Int)) + UInt(1))
         @test_throws ArgumentError options(iterations=n)
     end
-    for label in (" ", Symbol(" "), nothing, missing, Inf, -Inf, NaN)
+    # Values that ran before this check stay accepted.
+    for kw in ((; g_tol = true), (; iterations = true), (; iterations = 500.0),
+               (; site_groups = Any[1, 1, " ", " "]))
+        @test options(; kw...) === nothing
+    end
+    for label in (nothing, missing, Inf, -Inf, NaN)
         @test_throws r"site_groups" options(site_groups=Any[1, 1, label, label])
     end
 end
