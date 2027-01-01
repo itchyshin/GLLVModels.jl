@@ -78,10 +78,11 @@ fourth is in section 6.
 
 On one Mac, Julia 1.13.5, after the core repairs and the repairs of section 4.
 
-- `test_gaussian_reml_spatial.jl` 237 and `test_gaussian_reml_temporal.jl` 206 pass. The public fits are compared with
+- At `971d1fb61c`, `test_gaussian_reml_spatial.jl` 237, `test_gaussian_reml_temporal.jl` 207, `test_gaussian_reml_profile.jl` 340 and
+  `test_gaussian_reml_general.jl` 709 pass. The public fits are compared with
   dense restricted likelihoods written in the test files, which use no package likelihood code. The temporal file
   includes a fit with all composed terms together. The new tests for the repairs fail on the source before them.
-- 62 test files pass (14,924 tests): all `test_gaussian_reml_*.jl`, `test_coevolution_reml.jl` and the test files with spatial, spde
+- 62 test files pass at `971d1fb61c`: all `test_gaussian_reml_*.jl`, `test_coevolution_reml.jl` and the test files with spatial, spde
   or temporal in their names. They were run in one process.
 - ML: 60 fits of the touched fitters give identical printed results before (`75457c12ad`) and after. The numeric,
   string and symbol fields of each result were compared, not nested objects.
@@ -93,7 +94,11 @@ On one Mac, Julia 1.13.5, after the core repairs and the repairs of section 4.
   1e-9 in log-likelihood. It refuses REML with temporal terms, so the restricted likelihood was derived from its ML
   objective; four temporal models agree within 2e-8. No comparison with DRModels.jl.
 
-**[GAP: full suite.]**
+Full suite on Totoro at `971d1fb61c`, Julia 1.10 and 1.13, 8 parts each: 12 of 16 parts pass. The four others fail only in
+files that failed in the same way in the suite of PR 7: `test_news_fragments.jl:14` (both versions), and on Julia 1.13
+`test_spdekappa_1215.jl:45,47,50,51`, `test_studentt_n_init_1153.jl:112,113` and `test_bridge_gaussian_offset.jl:73`. Later
+commits change only text. An earlier run at `c841221b0e` found a method ambiguity in `extract_ordination`, which was
+repaired in `ebe6dcc834`.
 
 `test/parity` (needs R) and the GitHub checks have not been run.
 
