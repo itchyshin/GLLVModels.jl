@@ -15,7 +15,10 @@ using GLLVModels, Test, Random, Distributions, StatsModels, LinearAlgebra
     @test zero_fit.fixed_residual_sd == 0.2
     @test zero_fit.loglik ≈ zero_matrix.loglik atol=1e-7
     @test zero_fit.ψ² ≈ zero_matrix.ψ² atol=1e-6
-    @test zero_fit.converged
+    # Without intercepts the factor takes up the means and trait 4 keeps no variance of its own,
+    # so the fit is at a limit and says so (#736).
+    @test zero_fit.ψ²[4] < 1e-6
+    @test zero_fit.converged == zero_matrix.converged == false
     X1 = zeros(p,n,p)
     for t in 1:p; X1[t,:,t] .= 1; end
     intercept = gllvm(@formula(y ~ 1), Y, NamedTuple(); opts...)
