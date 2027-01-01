@@ -312,7 +312,8 @@ function _profile_refit_with_multi_fixed(
 
     res = try
         Optim.optimize(nll_red, θ_red0, Optim.LBFGS(), opts; autodiff = :forward)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return (NaN, false, θ_red0, false)
     end
 
@@ -423,6 +424,9 @@ function _fit_confirmatory_lambda_constraint(
     u = _derived_unpack(θ_full, spec)
     pars = merge(base.pars, (σ_eps = u.σ_eps, Λ = u.Λ_B, θ_packed = θ_full,
                               lambda_constraint = M_norm))
+    # The pinned refit above maximises the unpenalised likelihood, so a `loading_ridge`
+    # recorded on `base` does not describe these estimates.
+    haskey(pars, :loading_ridge) && (pars = merge(pars, (loading_ridge = Inf,)))
     return GllvmFit(base.model, pars, ll, base.n_iter, converged, base.optim_result,
                      base.cputime, base.integration)
 end

@@ -112,7 +112,8 @@ function _phylo_poisson_xlv_mode(Y, beta, Lambda, mean_eta, Q, leaf_pos;
                                                   leaf_pos, eps, u)
         cholH = try
             cholesky(Symmetric(H))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return nothing, nothing, nothing
         end
         delta = cholH \ grad
@@ -169,7 +170,8 @@ function _phylo_poisson_xlv_mode(Y, beta, Lambda, mean_eta, Q, leaf_pos;
                                            leaf_pos, eps, u)
     cholH = try
         cholesky(Symmetric(H))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return nothing, nothing, nothing
     end
     return eps, u, cholH
@@ -203,7 +205,8 @@ function _phylo_poisson_xlv_marginal_loglik(Y::AbstractMatrix,
     Q = Matrix(Q_cond ./ float(sigma2_phy))
     cholQ = try
         cholesky(Symmetric(Q))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return -Inf
     end
 
@@ -326,22 +329,23 @@ function _fit_phylo_poisson_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
                                        alpha_lv_init = alpha_lv_init,
                                        sigma2_phy_init = sigma2_phy_init)
     nll = theta -> _phylo_poisson_xlv_nll_guarded(theta, Y, p, K, phy, X_lv;
-                                                  q_lv = q_lv,
-                                                  maxiter = newton_maxiter,
-                                                  tol = newton_tol)
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    theta_hat = Optim.minimizer(res)
+                                                 q_lv = q_lv,
+                                                 maxiter = newton_maxiter,
+                                                 tol = newton_tol)
+    fit = _phylo_xlv_search(nll, theta0, (p + 1, q_lv * K, init_theta_rr(p, K));
+                            g_tol = g_tol, iterations = iterations)
+    theta_hat = fit.theta
     beta_hat, Lambda_hat, alpha_hat, sigma2_hat =
         _phylo_poisson_xlv_unpack_packed(theta_hat, p, K, q_lv)
-    # #505 class: shared stall rule, as the binomial, NB2 and Gamma siblings.
-    verdict = _phylo_xlv_verdict(res, g_tol)
+    gate = _phylo_zero_variance_verdict("_fit_phylo_poisson_xlv", sigma2_hat, phy,
+        fit.loglik, fit.converged, fit.g_residual)
+    reason = gate.convergence.status === :boundary ? :boundary : fit.reason
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), sigma2_phy = sigma2_hat,
-            loglik = verdict.loglik, converged = verdict.converged,
-            iterations = Optim.iterations(res), theta_packed = collect(theta_hat))
+            loglik = fit.loglik,
+            converged = gate.converged, iterations = fit.iterations,
+            theta_packed = theta_hat, stop_reason = reason, starts = fit.starts,
+            convergence = gate.convergence)
 end
 
 function _phylo_poisson_xlv_profile_indices(indices, nb::Integer)
