@@ -154,6 +154,9 @@ function compare_temporal(args...; fits...)
     isempty(args) || _temporal_abort("Temporal candidates must be named.")
     length(fits) >= 2 || _temporal_abort("Supply at least two named temporal fits.")
     names = collect(keys(fits)); models = collect(values(fits))
+    any(m -> m isa _GaussianREMLVarianceFit, models) &&
+        _refuse_reml_reader("compare_temporal", models[findfirst(
+            m -> m isa _GaussianREMLVarianceFit, models)])
     all(m -> m isa TemporalGaussianFit, models) ||
         _temporal_abort("Every candidate must be a native temporal fit.")
     composed = [String(n) for (n, m) in zip(names, models) if !isempty(_temporal_other_tiers(m))]

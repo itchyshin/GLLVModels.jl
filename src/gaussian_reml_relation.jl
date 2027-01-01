@@ -1,6 +1,6 @@
-# `reml = true` for the spatial fitters (issue #2172): the terms share a relatedness C(ρ) with one
-# estimated number, searched by `_reml_profile` (gaussian_reml_profile.jl). The result is a
-# `GaussianREMLTermsFit` with model `:spatial`.
+# `reml = true` for the spatial and temporal fitters (issue #2172): the terms share a relatedness
+# C(ρ) with one estimated number, searched by `_reml_profile` (gaussian_reml_profile.jl). The
+# result is a `GaussianREMLTermsFit` with model `:spatial` or `:temporal`.
 
 # `terms` are `_REMLNamedTerm`s whose `level` and `W` have one entry per observed cell; those with
 # `related` true use `relation`, and their levels are its levels. The mean design is `D`; the
@@ -139,6 +139,90 @@ function _fit_spatial_reml(caller::AbstractString, Y::AbstractMatrix, nodes::Abs
 end
 
 # ---------------------------------------------------------------------------
+# Time series
+# ---------------------------------------------------------------------------
+
+# `fit_temporal_gllvm(...; reml = true)`. Level i of the relation is occasion i of the pair table.
+function _fit_temporal_reml(long_data; formula, temporal::TemporalTerm, trait::Symbol,
+        structure, unit, unit_obs, algorithm::Symbol, iterations::Integer)
+    caller = "fit_temporal_gllvm"
+    cols = Tables.columntable(long_data)
+    formula isa StatsModels.FormulaTerm && formula.lhs isa StatsModels.Term ||
+        throw(ArgumentError("formula must be a StatsModels formula with one response column, such as @formula(value ~ 0 + trait)"))
+    response = formula.lhs.sym
+    # A missing response keeps its row for the checks of the panel, with a zero in its place.
+    seen = trues(0)
+    if haskey(cols, response)
+        seen = BitVector(.!ismissing.(cols[response]))
+        cols = merge(cols, NamedTuple{(response,)}((map(v -> ismissing(v) ? 0.0 : v,
+            cols[response]),)))
+    end
+    spec = _parse_temporal_term(temporal, cols; trait, response, structure)
+    y = Float64.(cols[response])
+    all(isfinite, y) || throw(ArgumentError("$caller: the response must be finite or missing."))
+    p, n = length(spec.traits), length(y)
+    count(seen) >= 2 && all(t -> any(seen[spec.trait_id .== t]), 1:p) || throw(ArgumentError(
+        "$caller: every trait needs an observed response."))
+    spec = _temporal_with_composition(spec, _temporal_composition(spec, structure, cols, y;
+        unit, unit_obs, sd_y = std(y[seen])))
+    c = spec.composition
+    _formula_covariate_columns(formula.rhs, cols; long_route = caller)
+    cols = _formula_narrow_union_cols(formula.rhs, cols)
+    _, X, names = _temporal_design(formula, cols)
+
+    # The observed rows, in the order of vec(Y): traits within measurement within occasion.
+    measurement = spec.replicate_col === nothing ? fill("", n) :
+        string.(cols[spec.replicate_col])
+    order = sortperm(collect(zip(spec.state_id, measurement, spec.trait_id)))
+    rows = order[seen[order]]
+    N = length(rows)
+    # An orthogonal design of the same column space: covariates can be far from zero.
+    D = X[rows, :]
+    q = size(D, 2)
+    A, offset = Matrix(1.0I, q, q), 0.0
+    if q > 0
+        scale = [norm(x) for x in eachcol(D)]
+        all(>(0), scale) && rank(D ./ scale') == q || throw(ArgumentError(
+            "$caller: the columns of the mean design are linearly dependent."))
+        F = qr(D)
+        R = Matrix(F.R) ./ sqrt(N)
+        D = Matrix(F.Q) .* sqrt(N)
+        A = Matrix(inv(UpperTriangular(R)))
+        offset = -sum(log ∘ abs, diag(R))
+    end
+
+    W = zeros(p, N)
+    for (j, o) in enumerate(rows)
+        W[spec.trait_id[o], j] = 1
+    end
+    traits = copy(spec.traits)
+    terms = [_REMLNamedTerm(:temporal, traits, spec.state_id[rows], W,
+        spec.mode === :indep ? 0 : spec.rank,
+        spec.mode === :indep || spec.unique ? :diag : :none, spec.mode === :dep)]
+    for (name, t, ids) in ((:unit, c.B, c.unit_id), (:unit_obs, c.W, c.unit_obs_id))
+        t === nothing && continue
+        push!(terms, _REMLNamedTerm(name, traits, ids[rows], W, t.rank,
+            t.diag ? :diag : :none, t.kind === :dep))
+    end
+    c.re_int === nothing || push!(terms, _REMLNamedTerm(:re_int, ["(Intercept)"],
+        c.re_int_id[rows], ones(1, N), 0, :common, false))
+
+    ar1 = spec.structure === :ar1
+    extra = function (ρ, se, Σ, se_Σ)
+        value = ar1 ? tanh(ρ) : exp(ρ)
+        return (parameter = ar1 ? :phi : :ou_rate, value = value,
+            se = (ar1 ? 1 - value^2 : value) * se)
+    end
+    # Several terms, or loadings and variances per trait, can have several maxima.
+    several = length(terms) > 1 || spec.unique && spec.mode === :latent
+    return _reml_relation_fit(caller, :temporal, y[rows], D, A, offset, String.(names), terms,
+        [t.name === :temporal for t in terms],
+        _reml_series_relation(spec.structure, spec.pair_table.series, spec.pair_table.time),
+        extra; fixed_sd = c.sigma_fixed, shape = N == n ? (p, n ÷ p) : nothing,
+        spread = several ? _REML_SLOPE_SPREAD : _REML_MODEL_SPREAD, algorithm, iterations)
+end
+
+# ---------------------------------------------------------------------------
 # Readers of maximum likelihood fits that REML fits do not have
 # ---------------------------------------------------------------------------
 
@@ -149,3 +233,8 @@ predict_spatial(f::_GaussianREMLVarianceFit, args...; kwargs...) =
 getLV(f::_GaussianREMLVarianceFit, args...; kwargs...) = _refuse_reml_reader("getLV", f)
 coef_table(f::_GaussianREMLVarianceFit, ::AbstractMatrix, ::AbstractMatrix; kwargs...) =
     _refuse_reml_reader("coef_table", f)
+for _f in (:extract_temporal, :forecast_temporal, :profile_temporal, :bootstrap_temporal,
+        :extract_ordination, :ordination_uncertainty, :update)
+    @eval $_f(f::_GaussianREMLVarianceFit, args...; kwargs...) =
+        _refuse_reml_reader($(string(_f)), f)
+end
