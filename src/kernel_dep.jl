@@ -31,7 +31,7 @@ columns. The matrix interface takes integer indices directly.
 `Y` is traits × units (`size(Y, 2) == length(groups)`). `K` must be square PD;
 `groups[i]` maps unit `i` to a row of `K` (integer in `1:size(K, 1)`).
 
-Use a nonempty string or symbol for `name`. The optimizer accepts `"lbfgs"`
+`name` is a string or symbol. The optimizer accepts `"lbfgs"`
 and `"bfgs"` as well as the symbols and objects accepted by
 `fit_gaussian_sources`. For a known positive residual SD, pass either
 `known_sigma_eps` or `sigma_eps_fixed`. Zero residual SD is unsupported.
@@ -75,18 +75,18 @@ function fit_kernel_dep_gllvm(Y::AbstractMatrix, K::AbstractMatrix, groups;
         "$caller: groups must have one index per unit (length $n)"))
     all(g -> g isa Integer && !(g isa Bool) && 1 <= g <= m, ids) ||
         throw(ArgumentError("$caller: groups must be one-based indices in 1:$m"))
-    name isa Union{Symbol, AbstractString} && !isempty(strip(String(name))) ||
-        throw(ArgumentError("$caller: name must be a nonempty string or symbol"))
-    rho isa Real && !(rho isa Bool) && rho == 1 ||
+    name isa Union{Symbol, AbstractString} ||
+        throw(ArgumentError("$caller: name must be a string or symbol"))
+    rho isa Real && rho == 1 ||
         throw(ArgumentError("$caller: rho attenuation is not available; omit rho or pass 1."))
 
     for key in keys(kwargs)
         key in (:X, :coefficient_names, :start, :psi_sd_priors, :priors, :trait_names) ||
             throw(ArgumentError("$caller: unsupported keyword `$key` for full-rank kernel × dep"))
     end
-    iterations isa Integer && !(iterations isa Bool) && 0 <= iterations <= typemax(Int) ||
+    iterations isa Integer && 0 <= iterations <= typemax(Int) ||
         throw(ArgumentError("$caller: iterations must be a nonnegative integer in Int range"))
-    g_tol isa Real && !(g_tol isa Bool) && 0 < Float64(g_tol) < Inf ||
+    g_tol isa Real && 0 < Float64(g_tol) < Inf ||
         throw(ArgumentError("$caller: g_tol must be finite and positive in Float64"))
     if optimizer isa AbstractString
         method = lowercase(strip(optimizer))

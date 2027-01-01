@@ -61,22 +61,29 @@ using Test, Random, LinearAlgebra, GLLVModels
         end
     end
 
+    @testset "calls that ran before stay accepted" begin
+        for kw in ((; name = ""), (; rho = true), (; iterations = true), (; g_tol = true))
+            @test fit_kernel_dep_gllvm(Y, K, ids; kw...) !== nothing
+        end
+    end
+
     @testset "unsupported options fail before optimization" begin
-        for name in ("", "  ", Symbol(""), missing, 1)
+        for name in (missing, 1)
             @test_throws ArgumentError fit_kernel_dep_gllvm(Y, K, ids; name)
         end
-        for rho in (true, missing, "1", 1 + 0im, 0.5, Inf, NaN)
+        for rho in (missing, "1", 1 + 0im, 0.5, Inf, NaN)
             @test_throws ArgumentError fit_kernel_dep_gllvm(Y, K, ids; rho)
         end
         for key in (:groups, :K, :rank, :d, :num_lv, :common, :unique, :family,
                     :sources, :K_W, :has_diag, :K_phy, :has_phy_unique, :Σ_phy, :typo)
             @test_throws ArgumentError fit_kernel_dep_gllvm(Y, K, ids; key => 1)
         end
-        for iterations in (true, -1, 1.5, missing, big(typemax(Int)) + 1)
+        for iterations in (-1, 1.5, missing, big(typemax(Int)) + 1)
             @test_throws ArgumentError fit_kernel_dep_gllvm(Y, K, ids; iterations)
         end
         for value in (true, missing, -1, 0, NaN, Inf, big"1e-500", big"1e500")
-            @test_throws ArgumentError fit_kernel_dep_gllvm(Y, K, ids; g_tol = value)
+            value === true ||
+                @test_throws ArgumentError fit_kernel_dep_gllvm(Y, K, ids; g_tol = value)
             @test_throws ArgumentError fit_kernel_dep_gllvm(Y, K, ids; known_sigma_eps = value)
         end
         @test_throws ArgumentError fit_kernel_dep_gllvm(Y, K, ids;
