@@ -60,14 +60,20 @@ using Statistics
     @testset "mask plus offset" begin
         M = trues(p, n)
         M[1, 3] = false; M[2, 11] = false; M[4, 30] = false
-        alpha_obs = [sum(Y[t, s] - O[t, s] for s in 1:n if M[t, s]) / count(M[t, :])
-                     for t in 1:p]
-        Yc = Y .- alpha_obs
-        Yc[.!M] .= 0.0
-        direct = fit_gaussian_gllvm(Yc; K = K, mask = M, offset = O)
+        # Compare the same optimiser coordinates. The bridge centres observed
+        # responses apart from the offset before fitting trait intercepts.
+        centre = [sum(Y[t, j] - O[t, j] for j in 1:n if M[t, j]) /
+                  count(@view M[t, :]) for t in 1:p]
+        Y0 = Y .- centre
+        Y0[.!M] .= 0.0
+        Xi = zeros(p, n, p)
+        for t in 1:p
+            Xi[t, :, t] .= 1.0
+        end
+        direct = fit_gaussian_gllvm(Y0; K = K, X = Xi, mask = M, offset = O)
         br = bridge_fit(; y = Y, family = "gaussian", d = K, mask = M, offset = O)
         @test br.nobs == count(M)
-        @test isapprox(br.alpha, alpha_obs; atol = 1e-10, rtol = 0)
+        @test isapprox(br.alpha, centre .+ direct.pars.β; atol = 1e-10, rtol = 0)
         @test isapprox(br.loglik, direct.logLik; atol = 1e-6, rtol = 0)
         @test br.converged == direct.converged
     end

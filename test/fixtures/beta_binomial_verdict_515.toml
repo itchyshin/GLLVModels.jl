@@ -160,6 +160,11 @@ data_sha256 = "93f028cc3524d8d06d311cb76b4924943eb741c8b6f9b34f421ca78f8449d07c"
 N_sha256 = "3cd547a1468fa5867fb4e7a4c60c1e67fb749ace7e2d52b98d41bccd3fcc2e6b"
 main_1385b0490_loglik = -1159.75060586
 main_1385b0490_phi = 10.1260275492
+# One cell of this fit has negative curvature, so the raw-weight log-determinant (#1209)
+# moves it. Julia 1.13.1 and 1.10.12 agree to 1e-9
+# (loglik) and 1e-6 (phi); Totoro, 25 December 2026.
+raw_weight_loglik = -1159.7441611607
+raw_weight_phi = 10.1218973426
 
 [healthy_seed_9108]
 seed = 9108

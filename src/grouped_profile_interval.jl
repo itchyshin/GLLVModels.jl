@@ -134,15 +134,18 @@ end
         iterations=100, gradient_tolerance=1e-5, max_expand=8, maxiter=24)
 
 Profile one natural-scale group variance in a [`GroupedGaussianFit`](@ref).
-`term` names an explicitly fitted grouping (for example, `:unit` or `:cluster2`);
-`trait` selects its response row. All fitted terms must use `mode=:indep` and
+`term` names an explicitly fitted grouping as a symbol or nonempty string
+(for example, `:unit` or `"unit"`). The result always records a symbol in
+`target.term`. `trait` selects its response row. All fitted terms must use `mode=:indep` and
 `common=false`, with identifiable covariance components and a full-rank mean
 design. This route currently uses the Gaussian model's shared residual variance.
 `Y` must exactly match the retained fitted responses; the retained grouping
 incidences and complete mean design are reused.
 
+`level` must be finite and strictly between zero and one. `iterations`,
+`max_expand` and `maxiter` must each be at least one.
 The full fit and every constrained nuisance refit must satisfy the gradient
-gate (at most `1e-5`). Exact zero is evaluated on the lower side. Finite roots
+gate (`0 < gradient_tolerance <= 1e-5`). Exact zero is evaluated on the lower side. Finite roots
 are checked by a fresh refit. Inspect `status` before using `lower.endpoint`
 or `upper.endpoint`: failed refits, absent brackets, unverified roots, or observed
 disconnected regions return `:unavailable`, with all attempts retained in
@@ -154,17 +157,26 @@ for provenance only. The chi-square cutoff is an interior profile reference,
 not a boundary-calibrated test. The result does not estimate phylogenetic signal.
 """
 function grouped_gaussian_variance_profile(Y::AbstractMatrix,
-        fit::GroupedGaussianFit; term::Symbol, trait::Integer=1,
+        fit::GroupedGaussianFit; term::Union{Symbol,AbstractString}, trait::Integer=1,
         level::Real=.95, iterations::Integer=100,
         gradient_tolerance::Real=1e-5, max_expand::Integer=8,
         maxiter::Integer=24)
-    selected_term = findfirst(t -> t.name === term, fit.terms)
+    term_name = if term isa AbstractString
+        isempty(term) && throw(ArgumentError("term must be a nonempty string or a symbol"))
+        Symbol(term)
+    else
+        term
+    end
+    selected_term = findfirst(t -> t.name === term_name, fit.terms)
     selected_term === nothing && throw(ArgumentError("grouping term $term was not fitted"))
     1 <= trait <= first(fit.response_shape) ||
-        throw(ArgumentError("trait must index a fitted response row"))
+        throw(ArgumentError("trait must index a fitted response row in 1:$(first(fit.response_shape))"))
+    # The private helpers allow zero iterations for diagnostic runs.
+    iterations >= 1 || throw(ArgumentError("iterations must be at least 1"))
+    maxiter >= 1 || throw(ArgumentError("maxiter must be at least 1"))
     result = _grouped_gaussian_variance_profile(fit, Y;
         selected=(selected_term, Int(trait)), level=level, iterations=iterations,
         gradient_tolerance=gradient_tolerance, max_expand=max_expand, maxiter=maxiter)
-    return merge(result, (target=(term=term, trait=Int(trait), scale=:variance,
+    return merge(result, (target=(term=term_name, trait=Int(trait), scale=:variance,
         method=:profile_likelihood, level=Float64(level)),))
 end
