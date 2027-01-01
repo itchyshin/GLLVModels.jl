@@ -15,10 +15,19 @@ using GLLVModels, Random
 
     # The fit does not store Σ_phy: intervals need it again, and are refused without it.
     Σ_phy = sigma_phy_dense(phy; σ²_phy = 1.0)
-    ci = confint(fit, Y; Σ_phy = Σ_phy)
-    @test ci.pd_hessian
-    @test all(isfinite, ci.se) && all(ci.lower .< ci.estimate .< ci.upper)
-    @test stderror(fit, Y; Σ_phy = Σ_phy) ≈ ci.se
+    # These responses have no phylogenetic signal, and the two Julia versions draw different
+    # ones. On some draws Λ_phy ends at zero: the fit then says it did not converge
+    # (refs #1163) and gets no Wald interval (refs #780).
+    if fit.converged
+        ci = confint(fit, Y; Σ_phy = Σ_phy)
+        @test ci.pd_hessian
+        @test all(isfinite, ci.se) && all(ci.lower .< ci.estimate .< ci.upper)
+        @test stderror(fit, Y; Σ_phy = Σ_phy) ≈ ci.se
+    else
+        @test convergence_status(fit) === :boundary
+        @test_throws ArgumentError confint(fit, Y; Σ_phy = Σ_phy)
+        @test_throws ArgumentError stderror(fit, Y; Σ_phy = Σ_phy)
+    end
     @test_throws ArgumentError confint(fit, Y)
     @test_throws ArgumentError vcov(fit, Y)
     @test_throws ArgumentError stderror(fit, Y)

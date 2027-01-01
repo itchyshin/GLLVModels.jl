@@ -140,7 +140,8 @@ function _phylo_nb_xlv_mode(Y, beta, Lambda, alpha_lv, r, mean_eta, Q, leaf_pos;
                                              hessian = :step)
         cholH = try
             cholesky(Symmetric(H))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return nothing, nothing, nothing
         end
         delta = cholH \ grad
@@ -200,7 +201,8 @@ function _phylo_nb_xlv_mode(Y, beta, Lambda, alpha_lv, r, mean_eta, Q, leaf_pos;
         hessian = _default_hessian(NegativeBinomial(r, 0.5), LogLink()))
     cholH = try
         cholesky(Symmetric(H))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return nothing, nothing, nothing
     end
     return eps, u, cholH
@@ -234,7 +236,8 @@ function _phylo_nb_xlv_marginal_loglik(Y::AbstractMatrix, beta::AbstractVector,
     Q = Matrix(Q_cond ./ float(sigma2_phy))
     cholQ = try
         cholesky(Symmetric(Q))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return -Inf
     end
 
@@ -366,19 +369,20 @@ function _fit_phylo_nb_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
                                              q_lv = q_lv,
                                              maxiter = newton_maxiter,
                                              tol = newton_tol)
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    theta_hat = Optim.minimizer(res)
+    fit = _phylo_xlv_search(nll, theta0, (p + 1, q_lv * K, init_theta_rr(p, K));
+                            g_tol = g_tol, iterations = iterations)
+    theta_hat = fit.theta
     beta_hat, Lambda_hat, alpha_hat, r_hat, sigma2_hat =
         _phylo_nb_xlv_unpack_packed(theta_hat, p, K, q_lv)
-    verdict = _phylo_xlv_verdict(res, g_tol)
+    gate = _phylo_zero_variance_verdict("_fit_phylo_nb_xlv", sigma2_hat, phy,
+        fit.loglik, fit.converged, fit.g_residual)
+    reason = gate.convergence.status === :boundary ? :boundary : fit.reason
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), r = r_hat, sigma2_phy = sigma2_hat,
-            loglik = verdict.loglik, converged = verdict.converged,
-            iterations = Optim.iterations(res), theta_packed = collect(theta_hat),
-            stop_reason = verdict.reason)
+            loglik = fit.loglik,
+            converged = gate.converged, iterations = fit.iterations,
+            theta_packed = theta_hat, stop_reason = reason, starts = fit.starts,
+            convergence = gate.convergence)
 end
 
 function _phylo_nb_xlv_profile_indices(indices, nb::Integer)
@@ -400,7 +404,7 @@ function _phylo_nb_xlv_constrained_refit(nll::Function,
     last_res = nothing
     for weight in penalty_weights
         obj = function (theta)
-            val = try nll(theta) catch; return 1e12 end
+            val = try nll(theta) catch caught_err; caught_err isa InterruptException && rethrow(); return 1e12 end
             isfinite(val) || return 1e12
             b = _phylo_nb_xlv_effects_from_packed(theta, p, K, q_lv)[entry]
             return val + 0.5 * weight * (b - target)^2
@@ -409,16 +413,18 @@ function _phylo_nb_xlv_constrained_refit(nll::Function,
             Optim.optimize(obj, theta_c, Optim.NelderMead(),
                            Optim.Options(iterations = profile_iterations,
                                          f_reltol = 1e-8, x_abstol = 1e-8))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             nothing
         end
         last_res === nothing && break
         theta_c = Optim.minimizer(last_res)
     end
-    val_c = try nll(theta_c) catch; NaN end
+    val_c = try nll(theta_c) catch caught_err; caught_err isa InterruptException && rethrow(); NaN end
     b_c = try
         _phylo_nb_xlv_effects_from_packed(theta_c, p, K, q_lv)[entry]
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         NaN
     end
     return (nll = val_c, theta = collect(theta_c), effect = b_c,
