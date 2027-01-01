@@ -20,6 +20,11 @@ using Test, GLLVModels, Random, Distributions, Logging
     Ypz = Ypos .* (rand(rng, p, n) .> 0.3)
     X = randn(rng, p, n, 1)
     Ni = fill(5, p, n); Nf = Float64.(Ni)
+    # Overdispersed counts for the beta-binomial fits, from their own rng so the other data do
+    # not change. On the binomial `Yb` their phi runs off to the binomial limit: those fits are
+    # not converged, and Wald is refused.
+    rbb = MersenneTwister(1608)
+    Ybb = [(m = 1 / (1 + exp(-e)); rand(rbb, Binomial(5, rand(rbb, Beta(2m, 2 * (1 - m)))))) for e in eta]
     cells = [(2, 3), (1, 7), (4, 20), (3, 11), (2, 40)]
     msk = trues(p, n); for c in cells; msk[c...] = false; end
     wm(Y) = (Z = Matrix{Union{Missing, eltype(Y)}}(Y); for c in cells; Z[c...] = missing; end; Z)
@@ -45,12 +50,12 @@ using Test, GLLVModels, Random, Distributions, Logging
         ("NB1 grouped", Yc, Y -> fit_nb1_gllvm_grouped(Y; K = 1, group = g), (;), NB1GroupedFit),
         ("Beta grouped", Yu, Y -> fit_beta_gllvm_grouped(Y; K = 1, group = g), (;), BetaGroupedFit),
         ("Gamma grouped", Ypos, Y -> fit_gamma_gllvm_grouped(Y; K = 1, group = g), (;), GammaGroupedFit),
-        ("beta-binomial grouped", Yb, Y -> BB(Y; K = 1, N = Nf, group = g), (; N = Nf), BetaBinomialGroupedFit),
+        ("beta-binomial grouped", Ybb, Y -> BB(Y; K = 1, N = Nf, group = g), (; N = Nf), BetaBinomialGroupedFit),
         ("NB2 grouped, covariate", Yc, Y -> fit_nb_gllvm_grouped_cov(Y; X = X, K = 1), (; X = X), NBGroupedCovFit),
         ("NB1 grouped, covariate", Yc, Y -> fit_nb1_gllvm_grouped_cov(Y; X = X, K = 1), (; X = X), NB1GroupedCovFit),
         ("Beta grouped, covariate", Yu, Y -> fit_beta_gllvm_grouped_cov(Y; X = X, K = 1), (; X = X), BetaGroupedCovFit),
         ("Gamma grouped, covariate", Ypos, Y -> fit_gamma_gllvm_grouped_cov(Y; X = X, K = 1), (; X = X), GammaGroupedCovFit),
-        ("beta-binomial grouped, covariate", Yb, Y -> BBC(Y; X = X, K = 1, N = Nf), (; X = X, N = Nf),
+        ("beta-binomial grouped, covariate", Ybb, Y -> BBC(Y; X = X, K = 1, N = Nf), (; X = X, N = Nf),
          BetaBinomialGroupedCovFit),
     ]
 
@@ -60,6 +65,7 @@ using Test, GLLVModels, Random, Distributions, Logging
                 Ym = wm(Y0)
                 fit = fitter(Ym)
                 @test fit isa T
+                @test fit.converged
                 ref = confint(fit, Y0; mask = msk, kw...)      # the route that already worked
                 ci = confint(fit, Ym; kw...)                   # threw on main
                 @test isequal(ci.se, ref.se)

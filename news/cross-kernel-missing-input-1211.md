@@ -1,0 +1,1 @@
+- **`make_cross_kernel`: a `missing` entry in `A_H`, `A_P` or `W` now gets the documented `ArgumentError` (audit, no issue).** The inputs were converted to `Matrix{Float64}` before the finite / non-missing check, so a `missing` entry threw a bare `MethodError` from the conversion. The check now runs first; NaN and Inf were already refused and still are.
