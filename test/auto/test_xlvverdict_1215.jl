@@ -1,11 +1,10 @@
 using GLLVModels, Test, Random, LinearAlgebra
 using Distributions: Poisson, Categorical
 
-# Q-F13-2 (the #505 class): `_fit_phylo_poisson_xlv` and `_fit_phylo_ordinal_xlv` returned the
-# raw `_fit_verdict(res)` flag, which also fires on a zero-length line-search step. With that
-# flag, Poisson seed 11 and ordinal seed 17, started at sigma2_phy_init = 1e8, reported
-# `converged = true` at finite-difference gradients of 6.5 and 5e17. (Ordinal was fixed first,
-# in #1290; it stays here as a regression check.) The assertion is the
+# The #505 class: `_fit_phylo_poisson_xlv` and `_fit_phylo_ordinal_xlv` returned the
+# raw `_fit_verdict(res)` flag, which also fires on a zero-length line-search step. Then
+# Poisson seed 11 and ordinal seed 17, started at sigma2_phy_init = 1e8, reported
+# `converged = true` at finite-difference gradients of 6.5 and 5e17. The assertion is the
 # relation "converged implies a small gradient", never one seed's outcome, so it holds on
 # either Julia version and either optimiser path.
 
@@ -61,18 +60,21 @@ end
 @testset "phylo xlv Poisson and ordinal fitters: converged implies a small gradient" begin
     phy = GLLVModels.augmented_phy(_XV15_TREE)
     n_checked = 0
-    n_converged = 0
+    n_finished = 0
     for (family, seed) in ((:poisson, 11), (:ordinal, 17)), s2 in (1e8, 0.5)
         fit, nll = _xv15_fit(family, seed, s2, phy)
         g = _xv15_gnorm(nll, fit.theta_packed)
         n_checked += 1
-        n_converged += fit.converged
-        fit.converged && @test _xv15_ok(g, -fit.loglik)
+        # A good stop with the phylogenetic variance at zero has status :boundary (#1645).
+        finished = fit.convergence.optimizer_finished
+        n_finished += finished
+        fit.converged && @test finished
+        finished && @test _xv15_ok(g, -fit.loglik)
         # The verdict changes the flag only: the log-likelihood is the objective at the
         # returned parameters.
         isfinite(fit.loglik) && @test isapprox(-fit.loglik, nll(fit.theta_packed); rtol = 1e-10)
     end
     @test n_checked == 4
     # The stall rule must not turn every fit into a failure.
-    @test n_converged >= 1
+    @test n_finished >= 1
 end

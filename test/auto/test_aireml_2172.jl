@@ -113,7 +113,7 @@ function _g3()
         for (p, K, sd) in ((8, 1, 0.6), (12, 2, 0.6), (20, 3, 0.6), (20, 2, 0.3)), seed in 1:3
             rng = MersenneTwister(1000seed + 10p + K)
             y, X = _T.simulate(rng, p, 100, K, 4; sd = sd)
-            ref = fit_gaussian_reml(y, X; K = K, g_tol = 1e-8, iterations = 2000)
+            ref = fit_gaussian_reml(y, X; K = K, algorithm = :lbfgs, g_tol = 1e-8, iterations = 2000)
             m = fit_gaussian_reml(y, X; K = K, algorithm = :ai_reml)
             @test m.algorithm === :ai_reml && !m.fallback_used && m.converged
             @test m.iterations >= 1
@@ -267,7 +267,7 @@ function _g5()
         end
         @testset "K larger than the truth, tiny residual SD, units" begin
             m = fit_gaussian_reml(y, X; K = 5, algorithm = :ai_reml)
-            l = fit_gaussian_reml(y, X; K = 5, g_tol = 1e-8, iterations = 5000)
+            l = fit_gaussian_reml(y, X; K = 5, algorithm = :lbfgs, g_tol = 1e-8, iterations = 5000)
             @test !m.converged || m.reml_loglik >= l.reml_loglik - 1e-6
             # At 1e-4 rounding can stop the search short of its own tolerance. It then says so,
             # which depends on the draw and so on the Julia version; the answer is right either way.
@@ -300,7 +300,7 @@ function _g6()
             g_tol = 1e-8, iterations = 1, max_steps = 0)
         @test b.fallback_used && !b.converged
         @test_throws ArgumentError fit_gaussian_reml(y, X; K = 2, algorithm = :newton)
-        l = fit_gaussian_reml(y, X; K = 2)
+        l = fit_gaussian_reml(y, X; K = 2, algorithm = :lbfgs)
         @test l.algorithm === :lbfgs && !l.fallback_used
     end
 end

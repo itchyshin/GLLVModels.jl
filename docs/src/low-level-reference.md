@@ -35,6 +35,7 @@ GLLVModels.fit_joint_phylo_grouped_gaussian
 GLLVModels._joint_covariance_identification
 GLLVModels._validate_precision_fit_input
 GLLVModels.joint_phylo_grouped_population_predict
+GLLVModels.gllvm_tmb_wide
 ```
 
 Names beginning with an underscore are internal. They can change without the

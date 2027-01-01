@@ -25,6 +25,7 @@
 # takes the transpose, which is the units × traits matrix R was given.
 using Test
 using GLLVModels
+using GLLVModels: gllvm_tmb_wide   # internal, not exported
 using Distributions: Binomial, Poisson
 using LinearAlgebra
 using TOML
@@ -65,9 +66,8 @@ end
     @test_throws ArgumentError gllvm_tmb_wide(Y; d = -1)
     @test_throws ArgumentError gllvm_tmb_wide(Y; d = 1.5)
     @test_throws ArgumentError gllvm_tmb_wide(Y; d = true)
-    @test :gllvm_tmb_wide in names(GLLVModels)
-    @test :gllvmTMB_wide in names(GLLVModels)
-    @test gllvmTMB_wide === gllvm_tmb_wide
+    @test !(:gllvm_tmb_wide in names(GLLVModels))
+    @test !(:gllvmTMB_wide in names(GLLVModels))
     @test_throws ArgumentError gllvm_tmb_wide(Y; family = Poisson())
     @test_throws ArgumentError gllvm_tmb_wide(Y; X = nothing)
     @test_throws ArgumentError gllvm_tmb_wide(Y; REML = false)
@@ -93,7 +93,9 @@ end
     direct = fit_gaussian_pervar_gllvm(Y; K = 1, fixed_residual_sd = c)
     wrapped = gllvm_tmb_wide(wide; d = 1)
     @test wrapped isa GaussianPerVarFit
-    @test wrapped.converged && direct.converged
+    # The latent variable explains trait 1 completely (a Heywood case), so its unique
+    # variance ends at zero and both routes say not converged (refs #736).
+    @test !wrapped.converged && !direct.converged
     @test wrapped.fixed_residual_sd == c
     @test wrapped.loglik == direct.loglik
     @test wrapped.β == direct.β

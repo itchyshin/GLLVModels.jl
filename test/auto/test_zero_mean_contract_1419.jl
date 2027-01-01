@@ -59,3 +59,30 @@ end
     @test isfinite(p[1, 2])
     @test isnan(r[1, 2])
 end
+
+# With a phylogenetic or animal block a species effect is constant across sites, so large
+# trait means are the signal being fitted (refs #1444).
+@testset "a phylogenetic or animal block is not warned about large trait means" begin
+    reset! = GLLVModels._reset_unidentified_warnings!
+    rng = MersenneTwister(1444)
+    p, n = 5, 40
+    S = [i == j ? 1.0 : 0.5 for i in 1:p, j in 1:p]
+    Y = 0.3 .* randn(rng, p, n) .+ [6.0, 5.0, -4.0, 7.0, 3.0]
+    @test minimum(abs.(vec(mean(Y, dims = 2))) ./ vec(std(Y, dims = 2))) > 3
+    calls = (
+        () -> fit_gaussian_gllvm(Y; K = 1, K_phy = 1, Σ_phy = S, iterations = 20),
+        () -> fit_gaussian_gllvm(Y; K = 1, has_phy_unique = true, Σ_phy = S, iterations = 20),
+        () -> fit_animal_latent_gllvm(Y, S, 1; iterations = 20),
+        () -> fit_animal_dep_gllvm(Y, S; iterations = 20),
+    )
+    for f in calls
+        reset!()
+        logs, _ = Test.collect_test_logs(f; min_level = Base.CoreLogging.Warn)
+        @test !any(l -> occursin("zero-mean", string(l.message)), logs)
+        # and the once-per-session warning is still available to a fit that needs it
+        logs, _ = Test.collect_test_logs(; min_level = Base.CoreLogging.Warn) do
+            fit_gaussian_gllvm(Y; K = 1, iterations = 20)
+        end
+        @test any(l -> occursin("zero-mean", string(l.message)), logs)
+    end
+end

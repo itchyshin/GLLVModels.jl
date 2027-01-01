@@ -74,7 +74,7 @@ function rrr_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
     acc = 0.0
     @inbounds for s in 1:n
         for t in 1:p
-            μ = _clamp_mu(family, linkinv(link, _clamp_eta(η[t, s])))
+            μ = _clamp_mu(family, linkinv(link, _clamp_eta(link, η[t, s])))
             acc += _glm_logpdf(family, μ, N[t, s], Y[t, s])
         end
     end
@@ -163,19 +163,18 @@ end
 """
     predict(fit::RRRFit, X; type=:response) -> p×n matrix
 
-Population-level prediction from an `n×q` site-covariate matrix: `:link` = the
-linear predictor `η = β .+ Λ B' X'`; `:response` (= `:mean`) = the mean
-`μ = linkinv(link, η)`. Because the latent axes are deterministic in the
-covariates, no response matrix is required (contrast unconditional
-`GllvmCovFit`, which uses a trait-major `p×n×q` design and holds the residual
-latent at zero only at new sites).
+`:link` = the linear predictor `η = β .+ Λ B' X'`; `:response` (= `:mean`) = the
+mean `μ = linkinv(link, η)`. `X` is the n×q site-covariate matrix. Because the
+latent axes are deterministic in the covariates, no original `Y` is required.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::RRRFit, X::AbstractMatrix{<:Real}; type::Symbol = :response)
     type in (:response, :mean, :link) ||
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
     η = _rrr_eta(fit.β, fit.Λ, fit.B, X)
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in
@@ -234,6 +233,8 @@ function fit_rrr_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poiss
         g_tol::Real = 1e-5, iterations::Integer = 500)
     _refuse_mask_route("fit_rrr_gllvm", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_rrr_gllvm")
     size(X, 1) == n ||
         throw(DimensionMismatch("X must be (n, q) = ($n, q) with one row per site; got $(size(X))"))
     q = size(X, 2)
@@ -242,6 +243,7 @@ function fit_rrr_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poiss
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
+    _refuse_identity_link("fit_rrr_gllvm", family, link)
     _check_family_response_support(family, Y, nothing; caller = "fit_rrr_gllvm", N = N)
 
     # Warm start: link-scale row means for β, SVD loadings, zero RRR coefficients

@@ -79,7 +79,11 @@ function _xs_glm(f::Beta, ::LogitLink, η, n, y)
     μstar = digamma.(μ .* φ) .- digamma.((1 .- μ) .* φ)
     s = φ .* (ystar .- μstar) .* me
     ηv = ForwardDiff.value.(η); φv = ForwardDiff.value(φ)
-    Wobs = [-ForwardDiff.derivative(η_ -> _beta_xs_score_scalar(η_, φv, y[t]), ηv[t]) for t in eachindex(y)]
+    # A Hessian brings nested duals. There a weight with one level stripped gives wrong second
+    # derivatives, so it keeps both. Values and gradients use the primal weight, as before.
+    Wobs = promote_type(eltype(ηv), typeof(φv)) <: ForwardDiff.Dual ?
+        _xs_observed_logdet_weight(f, LogitLink(), η, n, y, nothing) :
+        [-ForwardDiff.derivative(η_ -> _beta_xs_score_scalar(η_, φv, y[t]), ηv[t]) for t in eachindex(y)]
     νF = trigamma.(μ .* φ) .+ trigamma.((1 .- μ) .* φ)
     WF = φ .^ 2 .* νF .* me .^ 2
     return (μ, s, Wobs, WF)
@@ -158,15 +162,16 @@ _mi_isposdef(H) = all(isfinite, H) && issuccess(cholesky(Symmetric(H); check = f
 # step is an ascent direction. Every step is halved until the log-posterior does not fall.
 # Only a point with a positive definite Hessian ends the search:
 # near a stationary point that is no maximum, the step follows the direction of negative
-# curvature instead. The mode found is a local one, as in the first search.
+# curvature instead. The mode found is a local one, as in the first search. The search starts
+# at the prior mean `m`; `_mi_beta_restarts` passes other starts as `u0`.
 function _mi_mode_rescue(family, y, n, D::AbstractMatrix, η0::AbstractVector, link,
                          m::AbstractVector, P::AbstractMatrix;
-                         maxiter::Integer = 200, tol::Real = 1e-9)
+                         maxiter::Integer = 200, tol::Real = 1e-9, u0::AbstractVector = m)
     logpost(u) = begin
         μ = first(_xs_glm(family, link, _clamp_eta.(η0 .+ D * u), n, y))
         _xs_logker_sum(family, μ, n, y) - 0.5 * dot(u .- m, P * (u .- m))
     end
-    u = m
+    u = u0
     q0 = logpost(u)
     isfinite(q0) || return u
     for _ in 1:maxiter
@@ -201,9 +206,60 @@ function _mi_mode_rescue(family, y, n, D::AbstractMatrix, η0::AbstractVector, l
     return u
 end
 
-# Primal augmented (z, x) Newton mode (Float64; called on primal parameter values).
+# Further searches on a Beta site where the first one met a negative observed weight (refs
+# #2103). The log-posterior of such a site can have two modes, and the one the first search ends
+# at can be the lower. `u` is the first result. The starts are ±2 prior standard deviations along
+# each coordinate of u = (z, x_missing), for a mode that differs mainly in one of them, and the
+# two opposite corners, for a mode where all of them move together. They go straight to the damped
+# search above, because plain Newton steps can cycle where a weight is negative.
+# A new point is kept only when it is a proper mode with a log-posterior higher by more than
+# rounding, so a site with one mode keeps `u` to the last bit.
+# A line-search step of the fit can reach a predictor variance so small or so large that `P` is not
+# finite or not positive definite. `u` is then returned as it is, and so is a `u` whose
+# log-posterior is not finite: the site value is not finite there and the optimiser steps back.
+function _mi_beta_restarts(family, y, n, D::AbstractMatrix, η0::AbstractVector, link,
+                           m::AbstractVector, P::AbstractMatrix, u::AbstractVector)
+    function logpost_and_pd(v)
+        μ, _, Wobs, _ = _xs_glm(family, link, _clamp_eta.(η0 .+ D * v), n, y)
+        lp = _xs_logker_sum(family, μ, n, y) - 0.5 * dot(v .- m, P * (v .- m))
+        return lp, isfinite(lp) && _mi_isposdef(D' * (Wobs .* D) .+ P)
+    end
+    _mi_isposdef(P) || return u
+    q, pd = logpost_and_pd(u)
+    sd = sqrt.(diag(inv(cholesky(Symmetric(P)))))
+    (isfinite(q) && all(isfinite, sd)) || return u
+    d = length(m)
+    starts = [m .+ s .* sd .* (1:d .== i) for i in 1:d for s in (-2, 2)]
+    d > 1 && push!(starts, m .- 2 .* sd, m .+ 2 .* sd)
+    for u0 in starts
+        v = _mi_mode_rescue(family, y, n, D, η0, link, m, P; u0 = u0)
+        qv, pdv = logpost_and_pd(v)
+        if pdv && (!pd || qv > q + 1e-10 * (1 + abs(q)))
+            u, q, pd = v, qv, true
+        end
+    end
+    return u
+end
+
+# Primal augmented (z, x) Newton mode (Float64; called on primal parameter values). A Beta site
+# where this search meets a negative observed weight is searched again from other starts
+# (`_mi_beta_restarts`). With weights that stay positive a site costs one search, and a second
+# mode is not looked for.
 function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real;
                   maxiter::Integer = 100, tol::Real = 1e-9)
+    z, x, negative = _mode_xs_first(family, y, n, Λ, β, link, b_x, μ_x, σ_x2;
+                                    maxiter = maxiter, tol = tol)
+    (family isa Beta && negative) || return z, x
+    K = size(Λ, 2)
+    u = _mi_beta_restarts(family, y, n, hcat(Λ, fill(b_x, length(β))), β, link,
+                          vcat(zeros(K), μ_x), Matrix(Diagonal(vcat(ones(K), 1 / σ_x2))), vcat(z, x))
+    return u[1:K], u[K + 1]
+end
+
+# The search from the prior mean. Returns `(z, x, negative)`; `negative` says that a negative
+# observed weight was met on the way.
+function _mode_xs_first(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real;
+                        maxiter::Integer = 100, tol::Real = 1e-9)
     K = size(Λ, 2)
     z = zeros(K)
     x = float(μ_x)
@@ -231,14 +287,14 @@ function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real
         z = z .+ step .* Δz
         x = x + step * Δx
         if maximum(abs, Δ) < tol
-            (!negative || _mi_isposdef(H)) && return z, x
+            (!negative || _mi_isposdef(H)) && return z, x, negative
             break                                            # a stationary point, not a mode
         end
     end
-    negative || return z, x
+    negative || return z, x, false
     u = _mi_mode_rescue(family, y, n, hcat(Λ, fill(b_x, length(β))), β, link,
                         vcat(zeros(K), μ_x), Matrix(Diagonal(vcat(ones(K), 1 / σ_x2))))
-    return u[1:K], u[K + 1]
+    return u[1:K], u[K + 1], true
 end
 
 # Safe linear solve for the differentiable (possibly Dual) augmented system: returns a
@@ -251,7 +307,8 @@ function _safe_solve_xs(M, b)
     (all(isfinite, M) && all(isfinite, b)) || return fill(eltype(b)(NaN), length(b))
     return try
         M \ b
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         fill(eltype(b)(NaN), length(b))
     end
 end
@@ -262,7 +319,8 @@ function _safe_logdet_xs(M)
     all(isfinite, M) || return eltype(M)(NaN)
     return try
         logdet(M)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         eltype(M)(NaN)
     end
 end
@@ -297,13 +355,15 @@ function _xs_logdet_require_pd(H)
     all(isfinite, H) || return oftype(proto, NaN)
     F = try
         cholesky(Symmetric(H); check = false)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return oftype(proto, -Inf)
     end
     issuccess(F) || return oftype(proto, -Inf)
     return try
         logdet(F)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         oftype(proto, NaN)
     end
 end
@@ -315,6 +375,28 @@ function _xs_half_logdet(H, W)
     ld = _xs_laplace_logdet(H, W)
     return ld == -Inf ? oftype(ld, Inf) : 0.5 * ld
 end
+
+# One family marker per trait: the opt-in `disp_group` route of `fit_gllvm_mi`. Each piece
+# is the one-dispersion piece above applied trait by trait, so the marginal below is shared.
+struct _MiTraitDisp{V<:AbstractVector}
+    fams::V
+end
+_MiTraitDisp(base, disp::AbstractVector) = _MiTraitDisp([_mi_with_disp(base, d) for d in disp])
+_mi_primal_family(f::_MiTraitDisp) = _MiTraitDisp([_mi_primal_family(g) for g in f.fams])
+function _xs_glm(f::_MiTraitDisp, link, η, n, y)
+    parts = [_xs_glm(f.fams[t], link, η[t:t], n[t:t], y[t:t]) for t in eachindex(f.fams)]
+    return ntuple(i -> reduce(vcat, [q[i] for q in parts]), 4)
+end
+_xs_observed_logdet_weight(f::_MiTraitDisp, link, η, n, y, Wobs) =
+    reduce(vcat, [_xs_observed_logdet_weight(f.fams[t], link, η[t:t], n[t:t], y[t:t], Wobs[t:t])
+                  for t in eachindex(f.fams)])
+_xs_logker_sum(f::_MiTraitDisp, μ, n, y) =
+    sum(_xs_logker_sum(f.fams[t], μ[t:t], n[t:t], y[t:t]) for t in eachindex(f.fams))
+
+# Mode over z for an observed x. The per-trait form is the grouped fitters' own search.
+_mode_z_xs(family, y, n, Λ, β, link, off) = _laplace_mode(family, y, n, Λ, β, link; offset = off)
+_mode_z_xs(f::_MiTraitDisp, y, n, Λ, β, link, off) =
+    _grouped_getLV_mode(f.fams, y, n, Λ, β, link; offset = off)
 
 # Differentiable per-site marginal with the site-predictor x_s (observed or missing).
 # β, Λ, b_x, μ_x, σ_x2 may carry duals; the mode is primal (no dual leakage).
@@ -328,7 +410,7 @@ function _site_xs_diffable(family, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
     famv = _mi_primal_family(family)            # primal-dispersion family for mode solves
 
     if x_obs !== nothing
-        ẑ = _laplace_mode(famv, y, n, Λv, βv, link; offset = bxv * x_obs)
+        ẑ = _mode_z_xs(famv, y, n, Λv, βv, link, bxv * x_obs)
         off = b_x * x_obs
         η = _clamp_eta.(β .+ off .+ Λ * ẑ)
         μ, s, Wobs, _ = _xs_glm(family, link, η, n, y)
@@ -371,6 +453,7 @@ _xs_supported(family, link) =
     (family isa Poisson && link isa LogLink) || (family isa Binomial && link isa LogitLink) ||
     (family isa NegativeBinomial && link isa LogLink) || (family isa Gamma && link isa LogLink) ||
     (family isa Beta && link isa LogitLink)
+_xs_supported(f::_MiTraitDisp, link) = all(g -> _xs_supported(g, link), f.fams)
 
 """
     laplace_loglik_site_xs(family, y, n, Λ, β, link; x_obs, b_x, μ_x, σ_x2) -> Float64
@@ -459,8 +542,22 @@ function _mi_init_lambda(family, Y, N, β0, K)
     return E.vectors[:, idx] .* sqrt.(max.(E.values[idx], 1e-2))'
 end
 
+# Group number of each trait for `disp_group`; `nothing` for one shared dispersion.
+function _mi_group_index(disp_group, p::Integer)
+    disp_group === :shared && return nothing
+    disp_group === :species && return collect(1:p)
+    disp_group isa AbstractVector{<:Integer} || throw(ArgumentError(
+        "fit_gllvm_mi: disp_group must be :shared, :species, or a vector of $p integers; " *
+        "got $(repr(disp_group))"))
+    length(disp_group) == p || throw(ArgumentError(
+        "fit_gllvm_mi: disp_group has length $(length(disp_group)); expected one entry for " *
+        "each of the $p traits"))
+    labels = sort(unique(disp_group))
+    return Int[findfirst(==(g), labels) for g in disp_group]
+end
+
 """
-    fit_gllvm_mi(family, Y, x; K, N=nothing, link=canonical, ...) -> NamedTuple
+    fit_gllvm_mi(family, Y, x; K, N=nothing, link=canonical, disp_group=:shared, ...) -> NamedTuple
 
 Fit a non-Gaussian GLLVM with one site-level continuous predictor `x` (length
 `n`, entries may be `missing`/`NaN`), where the missing `x_s` are integrated out
@@ -472,6 +569,24 @@ dispersion `r`/`α`/`φ` is estimated jointly). `Y` is `p × n`; `N` is the `p �
 trial-count matrix for Binomial (`ones` for the others). The predictor enters with a
 single broadcast slope `b_x` and predictor model `x ~ N(μ_x, σ_x²)`.
 
+EXPERIMENTAL: `disp_group` (families with a dispersion only). `:shared`, the default, estimates
+one dispersion. `:species` estimates one per trait, as gllvmTMB does. A vector of `p` integers
+gives traits with the same number one common dispersion. `dispersion` is then a vector in
+trait order. Poisson and Binomial have no dispersion and accept only `:shared`.
+
+With `:species`, the NB2, Gamma and Beta fits were compared with gllvmTMB: estimates, standard
+errors and log-likelihood agree within 1e-4 relative. There is one exception, by design of the
+model and not of either program. When a trait's counts are no more variable than Poisson
+counts, its NB2 size has no finite estimate: the likelihood stays flat as the size grows, and
+each program stops at its own large number. In the comparison data this is trait 1, with size
+7.9e13 here and 1.1e8 in gllvmTMB, and so also a different standard error of its logarithm;
+the two log-likelihoods differ by 3e-8. Read such a size as "Poisson". In a second NB2 data
+set, where every size is finite, all sizes and their standard errors agree.
+
+```julia
+fit_gllvm_mi(NegativeBinomial(), Y, x; K = 1, disp_group = :species)
+```
+
 Returns a NamedTuple with `β`, `Λ` (`p × K`), `b_x`, `μ_x`, `σ_x`, `dispersion`
 (`nothing` for canonical families), `logLik`, `converged`, `n_missing`. Optimised
 with L-BFGS over the AD-clean marginal.
@@ -479,8 +594,11 @@ with L-BFGS over the AD-clean marginal.
 function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
                       N::Union{Nothing,AbstractMatrix} = nothing,
                       link = _mi_canonical_link(family),
-                      g_tol::Real = 1e-8, iterations::Integer = 1000)
+                      g_tol::Real = 1e-8, iterations::Integer = 1000,
+                      disp_group = :shared)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_gllvm_mi")
     length(x) == n || throw(ArgumentError("length(x) = $(length(x)) must equal n = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
     K ≤ p || throw(ArgumentError(
@@ -488,6 +606,11 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
     _xs_supported(family, link) || throw(ArgumentError(
         "fit_gllvm_mi: supports Poisson()/NegativeBinomial()/Gamma() + LogLink and " *
         "Binomial()/Beta() + LogitLink."))
+    has_disp = _mi_has_dispersion(family)
+    group = _mi_group_index(disp_group, p)
+    group === nothing || has_disp || throw(ArgumentError(
+        "fit_gllvm_mi: disp_group = $(repr(disp_group)) needs a family with a dispersion " *
+        "(NegativeBinomial, Gamma or Beta); $(nameof(typeof(family))) has none"))
     Nm = N === nothing ? ones(Int, p, n) : N
     _check_family_response_support(family, Y, nothing; caller = "fit_gllvm_mi", N = Nm)
 
@@ -510,9 +633,9 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
     end
     Λ0 = _mi_init_lambda(family, Y, Nm, β0, K)
 
-    has_disp = _mi_has_dispersion(family)
     base = p + p * K
-    θ0 = has_disp ? vcat(β0, vec(Λ0), 0.0, μ_x0, log(σ_x0^2), _mi_logdisp0(family)) :
+    ndisp = group === nothing ? 1 : maximum(group)
+    θ0 = has_disp ? vcat(β0, vec(Λ0), 0.0, μ_x0, log(σ_x0^2), fill(_mi_logdisp0(family), ndisp)) :
                     vcat(β0, vec(Λ0), 0.0, μ_x0, log(σ_x0^2))
     function negll(θ)
         β = θ[1:p]
@@ -520,7 +643,9 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
         bx = θ[base + 1]
         mx = θ[base + 2]
         sx2 = exp(θ[base + 3])
-        fam = has_disp ? _mi_with_disp(family, exp(θ[base + 4])) : family
+        fam = !has_disp ? family :
+              group === nothing ? _mi_with_disp(family, exp(θ[base + 4])) :
+              _MiTraitDisp(family, exp.(θ[(base + 4):end])[group])
         return -marginal_loglik_laplace_xs(fam, Y, Nm, Λ, β, link;
                                            x = x, b_x = bx, μ_x = mx, σ_x2 = sx2)
     end
@@ -538,7 +663,8 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
     b_x = θ[base + 1]
     μ_x = θ[base + 2]
     σ_x = exp(0.5 * θ[base + 3])
-    dispersion = has_disp ? exp(θ[base + 4]) : nothing
+    dispersion = !has_disp ? nothing :
+                 group === nothing ? exp(θ[base + 4]) : exp.(θ[(base + 4):end])[group]
     return (β = β, Λ = Λ, b_x = b_x, μ_x = μ_x, σ_x = σ_x, dispersion = dispersion,
             logLik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
             n_missing = count(!, isobs))
