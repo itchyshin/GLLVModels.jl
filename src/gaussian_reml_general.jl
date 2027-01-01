@@ -629,7 +629,11 @@ function _reml_grad!(G::AbstractVector, st, M::_REMLModel, dS)
     N = length(M.y)
     d, α, c, Mm = st.d, st.α, st.c, st.Mm
     Xw = (st.E ./ sqrt.(d)) / st.R                          # P = V⁻¹ − Xw Xwᵀ
-    lev = _reml_leverage(Mm, c)
+    # With a dense H and a dense C, D⁻¹ M H⁻¹ Mᵀ D⁻¹ as an N×N matrix costs less than one solve
+    # for every column of Z.
+    VM = c.perm === nothing && N <= 2 * size(Mm, 2) && any(t -> t.C !== nothing, M.terms) ?
+        (Y = _reml_fsolve(c, Matrix((Mm ./ d)')); Y' * Y) : nothing
+    lev = VM === nothing ? _reml_leverage(Mm, c) : diag(VM) .* d .^ 2
 
     # Residual groups: σ² Σ (P_ii − α_i²).
     o = _reml_npar(M) - M.nresid
@@ -645,10 +649,14 @@ function _reml_grad!(G::AbstractVector, st, M::_REMLModel, dS)
         Zt = M.Zt[k]
         m = size(t.W, 1)
         r = size(Zt, 2) ÷ m
-        B = Mm' * (spdiagm(1 ./ d) * Zt)
         # ½ Σ_{ij} C[g_i, g_j] (P − ααᵀ)_ij w_i w_jᵀ
         GS = (t.W .* (M.cdiag[k] ./ d)') * t.W'
-        GS .-= _reml_block_gram(c, c.perm === nothing ? B : sparse(B), m)
+        if VM !== nothing && t.C !== nothing
+            GS .-= t.W * (VM .* view(t.C, t.level, t.level)) * t.W'
+        else
+            B = Mm' * (spdiagm(1 ./ d) * Zt)
+            GS .-= _reml_block_gram(c, c.perm === nothing ? B : sparse(B), m)
+        end
         U = reshape(Matrix(Zt' * Xw), m, r * size(Xw, 2))
         mul!(GS, U, U', -1.0, 1.0)
         A = reshape(Vector(Zt' * α), m, r)

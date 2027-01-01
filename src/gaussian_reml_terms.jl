@@ -147,17 +147,31 @@ function _reml_rotate(M::_REMLModel, p::Int, n::Int; factors::Bool = false)
         t.factor === nothing || return (F = t.factor[g, :]; Matrix(Symmetric(Matrix(F * F'))))
         t.C === nothing ? Float64.(g .== g') : t.C[g, g]
     end
-    U = eigen(Symmetric(sum(sqrt(k) .* A ./ max(tr(A), floatmin()) for (k, A) in enumerate(S)))).vectors
+    # One set of columns that no S_k ties to the others at a time, such as a time series.
+    sets = _reml_blocks(sum(abs.(A) for A in S))
+    Us = map(sets) do b
+        eigen(Symmetric(sum(sqrt(k) .* A[b, b] ./ max(tr(A), floatmin()) for (k, A) in enumerate(S)))).vectors
+    end
     column = [(i - 1) ÷ p + 1 for i in 1:N]
     terms = _REMLTerm[]
     for (t, A) in zip(M.terms, S)
-        R = U' * A * U
-        v = diag(R)
-        norm(R - Diagonal(v)) <= 1e-12 * norm(A) || return M
+        v, off = zeros(n), 0.0
+        for (b, U) in zip(sets, Us)
+            R = U' * A[b, b] * U
+            v[b] = diag(R)
+            off += sum(abs2, R - Diagonal(v[b]))
+        end
+        sqrt(off) <= 1e-12 * norm(A) || return M
         v[v .<= n * eps() * maximum(v)] .= 0
         push!(terms, _REMLTerm(t.name, column, t.W .* sqrt.(v[column])'; K = t.K, shape = t.shape))
     end
-    turn(x) = vec(reshape(x, p, n) * U)
+    function turn(x)
+        x = copy(reshape(x, p, n))
+        for (b, U) in zip(sets, Us)
+            x[:, b] = x[:, b] * U
+        end
+        return vec(x)
+    end
     X = reduce(hcat, [turn(x) for x in eachcol(M.X)])
     return _REMLModel(turn(M.y), X, terms; resid = M.resid, known = M.known)
 end

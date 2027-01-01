@@ -269,6 +269,7 @@ include("formula.jl")                    # @formula front-end (v1: fixed effects
 include("column_coef.jl")                # column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef
 include("gaussian_reml_terms.jl")        # reml = true for groupings, per-trait slopes and column coefficients, sources
 include("gaussian_reml_phylo.jl")        # reml = true with a tree, pedigree or precision between the columns
+include("gaussian_reml_profile.jl")      # REML with one estimated number in the relatedness: range, AR1, OU
 include("cross_lineage_extract.jl")      # extract_Gamma / extract_coevolution_modules / predict_cross_covariance on a GaussianSourcesFit kernel tier (gllvmTMB P1 orientation)
 include("gllvm_tmb_wide.jl")             # gllvm_tmb_wide (not exported): Gaussian default of R's gllvmTMB_wide
 include("bridge.jl")                      # R→Julia bridge_fit (JuliaCall flat contract); LAST

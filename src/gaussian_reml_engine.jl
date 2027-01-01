@@ -293,8 +293,9 @@ end
 # `:interior`, `:edge` (a minimum with some variance at zero), `:moved` (a better point was
 # found), `:not_yet`, or `:no_maximum` (f still falls at the smallest residual SD that can be
 # computed: the likelihood is unbounded, or its maximum is out of reach). `free` are the
-# parameters that are not held at zero.
-function _reml_verdict(pt, M::_REMLModel, u)
+# parameters that are not held at zero. With `quick` the observed Hessian is not taken: H is `NaN`
+# and the point may be a saddle.
+function _reml_verdict(pt, M::_REMLModel, u; quick::Bool = false)
     fail(status, p = pt) = (; status, pt = p, H = zeros(0, 0), free = Int[], edges = String[])
     for k in eachindex(M.terms)
         pt = _reml_snap(pt, M, k)
@@ -372,8 +373,9 @@ function _reml_verdict(pt, M::_REMLModel, u)
         end
     end
     free = findall(.!held)
-    H = _reml_observed(pt, M, free)
     label = isempty(edges) ? :interior : :edge
+    quick && return (; status = label, pt, H = fill(NaN, length(free), length(free)), free, edges)
+    H = _reml_observed(pt, M, free)
     isempty(free) && return (; status = label, pt, H, free, edges)
     all(isfinite, H) || return fail(:not_yet)
     F, s = _reml_scaled_eigen(H, abs.(diag(H)))
@@ -392,7 +394,8 @@ function _reml_verdict(pt, M::_REMLModel, u)
 end
 
 # Damped steps on AI + T from θ0, in the coordinates of `M` (y with SD about 1).
-function _reml_search(θ0::Vector{Float64}, M::_REMLModel, u; max_steps::Integer = 100)
+function _reml_search(θ0::Vector{Float64}, M::_REMLModel, u; max_steps::Integer = 100,
+        quick::Bool = false)
     pt = _reml_point(θ0, M)
     pt === nothing && return nothing, 0
     μ, steps, moves, checks = 1e-4, 0, 0, 0
@@ -439,7 +442,7 @@ function _reml_search(θ0::Vector{Float64}, M::_REMLModel, u; max_steps::Integer
             μ = μ <= 1e-4 ? 0.0 : μ / 10
         end
         if stuck || gain <= pt.tol / 10
-            v = _reml_verdict(pt, M, u)
+            v = _reml_verdict(pt, M, u; quick)
             v.status in (:interior, :edge, :no_maximum) && return v, steps
             pt = v.pt
             checks += 1
@@ -447,7 +450,7 @@ function _reml_search(θ0::Vector{Float64}, M::_REMLModel, u; max_steps::Integer
             moves <= 10 + length(pt.θ) || return v, steps
         end
     end
-    return _reml_verdict(pt, M, u), steps
+    return _reml_verdict(pt, M, u; quick), steps
 end
 
 # A start from the data: with only residual variance in the model, the directions in which
@@ -501,7 +504,7 @@ function _reml_spread_start(j::Integer, M::_REMLModel)
 end
 
 #    _reml_ai(M::_REMLModel, theta0 = `_reml_start` on scaled data; max_steps = 100,
-#             algorithm = :ai_reml, iterations = 1000, spread = 0)
+#             algorithm = :ai_reml, iterations = 1000, spread = 0, quick = false)
 #        -> (; theta, value, converged, status, algorithm, fallback_used, iterations,
 #              edges, inner)
 #
@@ -514,10 +517,11 @@ end
 # there can be several. `spread` more starts are each searched for a few steps, the best
 # `_REML_FINISH` of them to the end, and the best answer is kept; a start that ends `:no_maximum`
 # below every maximum found gives that status. `iterations` counts every search; `fallback_used`
-# says that the answer is from L-BFGS.
+# says that the answer is from L-BFGS. `quick` leaves out the observed Hessian and the second start
+# at an edge: the value is that of a good point, but `converged` is then not a verdict.
 function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
         max_steps::Integer = 100, algorithm::Symbol = :ai_reml, iterations::Integer = 1000,
-        spread::Integer = 0)
+        spread::Integer = 0, quick::Bool = false)
     N, q = size(M.X)
     e = q > 0 ? M.y .- M.X * (M.X \ M.y) : M.y
     known = _reml_known_variance(M)
@@ -547,14 +551,14 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
         r = _reml_lbfgs(Ms, φ; iterations = most)
         pt = at(r.theta)
         pt === nothing && return nothing, r.iterations
-        got = _reml_verdict(pt, Ms, u)
+        got = _reml_verdict(pt, Ms, u; quick)
         (got.status === :not_yet && r.iterations < most) || return got, r.iterations
         # On a flat likelihood the slope can pass the usual tolerance short of the maximum.
         r2 = _reml_lbfgs(Ms, floored(got.pt.θ); g_tol = 1e-8, iterations = most - r.iterations)
         pt = at(r2.theta)
-        return pt === nothing ? got : _reml_verdict(pt, Ms, u), r.iterations + r2.iterations
+        return pt === nothing ? got : _reml_verdict(pt, Ms, u; quick), r.iterations + r2.iterations
     end
-    ai(φ, most = max_steps) = _reml_search(φ, Ms, u; max_steps = most)
+    ai(φ, most = max_steps) = _reml_search(φ, Ms, u; max_steps = most, quick)
     first_ = algorithm === :lbfgs ? lbfgs : ai
     φ = θ0 === nothing ? _reml_start(Ms) : _reml_change(θ0, M, [inv(B') for B in Bs], s)
     v, steps = first_(φ)
@@ -570,7 +574,7 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
     if v === nothing || v.status !== :no_maximum
         # Further starts; the better answer is kept. A variance at zero is where a better maximum
         # most often hides, so an edge gets one with larger variances and smaller residuals.
-        starts = v !== nothing && v.status === :edge ?
+        starts = !quick && v !== nothing && v.status === :edge ?
             [_reml_larger_start(_reml_start(Ms), Ms)] : Vector{Float64}[]
         most = algorithm === :lbfgs ? iterations : max_steps
         early = map(1:spread) do j
