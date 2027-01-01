@@ -1,0 +1,86 @@
+# After task: `reml = true` for spatial fields and time series (#2172)
+
+Date: 2027-01-01. Branch `claude/gaussian-aireml-spatial`, built on `claude/gaussian-aireml-trees` (PR 7) at `75457c12ad`.
+PR 8 of the plan in `docs/dev-log/plans/2026-12-30-aireml-general.md`.
+
+## 1. Goal
+
+REML for Gaussian spatial mesh models and time-series models. It is experimental. Maximum likelihood (ML) stays the
+default.
+
+## 2. What changed
+
+- `fit_spde_gaussian`, `spatial_indep`, `spatial_scalar`, `fit_spde_latent_gllvm` (Gaussian), `spatial_latent`,
+  `spatial_dep` and `fit_temporal_gllvm` take `reml = true` and `algorithm`.
+- The result is a `GaussianREMLTermsFit` with model `:spatial` or `:temporal`. A new last field, `relation`, holds the
+  range parameter, AR1 correlation or OU rate. A new status is `:flat`.
+- Missing responses are allowed. `fit_spde_gaussian`, `spatial_indep` and `spatial_scalar` gained a `mask` keyword for
+  REML. ML refuses it in `fit_spde_gaussian`.
+- ML-only keywords set together with `reml = true`, non-Gaussian families and ML readers give an `ArgumentError`.
+- The search over the one number of the relatedness is in `src/gaussian_reml_profile.jl`, and the wiring to the public
+  fitters in `src/gaussian_reml_relation.jl`.
+
+No new exported names. The three hash-locked files are unchanged.
+
+## 3. Method
+
+- The terms share a relatedness matrix that depends on one number: log range parameter, atanh of the AR1 correlation, or
+  log OU rate. For each value the existing AI-REML or L-BFGS search fits the other parameters. A grid and then Newton
+  steps find the number. The plan had put it inside the engine. It was kept outside so that the edge rules and the
+  rotation for complete data could be used unchanged.
+- Standard errors allow for the estimation of this number.
+- Under REML, `phi = tanh(theta)`. ML uses `(1 - 1e-6) tanh(theta)`.
+- Where the temporal fitter fixes the residual SD by its per-row rule, REML takes it as a known variance.
+
+## 4. Reviews and what was fixed
+
+- While the fitters were being connected, one AR1 latent and unique data set ended as `:failed`, although a maximum
+  existed. The search kept bounds from an earlier, different maximum. Fixed in `908e07b287`.
+- A deliberate fault that dropped the range from `boundary` passed the tests. A test was added.
+
+**[GAP: the eight core repairs.]**
+
+**[GAP: final review.]**
+
+## 5. Checks
+
+On one Mac, Julia 1.13.5, at `0fd3f37aa4`, before the core repairs. **[GAP: repeat after the repairs.]**
+
+- New tests: `test_gaussian_reml_spatial.jl` 215, `test_gaussian_reml_temporal.jl` 185, `test_gaussian_reml_profile.jl`
+  299. All pass. The public fits are compared with dense restricted likelihoods written in the test files, which use no
+  package likelihood code. The temporal file includes a fit with all composed terms together.
+- 62 test files pass (14,835 tests): all `test_gaussian_reml_*.jl`, `test_coevolution_reml.jl` and the test files with
+  spatial, spde or temporal in their names. They were run in one process.
+- ML: 60 fits of the touched fitters give identical printed results before (`75457c12ad`) and after. The numeric, string
+  and symbol fields of each result were compared, not nested objects.
+- 13 deliberate faults in the wiring, one at a time. All make a test fail, one only after a test was added.
+- The examples on the help pages were run once. The help pages were not built.
+- No reference values from gllvmTMB or DRModels.jl were made for these REML fits.
+
+**[GAP: full suite.]**
+
+`test/parity` (needs R) and the GitHub checks have not been run.
+
+**[GAP: timings table.]** Script: `.gllvm-pr8-work/timings.jl` (outside the repository).
+
+## 6. Limits
+
+- Experimental. The best of several maxima is kept. A better one between grid points can be missed.
+- Standard errors are checked less tightly in the tests than estimates (relative tolerance 0.02).
+- Missing cells make fits slower, because the rotation for complete data cannot be used.
+- The range, `phi` or the OU rate can end at a limit of the search. It then has no standard error.
+- In small composed temporal fits a variance per trait at the unit level was often estimated at zero. Five of five
+  simulated data sets with a latent unit term did this.
+- With a real difference between series and no term for it, a temporal latent fit ran to `phi` of about 0.9999.
+- The result type has no prediction, forecast or profile for REML fits.
+
+## 7. Found, not changed
+
+- `spatial_indep` with ML and a `missing` cell stops with a `MethodError`, not a clear message.
+
+## 8. Not done
+
+- No REML for non-Gaussian families.
+- No row mask for the long-format temporal fitter. Missing responses go in as `missing`.
+- Temporal sources paired with other sources are not available for ML either.
+- The help pages were not built. Aqua and JET were not run on their own. No Rose audit.
