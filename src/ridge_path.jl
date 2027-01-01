@@ -73,7 +73,7 @@ warm-start from the previous grid point), matching `gllvmTMB::ridge_path()`.
 unpenalised marginal log-likelihood at the penalised (MAP) point.
 
 Only the closed-form Gaussian J1 route (`fit_gaussian_gllvm` with default
-`aghq=false`, no mask/offset/lambda_constraint, no `X`, no `X_lv`, no
+`aghq=false`, no `mask`, `offset`, `lambda_constraint`, `X` or `X_lv`, no
 phylogenetic block, `K_W = 0`, `has_diag = false`) is supported. A finite
 `tau` on any other route throws `ArgumentError`: the profiled-σ penalty is
 not gllvmTMB's MAP.
@@ -98,7 +98,10 @@ function ridge_path(y::AbstractMatrix; K::Integer,
     for τ_i in τ_sorted
         ridge = isinf(τ_i) ? Inf : τ_i
         try
-            fit = fit_gaussian_gllvm(y; K = K, loading_ridge = ridge, fit_kw...)
+            # `convergence` is the optimiser's code, as in R, so a Heywood case is not flagged here;
+            # the `communality` column shows it.
+            fit = fit_gaussian_gllvm(y; K = K, loading_ridge = ridge, _flag_limits = false,
+                                     fit_kw...)
             Λ = fit.pars.Λ
             mload = _max_loading_by_trait(Λ)
             comm = try

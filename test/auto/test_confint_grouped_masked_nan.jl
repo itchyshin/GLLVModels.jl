@@ -23,7 +23,17 @@ using Distributions: NegativeBinomial, Binomial, Beta
     Z = randn(rng, n)
     Ynb = [Float64(rand(rng, NegativeBinomial(3.0, 3.0 / (3.0 + exp(b[t] + 0.3 * x[s] + lam[t] * Z[s])))))
            for t in 1:p, s in 1:n]
-    Yzt = max.(Ynb, 1.0)
+    # Zero-truncated NB2 draws (redraw until nonzero), from their own rng so the other data do
+    # not change. Raising the zeros to 1 instead sends the r of trait 2 to 0 (about 1e-12): that
+    # fit is not converged, and Wald is refused.
+    rngzt = MersenneTwister(1608)
+    function rand_zt(t, s)
+        while true
+            y = rand(rngzt, NegativeBinomial(3.0, 3.0 / (3.0 + exp(b[t] + 0.3 * x[s] + lam[t] * Z[s]))))
+            y > 0 && return Float64(y)
+        end
+    end
+    Yzt = [rand_zt(t, s) for t in 1:p, s in 1:n]
     Ntr = fill(8, p, n)
     Ybb = [Float64(rand(rng, Binomial(8, clamp(rand(rng, Beta(4 * (m = inv(1 + exp(-(0.2 * b[t] + lam[t] * Z[s])))),
                                                            4 * (1 - m))), 1e-9, 1 - 1e-9))))
@@ -50,6 +60,7 @@ using Distributions: NegativeBinomial, Binomial, Beta
             Ynan = withval(Y, NaN)
             fit = fitter(fit_nan ? Ynan : withval(Y, 1.0))
             @test string(nameof(typeof(fit))) == name
+            @test fit.converged
             ci = confint(fit, Ynan; method = :wald, mask = m, kw...)   # InexactError on main
             @test ci isa NamedTuple
             @test all(isfinite, ci.estimate)

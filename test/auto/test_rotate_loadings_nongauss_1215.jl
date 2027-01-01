@@ -51,7 +51,10 @@ using Distributions: Poisson, Gamma, Beta
         out = rotate_loadings(fitN, Y10; N = N10)
         S0 = getLV(fitN, Y10; N = N10, rotate = false)
         @test out.scores ≈ S0 * out.T atol = 1e-10
-        @test !isapprox(out.scores, getLV(fitN, Y10; rotate = false) * out.T; rtol = 0.05)
+        # The fit remembers its trial counts (#1475), so a call without N gives the same
+        # scores, and another N gives others.
+        @test rotate_loadings(fitN, Y10).scores ≈ out.scores atol = 1e-10
+        @test !isapprox(out.scores, getLV(fitN, Y10; N = 2 .* N10, rotate = false) * out.T; rtol = 0.05)
         std = extract_rotated_loadings_table(fitN, Y10; N = N10, loading_scale = :standardized)
         sd = sqrt.(diag(sigma_y_site(fitN, Y10; N = N10)))
         @test std.loading ≈ vec(out.Lambda ./ sd) atol = 1e-12
