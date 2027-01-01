@@ -39,10 +39,11 @@ end
     end
     # Values that ran before this check stay accepted.
     for kw in ((; g_tol = true), (; iterations = true), (; iterations = 500.0),
-               (; site_groups = Any[1, 1, " ", " "]))
+               (; site_groups = Any[1, 1, " ", " "]),
+               (; site_groups = [1.0, 1.0, Inf, Inf]))
         @test options(; kw...) === nothing
     end
-    for label in (nothing, missing, Inf, -Inf, NaN)
+    for label in (missing, NaN)
         @test_throws r"site_groups" options(site_groups=Any[1, 1, label, label])
     end
 end

@@ -608,13 +608,9 @@ function _delta_rank_options(; criterion, folds, predictor, link, mask, X, coeff
         throw(ArgumentError("structured Delta g_tol must be finite and positive"))
     _delta_rank_iterations_valid(iterations) ||
         throw(ArgumentError("structured Delta iterations must be a nonnegative integer"))
-    if site_groups isa AbstractVector
-        for group in site_groups
-            if ismissing(group) || group === nothing || (group isa Real && !isfinite(group))
-                throw(ArgumentError("structured Delta site_groups labels must be finite and not missing"))
-            end
-        end
-    end
+    # The same label rule as the other structured rank routes.
+    site_groups isa AbstractVector && !all(_valid_structured_group_label, site_groups) &&
+        throw(ArgumentError("structured Delta site_groups labels must not be missing or NaN"))
     optimizer = isequal(optimizer, "lbfgs") ? :lbfgs : isequal(optimizer, "bfgs") ? :bfgs : optimizer
     # Reject unknown methods before a candidate loop can record them as failed fits.
     _optimizer_method(optimizer, nothing; route="structured Delta rank")
