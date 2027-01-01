@@ -446,7 +446,13 @@ end
         @test_throws r"rotate = :none" ordination_uncertainty(fit, y; rotate = :promax)
         @test_throws r"level = :unit" ordination_uncertainty(fit, y; level = :unit_obs)
         @test_throws r"level = :unit" ordination_uncertainty(fit, y; level = 0.95)
-        @test_throws r"does not take n_boot" ordination_uncertainty(fit, y; n_boot = 20)
+        u_boot = ordination_uncertainty(fit, y; n_boot = 20, rng = MersenneTwister(1))
+        @test size(u_boot.scores) == (n, 1)
+        @test size(u_boot.se) == (n, 1)
+        @test all(isfinite, u_boot.se)
+        @test all(u_boot.lower .<= u_boot.upper)
+        @test u_boot.n_boot == 20
+        @test u_boot.level == 0.95
         @test_throws r"K ≥ 1" ordination_uncertainty(
             GllvmFit(GllvmModel(p, 0), (;), 0.0, 0, false, nothing, 0.0), y)
         @test_throws r"K_W" ordination_uncertainty(

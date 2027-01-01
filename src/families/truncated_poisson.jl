@@ -169,7 +169,8 @@ function fit_truncated_poisson_gllvm(Y::AbstractMatrix; K::Integer,
             -marginal_loglik_laplace(TruncatedPoisson(), Yc, N1, Λ, β, link;
                                      mask = msk, offset = offset,
                                      maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
