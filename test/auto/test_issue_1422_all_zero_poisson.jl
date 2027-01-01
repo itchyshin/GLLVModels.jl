@@ -1,4 +1,4 @@
-# Issue #1422: all-zero Poisson GLLVM is not reported converged (warning unchanged).
+# Issue #1422: all-zero Poisson GLLVM is not reported converged, and the warning says so.
 using Test, GLLVModels, Distributions, Random
 
 @testset "All-zero Poisson fit is not converged (#1422)" begin
@@ -58,4 +58,40 @@ end
     ci = confint(fit, Y; method = :bootstrap, n_boot = 40, seed = 5, parm = "beta")
     @test 0 < ci.n_converged < 40
     @test all(isfinite, ci.lower) && all(isfinite, ci.upper)
+end
+
+@testset "The warning agrees with the flag (#1422)" begin
+    # Every call of the test: the fit and the text of its all-zero-column warning.
+    function warned(f)
+        logs, fit = Test.collect_test_logs(f; min_level = Base.CoreLogging.Warn)
+        texts = [string(l.message) for l in logs]
+        return fit, only(filter(m -> occursin("have no non-zero count in any observed cell", m), texts))
+    end
+    says_false(m) = occursin("reported as not converged (`converged = false`)", m)
+    says_true(m) = occursin("`converged = true` does not mean it is identified", m)
+
+    # Every species all zero: the fit reports false.
+    Y = zeros(Int, 6, 45)
+    Ym = copy(Y); Ym[2, 7] = 3
+    M = trues(size(Y)); M[2, 7] = false
+    for f in (() -> fit_gllvm(Y; family = Poisson(), K = 2, iterations = 80),
+              () -> fit_poisson_gllvm(Y; K = 1, n_init = 2, iterations = 80),
+              () -> fit_poisson_gllvm(Y; K = 1, X_lv = reshape(sin.(1:45), :, 1), iterations = 80),
+              () -> fit_poisson_gllvm(Ym; K = 1, mask = M, iterations = 80),
+              () -> fit_poisson_gllvm(Ym; K = 1, weights = Float64.(M), iterations = 80),
+              () -> fit_poisson_gllvm(Y; K = 1, aghq = 5, iterations = 80))
+        fit, text = warned(f)
+        @test !fit.converged
+        @test says_false(text)
+        @test !says_true(text)
+    end
+
+    # One species all zero: the fit reports true, and the text stays as it was.
+    rng = Random.Xoshiro(20261113)
+    Y1 = [rand(rng, Poisson(exp(0.8 + 0.5 * sin(i + 2j)))) for i in 1:6, j in 1:50]
+    Y1[2, :] .= 0
+    fit, text = warned(() -> fit_poisson_gllvm(Y1; K = 1))
+    @test fit.converged
+    @test says_true(text)
+    @test !says_false(text)
 end

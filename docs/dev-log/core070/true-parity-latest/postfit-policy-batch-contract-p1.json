@@ -72,7 +72,7 @@
       "case_id": "CORE070-POSTFIT-FITTED-DEFAULT-NATIVE",
       "source_id": "postfit-policy/POST-FITTED-DEFAULT",
       "julia_surface": "StatsAPI.fitted(fit::AnyGllvmFit, data; kwargs...) (src/postfit.jl:306)",
-      "r_call": "fitted.gllvmTMB_multi (R/methods-gllvmTMB.R:2837-2839)",
+      "r_call": "fitted.gllvmTMB_multi (R/methods-gllvmTMB.R:3330-3332)",
       "comparand": "response-scale fitted value delta",
       "check": "maximum(abs, response .- r_response) <= 1e-4"
     },
@@ -80,7 +80,7 @@
       "case_id": "CORE070-POSTFIT-LOGLIK-DF-NATIVE",
       "source_id": "postfit-policy/POST-LOGLIK-DF",
       "julia_surface": "StatsAPI.dof(fit::AnyGllvmFit) = _nparams(fit) (src/postfit.jl:573)",
-      "r_call": "attr(logLik(object),'df') non-REML branch (R/methods-gllvmTMB.R:1064-1066)",
+      "r_call": "attr(logLik(object),'df') non-REML branch (R/methods-gllvmTMB.R:1147-1149)",
       "comparand": "exact integer equality",
       "check": "StatsAPI.dof(fit) == r_df"
     },
@@ -88,7 +88,7 @@
       "case_id": "CORE070-POSTFIT-LOGLIK-NOBS-NATIVE",
       "source_id": "postfit-policy/POST-LOGLIK-NOBS",
       "julia_surface": "StatsAPI.nobs(fit::AnyGllvmFit) (src/postfit.jl:614)",
-      "r_call": "attr(logLik(object),'nobs') (R/methods-gllvmTMB.R:1114 and surrounding)",
+      "r_call": "attr(logLik(object),'nobs') (R/methods-gllvmTMB.R:1197 and surrounding)",
       "comparand": "exact integer equality",
       "check": "StatsAPI.nobs(fit, Y) == r_loglik_nobs_attr"
     },
@@ -96,7 +96,7 @@
       "case_id": "CORE070-POSTFIT-LOGLIK-VALUE-NATIVE",
       "source_id": "postfit-policy/POST-LOGLIK-VALUE",
       "julia_surface": "StatsAPI.loglikelihood(fit::AnyGllvmFit) = _loglik(fit) (src/postfit.jl:580)",
-      "r_call": "logLik.gllvmTMB_multi (R/methods-gllvmTMB.R:1026-1063)",
+      "r_call": "logLik.gllvmTMB_multi (R/methods-gllvmTMB.R:1109-1146)",
       "comparand": "logLik value, absolute delta",
       "check": "abs(fit.logLik - r_loglik) <= 1e-6"
     },
@@ -104,7 +104,7 @@
       "case_id": "CORE070-POSTFIT-NOBS-COUNT-NATIVE",
       "source_id": "postfit-policy/POST-NOBS-COUNT",
       "julia_surface": "StatsAPI.nobs(fit::AnyGllvmFit) (src/postfit.jl:614)",
-      "r_call": "nobs.gllvmTMB_multi, likelihood_rows-preferring branch (R/methods-gllvmTMB.R:1133-1147)",
+      "r_call": "nobs.gllvmTMB_multi, likelihood_rows-preferring branch (R/methods-gllvmTMB.R:1216-1231)",
       "comparand": "exact integer equality on complete-data fixture",
       "check": "StatsAPI.nobs(fit, Y) == r_nobs"
     },
@@ -112,7 +112,7 @@
       "case_id": "CORE070-POSTFIT-NOBS-FALLBACK-NATIVE",
       "source_id": "postfit-policy/POST-NOBS-FALLBACK",
       "julia_surface": "StatsAPI.nobs(fit::AnyGllvmFit) (src/postfit.jl:614)",
-      "r_call": "nobs.gllvmTMB_multi, no-missing-data fallback branch (R/methods-gllvmTMB.R:1138-1146)",
+      "r_call": "nobs.gllvmTMB_multi, no-missing-data fallback branch (R/methods-gllvmTMB.R:1221-1229)",
       "comparand": "exact integer equality; same numeric value as NOBS-COUNT on this complete fixture, distinct R code branch",
       "check": "StatsAPI.nobs(fit, Y) == r_nobs"
     },
@@ -120,7 +120,7 @@
       "case_id": "CORE070-POSTFIT-PREDICT-DEFAULT-NATIVE",
       "source_id": "postfit-policy/POST-PREDICT-DEFAULT",
       "julia_surface": "predict(fit::GllvmFit, y; type::Symbol=:response, ...) (src/postfit.jl:258)",
-      "r_call": "predict.gllvmTMB_multi, type='link' explicit + default-argument reflection (R/methods-gllvmTMB.R:2421-2429)",
+      "r_call": "predict.gllvmTMB_multi, type='link' explicit + default-argument reflection (R/methods-gllvmTMB.R:2786-2794)",
       "comparand": "(a) link-scale value delta at explicit type=:link/'link'; (b) formals(predict.gllvmTMB_multi)$type default is 'link' vs Julia predict()'s literal kwarg default :response -- a documented divergence, recorded not smoothed over",
       "check": "maximum(abs, link .- r_link) <= 1e-4 && default_type_r == \"link\" && default_type_julia == :response"
     },
@@ -128,7 +128,7 @@
       "case_id": "CORE070-POSTFIT-RE-FORM-FULL-NATIVE",
       "source_id": "postfit-policy/POST-RE-FORM-FULL",
       "julia_surface": "predict(fit::GllvmFit, y; ...) -- Julia's only mode always includes the fitted LV contribution",
-      "r_call": "predict(fit, re_form=~.) full-conditional route (R/methods-gllvmTMB.R:2158-2163, 2454-2461)",
+      "r_call": "predict(fit, re_form=~.) full-conditional route (R/methods-gllvmTMB.R:2503-2508, 2826-2833)",
       "comparand": "value-level: R's full-conditional link output equals Julia's (only) predict() link output -- same numeric check as PREDICT-DEFAULT's link leg, registered as its own manifest fact",
       "check": "maximum(abs, link .- r_link) <= 1e-4"
     },
@@ -160,7 +160,7 @@
       "case_id": "CORE070-POSTFIT-SIMULATE-DEFAULT-NATIVE",
       "source_id": "postfit-policy/POST-SIMULATE-DEFAULT",
       "julia_surface": "simulate(fit::_ScalarMuFit, n::Integer; rng=...) (src/simulate_fit.jl:30) -- no condition_on_RE-style keyword exists",
-      "r_call": "formals(simulate.gllvmTMB_multi)$condition_on_RE literal default FALSE (R/methods-gllvmTMB.R:1371-1381)",
+      "r_call": "formals(simulate.gllvmTMB_multi)$condition_on_RE literal default FALSE (R/methods-gllvmTMB.R:1454-1464)",
       "comparand": "signature-level documented-divergence check: R declares an explicit condition_on_RE=FALSE (LV redrawn) default; Julia's simulate() accepts no such keyword at all (always conditions on the fitted mode) -- verified live from both sources' reflection, not hardcoded",
       "check": "r_simulate_condition_on_re_default == false && !julia_simulate_has_condition_on_re_kwarg"
     }
@@ -331,8 +331,23 @@
         "p0": "7416069e6e6dcb46bb242f296093131e70d9e8cc35f0d40bd19c728b2c85efc0",
         "p1": "2a6775ab9e21b036c994864316b8addf6e97957d8a3961b841f6bc519862c029",
         "changed": true
+      },
+      {
+        "field": "cases[].r_call, line numbers of R/methods-gllvmTMB.R",
+        "p0_to_p1": {
+          "1026-1063": "1109-1146",
+          "1064-1066": "1147-1149",
+          "1114": "1197",
+          "1133-1147": "1216-1231",
+          "1138-1146": "1221-1229",
+          "1371-1381": "1454-1464",
+          "2158-2163": "2503-2508",
+          "2421-2429": "2786-2794",
+          "2454-2461": "2826-2833",
+          "2837-2839": "3330-3332"
+        }
       }
     ],
-    "carried_verbatim": "status, cases (r_call, quantity, tolerance, check, comparand), deferred, rejection_cases, negative_controls, fixtures, runner. No case, expectation or tolerance was edited; a P1 mismatch is recorded by the batch as a failure."
+    "carried_verbatim": "status, cases (r_call apart from its line numbers, quantity, tolerance, check, comparand), deferred, rejection_cases, negative_controls, fixtures, runner. No case, expectation or tolerance was edited; a P1 mismatch is recorded by the batch as a failure."
   }
 }

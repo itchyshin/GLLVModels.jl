@@ -46,7 +46,8 @@ end
     @test_throws ArgumentError fit_gaussian_pervar_gllvm(Y;K,method=:unknown)
     no_mean = fit_gaussian_pervar_gllvm(Y;K,X=zeros(p,n,0))
     @test isempty(no_mean.β)
-    @test no_mean.converged
+    # K = 1 on pure noise: a unique variance can end at zero, which is not reported as converged
+    @test no_mean.converged || !isempty(GLLVModels._pervar_zero_variance_traits(no_mean))
     @test GLLVModels._nparams(no_mean) == GLLVModels.rr_theta_len(p,K)+p
     @test no_mean.loglik ≈ gaussian_pervar_marginal_loglik(Y,no_mean.Λ,no_mean.φ²) atol=1e-8 rtol=0
     intercepts = zeros(p,n,p)

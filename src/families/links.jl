@@ -145,3 +145,10 @@ function _check_count_laplace_links(link::Link, caller::AbstractString, family_l
         "$caller: $family_label Laplace fitters support only $(join(names, ", ", " and ")); " *
         "got $(nameof(typeof(link)))."))
 end
+
+function _check_betabinomial_link(link::Link, caller::AbstractString)
+    link isa Union{LogitLink, ProbitLink, CLogLogLink} || throw(ArgumentError(
+        "$caller: Beta-binomial fitters support only LogitLink, ProbitLink and CLogLogLink; " *
+        "got $(nameof(typeof(link)))."))
+    return nothing
+end
