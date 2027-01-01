@@ -57,9 +57,10 @@ struct BetaBinom{T<:Real} <: Distribution{Univariate, Discrete}
     φ::T
 end
 
-# Integer φ still stores Float64, matching the old field type. Dual φ uses the
+# Any other non-dual φ still stores Float64, matching the old field type. Dual φ uses the
 # default parametric constructor.
-BetaBinom(φ::Integer) = BetaBinom{Float64}(Float64(φ))
+BetaBinom(φ::Union{Integer,Rational,AbstractIrrational,Float16,Float32,BigFloat}) =
+    BetaBinom{Float64}(Float64(φ))
 BetaBinom() = BetaBinom{Float64}(1.0)
 
 # logistic σ(x), numerically safe at large |x| (mirrors ordered_beta.jl).

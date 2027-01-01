@@ -183,3 +183,10 @@ end
     y = 2.0
     @test isfinite(_I935.tweedie_logpdf(y, 1.3, φ, 1.5))
 end
+
+@testset "refs #935 dispersion markers still store Float64" begin
+    for φ in (2, 2//1, 2.0f0, big"2.0", 2.0)
+        @test _I935.NB1(φ).φ === 2.0
+        @test _I935.BetaBinom(φ).φ === 2.0
+    end
+end

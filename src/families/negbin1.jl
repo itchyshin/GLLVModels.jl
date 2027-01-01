@@ -42,9 +42,10 @@ struct NB1{T<:Real}
     φ::T
 end
 
-# Integer φ still stores Float64, matching the old field type. Dual φ uses the
+# Any other non-dual φ still stores Float64, matching the old field type. Dual φ uses the
 # default parametric constructor.
-NB1(φ::Integer) = NB1{Float64}(Float64(φ))
+NB1(φ::Union{Integer,Rational,AbstractIrrational,Float16,Float32,BigFloat}) =
+    NB1{Float64}(Float64(φ))
 NB1() = NB1{Float64}(1.0)
 
 # Σ_{k<y} 1/(r+k)² = ψ'(r) − ψ'(r+y), without subtracting nearly equal trigammas when r is
