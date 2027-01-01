@@ -1,0 +1,1 @@
+- **`fit_kernel_latent_gllvm` accepts keyword `groups`, `d` / `num_lv`, and Gaussian `family` / `link` labels.** With keyword `groups` the rank defaults to one, as in gllvmTMB `kernel_latent(unit, K, d = 1)`; positional `groups` still needs an explicit rank. Non-finite `K`, fewer than two units and non-logical `unique` are now refused with an `ArgumentError`.
