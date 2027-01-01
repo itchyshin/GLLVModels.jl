@@ -419,6 +419,9 @@ GLLVModels._fit_gaussian_exact_pair
 
 ### Spatial & SPDE Models
 
+The Gaussian mesh fitters also take `reml = true` (experimental); see
+[REML for spatial fields](@ref reml-spatial).
+
 ```@docs
 spatial_cov
 spde_fem
@@ -631,7 +634,8 @@ One AR1 or OU temporal source on long data, the twin of gllvmTMB's
 `temporal_indep()`, `temporal_dep()` and `temporal_latent()`, alone or beside
 ordinary `unit` / `unit_obs` terms. The cross-source cells and the wide
 `traits()` form are not available yet; see the
-[temporal reference page](temporal.md).
+[temporal reference page](temporal.md). `fit_temporal_gllvm` also takes `reml = true`
+(experimental); see [REML](@ref reml-temporal).
 
 ```@docs
 temporal_indep

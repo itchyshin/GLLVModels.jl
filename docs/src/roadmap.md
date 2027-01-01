@@ -20,8 +20,9 @@ design, or when there are no fixed effects. `reml = true` in the per-trait-varia
 and two-level Gaussian fitters is experimental; it returns a [`GaussianREMLModelFit`](@ref). It is also
 experimental for Gaussian groupings, per-trait random slopes and column coefficients, which return a
 [`GaussianREMLTermsFit`](@ref), as do the
-[fixed-source and relatedness-matrix fitters](@ref reml-relatedness), and the
-[tree and pedigree models](@ref reml-tree).
+[fixed-source and relatedness-matrix fitters](@ref reml-relatedness), the
+[tree and pedigree models](@ref reml-tree), the [spatial mesh fitters](@ref reml-spatial) and the
+[time-series fitter](@ref reml-temporal).
 
 ## Phase → release map
 
