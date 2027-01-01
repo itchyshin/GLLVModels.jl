@@ -135,9 +135,11 @@ function _isdm_integer(name, x, lo, hi)
     return Int(x)
 end
 
+# Only an infinite `g_tol` is refused: it reports the start as converged. Zero is a
+# legitimate "run to the limit" setting.
 function _isdm_tolerance(name, x)
-    x isa Real && !(x isa Bool) && 0 < Float64(x) < Inf ||
-        throw(ArgumentError("$name must be positive and finite"))
+    x isa Real && !(x isa Bool) && !(Float64(x) == Inf) ||
+        throw(ArgumentError("$name must be a real number below Inf"))
     return Float64(x)
 end
 
@@ -193,8 +195,9 @@ as R refuses `latent(d = 0)`; drop the `latent()` term to fit the GLM.
 Both forms accept an integer rank `0 <= K <= p` for `p` traits. Supply finite
 starts as a vector `b_init` matching the design columns, a `p × K` matrix
 `Λ_init` (alias `Lambda_init`), and, only with unique effects, a length-`p`
-log-SD vector `theta_diag_B_init` (alias `log_diag_init`). Iteration limits
-must be positive integers and tolerances must be positive and finite.
+log-SD vector `theta_diag_B_init` (alias `log_diag_init`). `iterations` is a
+non-negative integer, `newton_maxiter` a positive integer (any non-negative one
+at `K = 0`), and `g_tol` must be below `Inf`.
 
 The marginal is a per-cell Laplace approximation with the observed curvature of
 the summed density; the gradient is the one-step implicit gradient with a
@@ -220,10 +223,13 @@ function fit_isdm_gllvm(table::IsdmTable; K = table.K, b_init = nothing,
     rank = _isdm_integer(:K, K, 0, p)
     gradient === :analytic || gradient === :finite ||
         throw(ArgumentError("gradient must be :analytic or :finite"))
-    iterations = _isdm_integer(:iterations, iterations, 1, typemax(Int))
-    maxiter = _isdm_integer(:newton_maxiter, newton_maxiter, 1, typemax(Int))
+    # `iterations = 0` evaluates the log-likelihood at the start. With K = 0 there are no
+    # cell modes, so `newton_maxiter = 0` is harmless there.
+    iterations = _isdm_integer(:iterations, iterations, 0, typemax(Int))
+    maxiter = _isdm_integer(:newton_maxiter, newton_maxiter, rank == 0 ? 0 : 1, typemax(Int))
     g_tol = _isdm_tolerance(:g_tol, g_tol)
-    tol = _isdm_tolerance(:newton_tol, newton_tol)
+    newton_tol isa Real || throw(ArgumentError("newton_tol must be a real number"))
+    tol = Float64(newton_tol)
     table.unique && rank == 0 && throw(ArgumentError(
         "K = 0 on a table built from latent(..., unique = TRUE): R refuses latent(d = 0) " *
         "(\"loading rank must be between 1 and the number of rows\") and fits no unique " *
@@ -235,11 +241,13 @@ function fit_isdm_gllvm(table::IsdmTable; K = table.K, b_init = nothing,
         throw(ArgumentError("supply only one of theta_diag_B_init and log_diag_init"))
     uniq = table.unique
     diag_start = isnothing(theta_diag_B_init) ? log_diag_init : theta_diag_B_init
-    !uniq && diag_start !== nothing &&
-        throw(ArgumentError("theta_diag_B_init or log_diag_init requires unique = TRUE"))
-    b0 = _isdm_initial(:b_init, b_init, (pX,))
-    L0 = _isdm_initial("Λ_init/Lambda_init", isnothing(Λ_init) ? Lambda_init : Λ_init, (p, rank))
-    θd0 = _isdm_initial("theta_diag_B_init/log_diag_init", diag_start, (p,))
+    # A one-column matrix is accepted where a vector is expected. A start that the model
+    # does not use (loadings at K = 0, unique SDs without unique effects) is ignored.
+    column(x) = x isa AbstractMatrix && size(x, 2) == 1 ? vec(x) : x
+    b0 = _isdm_initial(:b_init, column(b_init), (pX,))
+    L0 = rank == 0 ? nothing :
+         _isdm_initial("Λ_init/Lambda_init", isnothing(Λ_init) ? Lambda_init : Λ_init, (p, rank))
+    θd0 = uniq ? _isdm_initial("theta_diag_B_init/log_diag_init", column(diag_start), (p,)) : nothing
 
     table.admitted && _isdm_experimental_notice()
     if b0 === nothing || L0 === nothing

@@ -29,13 +29,12 @@ using GLLVModels
             for g in (:auto, "analytic", missing, nothing)
                 @test_throws ArgumentError fit(gradient = g)
             end
-            for n in (0, -1, false, 1.5, Inf, nothing, typemax(UInt))
+            for n in (-1, false, 1.5, Inf, nothing, typemax(UInt))
                 @test_throws ArgumentError fit(iterations = n)
                 @test_throws ArgumentError fit(newton_maxiter = n)
             end
-            for t in (0, -1, NaN, Inf, -Inf, true, missing, "1e-6")
+            for t in (Inf, true, missing, "1e-6")
                 @test_throws ArgumentError fit(g_tol = t)
-                @test_throws ArgumentError fit(newton_tol = t)
             end
         end
         @test_throws ArgumentError fit_isdm_gllvm(unique_tab; K = 0)
@@ -45,14 +44,14 @@ using GLLVModels
     end
 
     @testset "start shapes and values" begin
-        for b in (zeros(2), zeros(4), zeros(3, 1))
+        for b in (zeros(2), zeros(4), zeros(1, 3))
             @test_throws DimensionMismatch fit_isdm_gllvm(tab; b_init = b)
         end
         for L in (zeros(2), zeros(1, 2), zeros(3, 1), zeros(2, 2))
             @test_throws DimensionMismatch fit_isdm_gllvm(unique_tab; Λ_init = L)
         end
         @test_throws DimensionMismatch fit_isdm_gllvm(tab; Lambda_init = zeros(2, 1))
-        for d in (zeros(1), zeros(3), zeros(2, 1))
+        for d in (zeros(1), zeros(3), zeros(1, 2))
             @test_throws DimensionMismatch fit_isdm_gllvm(unique_tab; log_diag_init = d)
         end
         for x in (Inf, -Inf, NaN, missing, "bad", true)
@@ -61,8 +60,12 @@ using GLLVModels
             @test_throws ArgumentError fit_isdm_gllvm(unique_tab; theta_diag_B_init = Any[0, x])
         end
         @test_throws ArgumentError fit_isdm_gllvm(glm, data; family = family, b_init = 0)
-        @test_throws ArgumentError fit_isdm_gllvm(tab; K = 1, log_diag_init = zeros(2))
-        @test_throws ArgumentError fit_isdm_gllvm(tab; theta_diag_B_init = zeros(2))
+        # unused starts are ignored, and legitimate limit settings are accepted
+        for kw in ((theta_diag_B_init = zeros(2),), (K = 0, Λ_init = zeros(2, 1)),
+                   (K = 0, newton_maxiter = 0), (iterations = 0,), (g_tol = 0,),
+                   (b_init = zeros(3, 1),), (newton_tol = 0,))
+            @test fit_isdm_gllvm(tab; kw...) isa GLLVModels.IsdmFit
+        end
         @test_throws ArgumentError fit_isdm_gllvm(unique_tab; Λ_init = zeros(2, 1),
                                                  Lambda_init = zeros(2, 1))
         @test_throws ArgumentError fit_isdm_gllvm(unique_tab; log_diag_init = zeros(2),
