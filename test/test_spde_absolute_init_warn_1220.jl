@@ -1,7 +1,8 @@
-# Issue #1220: absolute κ_init/τ_init defaults are poorly scaled on tiny or huge domains (#1220).
+# Issue #1220: κ_init = τ_init = 1 given by the caller is a poor start on a tiny or huge
+# domain, and the fitters say so. The defaults now follow the domain extent and need no note.
 using GLLVModels, Test, Random
 
-@testset "SPDE fits warn on O(1) κ_init/τ_init with non-O(1) domain (#1220)" begin
+@testset "SPDE fits warn on κ_init = τ_init = 1 with a tiny domain (#1220)" begin
     m = 4
     xs = range(0.0, 1e-3; length = m)
     nodes = Matrix{Float64}(undef, m * m, 2)
@@ -22,6 +23,8 @@ using GLLVModels, Test, Random
     y = sin.(4 .* locs[:, 1]) .+ 0.1 .* randn(rng, M)
 
     fit = @test_logs (:info, r"domain extent") match_mode = :any fit_spde_gaussian(
-        y, nodes, tris, locs; g_tol = 1e8)
+        y, nodes, tris, locs; κ_init = 1, τ_init = 1, g_tol = 1e8)
     @test fit isa GLLVModels.SPDEGaussianFit
+    # No note (and no other log line) when both are left out.
+    @test_logs fit_spde_gaussian(y, nodes, tris, locs; g_tol = 1e8)
 end
