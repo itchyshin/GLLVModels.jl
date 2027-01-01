@@ -269,7 +269,8 @@ function _reml_profile(P::_REMLProfile; spread::Integer = 0, algorithm::Symbol =
         end
     end
 
-    # Newton steps on g from `pt`, which is no higher than its neighbours at a and b.
+    # Newton steps on g from `pt`, kept between a and b. The inner fit can change to another
+    # maximum on the way, so an end that g still falls beyond is moved out.
     function refine(pt, a, b)
         for _ in 1:30
             pt = full(pt)
@@ -279,6 +280,8 @@ function _reml_profile(P::_REMLProfile; spread::Integer = 0, algorithm::Symbol =
             (d.g1 >= 0 && pt.ρ <= R.lower || d.g1 <= 0 && pt.ρ >= R.upper) && return pt, d
             gain = d.g2 > 0 ? d.g1^2 / 2d.g2 : Inf
             gain <= tol(pt) && return pt, d
+            d.g1 < 0 && pt.ρ >= b && (b = min(pt.ρ + 1, R.upper))
+            d.g1 > 0 && pt.ρ <= a && (a = max(pt.ρ - 1, R.lower))
             t = d.g2 > 0 ? clamp(pt.ρ - d.g1 / d.g2, a, b) : ((d.g1 > 0 ? a : b) + pt.ρ) / 2
             new = nothing
             for _ in 1:(gain > 1e-7 ? 12 : 1)
@@ -295,11 +298,9 @@ function _reml_profile(P::_REMLProfile; spread::Integer = 0, algorithm::Symbol =
         end
         return pt, nothing
     end
-    function around(pt)
-        ρs = sort!(unique(p.ρ for p in pts))
-        i = searchsortedfirst(ρs, pt.ρ)
-        return refine(pt, ρs[max(i - 1, 1)], ρs[min(i + 1, end)])
-    end
+    # From the nearest points of the grid on both sides.
+    around(pt) = refine(pt, maximum(p.ρ for p in grid if p.ρ < pt.ρ; init = R.lower),
+        minimum(p.ρ for p in grid if p.ρ > pt.ρ; init = R.upper))
 
     # Halve the steps where g is near its lowest: a shallow minimum can hide between two points.
     grid = sort(pts; by = p -> p.ρ)

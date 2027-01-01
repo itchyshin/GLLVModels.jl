@@ -363,6 +363,30 @@ _rp_rel(a, b) = norm(a - b) / norm(b)
         @test r.status === :edge && "range" in r.edges && r.rho == K.P.relation.upper
     end
 
+    @testset "the fit from scratch changes to a better maximum" begin
+        # The points fitted near ρ on the way belong to the old maximum and must not bound the search.
+        rng = StableRNG(7)
+        S, T, p = 10, 8, 3
+        a = zeros(p, S, T)
+        for s in 1:S, t in 1:T
+            a[:, s, t] .= t == 1 ? randn(rng, p) :
+                0.7 .* a[:, s, t - 1] .+ sqrt(1 - 0.49) .* randn(rng, p)
+        end
+        u = 0.6 .* randn(rng, p, S)
+        y = [j + a[j, s, t] + u[j, s] + 0.4 * randn(rng) for s in 1:S for t in 1:T for j in 1:p]
+        level, W = repeat(1:(S * T); inner = p), repeat(Matrix(1.0I, p, p), 1, S * T)
+        R = GLLVModels._reml_series_relation(:ar1, repeat(1:S; inner = T), repeat(1:T, S))
+        P = GLLVModels._REMLProfile(y, Matrix(W'),
+            [GLLVModels._REMLTerm("loadings", level, W; K = 1),
+             GLLVModels._REMLTerm("unique", level, W; shape = :diag)], 1:2, R; shape = (p, S * T))
+        r = GLLVModels._reml_profile(P; spread = 5)
+        @test r.converged
+        @test r.value < GLLVModels._reml_profile(P).value - 0.1
+        for h in (-0.02, 0.02)
+            @test GLLVModels._reml_profile_fit(P, r.rho + h, r.theta).f > r.value
+        end
+    end
+
     @testset "two maxima" begin
         # The higher one is narrow and the lower one at an end.
         K = _rp_time(:ar1, _RP_GAPS, 10; make = _rp_diag, ρ = -0.9, drop = [2, 7, 30], seed = 1)
