@@ -99,6 +99,7 @@ function beta_hurdle_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMat
         βz::AbstractVector, βc::AbstractVector, φ::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "beta_hurdle_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(BetaHurdle(float(φ)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -265,11 +266,9 @@ logit-scale positive residuals as loadings + a method-of-moments `φ₀` from th
 positive-part empirical variance.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. NOTE (2026-08-28): for this
-family the observed count-part weight is not yet specialised, so both selectors
-currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
-DeltaGamma is the only two-part family whose observed weight is implemented).
-Exposing the kwarg is the measurement prerequisite for closing that gap.
+`:fisher`); the mode search does not depend on it. For this family no observed
+count-part weight is implemented yet, so both selectors give the identical
+Fisher-weight objective, which differs from TMB's.
 """
 function fit_beta_hurdle_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         hessian::Symbol = :observed,
@@ -342,7 +341,8 @@ function fit_beta_hurdle_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
             -beta_hurdle_marginal_loglik_laplace(Y, Λc, βz, βc, φ; hessian = hessian,
                                                  maxiter = newton_maxiter,
                                                  tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

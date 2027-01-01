@@ -107,3 +107,38 @@ end
         @test size(tris, 1) == 2N - 2 - H
     end
 end
+
+@testset "SPDE Delaunay covers thin and nearly collinear hulls (#1221)" begin
+    # A finite super-triangle drops hull triangles on thin hulls, and so did an
+    # absolute in-circle cutoff. Points are in general position (random), so the
+    # Euler count 2N - 2 - H must hold. Area tolerance 1e-9: both areas are sums
+    # of Float64 products of the same coordinates.
+    function check(P)
+        nodes, tris = GLLVModels.spde_mesh_delaunay(P)
+        hull = _hull_vertices(P)
+        hx = P[hull, 1]; hy = P[hull, 2]
+        hull_area = 0.5 * abs(sum(hx .* circshift(hy, -1) .- circshift(hx, -1) .* hy))
+        N = size(P, 1)
+        return isapprox(_mesh_area(nodes, tris), hull_area; rtol = 1e-9) &&
+               size(tris, 1) == 2N - 2 - length(hull) &&
+               all(k -> _tri_signed_area(nodes[tris[k, 1], 1], nodes[tris[k, 1], 2],
+                                         nodes[tris[k, 2], 1], nodes[tris[k, 2], 2],
+                                         nodes[tris[k, 3], 1], nodes[tris[k, 3], 2]) > 0,
+                   1:size(tris, 1))
+    end
+    for seed in 1:20
+        rng = Random.MersenneTwister(seed)
+        for eps in (1e-1, 1e-2, 1e-3, 1e-4)      # shallow arc y = eps x (1 - x)
+            xs = sort(rand(rng, 7))
+            @test check([xs eps .* xs .* (1 .- xs); rand(rng, 3) eps .* 0.2 .* rand(rng, 3)])
+        end
+        for aspect in (1e3, 1e5, 1e8)            # long thin rectangle
+            @test check([aspect .* rand(rng, 12) rand(rng, 12)])
+        end
+        for R in (1e2, 1e4, 1e6)                 # short arc of a huge circle
+            th = (rand(rng, 7) .- 0.5) ./ R .* 10
+            @test check([R .* sin.(th) R .* cos.(th) .- R;
+                         10 .* rand(rng, 3) .- 5 -0.2 .* rand(rng, 3)])
+        end
+    end
+end

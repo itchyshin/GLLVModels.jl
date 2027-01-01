@@ -345,12 +345,15 @@ for (const [fixture, why] of [
   });
 }
 // The reviewer's mutation, on a real registration row and its real receipts: namespace/export/
-// extract_phylo_signal relabelled "numeric" in an otherwise faithful copy. It must be NOT_MET on C1 and C8.
-// (Repointed from S3method/coef,gllvmTMB_multi, which now binds on a numeric receipt; maintainer OK, D-319, W1-1.)
-test('numeric tier: the real extract_phylo_signal row relabelled "numeric" is NOT_MET on C1 and C8', () => {
+// bootstrap_Sigma relabelled "numeric" in an otherwise faithful copy. It must be NOT_MET on C1 and C8.
+// (Repointed from S3method/coef,gllvmTMB_multi, which now binds on a numeric receipt; maintainer OK, D-319, W1-1;
+// and again from export/extract_phylo_signal, which now binds on the namespace-3 numeric receipt. bootstrap_Sigma is
+// the one namespace row that stays registration-only with no signed disposition (known open); a row that carries a
+// signed disposition would be MET on C1 here, so the control must not point at one.)
+test('numeric tier: the real bootstrap_Sigma row relabelled "numeric" is NOT_MET on C1 and C8', () => {
   const cmPath = 'docs/dev-log/core070/true-parity-latest/case-map-namespace.json';
   const cm = JSON.parse(readFileSync(join(REPO_ROOT, cmPath), 'utf8'));
-  const row = cm.rows.find((r) => r.source_id === 'namespace/export/extract_phylo_signal');
+  const row = cm.rows.find((r) => r.source_id === 'namespace/export/bootstrap_Sigma');
   assert.ok(row, 'real row not found in case-map-namespace.json');
   const dir = mkdtempSync(join(tmpdir(), 'true-parity-mut-'));
   try {
@@ -1223,7 +1226,9 @@ const scopedTwin = (over = {}) => helper({
   ...over,
 });
 test('C6: exact approved scopes pass and unsigned names or contract changes fail', () => {
-  const gap = JSON.parse(readFileSync(join(REPO_ROOT, L, 'reverse-gap.json'), 'utf8'));
+  // This control is about the approved scopes. A name that still waits for the maintainer (decision null) fails C6 on
+  // the real tree, which the C6 undecided-item control covers, so it is left out here.
+  const gap = JSON.parse(readFileSync(join(REPO_ROOT, L, 'reverse-gap.json'), 'utf8')).filter(item => item.decision !== null);
   const scoped = gap.filter(item => item.decision === 'SCOPED_R_TWIN');
   assert.equal(scoped.length, 11);
   const tmp = mkdtempSync(join(tmpdir(), 'c6-exact-approval-'));
@@ -1502,6 +1507,22 @@ test('N9 convergence parity: a receipt that declares a polished compared point m
     assert.match(c1.stdout, /declares compared_point newton_polished but has no convergence_parity block/);
   }
 });
+for (const sid of ['family/ORDINAL-LOGIT-RSZ', 'isdm/ISDM-HEADLINE-RSZ', 'isdm/OTHER-ROW']) {
+  const needed = sid !== 'isdm/OTHER-ROW';
+  test(`N9 convergence parity: ${sid} ${needed ? 'never binds' : 'still binds'} without the block (issue 829)`, () => {
+    const as = (extra) => ({ dir, readJ, writeJ }) => {
+      for (const f of ['case-map.json', 'case-map-assembled.json']) {
+        writeJ(f, JSON.parse(JSON.stringify(readJ(f)).replaceAll('isdm/CAP-ISDM-1FO-PREDICT-EXPORT', sid)));
+      }
+      extra({ dir, readJ, writeJ });
+    };
+    const bare = runTree(as(() => {}), 'C1');
+    assert.match(bare.stdout, needed ? /C1_NOT_MET$/m : /C1_MET$/m, bare.stdout);
+    if (needed) assert.ok(bare.stdout.includes(`${sid} needs a convergence_parity block, and there is none in `), bare.stdout);
+    const block = runTree(as(cpTree(cpBlock(4.709e-7, 2.365e-6))), 'C1');
+    assert.match(block.stdout, /C1_MET$/m, block.stdout);
+  });
+}
 test('N9 convergence parity: both engines at or below 1e-5 bind (the ordinal pre-run numbers, and exactly 1e-5)', () => {
   for (const cp of [cpBlock(4.709e-7, 2.365e-6), cpBlock(1e-5, 1e-5), cpBlock(0, 0, { compared_point: 'returned' })]) {
     const c1 = runTree(cpTree(cp), 'C1');
