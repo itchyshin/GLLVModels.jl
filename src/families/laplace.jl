@@ -127,6 +127,17 @@ _laplace_mode_should_backtrack(family::Union{
 # every other family's search is bit-identical.
 _laplace_mode_merit_term(family, μ, n, y) = _glm_logpdf(family, μ, n, y)
 
+# Link-aware hooks for the mode search only. They default to the μ-based pieces above and
+# below, so every family that does not opt in is bit-identical. Binomial with a probit or
+# cloglog link opts in (families/binomial.jl): once μ is pinned at the `_clamp_mu` bound the
+# μ-based score and log-density are flat or wrong (1 - μ rounds to 0 while the exact tail
+# probability is still 1e-19 and smaller), which stalled the mode search far from the mode.
+_laplace_mode_merit_term_eta(family, μ, n, y, link, η) = _laplace_mode_merit_term(family, μ, n, y)
+_glm_score_eta(family, μ, n, me, y, link, η) = _glm_score(family, μ, n, me, y)
+# The log-density summed into the final Laplace value, link-aware for the same reason. Default:
+# the μ-based `_glm_logpdf`, so every family that does not opt in is bit-identical.
+_glm_logpdf_eta(family, μ, n, y, link, η) = _glm_logpdf(family, μ, n, y)
+
 # Robust step control, for families whose log joint in z need not be concave
 # (StudentTFamily, #623). Two changes, both only for families that opt in:
 # (1) small steps (norm(Δ) <= 1e-3 (1 + norm(z))) no longer skip the line search.
@@ -160,13 +171,13 @@ function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         mask = nothing, offset = nothing, weights = nothing)
     p = size(Λ, 1)
     off = offset === nothing ? false : offset
-    η = _clamp_eta.(β .+ off .+ Λ * z)
+    η = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
     μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     q = -0.5 * dot(z, z)
     if weights === nothing
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
-            q += _laplace_mode_merit_term(family, μ[t], n[t], y[t])
+            q += _laplace_mode_merit_term_eta(family, μ[t], n[t], y[t], link, η[t])
         end
     else
         # Observation weights (see `_laplace_mode`): each cell's term scaled by its weight; a
@@ -174,7 +185,7 @@ function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
             iszero(weights[t]) && continue
-            q += weights[t] * _laplace_mode_merit_term(family, μ[t], n[t], y[t])
+            q += weights[t] * _laplace_mode_merit_term_eta(family, μ[t], n[t], y[t], link, η[t])
         end
     end
     return q
@@ -260,10 +271,10 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
     restarted = false
     for _ in 1:maxiter
         mul!(Λz, Λ, z)
-        η  .= _clamp_eta.(β .+ off .+ Λz)
+        η  .= _clamp_eta.(Ref(link), β .+ off .+ Λz)
         μ  .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me .= mu_eta.(Ref(link), η)
-        s  .= _glm_score.(Ref(family), μ, n, me, y)
+        s  .= _glm_score_eta.(Ref(family), μ, n, me, y, Ref(link), η)
         W  .= _laplace_mode_step_weight.(Ref(family), μ, n, me, y, Ref(link), η)
         if mask !== nothing
             s .= ifelse.(mask, s, zero(T))        # masked ⇒ no contribution (NaN safe)
@@ -474,7 +485,7 @@ function laplace_loglik_site(family, y::AbstractVector, n::AbstractVector,
     # Per-call buffers (written in place with the SAME broadcast / BLAS expressions
     # as before ⇒ bit-identical values and FP-operation order).
     Λz = Λ * z                                # Λ*z (one-shot; result reused below)
-    η  = _clamp_eta.(β .+ off .+ Λz)          # clamped linear predictor
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λz)         # clamped linear predictor
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))  # clamped mean
     me = mu_eta.(Ref(link), η)                # dμ/dη
     # Role (b): the log-det weight. The `:fisher` arm is the ORIGINAL expression,
@@ -510,13 +521,13 @@ function laplace_loglik_site(family, y::AbstractVector, n::AbstractVector,
     if weights === nothing
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
-            ℓ += _glm_logpdf(family, μ[t], n[t], y[t])
+            ℓ += _glm_logpdf_eta(family, μ[t], n[t], y[t], link, η[t])
         end
     else
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
             iszero(weights[t]) && continue
-            ℓ += weights[t] * _glm_logpdf(family, μ[t], n[t], y[t])
+            ℓ += weights[t] * _glm_logpdf_eta(family, μ[t], n[t], y[t], link, η[t])
         end
     end
     # PD guard, keyed on the WEIGHT'S SIGN — not on the selector and not on the
@@ -543,6 +554,35 @@ function laplace_loglik_site(family, y::AbstractVector, n::AbstractVector,
     return ℓ - 0.5 * dot(z, z) - 0.5 * _laplace_logdet(A)
 end
 
+# Shape check for `marginal_loglik_laplace`. The site loop below takes column views
+# under `@inbounds`, so an `N`, `mask`, `offset` or `weights` with fewer columns than `Y`
+# (or a short `zs`) was read past its end: the value returned was garbage, with no error,
+# and a short `zs` could end the session with a segmentation fault. One with fewer rows
+# was read past the end of each column (`mask`, `weights`) or stretched over the traits
+# by broadcasting (`N`, `offset`, a length-1 `β`), and extra columns were ignored. Each
+# argument must have the shape the docstring gives it.
+function _laplace_check_shapes(Y::AbstractMatrix, N::AbstractMatrix, Λ::AbstractMatrix,
+        β::AbstractVector, mask, offset, weights, zs)
+    p, n = size(Y)
+    size(N) == (p, n) || throw(DimensionMismatch(
+        "marginal_loglik_laplace: N is $(size(N)); Y is $(size(Y)). `N` must have the shape of Y."))
+    size(Λ, 1) == p || throw(DimensionMismatch(
+        "marginal_loglik_laplace: Λ has $(size(Λ, 1)) rows; Y has $p (one row of Λ per trait)."))
+    length(β) == p || throw(DimensionMismatch(
+        "marginal_loglik_laplace: β has length $(length(β)); Y has $p rows (one intercept per trait)."))
+    for (name, a) in (("mask", mask), ("offset", offset), ("weights", weights))
+        a === nothing && continue
+        (a isa AbstractMatrix && size(a) == (p, n)) || throw(DimensionMismatch(
+            "marginal_loglik_laplace: $name is $(size(a)); Y is $(size(Y)). " *
+            "`$name` must have the shape of Y (traits × units)."))
+    end
+    if zs !== nothing
+        length(zs) == n || throw(DimensionMismatch(
+            "marginal_loglik_laplace: zs has $(length(zs)) entries; Y has $n columns (one mode per site)."))
+    end
+    return nothing
+end
+
 """
     marginal_loglik_laplace(family, Y, N, Λ, β, link; mask=nothing, offset=nothing, kwargs...) -> Float64
 
@@ -558,19 +598,27 @@ per-species offset is equivalent to shifting that species' intercept (the
 offset-absorption identity), which serves as the exact verification anchor.
 
 `weights` (p×n non-negative reals, or `nothing`) are observation weights: each
-observed cell's conditional log-density is multiplied by its weight (gllvmTMB's
-`weights`); a zero weight drops the cell like `mask`. Weights at masked cells are
-set to zero before use, so any value there (including `NaN`) leaves the marginal
-unchanged. A negative or non-finite weight at an observed cell is an `ArgumentError`.
-`nothing` is the unweighted marginal, bit for bit.
+observed cell's conditional log-density is multiplied by its weight inside the Laplace
+marginal over `z` (gllvmTMB's `weights`); a zero weight drops the cell like `mask`.
+With `K = 0` the marginal has no latent term, so integer weights act like frequency
+weights on a duplicated design and a constant weight scales the returned log-likelihood by
+that constant. With `K ≥ 1` they are not frequency weights, and a constant weight does not
+scale the marginal by that constant. Weights at masked cells are set to zero before use, so
+any value there (including `NaN`) leaves the marginal unchanged. A negative or non-finite
+weight at an observed cell is an `ArgumentError`. `nothing` is the unweighted marginal, bit
+for bit.
 
 `zs` (optional `Vector` of length-K per-site modes, R8 shared mode solve): when
 given, threads `zs[i]` into site `i` as `laplace_loglik_site`'s `z_precomputed`,
 skipping that site's own Newton mode solve — see `laplace_loglik_site`.
+
+`N`, `mask`, `offset` and `weights` must each be p×n like `Y`, `Λ` must have p rows,
+`β` length p and `zs` length n; any other shape throws a `DimensionMismatch`.
 """
 function marginal_loglik_laplace(family, Y::AbstractMatrix, N::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, link::Link;
         mask = nothing, offset = nothing, weights = nothing, zs = nothing, kwargs...)
+    _laplace_check_shapes(Y, N, Λ, β, mask, offset, weights, zs)
     # A masked cell contributes nothing, but `0 * NaN` is NaN in the weighted curvature,
     # so the weight is zeroed there first (the unweighted path is untouched).
     if weights !== nothing && mask !== nothing
@@ -654,6 +702,9 @@ function _resolve_obs_mask(mask, Y)
     _check_every_trait_observed(msk, Y)
     return msk
 end
+
+# Retain a training mask on the fit for post-fit `nobs` / `bic`; `nothing` when fully observed.
+_stored_obs_mask(msk) = msk === nothing ? nothing : Matrix{Bool}(msk)
 
 # Every trait (row of the p x n response) needs at least one observed cell: its
 # intercept is not identified otherwise, and the fit used to keep the start value

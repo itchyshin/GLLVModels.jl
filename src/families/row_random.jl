@@ -74,7 +74,11 @@ struct RowRandomFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#2020, #2046)
 end
+# Before the `size_flagged` field.
+RowRandomFit(family, β, Λ, σ_row, dispersion, link, loglik, converged, iterations) =
+    RowRandomFit(family, β, Λ, σ_row, dispersion, link, loglik, converged, iterations, false)
 
 function Base.show(io::IO, f::RowRandomFit)
     p, K = size(f.Λ)
@@ -118,6 +122,10 @@ means for `β`, an SVD (PPCA-style) loadings init, and `σ_row = σ_row_init`.
 This fitter takes no `mask` and no `missing` responses: either one throws an `ArgumentError`
 (every cell enters the likelihood).
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 fit = fit_row_random_gllvm(Y; family = Poisson(), K = 2)
 fit.σ_row                # estimated row-effect SD
@@ -128,16 +136,23 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family 
         K::Integer, N::Union{Nothing, AbstractMatrix} = nothing,
         link::Union{Nothing, Link} = nothing, σ_row_init::Real = 1.0,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_flat_size::Bool = true)
     _refuse_mask_route("fit_row_random_gllvm", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_row_random_gllvm")
     n >= 1 || throw(ArgumentError("Y must have at least one site (column)"))
     σ_row_init > 0 || throw(ArgumentError("σ_row_init must be positive (it is fit on the log scale)"))
     rr = rr_theta_len(p, K)
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
+    # Support first so a bad cell still names Y[t, i] (#730); then refuse NB1
+    # and the other families this route does not fit (#1238).
+    _refuse_identity_link("fit_row_random_gllvm", family, link; every_family = true)
     _check_family_response_support(family, Y, nothing; caller = "fit_row_random_gllvm", N = N)
+    _refuse_row_route_family(family, "fit_row_random_gllvm")
 
     # warm start: per-species link-scale row means for β, SVD for Λ, σ_row_init for σ_row.
     Zemp = _cov_zemp(family, Y, Nm, lk)
@@ -188,7 +203,13 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family 
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     σ̂_row = exp(θ̂[p + rr + 1])
     disp̂ = has_disp ? exp(θ̂[p + rr + 2]) : NaN
-    return RowRandomFit(family, β̂, Λ̂, σ̂_row, disp̂, lk, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    # `_flag_flat_size = false`: a bootstrap refit, where `confint` leaves out only `r` itself.
+    converged_before_size = conv
+    _flag_flat_size &&
+        (conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_row_random_gllvm"))
+    return RowRandomFit(family, β̂, Λ̂, σ̂_row, disp̂, lk, ll, conv, iters,
+                        converged_before_size && !conv)
 end
 
 # ---------------------------------------------------------------------------
@@ -247,6 +268,8 @@ In-sample prediction at the augmented Laplace mode. `type=:roweffect` returns th
 n-vector of row-effect BLUPs `ρ̂_s` (see [`row_effects`](@ref)); `type=:link` returns
 the `p×n` linear predictor `η = β + ρ̂_s + Λ ẑ`; `type=:response` applies the inverse
 link to the (clamped) `η`.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::RowRandomFit, Y::AbstractMatrix{<:Real};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)
@@ -258,5 +281,5 @@ function predict(fit::RowRandomFit, Y::AbstractMatrix{<:Real};
     Λ̃ = _augment_lambda(fit.Λ, fit.σ_row)
     η = fit.β .+ Λ̃ * W                             # p×n, includes the row-effect column
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end

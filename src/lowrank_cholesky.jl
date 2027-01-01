@@ -67,14 +67,23 @@ function low_rank_chol(Λ::AbstractMatrix, d::AbstractVector)
     T = float(promote_type(eltype(Λ), eltype(d)))
     dT = collect(T, d)                      # Vector{T}, owns its storage
     ΛT = Matrix{T}(Λ)                       # p × K, owns its storage
+    all(x -> isfinite(x) && x > zero(x), dT) ||
+        throw(ArgumentError("low_rank_chol requires a finite positive diagonal after promotion"))
+    all(isfinite, ΛT) || throw(ArgumentError("low_rank_chol requires finite loadings"))
     # Scale rows of Λ by 1/d (broadcasting handles AD element types).
     DinvΛ = ΛT ./ dT
+    all(isfinite, DinvΛ) ||
+        throw(ArgumentError("low_rank_chol produced nonfinite diagonal-scaled loadings"))
     # K × K capacitance matrix: I_K + Λ' D⁻¹ Λ.
     A_K = ΛT' * DinvΛ
     @inbounds for k in 1:K
         A_K[k, k] += one(T)
     end
-    cholK = cholesky(Symmetric((A_K + A_K') ./ 2))
+    all(isfinite, A_K) ||
+        throw(ArgumentError("low_rank_chol produced a nonfinite capacitance matrix"))
+    # Halve before adding to avoid overflowing a finite large diagonal.
+    half_A = A_K ./ 2
+    cholK = cholesky(Symmetric(half_A + half_A'))
     return LowRankPlusDiagChol{T, typeof(cholK.factors)}(dT, ΛT, cholK)
 end
 

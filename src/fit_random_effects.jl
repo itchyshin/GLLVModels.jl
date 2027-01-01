@@ -218,7 +218,8 @@ function fit_gaussian_random_slope(y::AbstractMatrix, grouping::AbstractVector,
             Λ = unpack_lambda(θ[1:rr], p, K); σe = exp(θ[rr + 1])
             Σ_b, _ = _unpack_chol_cov(θ[(rr + 2):(rr + 1 + nc)], q)
             -_grouped_slope_loglik(yf, group_idx, Zf, Λ, σe, Σ_b)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

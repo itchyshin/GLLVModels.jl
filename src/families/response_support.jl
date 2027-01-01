@@ -213,11 +213,50 @@ end
 # holding `missing` (e.g. from `readdlm`), are narrowed to the promoted value type, as the
 # objectives cannot work on an abstract element type.
 function _sanitize_unobserved(Y::AbstractMatrix, mask, placeholder)
-    mask === nothing && return _sanitize_missing(Y, placeholder)
-    out = [(mask[t, i] && !ismissing(Y[t, i])) ? Y[t, i] : placeholder
+    # No mask: the matrix used to go back as it came, so a `Matrix{Any}` or
+    # `Matrix{Real}` of ordinary numbers kept its abstract element type, against the
+    # promise above (the Gamma fitters then returned `loglik = -Inf`).
+    out = mask === nothing ? _sanitize_missing(Y, placeholder) :
+          [(mask[t, i] && !ismissing(Y[t, i])) ? Y[t, i] : placeholder
            for t in axes(Y, 1), i in axes(Y, 2)]
     isconcretetype(eltype(out)) && return out
     return convert(Matrix{mapreduce(typeof, promote_type, out; init = typeof(placeholder))}, out)
+end
+
+# The fitters in the list below whose typed methods take a `mask`. The others refuse one
+# (`_refuse_mask_route`), so their message must not suggest it.
+const _LOOSE_MASK_FITTERS = ("fit_ordinal_gllvm", "fit_ordinal_gllvm_pertrait",
+    "fit_ordinal_gllvm_pertrait_cov", "fit_ordinal_gllvm_pertrait_aghq",
+    "fit_poisson_gllvm_va")
+
+# A response matrix with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds
+# ordinary numbers is narrowed to its promoted concrete type; a cell that is not a number (a
+# `String`, `nothing`, and, unless `allow_missing`, `missing`) is an `ArgumentError` naming the
+# cell and its type. A matrix whose element type is already concrete is returned as it is.
+function _narrow_loose_response(Y::AbstractMatrix, caller::AbstractString; allow_missing::Bool = false)
+    isconcretetype(allow_missing ? nonmissingtype(eltype(Y)) : eltype(Y)) && return Y
+    for I in CartesianIndices(Y)
+        v = Y[I]
+        (v isa Real || (allow_missing && ismissing(v))) && continue
+        throw(ArgumentError("$caller: Y[$(I[1]), $(I[2])] is a $(typeof(v)), not a number; " *
+            "a response matrix with an abstract element type may hold only real numbers" *
+            (!ismissing(v) ? "" : caller in _LOOSE_MASK_FITTERS ?
+             " (give Y the element type `Union{Missing,Int}`, or put a number in the cell and pass `mask`)" :
+             " (this fitter does not take missing responses)")))
+    end
+    return convert(Matrix{mapreduce(typeof, promote_type, Y; init = Int)}, Y)
+end
+
+# Catch-all methods for the typed fitters: they only receive a `Y` that no typed method
+# accepts, narrow an abstract element type and call the typed method again.
+for f in (:fit_ordinal_gllvm, :fit_ordinal_gllvm_pertrait, :fit_ordinal_gllvm_pertrait_cov,
+          :fit_ordinal_gllvm_pertrait_aghq, :fit_zip_gllvm, :fit_zinb_gllvm,
+          :fit_hurdle_poisson_gllvm, :fit_hurdle_nb_gllvm, :fit_studentt_gllvm,
+          :fit_lognormal_gllvm, :fit_poisson_gllvm_va)
+    # A concrete element type with no typed method (a `Float64` matrix for an integer
+    # fitter) keeps its `MethodError`; only an abstract element type is narrowed.
+    @eval $f(Y::AbstractMatrix; kwargs...) = isconcretetype(eltype(Y)) ? throw(MethodError($f, (Y,))) :
+        $f(_narrow_loose_response(Y, $(string(f))); kwargs...)
 end
 
 # _check_finite_covariates(X, caller; obs = nothing, unit = :cell, name = "X")
@@ -305,12 +344,20 @@ function _all_species_all_zero_counts(Y::AbstractMatrix, mask)
     return seen
 end
 
+_converged_veto_all_zero_columns(conv::Bool, Y::AbstractMatrix, mask) =
+    conv && !isempty(_all_zero_count_column_indices(Y, mask)) ? false : conv
+
+# The fitters whose all-zero species also leave the zero-inflation term without an estimate.
+const _ZI_ZERO_COLUMN_CALLERS =
+    ("fit_zip_gllvm", "fit_zinb_gllvm", "fit_zip_gllvm_cov", "fit_zinb_gllvm_cov")
+
 # All-zero count columns (ruling on constant columns, second sentence). A species whose
 # observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
-# large negative value and still reports `converged = true` (except a Poisson fit in which every
-# species is all zero, which reports `false`: `_poisson_degenerate_converged`). The Poisson, ZIP and
-# hurdle-Poisson fitters call this once per public call; it only warns (no number changes). A column with even one non-zero
-# observed cell, a column with no observed cell at all, and sparse inputs are left alone.
+# large negative value and the optimiser still reports convergence. The Poisson, ZIP, ZINB
+# and hurdle-Poisson fitters call this once per public call; no number changes. All but Poisson are then
+# reported as not converged (`_converged_veto_all_zero_columns`, #1464). A Poisson fit is only warned about, except one
+# in which every species is all zero, which reports `false` (`_poisson_degenerate_converged`). A column
+# with even one non-zero observed cell, a column with no observed cell at all, and sparse inputs are left alone.
 # `maxlog = 1` as the NB2 Poisson-limit warning, but the logger's repeat counter is keyed by
 # `_id`, which here is the fitter name and the exact column list written out (a Symbol made
 # from that text: equal only when the text is equal, so two different column sets can never
@@ -319,16 +366,30 @@ end
 function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractString)
     cols = _all_zero_count_column_indices(Y, mask)
     isempty(cols) && return nothing
-    # ZIP only: the zero-inflation logit can also absorb the column, so it runs off too (observed on 24 fits:
-    # logit +13 to +1600 and intercept -12 to -1500, with `converged = true`).
-    zinote = caller == "fit_zip_gllvm" ? " The zero-inflation term of such a species also runs off to a large value, so it is not identified either." : ""
+    # ZIP and ZINB: the zero-inflation logit can also absorb the column, so it runs off too (observed on
+    # 24 ZIP fits: logit +13 to +1600 and intercept -12 to -1500).
+    zinote = caller in _ZI_ZERO_COLUMN_CALLERS ? " The zero-inflation term of such a species also runs off to a large value, so it is not identified either." : ""
     # Hurdle: only the presence intercept runs off. The count part sees positive cells only, so the count
     # intercept of such a species does not enter the likelihood and stays at its start value.
     fate = caller == "fit_hurdle_poisson_gllvm" ?
-        "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value, so `converged = true` does not mean either is identified." :
+        "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value, so the fit is reported as not converged." :
+        caller in _ZI_ZERO_COLUMN_CALLERS ?
+        "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so the fit is reported as not converged." :
         "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so `converged = true` does not mean it is identified."
+    if caller == "fit_poisson_gllvm" && _all_species_all_zero_counts(Y, mask)
+        fate = "under the log link no intercept has a finite maximum-likelihood value (each ends at a large negative number set by where the optimiser stops), so the fit is reported as not converged (`converged = false`)."
+    end
     @warn "$caller: species column(s) $cols have no non-zero count in any observed cell. The fit still runs, but $fate$zinote Drop the column or treat its estimates as not identified." maxlog=1 _id=Symbol("all_zero_count_columns:", caller, ":", join(cols, ","))
     return nothing
+end
+
+# Verdict half of the rule above. `user_fit` is the fitter's `_warn_zero_columns`: bootstrap refits and
+# restarts pass `false`, because a simulated data set that loses its only non-zero count must stay in
+# the bootstrap sample as before.
+function _converged_veto_all_zero_columns(conv::Bool, Y::AbstractMatrix, mask, user_fit::Bool)
+    conv && user_fit && !isempty(_all_zero_count_column_indices(Y, mask)) || return conv
+    _note_fit_at_limit()
+    return false
 end
 
 # _check_dispersion_init(x, name, caller; lo = 0.0, hi = Inf, scalar = false)
@@ -353,3 +414,69 @@ function _check_dispersion_init(x, name::AbstractString, caller::AbstractString;
     end
     return nothing
 end
+
+# Identity-link routes that are still wrong for large means: Exponential responses in any
+# fitter, and the random-row fitter for every family (`every_family`). Stop, rather than
+# return a bad fit that reports convergence.
+function _refuse_identity_link(caller::AbstractString, family, link; every_family::Bool = false)
+    link isa IdentityLink && (every_family || family isa Exponential) || return nothing
+    what = every_family ? "IdentityLink() is" : "IdentityLink() with an Exponential response is"
+    throw(ArgumentError("$caller: $what not supported yet, because such fits can be badly " *
+        "wrong and still report convergence. Use LogLink() or the default link."))
+end
+
+# Gamma and Beta only: a dispersion group whose members are ALL constant (every member has
+# zero variance over its observed cells) has no finite maximum in its dispersion (the log
+# density of a constant column grows like (1/2) log(shape) per cell), so the fit runs the
+# dispersion off to infinity and reports a meaningless log-likelihood (P82 CONST-COLUMN,
+# issue #1143). A species with its own dispersion is a group of one. Refused with the
+# species named. A constant species that shares its group with at least one species that
+# varies is NOT refused: that case is outside the ruling (CONST-COLUMN-SCOPE) and the
+# varying member does not guarantee a bounded dispersion (the latent variable can absorb
+# it; the existing large-shape warning is the only guard there). A species with fewer than
+# two observed cells does not count as constant. `gidx[t]` is the dispersion-group index
+# of species `t`.
+function _check_constant_species(Y::AbstractMatrix, mask, gidx::AbstractVector{<:Integer};
+        caller::AbstractString)
+    p, n = size(Y)
+    const_val = Vector{Any}(nothing, p)   # the constant value of a constant species, else nothing
+    nobs_t = zeros(Int, p)
+    for t in 1:p
+        first_y = nothing
+        nobs = 0
+        constant = true
+        for i in 1:n
+            (mask === nothing || mask[t, i]) || continue
+            y = Y[t, i]
+            ismissing(y) && continue
+            nobs += 1
+            if first_y === nothing
+                first_y = y
+            elseif y != first_y
+                constant = false
+                break
+            end
+        end
+        nobs_t[t] = nobs
+        (constant && nobs >= 2) && (const_val[t] = first_y)
+    end
+    for g in unique(gidx)
+        members = findall(==(g), gidx)
+        all(t -> const_val[t] !== nothing, members) || continue
+        if length(members) == 1
+            t = members[1]
+            throw(ArgumentError(
+                "$caller: species $t (row $t of Y) is constant at $(const_val[t]) over its $(nobs_t[t]) " *
+                "observed cells and has its own dispersion, whose likelihood has no finite " *
+                "maximum. Drop the species, or put it in a dispersion group with a species that varies."))
+        else
+            throw(ArgumentError(
+                "$caller: species $(join(members, ", ")) (rows of Y) share one dispersion group and " *
+                "every one of them is constant over its observed cells, so the group's dispersion " *
+                "likelihood has no finite maximum. Drop these species, or put one of them in a " *
+                "group with a species that varies."))
+        end
+    end
+    return nothing
+end
+

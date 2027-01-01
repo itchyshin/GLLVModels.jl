@@ -169,17 +169,20 @@ using Random
         Ygarbage_g = copy(Yg)
         Ygarbage_g[.!Mg] .= 999.0
 
-        # The bridge's no-X convention centres each trait on its mean over the
-        # OBSERVED cells, then fits the masked zero-mean model to the centred data.
-        alpha_obs = [sum(Yg[t, Mg[t, :]]) / count(Mg[t, :]) for t in 1:pg]
-        Yc = Yg .- alpha_obs
-        Yc[.!Mg] .= 0.0
-        direct = fit_gaussian_gllvm(Yc; K = Kg, mask = Mg)
+        # The trait means are estimated together with the loadings (#1159): the bridge
+        # agrees with the native fit that has one intercept column per trait.
+        Y0 = copy(Yg)
+        Y0[.!Mg] .= 0.0
+        Xi = zeros(pg, ng, pg)
+        for t in 1:pg
+            Xi[t, :, t] .= 1.0
+        end
+        direct = fit_gaussian_gllvm(Y0; K = Kg, X = Xi, mask = Mg)
 
         br = bridge_fit(; y = Yg, family = "gaussian", d = Kg, mask = Mg)
         @test br.family == "gaussian"
         @test br.nobs == count(Mg)
-        @test isapprox(br.alpha, alpha_obs; atol = 1e-10, rtol = 0)
+        @test isapprox(br.alpha, direct.pars.β; atol = 1e-10, rtol = 0)
         @test isapprox(br.loglik, direct.logLik; atol = 1e-6, rtol = 0)
         @test br.converged == direct.converged
         @test isapprox(br.loadings, getLoadings(direct; rotate = true); atol = 1e-6, rtol = 0)

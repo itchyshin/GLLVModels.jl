@@ -53,6 +53,22 @@ function _prior_table_selector(row, name::Symbol, default::AbstractString, i::In
     return String(value)
 end
 
+function _prior_table_response_names(p::Integer, response_names)
+    !(p isa Bool) && 0 < p <= typemax(Int) || throw(ArgumentError(
+        "prior_table: response count must be a positive integer"))
+    response_names === nothing && return ["trait_$i" for i in 1:Int(p)]
+    response_names isa Union{AbstractVector,Tuple} || throw(ArgumentError(
+        "response_names must be a vector or tuple of strings or symbols"))
+    length(response_names) == p || throw(ArgumentError(
+        "response_names must contain one name for each of the $p response rows"))
+    all(n -> n isa Union{Symbol,AbstractString}, response_names) || throw(ArgumentError(
+        "response_names must contain only strings or symbols"))
+    names = String[String(n) for n in response_names]
+    all(n -> !isempty(strip(n)), names) || throw(ArgumentError("response_names cannot contain empty names"))
+    length(unique(names)) == p || throw(ArgumentError("response_names must be unique"))
+    return names
+end
+
 function _parse_gllvm_prior_rows(table)
     Tables.istable(typeof(table)) || throw(ArgumentError(
         "priors must be a Tables.jl table with `prior`, `class`, and `coef` columns"))
@@ -191,6 +207,9 @@ function _resolve_gaussian_source_prior_table(table, sources, coefficient_names,
     rows = _parse_gllvm_prior_rows(table)
     isempty(rows) && return NamedTuple[], String[]
     isempty(sources) && throw(ArgumentError("source prior tables require at least one named source"))
+    coefficient_names isa Union{AbstractVector,Tuple} &&
+        all(n -> n isa Union{Symbol,AbstractString} && !isempty(strip(String(n))), coefficient_names) ||
+        throw(ArgumentError("coefficient_names must contain nonempty symbols or strings"))
     coefficients = String.(coefficient_names)
     length(unique(coefficients)) == length(coefficients) || throw(ArgumentError(
         "coefficient_names must be unique to resolve prior-table targets"))
@@ -261,8 +280,11 @@ function _resolve_gaussian_source_prior_table(table, sources, coefficient_names,
             key in seen && throw(ArgumentError("prior_table has a duplicate Psi target `$(key[2])`"))
             push!(seen, key)
             mean_sd, shape = row.args
+            rate = shape / mean_sd
+            isfinite(rate) && rate > 0 || throw(ArgumentError(
+                "prior_table row $i: Gamma rate must be positive and finite"))
             push!(psi_rows, (kernel=Symbol(kernel), trait=Symbol(row.trait), shape=shape,
-                rate=shape / mean_sd))
+                rate=rate))
         else
             throw(ArgumentError("prior_table row $i: `$(row.class)` is not supported by fit_gaussian_sources"))
         end
@@ -275,13 +297,9 @@ end
 
 function _resolve_binomial_prior_table(table, p::Integer;
         response_names = nothing, legacy_loading_ridge::Real = Inf)
-    isfinite(legacy_loading_ridge) && legacy_loading_ridge <= 0 &&
+    !(legacy_loading_ridge isa Bool) && legacy_loading_ridge > 0 ||
         throw(ArgumentError("loading_ridge must be positive or Inf"))
-    names = response_names === nothing ? ["trait_$i" for i in 1:p] : String.(response_names)
-    length(names) == p || throw(ArgumentError(
-        "response_names must contain one name for each of the $p response rows"))
-    all(n -> !isempty(strip(n)), names) || throw(ArgumentError("response_names cannot contain empty names"))
-    length(unique(names)) == p || throw(ArgumentError("response_names must be unique"))
+    names = _prior_table_response_names(p, response_names)
     rows = _parse_gllvm_prior_rows(table)
     resolved = GLLVMResolvedPrior[]
     used = Set{Tuple{Symbol,String}}()
@@ -330,11 +348,7 @@ function _resolve_binomial_prior_table(table, p::Integer;
 end
 
 function _resolve_gaussian_intercept_prior_table(table, p::Integer; response_names = nothing)
-    names = response_names === nothing ? ["trait_$i" for i in 1:p] : String.(response_names)
-    length(names) == p || throw(ArgumentError(
-        "response_names must contain one name for each of the $p response rows"))
-    all(n -> !isempty(strip(n)), names) || throw(ArgumentError("response_names cannot contain empty names"))
-    length(unique(names)) == p || throw(ArgumentError("response_names must be unique"))
+    names = _prior_table_response_names(p, response_names)
     rows = _parse_gllvm_prior_rows(table)
     resolved = GLLVMResolvedPrior[]
     used = Set{Tuple{Symbol,String}}()
@@ -369,6 +383,9 @@ function _resolve_gaussian_intercept_prior_table(table, p::Integer; response_nam
             row.dpar == "sigma" || throw(ArgumentError("prior_table row $row_index: Gaussian residual SD requires dpar=`sigma`"))
             row.coef == "(Intercept)" || throw(ArgumentError("prior_table row $row_index: the intercept-only residual-SD target requires coef=`(Intercept)`"))
             row.scale == "natural_sd" || throw(ArgumentError("prior_table row $row_index: Gaussian residual SD requires scale=`natural_sd`"))
+            gamma_scale = row.args[1] / row.args[2]
+            isfinite(gamma_scale) && gamma_scale > 0 || throw(ArgumentError(
+                "prior_table row $row_index: Gamma scale must be positive and finite"))
             residual_seen = true
             push!(resolved, GLLVMResolvedPrior(:gamma, :residual_sd, "sigma::(Intercept)", 0,
                 row.scale, copy(row.args)))
