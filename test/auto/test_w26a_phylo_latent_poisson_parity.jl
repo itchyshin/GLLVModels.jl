@@ -42,10 +42,13 @@ end
         @test_throws ArgumentError fit(; d = rank)
         @test_throws ArgumentError fit(; num_lv = rank)
     end
-    for limit in (-1, 0, 1.5, true)
+    for limit in (-1, 1.5, true)
         @test_throws ArgumentError fit(; iterations = limit)
         @test_throws ArgumentError fit(; newton_maxiter = limit)
     end
+    @test_throws ArgumentError fit(; newton_maxiter = 0)
+    @test fit(; iterations = 0).d == 1
+    @test fit(; start = (x for x in (0.1, 0.2, 0.3, 0.4))).d == 1
     for tol in (-1.0, 0.0, NaN, Inf, -Inf)
         @test_throws ArgumentError fit(; g_tol = tol)
         @test_throws ArgumentError fit(; newton_tol = tol)

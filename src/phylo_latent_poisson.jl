@@ -200,8 +200,8 @@ sign of each loading column stays arbitrary. Compare fits on `loglik`, `beta` an
 `Sigma_phy`.
 
 Set the latent rank with `d` or `num_lv` (default 1, maximum number of traits `T`).
-If supplied together, the two integers must agree. Both iteration limits must be
-positive integers and both tolerances must be finite and positive.
+If supplied together, the two integers must agree. `iterations` is a non-negative
+integer, `newton_maxiter` a positive one, and both tolerances must be finite and positive.
 `tree` is required. `start` is an optional finite packed vector `[beta; pack_lambda(Lambda)]` of length `T + rr_theta_len(T, d)`
 (default: two starts, both with `beta` at the log mean counts, one with `init_theta_rr`
 loadings and one with loadings from the log species means; the fit with the higher
@@ -238,18 +238,20 @@ function fit_phylo_latent_poisson_gllvm(Y::AbstractMatrix, species::AbstractVect
     d = Int(something(d, num_lv, 1))
     length(species) == n || throw(DimensionMismatch(
         "species has length $(length(species)); Y has $n observations (columns)"))
-    for (name, limit) in ((:iterations, iterations), (:newton_maxiter, newton_maxiter))
-        limit isa Integer && !(limit isa Bool) && 1 <= limit <= typemax(Int) ||
-            throw(ArgumentError("$name must be a positive integer representable as Int"))
+    # `iterations = 0` evaluates the log-likelihood at the start.
+    for (name, limit, low) in ((:iterations, iterations, 0), (:newton_maxiter, newton_maxiter, 1))
+        limit isa Integer && !(limit isa Bool) && low <= limit <= typemax(Int) ||
+            throw(ArgumentError("$name must be an integer of at least $low representable as Int"))
     end
     for (name, tol) in ((:g_tol, g_tol), (:newton_tol, newton_tol))
         tol isa Real && !(tol isa Bool) && 0 < Float64(tol) < Inf ||
             throw(ArgumentError("$name must be finite and positive"))
     end
     if start !== nothing
+        start = collect(start)          # a tuple or generator is a start too
         expected = T + rr_theta_len(T, d)
-        (start isa AbstractVector || start isa Tuple) && length(start) == expected ||
-            throw(ArgumentError("start must have length $expected = T + rr_theta_len(T, d) and be a vector or tuple"))
+        start isa AbstractVector && length(start) == expected ||
+            throw(ArgumentError("start must have length $expected = T + rr_theta_len(T, d)"))
         all(x -> x isa Real && isfinite(Float64(x)), start) ||
             throw(ArgumentError("start must contain only finite real values"))
     end
