@@ -165,8 +165,9 @@ function _reml_rotate(M::_REMLModel, p::Int, n::Int; factors::Bool = false)
     # One set of columns that no S_k ties to the others at a time, such as a time series.
     sets = _reml_blocks(sum(abs.(A) for A in S))
     Us = map(sets) do b
-        eigen(Symmetric(sum(sqrt(k) .* A[b, b] ./ max(tr(A), floatmin()) for (k, A) in enumerate(S)))).vectors
+        _reml_eigenvectors(sum(sqrt(k) .* A[b, b] ./ max(tr(A), floatmin()) for (k, A) in enumerate(S)))
     end
+    any(isnothing, Us) && return M
     column = [(i - 1) ÷ p + 1 for i in 1:N]
     terms = _REMLTerm[]
     for (t, A) in zip(M.terms, S)
@@ -187,8 +188,22 @@ function _reml_rotate(M::_REMLModel, p::Int, n::Int; factors::Bool = false)
         end
         return vec(x)
     end
-    X = reduce(hcat, [turn(x) for x in eachcol(M.X)])
+    X = reduce(hcat, [turn(x) for x in eachcol(M.X)]; init = zeros(N, 0))
     return _REMLModel(turn(M.y), X, terms; resid = M.resid, known = M.known)
+end
+
+# LAPACK's default method for a symmetric matrix can stop with an error when entries are near the
+# smallest number (correlations between distant occasions). The QR iteration does not use the same
+# steps. `nothing` if both fail.
+function _reml_eigenvectors(A::Matrix{Float64})
+    for method in (A -> eigen(Symmetric(A)).vectors, A -> LAPACK.syev!('V', 'U', copy(A))[2])
+        try
+            return method(A)
+        catch e
+            e isa LinearAlgebra.LAPACKException || rethrow()
+        end
+    end
+    return nothing
 end
 
 # `design` is (D, A, names) as in `_reml_trait_design`.

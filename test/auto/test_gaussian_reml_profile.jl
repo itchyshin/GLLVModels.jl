@@ -100,6 +100,7 @@ end
 _rp_one(level, W) = [_RPD.term("field", level, W; shape = :common)]
 _rp_diag(level, W) = [_RPD.term("field", level, W; shape = :diag)]
 _rp_dep(level, W) = [_RPD.term("field", level, W)]
+_rp_latent1(level, W) = [_RPD.term("loadings", level, W; K = 1)]
 _rp_latent(level, W) = [_RPD.term("loadings", level, W; K = 1), _RPD.term("unique", level, W; shape = :diag)]
 
 const _RP_GAPS = [1, 2, 4, 5, 8]
@@ -293,6 +294,11 @@ _rp_rel(a, b) = norm(a - b) / norm(b)
         @test_throws ArgumentError _RPR._reml_series_relation(:ar1, [1, 1], [1, 1])
         @test_throws ArgumentError _RPR._reml_series_relation(:ar1, [1, 1], [1, 2.5])
         @test_throws ArgumentError _RPR._reml_series_relation(:ou, [1, 2], [1, 2])
+        # Only occasions with data count: the gaps 1 and 1 become 2, so φ ≥ 0.
+        R = _RPR._reml_series_relation(:ar1, [1, 1, 1, 2, 2], [1, 2, 3, 2, 6]; seen = [1, 3, 4, 5])
+        F = R.build(0.7)
+        keep = [1, 3, 4, 5]
+        @test R.lower > 0 && (F * F')[keep, keep] ≈ _rp_ar1([1, 1, 2, 2], [1, 3, 2, 6])(0.7)
         rng = StableRNG(1)
         locs = rand(rng, 12, 2)
         nodes, tris = spde_mesh_grid(locs; nx = 5, ny = 6)
@@ -385,6 +391,120 @@ _rp_rel(a, b) = norm(a - b) / norm(b)
         for h in (-0.02, 0.02)
             @test GLLVModels._reml_profile_fit(P, r.rho + h, r.theta).f > r.value
         end
+    end
+
+    @testset "a field of zero is not followed to a better maximum" begin
+        # φ ≥ 0 and the field is zero at the first ρ. Followed from there it stays zero.
+        K = _rp_time(:ar1, 2:2:16, 3; p = 1, make = _rp_one, seed = 3, noise = 0.3, ρ = 0.3)
+        r = _RPR._reml_profile(K.P)
+        g(ρ) = _RPR._reml_ai(_RPR._reml_profile_model(K.P, ρ)[1]; spread = 2).value
+        @test r.converged && isfinite(r.rho)
+        @test r.value <= minimum(g, range(K.P.relation.lower, K.P.relation.upper; length = 60)) + 1e-6
+    end
+
+    @testset "a minimum between two points of the grid" begin
+        # An OU process whose log rate is a hollow in ρ, narrow beside the grid and seen there only
+        # by the slope. Its bottom is the best log rate.
+        K = fits["OU"].K
+        best = _RPR._reml_profile(K.P)
+        at = 1.25
+        rate(ρ) = best.rho + 0.5 + 0.1 * (ρ + 2) - 1.2 * exp(-((ρ - at) / 0.11)^2)
+        R = _RPR._REMLRelation("hollow", -2.0, 2.0, 0.0, ρ -> K.P.relation.build(rate(ρ)))
+        P = _RPR._REMLProfile(K.P.y, K.P.X, K.P.terms, K.P.on, R; K.P.shape)
+        r = _RPR._reml_profile(P)
+        @test r.status === :interior && abs(r.rho - at) < 0.25
+        @test r.value ≈ best.value atol = 1e-6
+    end
+
+    @testset "a small residual: seed $seed" for seed in (3, 30)
+        # Single long series: the residual SD goes to zero and its log changes fast with ρ.
+        K = _rp_time(:ar1, 1:30, 1; p = 1, make = _rp_one, seed, noise = 0.01, ρ = 2.0)
+        r = _RPR._reml_profile(K.P)
+        g(ρ) = _RPR._reml_ai(_RPR._reml_profile_model(K.P, ρ)[1]; spread = 2).value
+        @test r.converged
+        @test r.value <= minimum(g, range(1.0, K.P.relation.upper; length = 20)) + 1e-5
+        # The line for log σ is followed for a factor of e at most.
+        pt = _RPR._reml_profile_fit(K.P, 1.0, nothing)
+        d = _RPR._reml_profile_slopes(K.P, pt)
+        far = _RPR._reml_profile_ahead(pt, merge(d, (; dθ = [0.0, -50.0])), 1.5)
+        @test far[end] ≈ pt.a.theta[end] - 1 atol = 1e-8
+    end
+
+    @testset "the sign of φ" begin
+        # Two traits seen at alternate times: φ and −φ, with one loading's sign changed, are one
+        # model. Told apart as soon as both are seen at one time.
+        alternate = [(i - 1) * 2 + (isodd(i) ? 1 : 2) for i in 1:60]
+        make(seed, drop) = _rp_time(:ar1, 1:20, 3; make = _rp_latent1, ρ = atanh(0.8), noise = 0.4, seed, drop)
+        for seed in 1:3
+            K = make(seed, alternate)
+            r = _RPR._reml_profile(K.P; spread = 2)
+            @test r.status === :flat && r.edges == ["sign of AR1"] && !r.converged && r.rho > 0.1
+            θ = copy(r.theta)
+            θ[2] *= -1
+            @test _RPR._reml_value(θ, _RPR._reml_profile_model(K.P, -r.rho)[1]) ≈ r.value atol = 1e-6
+        end
+        K = make(1, alternate[2:end])
+        r = _RPR._reml_profile(K.P; spread = 2)
+        @test !("sign of AR1" in r.edges)
+        # One trait, seen at every second time: φ ≥ 0 though the occasions are one apart.
+        K = _rp_time(:ar1, 1:16, 4; p = 1, make = _rp_one, ρ = 1.0, drop = setdiff(1:64, 1:2:64), seed = 2)
+        @test K.P.relation.lower > 0
+        r = _RPR._reml_profile(K.P)
+        @test r.converged && r.rho > 0
+    end
+
+    @testset "AR1 with times in large units" begin
+        fit(u) = (K = _rp_time(:ar1, u .* (1:8), 10; p = 1, make = _rp_one, seed = 2,
+            Y = (rng, s, t) -> _rp_data(rng, _rp_ar1(s, t .÷ u)(0.8), fill(0.8, 1, 1), 0.5, 0.5));
+            _RPR._reml_profile_check(K.P); (K.P.relation, _RPR._reml_profile(K.P)))
+        _, r1 = fit(1)
+        @test r1.status === :interior && r1.rho > 0
+        for u in (365, 86400, 86401, 10^6)
+            R, r = fit(u)
+            @test R.lower < R.generic < R.upper
+            @test r.status === :interior
+            @test r.value ≈ r1.value atol = 1e-6
+            φ = -2exp(-2r.rho) * u                          # u log φ, for φ near 1
+            @test φ ≈ log(tanh(r1.rho)) rtol = 1e-2
+        end
+    end
+
+    @testset "an end reached by more than one fit" begin
+        K = fits["AR1"].K
+        P, R = K.P, K.P.relation
+        pts = [_RPR._reml_profile_fit(P, ρ, nothing) for ρ in (R.lower, 0.0, R.upper)]
+        best = pts[3]
+        pts = [(merge(p, (; f = best.f + 1)) for p in pts[1:2])...; best; merge(best, (; f = best.f + 1))]
+        r = _RPR._reml_profile_verdict(P, best, nothing, pts, pt -> pt)
+        @test r.status === :edge && "AR1" in r.edges && r.rho == R.upper
+    end
+
+    @testset "complete data, no fixed effects" begin
+        K = fits["AR1"].K
+        P = _RPR._REMLProfile(K.P.y, zeros(length(K.P.y), 0), K.P.terms, K.P.on, K.P.relation; K.P.shape)
+        M, scale = _RPR._reml_profile_model(P, 0.6)
+        @test all(t -> t.C === nothing && t.factor === nothing, M.terms)          # rotated
+        θ = [0.7, -0.4, 0.5, log(0.6)]
+        A = K.at(0.6)
+        D = _RPD.design(A.y, zeros(length(A.y), 0), A.terms; A.resid, A.known)
+        @test _RPR._reml_value(θ, M) ≈ _RPD.value(_rp_natural(P, θ, scale), D) atol = 1e-8
+    end
+
+    @testset "eigenvectors when entries are near the smallest number" begin
+        # LAPACK's default method stops with an error at some of these ρ.
+        rng = StableRNG(18)
+        times = [0.0; cumsum(round.(0.1 .+ 2 .* rand(rng, 11); digits = 1))]
+        group = [1:5; rand(rng, 1:5, 19)]
+        K = _rp_time(:ou, times, 2; p = 1, on = 1:1, seed = 1,
+            make = (l, W) -> [_rp_one(l, W); _RPD.term("group", group[l], W; shape = :common)])
+        θ = [0.6, 0.5, log(0.5)]
+        bad = 0
+        for ρ in range(1.0, K.P.relation.upper; length = 200)
+            M, scale = _RPR._reml_profile_model(K.P, ρ)
+            f = _RPD.value(_rp_natural(K.P, θ, scale), K.at(ρ))
+            abs(_RPR._reml_value(θ, M) - f) < 1e-8 || (bad += 1)
+        end
+        @test bad == 0
     end
 
     @testset "two maxima" begin

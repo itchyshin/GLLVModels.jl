@@ -18,18 +18,22 @@
 # almost all of it, and S grows without limit. S / scale goes with the C(ρ) the builder returns.
 # y, X and the rows are the same at every ρ, so the values can be compared.
 
-#    _REMLRelation(name, lower, upper, generic, build)
+#    _REMLRelation(name, lower, upper, generic, build, restrict = nothing)
 #
 # C(ρ) for lower ≤ ρ ≤ upper. `build(ρ)` gives C as a dense `Matrix`, or a sparse factor F with
 # C = F Fᵀ. Near both ends g is flat: an estimate there is an edge, reported as `name`. The
 # search starts at `generic`, where C is neither near the identity nor near a constant.
+# `restrict(seen)`, if given, is the same relation when only the levels `seen` have data.
 struct _REMLRelation
     name::String
     lower::Float64
     upper::Float64
     generic::Float64
     build::Function
+    restrict::Union{Nothing, Function}
 end
+_REMLRelation(name, lower, upper, generic, build) =
+    _REMLRelation(name, lower, upper, generic, build, nothing)
 
 #    _reml_spde_relation(nodes, tris, locs; α = 2)
 #
@@ -57,19 +61,21 @@ end
 #
 # `:ar1` (correlation φ^gap, integer gaps, ρ = atanh φ) or `:ou` (exp(−rate · gap), ρ = log
 # rate) within each series. Level i is occasion i, in series `series[i]` at `time[i]`; an
-# occasion is given once. When every gap is even φ and −φ are the same model, and φ ≥ 0.
+# occasion is given once. Only the occasions in `seen` count, for the gaps too: the others have
+# no data and their rows of C are zero. When every gap is even φ and −φ are the same model, and
+# φ ≥ 0.
 function _reml_series_relation(structure::Symbol, series::AbstractVector,
-        time::AbstractVector{<:Real})
+        time::AbstractVector{<:Real}; seen = eachindex(time))
     structure in (:ar1, :ou) || throw(ArgumentError("structure must be :ar1 or :ou; got :$structure"))
     length(series) == length(time) || throw(ArgumentError("series and time differ in length"))
     all(isfinite, time) || throw(ArgumentError("time must be finite"))
     structure === :ar1 && !all(isinteger, time) &&
         throw(ArgumentError("AR1 needs integer times"))
     rows = Dict{eltype(series), Vector{Int}}()
-    for (i, s) in enumerate(series)
-        push!(get!(rows, s, Int[]), i)
+    for i in seen
+        push!(get!(rows, series[i], Int[]), i)
     end
-    chains = [sort!(rows[s]; by = i -> time[i]) for s in unique(series)]
+    chains = [sort!(rows[s]; by = i -> time[i]) for s in unique(series[seen])]
     gaps = [Float64.(diff(time[c])) for c in chains]
     all(g -> all(>(0), g), gaps) || throw(ArgumentError("a series has two occasions at one time"))
     any(!isempty, gaps) || throw(ArgumentError(
@@ -94,21 +100,23 @@ function _reml_series_relation(structure::Symbol, series::AbstractVector,
     end
     low = minimum(minimum, filter(!isempty, gaps))
     span = maximum(sum, gaps)
+    restrict(seen) = _reml_series_relation(structure, series, time; seen)
     structure === :ou && return _REMLRelation("OU rate", log(1e-3 / span), log(20 / low),
-        log(log(2) / low), ρ -> factor(-exp(ρ), false))
-    upper = min(atanh(exp(-1e-3 / span)), 7.2)
+        log(log(2) / low), ρ -> factor(-exp(ρ), false), restrict)
     even = all(g -> all(iseven, g), gaps)
-    # log |tanh ρ|, exact near 1
-    return _REMLRelation("AR1", even ? atanh(1e-6^(1 / low)) : -upper, upper,
-        min(atanh(0.5^(1 / low)), upper / 2),
-        ρ -> factor(log1p(-2 / (exp(2 * abs(ρ)) + 1)), ρ < 0))
+    # atanh φ for φ = exp(−x), and log |tanh ρ|, both exact near φ = 1: times can be in seconds.
+    at(x) = -log(tanh(x / 2)) / 2
+    upper = at(1e-3 / span)
+    return _REMLRelation("AR1", even ? at(log(1e6) / low) : -upper, upper, at(log(2) / low),
+        ρ -> factor(log1p(-2 / (exp(2 * abs(ρ)) + 1)), ρ < 0), restrict)
 end
 
 #    _REMLProfile(y, X, terms, on, relation; resid, known, shape = nothing)
 #
 # `_REMLModel` with C(ρ) in the terms numbered `on`; these are given without C or factor, and
 # their levels are the levels of `relation`. `shape = (p, n)` says that the rows are the cells of
-# a complete p×n matrix, in order; `_reml_rotate` is then tried.
+# a complete p×n matrix, in order; `_reml_rotate` is then tried. The relation is restricted to the
+# levels that have data.
 struct _REMLProfile
     y::Vector{Float64}
     X::Matrix{Float64}
@@ -129,6 +137,8 @@ function _REMLProfile(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Real},
         "on must number the terms that use the relation"))
     all(k -> terms[k].C === nothing && terms[k].factor === nothing, on) || throw(ArgumentError(
         "a term that uses the relation takes no C or factor of its own"))
+    relation.restrict === nothing ||
+        (relation = relation.restrict(sort!(unique(reduce(vcat, terms[k].level for k in on)))))
     return _REMLProfile(y, X, terms, on, relation, resid, known, shape)
 end
 
@@ -228,7 +238,9 @@ end
 #   :edge        a maximum with the variances in `edges` at zero, or with ρ at an end of its
 #                range (`edges` then has the name of the relation). `rho` is `NaN` where every
 #                term that uses it is zero;
-#   :flat        the data do not determine ρ, though no end and no zero variance is as good;
+#   :flat        the data do not determine ρ, though no end and no zero variance is as good. With
+#                "sign of AR1" in `edges` they determine |φ| only: φ and −φ fit equally well, and
+#                the answer has φ ≥ 0;
 #   :no_maximum  as in `_reml_ai`;
 #   :failed      the search did not finish.
 # `converged` is true for the first two. Of several maxima over ρ the best one found is kept; a
@@ -247,6 +259,14 @@ function _reml_profile(P::_REMLProfile; spread::Integer = 0, algorithm::Symbol =
         push!(pts, pt)
         return pt
     end
+    # Another quick fit at the same ρ, kept if it is lower.
+    function lower(pt, θ0)
+        a = _reml_ai(pt.M, θ0; quick = true, algorithm, max_steps = min(max_steps, 20),
+            iterations = min(iterations, 100))
+        new = merge(pt, (; a, f = a.value, quick = true))
+        push!(pts, new)
+        return new.f < pt.f - tol(pt) ? new : pt
+    end
     function full(pt; θ0 = pt.a.theta, spread = 0)
         pt.quick || θ0 !== pt.a.theta || return pt
         a = _reml_ai(pt.M, θ0; spread, algorithm, max_steps, iterations)
@@ -256,7 +276,8 @@ function _reml_profile(P::_REMLProfile; spread::Integer = 0, algorithm::Symbol =
     end
     tol(pt) = pt.a.inner === nothing ? 0.0 : pt.a.inner.v.pt.tol
 
-    # The grid, outwards from the generic ρ.
+    # The grid, outwards from the generic ρ. Each fit starts from the one before it and also from
+    # scratch: the inner maximum followed so far, or a field of zero, need not be the best here.
     M, scale = _reml_profile_model(P, R.generic)
     a = _reml_ai(M; spread, algorithm, max_steps, iterations)
     first_ = (; ρ = R.generic, M, scale, a, f = a.value, quick = false)
@@ -265,7 +286,8 @@ function _reml_profile(P::_REMLProfile; spread::Integer = 0, algorithm::Symbol =
         k = max(1, ceil(Int, abs(stop - R.generic)))
         pt = first_
         for j in 1:k
-            pt = quick(j == k ? stop : R.generic + j * (stop - R.generic) / k, pt.a.theta)
+            pt = lower(quick(j == k ? stop : R.generic + j * (stop - R.generic) / k, pt.a.theta),
+                nothing)
         end
     end
 
@@ -274,6 +296,10 @@ function _reml_profile(P::_REMLProfile; spread::Integer = 0, algorithm::Symbol =
     function refine(pt, a, b)
         for _ in 1:30
             pt = full(pt)
+            if !pt.a.converged
+                new = full(pt; θ0 = nothing)
+                new.a.converged && new.f <= pt.f + tol(new) && (pt = new)
+            end
             _reml_profile_none(P, pt) && return pt, nothing
             d = _reml_profile_slopes(P, pt)
             d === nothing && return pt, nothing
@@ -287,6 +313,8 @@ function _reml_profile(P::_REMLProfile; spread::Integer = 0, algorithm::Symbol =
             for _ in 1:(gain > 1e-7 ? 12 : 1)
                 new = quick(t, _reml_profile_ahead(pt, d, t))
                 new.f <= pt.f + tol(pt) && break
+                new = lower(new, pt.a.theta)            # the start was poor, or g is higher here
+                new.f <= pt.f + tol(pt) && break
                 d.g1 > 0 ? (a = t) : (b = t)
                 t = (t + pt.ρ) / 2
                 new = nothing
@@ -298,36 +326,76 @@ function _reml_profile(P::_REMLProfile; spread::Integer = 0, algorithm::Symbol =
         end
         return pt, nothing
     end
+    # Every ρ once, with its lowest fit.
+    function lowest()
+        out = sort(pts; by = p -> (p.ρ, p.f))
+        return out[[i == 1 || out[i].ρ != out[i - 1].ρ for i in eachindex(out)]]
+    end
     # From the nearest points of the grid on both sides.
     around(pt) = refine(pt, maximum(p.ρ for p in grid if p.ρ < pt.ρ; init = R.lower),
         minimum(p.ρ for p in grid if p.ρ > pt.ρ; init = R.upper))
 
     # Halve the steps where g is near its lowest: a shallow minimum can hide between two points.
-    grid = sort(pts; by = p -> p.ρ)
+    grid = lowest()
     top = minimum(p -> p.f, grid) + 1
     for (p, q) in zip(grid, grid[2:end])
-        min(p.f, q.f) <= top && quick((p.ρ + q.ρ) / 2, (p.f < q.f ? p : q).a.theta)
+        min(p.f, q.f) <= top && lower(quick((p.ρ + q.ρ) / 2, (p.f < q.f ? p : q).a.theta), nothing)
     end
-    sort!(append!(empty!(grid), pts); by = p -> p.ρ)
-    low = [p for (i, p) in enumerate(grid) if p.f <= grid[max(i - 1, 1)].f &&
-           p.f <= grid[min(i + 1, end)].f]
+    grid = lowest()
+    is_low(i) = grid[i].f <= grid[max(i - 1, 1)].f && grid[i].f <= grid[min(i + 1, end)].f
+    low = [grid[i] for i in eachindex(grid) if is_low(i)]
+    # A minimum between two points, neither of them lower than its neighbours, shows in the sign of g'.
+    falls = [p.f <= top ? _reml_profile_falls(P, p) : 0 for p in grid]
+    for i in 1:(length(grid) - 1)
+        falls[i] > 0 && falls[i + 1] < 0 && !is_low(i) && !is_low(i + 1) &&
+            push!(low, grid[i].f < grid[i + 1].f ? grid[i] : grid[i + 1])
+    end
     sort!(low; by = p -> p.f)
-    found = [around(p) for p in low[1:min(end, 3)] if p.f <= low[1].f + 3]
+    found = [around(p) for p in low[1:min(end, 4)] if p.f <= low[1].f + 3]
     best, slopes = argmin(x -> x[1].f, found)
     # From scratch at the answer: the inner fits can have followed a maximum that is not the best.
     again = full(best; θ0 = nothing, spread)
     again.f < best.f - 1e-7 && ((best, slopes) = around(again))
-    return _reml_profile_verdict(P, best, slopes, pts, full)
+    # Can φ and −φ be told apart? Only where C(0) is worse than both is there a sign to ask for.
+    same = false
+    for _ in 1:2
+        R.name == "AR1" && R.lower < 0 && !_reml_profile_none(P, best) || break
+        side = argmin(p -> (abs(p.ρ + best.ρ), p.f), pts)
+        other = lower(quick(-best.ρ, side.a.theta), nothing)
+        other.f <= best.f + 1e-3 && (other = full(other))
+        if other.f < best.f - 1e-6
+            best, slopes = around(other)
+            continue
+        end
+        same = other.a.converged && other.f <= best.f + 1e-6 &&
+            lower(quick(0.0, best.a.theta), nothing).f > best.f + 1e-6
+        same && best.ρ < 0 && (best = other)
+        break
+    end
+    return _reml_profile_verdict(P, best, slopes, pts, full; same)
 end
 
-# θ̂ at a nearby ρ, to first order, in the units of the data.
+# θ̂ at a nearby ρ, to first order, in the units of the data. A residual SD changes by a factor of
+# e at most: the line for its log is no guide far from `pt`.
 function _reml_profile_ahead(pt, slopes, ρ::Real)
     (; v, Bs, s) = pt.a.inner
-    return _reml_change(v.pt.θ .+ (ρ - pt.ρ) .* slopes.dθ, pt.M, [Matrix(B') for B in Bs], 1 / s)
+    step = (ρ - pt.ρ) .* slopes.dθ
+    o = length(step) - pt.M.nresid
+    step[(o + 1):end] .= clamp.(step[(o + 1):end], -1, 1)
+    return _reml_change(v.pt.θ .+ step, pt.M, [Matrix(B') for B in Bs], 1 / s)
+end
+
+# 1 if g falls with ρ at a fitted point, -1 if it rises, 0 if that cannot be told. At θ̂ the slope
+# of g is that of f with θ held.
+function _reml_profile_falls(P::_REMLProfile, pt)
+    _reml_profile_none(P, pt) && return 0
+    h = pt.ρ + 3e-3 <= P.relation.upper ? 3e-3 : -3e-3
+    f = _reml_value(pt.a.theta, _reml_profile_model(P, pt.ρ + h)[1])
+    return isfinite(f) && isfinite(pt.f) ? Int(sign((pt.f - f) * h)) : 0
 end
 
 # The status of the answer `best`, given every inner fit made.
-function _reml_profile_verdict(P::_REMLProfile, best, slopes, pts, full)
+function _reml_profile_verdict(P::_REMLProfile, best, slopes, pts, full; same::Bool = false)
     R = P.relation
     near = best.f + 1e-6
     none(pt) = _reml_profile_none(P, pt)
@@ -343,9 +411,14 @@ function _reml_profile_verdict(P::_REMLProfile, best, slopes, pts, full)
     end
     # Is every fit from `best` to an end as good as `best`?
     ends = [argmin(p -> (abs(p.ρ - e), p.f), pts) for e in (R.lower, R.upper)]
-    level = [all(p -> p.f <= near, (p for p in pts if
-             min(e.ρ, best.ρ) <= p.ρ <= max(e.ρ, best.ρ))) for e in ends]
+    lowest = Dict{Float64, Float64}()
+    for p in pts
+        lowest[p.ρ] = min(p.f, get(lowest, p.ρ, Inf))
+    end
+    level = [all(f <= near for (ρ, f) in lowest if
+             min(e.ρ, best.ρ) <= ρ <= max(e.ρ, best.ρ)) for e in ends]
     all(level) && return done(best, :flat, best.a.edges)
+    same && return done(best, :flat, ["sign of $(R.name)"])
     if any(level)
         pt = full(ends[findfirst(level)])
         return done(pt, :edge, vcat(pt.a.edges, R.name))
