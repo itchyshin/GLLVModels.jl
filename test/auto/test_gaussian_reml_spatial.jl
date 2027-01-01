@@ -370,4 +370,60 @@ const _RS_TERM_INDEP = :(spatial_indep(0 + trait | coords))
         @test spatial_indep(Y, nodes, tris, locs) isa SPDEIndepFit
         @test fit_spde_latent_gllvm(Y, nodes, tris, locs; family = Normal()) isa SPDELatentFit
     end
+
+    @testset "an open end of the range is warned about" begin
+        # 24 sites, two traits, a field of short range; 10% of the cells missing.
+        g = range(-0.1, 1.1, length = 6)
+        nodes = hcat([x for y in g for x in g], [y for y in g for x in g])
+        tris = permutedims(reduce(hcat, [v for j in 1:5 for i in 1:5 for v in (
+            [i + 6(j - 1), i + 1 + 6(j - 1), i + 6j], [i + 1 + 6(j - 1), i + 1 + 6j, i + 6j])]))
+        rng = StableRNG(1026)
+        locs = rand(rng, 24, 2)
+        C = _rs_matern(nodes, tris, locs)(30.0)
+        C ./= sum(diag(C)) / 24
+        U = (cholesky(Symmetric(C + 1e-9I)).L * randn(rng, 24, 2))'
+        Y = U + 0.2 * randn(rng, 2, 24)
+        Y = ifelse.(rand(rng, 2, 24) .< 0.1, missing, Y)
+        f = @test_logs (:warn, r"no limit to the range towards short ranges") match_mode = :any spatial_scalar(
+            Y, nodes, tris, locs; reml = true)
+        @test f.status === :interior && f.converged
+        # Both ends well below the maximum: no warning.
+        D = _rs_data(3)
+        @test_logs min_level = Base.CoreLogging.Warn spatial_indep(D.Y, D.nodes, D.tris, D.locs; reml = true)
+    end
+
+    @testset "means far from zero, exact means, arguments" begin
+        (; Y, locs, nodes, tris) = _rs_data(3)
+        a = spatial_indep(Y, nodes, tris, locs; reml = true)
+        b = spatial_indep(Y .+ 1e8, nodes, tris, locs; reml = true)
+        @test b.status === a.status === :interior
+        @test b.relation.se ≈ a.relation.se rtol = 1e-5
+        @test b.relation.value ≈ a.relation.value rtol = 1e-6
+        @test b.β ≈ a.β .+ 1e8 rtol = 1e-12
+        @test b.reml_loglik ≈ a.reml_loglik atol = 1e-5
+        exact = repeat([1.0, 2.0, 3.0], 1, size(Y, 2))
+        for f in (() -> spatial_indep(exact, nodes, tris, locs; reml = true),
+                () -> fit_spde_gaussian(fill(2.0, size(Y, 2)), nodes, tris, locs; reml = true))
+            @test_throws "the means fit Y exactly" f()
+        end
+        @test_throws "got \"lbfgs\"" spatial_indep(Y, nodes, tris, locs; reml = true,
+            algorithm = "lbfgs")
+        ones_ = ones(Int, size(Y))
+        for f in (() -> spatial_indep(Y, nodes, tris, locs; reml = true, mask = ones_),
+                () -> fit_spde_gaussian(Y[1, :], nodes, tris, locs; reml = true, mask = ones_[1, :]),
+                () -> spatial_latent(Y, nodes, tris, locs; d = 1, family = Normal(), reml = true,
+                    mask = ones_))
+            @test_throws "mask must hold true and false" f()
+        end
+        for f in (() -> fit_spde_gaussian(Y[1, :], nodes, tris, locs; reml = 1),
+                () -> spatial_indep(Y, nodes, tris, locs; reml = 1),
+                () -> spatial_scalar(Y, nodes, tris, locs; reml = 1),
+                () -> fit_spde_latent_gllvm(Y, nodes, tris, locs; family = Normal(), reml = 1))
+            @test_throws "reml must be true or false" f()
+        end
+        @test_throws "extract_ordination is not available" extract_ordination(a, Y)
+        @test_throws "aicc is not available" GLLVModels.StatsAPI.aicc(a)
+        @test_throws "takes only level, not method" confint(a; method = :profile)
+        @test size(confint(a; level = 0.9)) == (3, 2)
+    end
 end

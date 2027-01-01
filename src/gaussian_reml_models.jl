@@ -91,7 +91,8 @@ end
 
 # With `reml = false`, `algorithm` has no meaning; with `reml = true`, the controls of the
 # maximum likelihood search have none. `ml` holds `name = (given, default)`.
-function _reml_controls(caller::AbstractString, reml::Bool, algorithm, ml::NamedTuple = (;))
+function _reml_controls(caller::AbstractString, reml, algorithm, ml::NamedTuple = (;))
+    reml isa Bool || throw(ArgumentError("$caller: reml must be true or false; got $(repr(reml))."))
     if !reml
         algorithm === nothing || throw(ArgumentError(
             "$caller: algorithm chooses the REML search; it needs reml = true."))
@@ -103,7 +104,7 @@ function _reml_controls(caller::AbstractString, reml::Bool, algorithm, ml::Named
     end
     algorithm === nothing && return :ai_reml
     algorithm in (:ai_reml, :lbfgs) || throw(ArgumentError(
-        "$caller: algorithm must be :ai_reml or :lbfgs; got :$algorithm"))
+        "$caller: algorithm must be :ai_reml or :lbfgs; got $(repr(algorithm))"))
     return algorithm
 end
 
@@ -426,7 +427,9 @@ StatsAPI.loglikelihood(f::_GaussianREMLVarianceFit) = f.reml_loglik
 StatsAPI.dof(f::_GaussianREMLVarianceFit) = f.npar
 StatsAPI.nobs(f::_GaussianREMLVarianceFit) = f.nobs
 
-function StatsAPI.confint(f::_GaussianREMLVarianceFit; level::Real = 0.95)
+function StatsAPI.confint(f::_GaussianREMLVarianceFit; level::Real = 0.95, kwargs...)
+    isempty(kwargs) || throw(ArgumentError("confint of a REML fit gives Wald intervals for the " *
+        "means and takes only level, not $(join(keys(kwargs), ", "))."))
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     z = quantile(Normal(), 0.5 + level / 2)
     se = StatsAPI.stderror(f)

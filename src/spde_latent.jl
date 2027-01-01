@@ -358,9 +358,9 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
         N = nothing, κ_init::Union{Nothing,Real} = nothing,
         τ_init::Union{Nothing,Real} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 300,
-        newton_maxiter::Integer = 50, newton_tol::Real = 1e-9, reml::Bool = false,
+        newton_maxiter::Integer = 50, newton_tol::Real = 1e-9, reml = false,
         algorithm = nothing)
-    !reml || family isa Normal || throw(ArgumentError(
+    reml !== true || family isa Normal || throw(ArgumentError(
         "fit_spde_latent_gllvm: reml = true needs family = Normal(); got " *
         "$(nameof(typeof(family)))."))
     search = _reml_controls("fit_spde_latent_gllvm", reml, algorithm,

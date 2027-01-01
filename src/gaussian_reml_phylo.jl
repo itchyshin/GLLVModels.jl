@@ -183,6 +183,7 @@ for _f in (:bootstrap_Sigma, :bootstrap_ci, :profile_ci, :profile_ci_phylo_signa
     @eval $_f(f::_GaussianREMLVarianceFit, args...; kwargs...) =
         _refuse_reml_reader($(string(_f)), f)
 end
+StatsAPI.aicc(f::_GaussianREMLVarianceFit) = _refuse_reml_reader("aicc", f)
 StatsAPI.coeftable(f::_GaussianREMLVarianceFit, args...; kwargs...) =
     _refuse_reml_reader("coeftable", f)
 # The forms that take data or a count; the one-argument methods do work on a REML fit.

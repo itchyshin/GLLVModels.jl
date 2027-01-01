@@ -163,7 +163,7 @@ used and must be left out. The temporal helpers above need a maximum likelihood 
 """
 function fit_temporal_gllvm(long_data; formula, temporal, trait::Symbol=:trait,
         structure=Expr[], unit=nothing, unit_obs=nothing, start=nothing,
-        g_tol::Real=1e-6, iterations::Integer=500, reml::Bool=false, algorithm=nothing)
+        g_tol::Real=1e-6, iterations::Integer=500, reml=false, algorithm=nothing)
     temporal isa TemporalTerm ||
         throw(ArgumentError("temporal must be a TemporalTerm from temporal_indep, temporal_dep or temporal_latent"))
     isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("g_tol must be finite and positive"))

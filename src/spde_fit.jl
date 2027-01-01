@@ -266,7 +266,7 @@ function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix;
         α::Integer = 2, κ_init::Union{Nothing,Real} = nothing,
         τ_init::Union{Nothing,Real} = nothing,
-        g_tol::Real = 1e-5, iterations::Integer = 500, reml::Bool = false, algorithm = nothing,
+        g_tol::Real = 1e-5, iterations::Integer = 500, reml = false, algorithm = nothing,
         mask = nothing)
 
     search = _reml_controls("fit_spde_gaussian", reml, algorithm,

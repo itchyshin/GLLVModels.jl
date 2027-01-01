@@ -33,13 +33,20 @@ function _reml_relation_fit(caller::AbstractString, model::Symbol, y::Vector{Flo
         first_:length(engine)
     end
     N = length(y)
+    # The search works on the residuals from a least-squares fit of the means, whose coefficients
+    # are added back below: REML does not change, and large means cost no precision.
+    b0 = D \ y
+    e = y .- D * b0
+    fixed_sd !== nothing || norm(e) > 1e-12 * norm(y) || throw(ArgumentError(
+        "$caller: the means fit Y exactly, so there is no residual variance to estimate."))
+    y = e
     P = fixed_sd === nothing ? _REMLProfile(y, D, engine, on, relation; shape) :
         _REMLProfile(y, D, engine, on, relation; resid = zeros(Int, N), known = fill(fixed_sd^2, N),
             shape)
     _reml_profile_check(P)
     r = _reml_profile(P; spread, algorithm, iterations, max_steps = min(iterations, 100))
     st = _reml_state(r.theta, r.M)
-    β = st === nothing ? fill(NaN, size(D, 2)) : A * st.β
+    β = st === nothing ? fill(NaN, size(D, 2)) : A * (st.β .+ b0)
     se = r.converged ? _reml_profile_se(r, P) : nothing
     V = se === nothing ? fill(NaN, length(β), length(β)) : A * se.cov_β * A'
     status = r.status === :edge ? :boundary : r.status
@@ -85,6 +92,7 @@ function _reml_relation_fit(caller::AbstractString, model::Symbol, y::Vector{Flo
     else
         _reml_report(caller, status, boundary)
     end
+    status === :interior && _reml_warn_open(caller, relation, r)
     # ρ and its standard error on the search scale
     rho_se = se === nothing ? NaN : se.ρ
     rho = relation.name in r.edges ? (r.rho, NaN) : (r.rho, rho_se)
@@ -94,6 +102,24 @@ function _reml_relation_fit(caller::AbstractString, model::Symbol, y::Vector{Flo
         fixed_sd !== nothing, offset - r.value, status, status === :interior, boundary,
         r.algorithm, r.fallback_used, r.iterations, length(β) + _reml_npar(r.M) + 1, N,
         Float64[], Symbol[], extra(rho..., Σ[1], se_Σ[1]))
+end
+
+# An interior maximum can still have no limit on one side: warn where the restricted likelihood at
+# an end of the search is within 0.5 of the best, the drop that gives one standard error. The lower
+# end of an AR1 search that starts above zero is φ = 0, which is not a limit of that kind.
+function _reml_warn_open(caller::AbstractString, relation::_REMLRelation, r)
+    sides = relation.name == "range" ? ("long ranges (κ near 0)", "short ranges (large κ)") :
+        relation.name == "AR1" ? ("correlations near -1", "correlations near 1") :
+        ("rates near 0", "large rates")
+    ends = [(relation.lower, sides[1]), (relation.upper, sides[2])]
+    relation.name == "AR1" && relation.lower > 0 && popfirst!(ends)
+    open_ = [side for (ρ, side) in ends if
+        minimum((f for (x, f) in r.points if x == ρ); init = Inf) - r.value < 0.5]
+    isempty(open_) && return nothing
+    @warn "$caller: the data set no limit to the $(relation.name) towards " *
+        "$(join(open_, " or towards ")): the restricted likelihood there is within 0.5 of its " *
+        "maximum. Do not trust the standard error of the $(relation.name)."
+    return nothing
 end
 
 _refuse_identity_link_reml(caller::AbstractString, link) = link isa IdentityLink ||
@@ -114,6 +140,8 @@ function _fit_spatial_reml(caller::AbstractString, Y::AbstractMatrix, nodes::Abs
         "$caller: fitting needs at least one trait and two sites"))
     size(locs, 1) == M && size(locs, 2) == 2 || throw(DimensionMismatch(
         "$caller: locs must be $M × 2, one row per site; got $(size(locs))"))
+    mask === nothing || eltype(mask) <: Bool || throw(ArgumentError(
+        "$caller: mask must hold true and false; its entries are $(eltype(mask))."))
     Yf, seen = _reml_response(caller, Y, mask)
     cells = findall(vec(seen))
     trait = [(c - 1) % p + 1 for c in cells]
@@ -157,15 +185,15 @@ function _fit_temporal_reml(long_data; formula, temporal::TemporalTerm, trait::S
         throw(ArgumentError("formula must be a StatsModels formula with one response column, such as @formula(value ~ 0 + trait)"))
     response = formula.lhs.sym
     # A missing response keeps its row for the checks of the panel, with a zero in its place.
-    seen = trues(0)
-    if haskey(cols, response)
-        seen = BitVector(.!ismissing.(cols[response]))
-        cols = merge(cols, NamedTuple{(response,)}((map(v -> ismissing(v) ? 0.0 : v,
-            cols[response]),)))
-    end
+    haskey(cols, response) || throw(ArgumentError("$caller: the data have no column $response."))
+    all(v -> ismissing(v) || v isa Real && isfinite(v), cols[response]) || throw(ArgumentError(
+        "$caller: the response $response has a NaN, Inf, nothing or a value that is not a " *
+        "number; use missing for a value that was not measured."))
+    seen = BitVector(.!ismissing.(cols[response]))
+    cols = merge(cols, NamedTuple{(response,)}((map(v -> ismissing(v) ? 0.0 : v,
+        cols[response]),)))
     spec = _parse_temporal_term(temporal, cols; trait, response, structure)
     y = Float64.(cols[response])
-    all(isfinite, y) || throw(ArgumentError("$caller: the response must be finite or missing."))
     p, n = length(spec.traits), length(y)
     count(seen) >= 2 && all(t -> any(seen[spec.trait_id .== t]), 1:p) || throw(ArgumentError(
         "$caller: every trait needs an observed response."))
@@ -185,16 +213,31 @@ function _fit_temporal_reml(long_data; formula, temporal::TemporalTerm, trait::S
     # An orthogonal design of the same column space: covariates can be far from zero.
     D = X[rows, :]
     q = size(D, 2)
+    for j in 1:q
+        all(isfinite, view(D, :, j)) || throw(ArgumentError(
+            "$caller: the covariate column $(names[j]) has a NaN or Inf."))
+    end
     A, offset = Matrix(1.0I, q, q), 0.0
     if q > 0
         scale = [norm(x) for x in eachcol(D)]
         all(>(0), scale) && rank(D ./ scale') == q || throw(ArgumentError(
-            "$caller: the columns of the mean design are linearly dependent."))
+            "$caller: the columns of the mean design are linearly dependent" * (N == n ? "." :
+            " in the $N rows with an observed response; $(n - N) rows have a missing response.")))
         F = qr(D)
         R = Matrix(F.R) ./ sqrt(N)
         D = Matrix(F.Q) .* sqrt(N)
         A = Matrix(inv(UpperTriangular(R)))
         offset = -sum(log ∘ abs, diag(R))
+    end
+
+    if c.sigma_fixed !== nothing
+        spread_y = norm(y[rows] .- D * (D \ y[rows])) / sqrt(N)
+        c.sigma_fixed <= 0.2 * spread_y || throw(ArgumentError(
+            "$caller: the per-row rule fixes sigma_eps at $(round(c.sigma_fixed; sigdigits = 3)) " *
+            "(1e-3 of sd(y), at least 1e-6), which is more than 0.2 times the SD of the " *
+            "residuals from the fitted means ($(round(spread_y; sigdigits = 3))). This happens " *
+            "when the trait means differ a lot: subtract a constant from each trait and fit " *
+            "again. If the response has very small numbers, multiply it by a constant."))
     end
 
     W = zeros(p, N)
@@ -237,6 +280,8 @@ confint_spde_latent(f::_GaussianREMLVarianceFit, args...; kwargs...) =
 predict_spatial(f::_GaussianREMLVarianceFit, args...; kwargs...) =
     _refuse_reml_reader("predict_spatial", f)
 getLV(f::_GaussianREMLVarianceFit, args...; kwargs...) = _refuse_reml_reader("getLV", f)
+extract_ordination(f::_GaussianREMLVarianceFit, ::AbstractMatrix; kwargs...) =
+    _refuse_reml_reader("extract_ordination", f)
 coef_table(f::_GaussianREMLVarianceFit, ::AbstractMatrix, ::AbstractMatrix; kwargs...) =
     _refuse_reml_reader("coef_table", f)
 for _f in (:extract_temporal, :forecast_temporal, :profile_temporal, :bootstrap_temporal,

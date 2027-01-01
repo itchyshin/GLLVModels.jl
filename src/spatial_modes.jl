@@ -116,12 +116,12 @@ function spatial_indep(Y::AbstractMatrix, nodes::AbstractMatrix,
         common::Bool = false, rho::Real = 1, family = Normal(),
         α::Integer = 2, κ_init::Union{Nothing,Real} = nothing,
         τ_init::Union{Nothing,Real} = nothing,
-        g_tol::Real = 1e-5, iterations::Integer = 500, reml::Bool = false, algorithm = nothing,
+        g_tol::Real = 1e-5, iterations::Integer = 500, reml = false, algorithm = nothing,
         mask = nothing, kwargs...)
     _spatial_mode_reject_unknown(:spatial_indep, kwargs)
     rho == 1 || throw(ArgumentError(
         "spatial_indep rho = $(rho) is outside this slice; only rho = 1 is accepted."))
-    family isa Normal || !reml || throw(ArgumentError(
+    family isa Normal || reml !== true || throw(ArgumentError(
         "spatial_indep: reml = true needs family = Normal(); got $(nameof(typeof(family)))."))
     family isa Normal || throw(ArgumentError(
         "spatial_indep is the Gaussian SPDE marginal (sum of spde_gaussian_marginal_loglik). " *
@@ -166,6 +166,10 @@ calls fit that same model.
 
 `common` is not an argument here. `family` must be `Normal()`, as for
 `spatial_indep`. `rho` other than 1 is refused.
+
+`reml = true` (experimental) maximises the restricted likelihood instead and returns a
+[`GaussianREMLTermsFit`](@ref), as for [`spatial_indep`](@ref); the next paragraph is then about
+maximum likelihood fits only.
 
 Check `fit.converged` before reading `κ` or `τ`. It is `false` when both stayed at
 their start and the fitted field did not change the log-likelihood. Rescale `Y` to a

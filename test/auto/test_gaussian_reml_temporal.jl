@@ -3,6 +3,7 @@
 # Standalone, in an environment with the test dependencies:
 #   julia --project=<env> test/auto/test_gaussian_reml_temporal.jl
 using Test, GLLVModels, LinearAlgebra, Statistics
+using Random: randperm
 using StableRNGs
 
 const _RT = GLLVModels
@@ -451,15 +452,88 @@ _rt_fit(data, mode; process = :ar1, unique_ = false, replicate = nothing, kw...)
         @test occursin("every trait needs", message(() -> _rt_fit((; data..., value = gone), :indep)))
         bad = copy(data.value)
         bad[1] = Inf
-        @test occursin("finite or missing", message(() -> _rt_fit((; data..., value = bad), :indep)))
+        @test occursin("use missing", message(() -> _rt_fit((; data..., value = bad), :indep)))
         bad[1] = NaN
-        @test occursin("complete Gaussian response",
-            message(() -> _rt_fit((; data..., value = bad), :indep)))
+        @test occursin("use missing", message(() -> _rt_fit((; data..., value = bad), :indep)))
         # Maximum likelihood still refuses missing responses and returns its own type.
         @test fit_temporal_gllvm(data; ml...) isa TemporalGaussianFit
         gone = Vector{Union{Missing, Float64}}(data.value)
         gone[1] = missing
         @test occursin("complete Gaussian response",
             message(() -> fit_temporal_gllvm((; data..., value = gone); ml...)))
+    end
+
+    @testset "an open end of the OU rate is warned about" begin
+        # Three series, five uneven times, loadings; 10% of the responses missing.
+        rng = StableRNG(2002)
+        L = cholesky(Symmetric([1.0 0.5 0.2; 0.5 1.2 0.1; 0.2 0.1 0.8])).L
+        rows = []
+        for s in 1:3
+            T = sort(8 .* rand(rng, 5))
+            r = exp.(-0.1 .* diff(T))
+            u = zeros(3, 5)
+            u[:, 1] = L * randn(rng, 3)
+            for k in 2:5
+                u[:, k] = r[k - 1] .* u[:, k - 1] .+ sqrt(1 - r[k - 1]^2) .* (L * randn(rng, 3))
+            end
+            for k in 1:5
+                x = randn(rng)
+                for t in 1:3
+                    push!(rows, ("s$s", T[k], "t$t", t + 0.3x + u[t, k] + 0.3 * randn(rng)))
+                end
+            end
+        end
+        rows = rows[randperm(rng, length(rows))]
+        value = [rand(rng) < 0.1 ? missing : x[4] for x in rows]
+        data = (series = [x[1] for x in rows], occ = [x[2] for x in rows],
+            trait = [x[3] for x in rows], value = value)
+        f = @test_logs (:warn, r"no limit to the OU rate towards rates near 0") match_mode = :any _rt_fit(
+            data, :latent; process = :ou)
+        @test f.status === :interior && f.converged
+        @test_logs min_level = Base.CoreLogging.Warn _rt_fit(_rt_data(3), :indep)
+    end
+
+    @testset "refusals of responses, covariates and the per-row rule" begin
+        data = _rt_data(3)
+        n = length(data.value)
+        with(v) = merge(data, (; value = v))
+        for bad in (NaN, Inf, nothing)
+            v = Vector{Any}(data.value)
+            v[1] = bad
+            @test_throws "use missing" _rt_fit(with(v), :indep)
+        end
+        @test_throws "the data have no column valu" fit_temporal_gllvm(data;
+            formula = @formula(valu ~ 0 + trait), temporal = temporal_indep(_RT_BAR, :occ),
+            reml = true)
+        x = randn(StableRNG(1), n)
+        fx = @formula(value ~ 0 + trait + x)
+        term = temporal_indep(_RT_BAR, :occ)
+        for bad in (NaN, Inf)
+            z = copy(x)
+            z[1] = bad
+            @test_throws "the covariate column x has a NaN or Inf" fit_temporal_gllvm(
+                merge(data, (; x = z)); formula = fx, temporal = term, reml = true)
+        end
+        # Constant where the response is observed, so dependent there only.
+        v = Vector{Union{Missing, Float64}}(data.value)
+        v[x .> 0] .= missing
+        @test_throws "rows have a missing response" fit_temporal_gllvm(
+            merge(data, (; value = v, x = max.(x, 0.0))); formula = fx, temporal = term, reml = true)
+        @test_throws "the means fit Y exactly" _rt_fit(
+            with([parse(Float64, t[2:end]) for t in data.trait]), :indep)
+        @test_throws "reml must be true or false" fit_temporal_gllvm(data; formula = _RT_F,
+            temporal = term, reml = 1)
+        @test_throws "got \"lbfgs\"" _rt_fit(data, :indep; algorithm = "lbfgs")
+
+        # The per-row rule: sigma_eps = 1e-3 sd(y), and one trait mean 10,000 above the others.
+        d = _rt_data(3; reps = 2, obs = 0.5)
+        far = merge(d, (; value = d.value .+ 1e4 .* (d.trait .== "t1")))
+        str = [:(indep(0 + trait | obs))]
+        fit(d) = _rt_fit(d, :indep; replicate = :rep, structure = str, unit_obs = :obs)
+        @test_throws "subtract a constant from each trait" fit(far)
+        g = fit(merge(far, (; value = far.value .- 1e4 .* (far.trait .== "t1"))))
+        @test g.sigma_fixed && g.status !== :failed
+        f = fit(d)
+        @test f.sigma_fixed && f.status !== :failed
     end
 end

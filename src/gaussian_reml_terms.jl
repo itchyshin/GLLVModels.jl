@@ -58,7 +58,8 @@ fit that group the columns as the species do (`:residual` for the one-trait tree
 table of fixed effects of a `:column_coef` fit.
 
 Means: `β`, `coefnames` and `vcov_β` (generalised least squares at the estimated variances; it
-does not allow for their uncertainty). [`coef`](@ref), [`vcov`](@ref), [`stderror`](@ref) and
+does not allow for their uncertainty, except that for `:spatial` and `:temporal` it does allow
+for that of the range, `phi` or rate, not of the other variances). [`coef`](@ref), [`vcov`](@ref), [`stderror`](@ref) and
 [`confint`](@ref) read these.
 
 `reml_loglik` is the maximised restricted log-likelihood, constants included. It can be compared
