@@ -2,7 +2,7 @@
   "level": "cluster2",
   "pin": "P1",
   "reference_commit": "9539352f66f2db2cc26b1c393e67212a359b60c9",
-  "glvmodels_commit": "db5b9ed2e2467e296b153e24671874a017496907",
+  "glvmodels_commit": "27600cf82b4fc26402264186aea0b764f3a8ee63",
   "evidence_kind": "name_parity_by_call_plus_paired_gaussian_fit",
   "verdict": "PASS",
   "row_status": "receipt only: no case-map or scoreboard row is created and nothing is classified; the row naming (GRP- versus RD- prefix, Packet 2 row A3) is an open maintainer decision",
@@ -30,7 +30,7 @@
       ],
       "negative_control": {
         "keyword": "cluster2_zz_not_a_keyword",
-        "message": "MethodError: no method matching fit_grouped_gaussian(::Matrix{Float64}; terms::Vector{GroupingTerm}, unit::Nothing, unit_obs::Nothing, cluster::Nothing, cluster2::Vector{Symbol}, cluster2_zz_not_a_keyword::Vector{Symbol})\n\nClosest candidates are:\n  fit_grouped_gaussian(::AbstractMatrix{<:Real}; terms, unit, unit_obs, cluster, cluster2, X, coefficient_names, start, g_tol, iterations) got unsupported keyword argument \"cluster2_zz_not_a_keyword\"\n   @ GLLVModels ~/local-scratch/grouping-receipts-wt/src/grouped_fit.jl:359\n",
+        "message": "MethodError: no method matching fit_grouped_gaussian(::Matrix{Float64}; terms::Vector{GroupingTerm}, unit::Nothing, unit_obs::Nothing, cluster::Nothing, cluster2::Vector{Symbol}, cluster2_zz_not_a_keyword::Vector{Symbol})\n\nClosest candidates are:\n  fit_grouped_gaussian(::AbstractMatrix{<:Real}; mask, terms, unit, unit_obs, cluster, cluster2, X, coefficient_names, start, g_tol, iterations) got unsupported keyword argument \"cluster2_zz_not_a_keyword\"\n   @ GLLVModels ~/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/grouped_fit.jl:393\n  fit_grouped_gaussian(::AbstractMatrix{<:Union{Missing, Real}}; kwargs...)\n   @ GLLVModels ~/hsq_work/build-1225/ri-gl-records/run-27600cf82/src/families/fit_gllvm.jl:197\n",
         "rejected": true
       }
     },
@@ -42,7 +42,7 @@
       },
       "julia": {
         "converged": true,
-        "logLik": -64.48882883374763,
+        "logLik": -64.48882883374762,
         "moved_obs_row": 1,
         "to_group": "k2"
       },
@@ -62,14 +62,14 @@
       "call": "value ~ 0 + trait + indep(0 + trait | cluster2_id); unit = unit, cluster2 = cluster2_id",
       "convergence": 0,
       "optimizer_message": "relative convergence (4)",
-      "max_abs_gradient": 2.19172312040477e-05,
-      "fit_seconds": 0.0254650115966797
+      "max_abs_gradient": 2.79095642315034e-05,
+      "fit_seconds": 0.032778263092041
     },
     "julia": {
       "call": "fit_gllvm(Y; family=Normal(), grouping=[GroupingTerm(:cluster2; mode=:indep)], cluster2=<labels>, iterations=1000)",
       "converged": true,
       "iterations": 8,
-      "fit_seconds": 0.08032679557800293,
+      "fit_seconds": 0.1534268856048584,
       "start": "fitter default (independent of R)"
     },
     "structural_zero": {
@@ -84,9 +84,9 @@
       {
         "case_id": "grouping-p1/cluster2/logLik",
         "quantity": "logLik",
-        "r_value": -59.9317788136872,
-        "julia_value": -59.931778813682065,
-        "max_abs_diff": 5.137223979545524e-12,
+        "r_value": -59.9317788136913,
+        "julia_value": -59.93177881368205,
+        "max_abs_diff": 9.251266419596504e-12,
         "tolerance": 1e-06,
         "tolerance_rule": "1e-6 absolute on the marginal log-likelihood",
         "n_values": 1,
@@ -97,14 +97,14 @@
         "case_id": "grouping-p1/cluster2/beta",
         "quantity": "beta",
         "r_value": [
-          -0.200408329711038,
-          -0.353344317548667
+          -0.200408495788374,
+          -0.35334443981796
         ],
         "julia_value": [
-          -0.20040824356112055,
-          -0.3533438699118703
+          -0.20040824346464597,
+          -0.3533438701211396
         ],
-        "max_abs_diff": 4.4763679674098e-07,
+        "max_abs_diff": 5.696968203849906e-07,
         "tolerance": 1e-05,
         "tolerance_rule": "1e-5 absolute per trait intercept (optimizer-convergence scale)",
         "n_values": 2,
@@ -115,14 +115,14 @@
         "case_id": "grouping-p1/cluster2/Sigma_diag",
         "quantity": "Sigma_diag",
         "r_value": [
-          0.14011838468374,
-          0.102424916811146
+          0.140118384696458,
+          0.102424916799089
         ],
         "julia_value": [
-          0.14011840024010344,
-          0.10242485443892382
+          0.14011840026232691,
+          0.10242485442161627
         ],
-        "max_abs_diff": 6.23722221787526e-08,
+        "max_abs_diff": 6.237747272874739e-08,
         "tolerance": 1e-05,
         "tolerance_rule": "1e-5 absolute per diagonal variance of the level's trait covariance (optimizer-convergence scale)",
         "n_values": 2,
@@ -132,9 +132,9 @@
       {
         "case_id": "grouping-p1/cluster2/sigma_eps",
         "quantity": "sigma_eps",
-        "r_value": 0.400008155001563,
-        "julia_value": 0.40000818068488336,
-        "max_abs_diff": 2.5683320359348727e-08,
+        "r_value": 0.400008154996783,
+        "julia_value": 0.4000081806816943,
+        "max_abs_diff": 2.5684911308943015e-08,
         "tolerance": 1e-05,
         "tolerance_rule": "1e-5 absolute on the residual SD (optimizer-convergence scale)",
         "n_values": 1,
@@ -145,8 +145,8 @@
         "case_id": "grouping-p1/cluster2/membership_control_logLik",
         "quantity": "membership_control_logLik",
         "r_value": -64.4888288337483,
-        "julia_value": -64.48882883374763,
-        "max_abs_diff": 6.679101716144942e-13,
+        "julia_value": -64.48882883374762,
+        "max_abs_diff": 6.821210263296962e-13,
         "tolerance": 1e-06,
         "tolerance_rule": "1e-6 absolute on the refit after moving observation 1 to another group",
         "n_values": 1,
@@ -169,10 +169,10 @@
     "Direct engines only (R TMB engine vs Julia fit_gllvm); the engine = 'julia' R bridge is not exercised."
   ],
   "read_from": {
-    "docs/dev-log/core070/true-parity-latest/receipts/grouping/run/run-commit.json": "1a05e442e5165227f295c4086a96f2d411980a9efbd849155c7b5c3b2fe9db05",
-    "docs/dev-log/core070/true-parity-latest/receipts/grouping/run/r-results.json": "9ea4cea70c19b0c99e09e442e4fb2af51a07f4c2fd754928fcac89b952cc62ce",
-    "docs/dev-log/core070/true-parity-latest/receipts/grouping/run/julia-results.toml": "ff60ef3c9779467e035e26503652b331eb0ee2383041e5859cd2e872d71fdcfc",
-    "docs/dev-log/core070/true-parity-latest/receipts/grouping/run/verify.txt": "9f17a85135c997520468163fd1c51bc3ef932a2b593ee5cc23991b37a91b9dc8",
+    "docs/dev-log/core070/true-parity-latest/receipts/grouping/run/run-commit.json": "7c692cf075fa38296d08570c4f66bca6a6fe96496ff0a2d74f38d53451ea7c1e",
+    "docs/dev-log/core070/true-parity-latest/receipts/grouping/run/r-results.json": "ffd1b7b8bdfade12c076114b592478ce38abfd7e3aee6e0ac0de297a7fdc6954",
+    "docs/dev-log/core070/true-parity-latest/receipts/grouping/run/julia-results.toml": "cc7a6ec2c4ca92ab4ad819af51f9aa92660e200916ea58cee0650844870849e7",
+    "docs/dev-log/core070/true-parity-latest/receipts/grouping/run/verify.txt": "1d2b120543f499417c688b286a538a3739f5a5f9d95fbd0244ee77e4e21eb377",
     "docs/dev-log/core070/true-parity-latest/receipts/grouping/fixtures/manifest.json": "8ccff95a45a19273c40138fbccc2bf779fd7584e1a3e64c3b8e3d4e3c536624f",
     "docs/dev-log/core070/true-parity-latest/receipts/grouping/fixtures/unit.csv": "553c89bcf06b7d864dd1bba5ed72288170c93caa6a5374091b0e305288fb9f7b",
     "docs/dev-log/core070/true-parity-latest/receipts/grouping/fixtures/unit_obs.csv": "590ee4b9f67b2736daa3510d52819b42ca34b93bfac5a8317ecf237853537bcf",

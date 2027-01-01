@@ -892,13 +892,20 @@ reading would have unbound all five until a polished re-run). The draft's step-3
 
 `tools/true_parity/campaign/write_receipts.py` writes the block (`compared_point` "returned") and Julia's gradient in
 its engine block whenever both raw outputs record `max_abs_gradient`, and adds the leg
-`convergence_parity_both_gradients_within_1e-5`. No committed raw Julia output records that field yet, so no receipt
-carries the block. ORDINAL-LOGIT-RSZ binds once a polished campaign run (the harness of PR #715, not merged) is
-committed with the block; the PR #715 pre-run numbers would pass. ISDM-HEADLINE-RSZ needs a re-run as well.
+`convergence_parity_both_gradients_within_1e-5`.
+
+Required on two rows since 2026-12-25 (itchyshin/GLLVModels.jl#829): `family/ORDINAL-LOGIT-RSZ` and
+`isdm/ISDM-HEADLINE-RSZ` never bind on a receipt without the block (`CONVERGENCE_REQUIRED_ROWS` in both tools). Both
+receipts were made again that day from a new run of both engines at the polished point. The ordinal row binds (R 4.7e-7,
+Julia 8.5e-6; loadings product within 9.8e-7). The iSDM row does not: every number is inside its tolerance, but Julia
+stops at 1.034e-5, just above the bound, and its first Newton step raised the objective, so it was not taken. The
+other C3 rows are judged as before.
 
 Negative controls (checker, group "N9 convergence parity"): the ordinal pre-run numbers bind, as do exactly 1e-5 and a
 `returned` point; R's unpolished 4.3e-4, Julia above the bound, a declared bound of 1e-4, a missing Julia gradient, an
 unknown compared point, a negative gradient and a non-object block each fail. Assembler: `convergence_parity_*`.
+The two required rows fail without the block and bind with it; another row still binds without it (checker, same group;
+assembler, `n9_*`).
 
 ### C4: the clause accepts direct-engine runs
 
@@ -1124,7 +1131,7 @@ modes on `origin/main`, which is the honest state, not a false pass.
   EXPECT: C5_MET
   EVIDENCE: pending
 
-- [x] C6: the reverse-gap list is tool-produced and every item (including the Julia-only
+- [ ] C6: the reverse-gap list is tool-produced and every item (including the Julia-only
       extras: `SourceCovariance`, two-part ZI) has a written decision from a fixed vocabulary
       (`KEPT_AS_JULIA_EXTRA`, `PORT_TO_MATCH_R`, `DEPRECATE_AND_REMOVE`,
       `RENAME_TO_AVOID_COLLISION`, `EXCLUDED_INTERNAL_HELPER`, `HOLD_PENDING_EVIDENCE`) — a placeholder like `"TBD"` or
@@ -1134,7 +1141,10 @@ modes on `origin/main`, which is the honest state, not a false pass.
       ruling 3)
   CHECK: node tools/true_parity_check.mjs C6
   EXPECT: C6_MET
-  EVIDENCE: pending
+  EVIDENCE: not met on 2026-12-25. The export list was refreshed (567 names, 499 before). 409 of the
+      410 Julia-only names have a decision. `spde_gaussian_marginal_loglik` has none: its ledger class
+      says internal, but `docs/src/tutorial.md` presents it to users, so the signed rule leaves it to
+      the maintainer (itchyshin/GLLVModels.jl#831).
 
 - [x] C7: `docs/src/gllvmtmb-parity.md` states in one place what parity does not mean, under
       the exact heading `What parity does not mean` (any heading level) — a heading that merely

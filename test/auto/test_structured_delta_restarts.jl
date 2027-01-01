@@ -62,15 +62,17 @@ end
     @test isequal(off.attempts, default.attempts)
     @test off.best.ranks == default.best.ranks
     # The comparison above runs one code path twice, so it cannot catch a changed default.
-    # These numbers come from the build before the restart option existed (commit ae7756b0f,
-    # Julia 1.10.14, default optimizer), run on this fixture and first omission pattern with
-    # the selector script in the P6 evidence folder (out/baseline/jl-base110-original-r0-*.csv).
-    stored = Dict((0, 0) => 551.5364976437615, (0, 1) => 555.5607191031761,
-                  (1, 0) => 552.0563598929186, (1, 1) => 551.8003914558989)
-    for a in default.attempts
+    # These are the held scores at the training optima (g_tol = 1e-9, Julia 1.10.12). The build
+    # before the restart option existed (commit ae7756b0f, default g_tol = 1e-6) gave the same
+    # four to 1.5e-6, which is how far from the optimum the default search may stop. Rounding
+    # decides where in that range it stops, so the comparison uses g_tol = 1e-7.
+    stored = Dict((0, 0) => 551.5364980945, (0, 1) => 555.5607176928,
+                  (1, 0) => 552.0563601311, (1, 1) => 551.8003906400)
+    tight = select_lv(c.Y, c.sources; c.options..., family=DeltaGamma(), g_tol=1e-7)
+    for a in tight.attempts
         @test abs(a.blocked_cv - stored[(a.ranks.phy, a.ranks.tip)]) < 1e-6
     end
-    decisive = only(filter(a -> a.ranks == (phy=1, tip=0), default.attempts))
+    decisive = only(filter(a -> a.ranks == (phy=1, tip=0), tight.attempts))
     @test abs(only(filter(f -> f.fold == 4, decisive.folds)).log_score - (-136.1427381098248)) < 1e-6
 
     on = select_lv(c.Y, c.sources; c.options..., family=DeltaGamma(), delta_restarts=true)

@@ -61,6 +61,7 @@ _register_shard_table!(4, (
         "test_nb2_precision.jl", "test_negbin_laplace.jl", "test_beta_laplace.jl",
         "test_binomial_fit.jl", "test_poisson_fit.jl", "test_poisson_runaway_warning_1285.jl",
         "test_nb_n_init.jl", "test_zero_column_warning.jl",
+        "test_issue_1464_zip_zinb_converged.jl",
         "test_issue_783_curvature_docs.jl", "test_chibar2_variance_lrt_p1_twin.jl", "test_poisson_grad_perf.jl",
         "test_latte_kernel_identity.jl", "test_grouped_analytic_grad.jl", "test_destination_b_joint_nb2_replication.jl",
         "test_destination_b_quadrature.jl", "test_laplace_alloc_equiv.jl", "test_grouped_dispersion.jl",
@@ -135,7 +136,7 @@ _register_shard_table!(4, (
         "test_zib_x_identity.jl", "test_ordinal_fit.jl", "test_ordinal_logit_twin.jl",
         "test_issue_749_fit_gllvm_doc.jl", "test_issue_1421_binomial_n_scalar.jl", "test_gaussian_pervar_design.jl", "test_gaussian_fixed_residual.jl",
         "test_issue_1461_derived_wald_ci_doc.jl",
-        "test_formula_pervar.jl", "test_formula_default_x_guard.jl", "test_statsapi.jl",
+        "test_formula_pervar.jl", "test_formula_default_x_guard.jl", "test_formula_x_minus_one_1248.jl", "test_statsapi.jl",
         "test_cursor_1127fx_1569.jl",
         "test_cursor_1127fx_1566.jl",
         "test_postfit_zib_tweedie.jl", "test_extract_latent_scores.jl", "test_select_lv_759.jl",
@@ -182,6 +183,7 @@ _register_shard_table!(4, (
         "test_profile_rootfind.jl", "test_em_louis.jl", "test_em_sparse_estep_default.jl",
         "test_node_gradient.jl", "test_families.jl", "test_binomial_laplace.jl",
         "test_aghq_adapt.jl", "test_aghq_poisson.jl", "test_aghq_binomial.jl", "test_aghq_simulate_n_size.jl",
+        "test_laplace_audit_warn.jl",
         "test_censored_poisson.jl", "test_truncnb2_laplace_breakdown.jl", "test_gamma_laplace.jl",
         "test_gamma_curvature_cross_kernel.jl", "test_phylo_beta_xlv.jl", "test_phylo_binomial_xlv.jl",
         "test_boundary_inference.jl", "test_grouped_laplace_identity.jl", "test_grouped_identification_diagnostics.jl",
@@ -516,7 +518,7 @@ _register_shard_table!(8, (
         "test_gamma_grouped_mode_search.jl", "test_betabinomial_x_identity.jl", "test_tweedie_grouped_mode_search_503.jl",
         "test_studentt_retained_precision.jl", "test_multinomial.jl", "test_unified_api.jl",
         "test_gaussian_pervar_heywood_736.jl", "test_statsapi.jl", "test_select_lv_759.jl",
-        "test_binomial_ridge.jl", "test_model_comparison.jl", "test_structured_cov.jl",
+        "test_binomial_ridge.jl", "test_binomial_family_marker_1523.jl", "test_model_comparison.jl", "test_structured_cov.jl",
         "test_destination_b_b1_unit_obs_paired_fit.jl", "test_phylo_latent_paired_p1.jl", "test_destination_b_tree_reference_checker.jl",
         "test_destination_b_a4_s4_tree_julia_own_optimum.jl", "test_destination_b_adapter_consumer.jl", "test_destination_b_pedigree_reference_checker.jl",
         "test_precision_objective_failures.jl", "test_grouped_nongaussian_postfit.jl", "test_destination_b_fixed_effects.jl",
@@ -563,10 +565,10 @@ _auto_in_shard(f::AbstractString) = _SHARD === nothing || _auto_shard_of(f, _SHA
 #   GLLVM_SPARSE_PHY_GRAD_TESTS=1 : test_sparse_phy_grad.jl (about 900-1100 s alone; opt-in,
 #                        a dedicated variable so it does not also switch on the other
 #                        slow-gated tests that read GLLVM_SLOW_TESTS).
-#   Julia 1.10.x only  : test_destination_b_a4_s4_fixed_coordinate_evaluator.jl
-#                        (asserts the Julia runner matches ^1\.10\.; fails on 1.13).
+# test_destination_b_a4_s4_fixed_coordinate_evaluator.jl sits here only to keep its
+# position: it runs on every Julia version (it once asserted ^1\.10\.; it now compares
+# the recorded runner version with string(VERSION)).
 _RUN_SPARSE_PHY_GRAD = get(ENV, "GLLVM_SPARSE_PHY_GRAD_TESTS", "") == "1"
-_IS_JULIA_110 = VERSION.major == 1 && VERSION.minor == 10
 
 function _shard_include(path::AbstractString)
     _shard_pos[] += 1
@@ -626,6 +628,7 @@ println(_SHARD === nothing ?
     _shard_include("test_likelihood.jl")
     _shard_include("test_packing.jl")
     _shard_include("test_none_dep.jl")
+    _shard_include("test_unit_tier_gaussian.jl")
     _shard_include("test_phylo_dep.jl")
     _shard_include("test_animal_dep.jl")
     _shard_include("test_docstring_animal_dep_twin.jl")
@@ -686,6 +689,7 @@ println(_SHARD === nothing ?
     _shard_include("test_derived_ci_index_validation_f803.jl")
     _shard_include("test_confint_method_routes.jl")
     _shard_include("test_profile_derived_fix.jl")
+    _shard_include("test_profile_ci_derived_scale_f803.jl")
     _shard_include("test_takahashi_selinv.jl")
     _shard_include("test_em_louis.jl")
     _shard_include("test_em_observed_information_pd.jl")
@@ -712,6 +716,7 @@ println(_SHARD === nothing ?
     _shard_include("test_profile_failure_bounds.jl")
     _shard_include("test_aghq_binomial.jl")
     _shard_include("test_aghq_simulate_n_size.jl")
+    _shard_include("test_laplace_audit_warn.jl")
     # P1 numeric twins of the aghq policy rows vs gllvmTMB (Poisson / binomial / Gaussian fits).
     _shard_include("test_aghq_p1_twin.jl")
     _shard_include("test_aghq_public_binomial.jl")
@@ -748,11 +753,6 @@ println(_SHARD === nothing ?
     # from this file, and therefore never run in CI — while their sources
     # (src/phylo_*_xlv.jl) ARE shipped, included at src/GLLVModels.jl:103-107. That
     # is untested shipped code. All five pass; each was run individually first.
-    #
-    # test_phylo_gamma_xlv.jl is deliberately NOT wired in yet: its :123
-    # assertion compares against a reference implementation inside the test file
-    # that still computes the Fisher log-det, and updating that oracle should
-    # not be done by whoever changed the code it judges.
     _shard_include("test_phylo_xlv.jl")
     _shard_include("test_phylo_beta_xlv.jl")
 
@@ -762,14 +762,14 @@ println(_SHARD === nothing ?
     # snapshot too). Likelihood identities, likelihood ArgumentError
     # guards, and the cheap profile ArgumentError guards run in CI.
     # The NB sparse-vs-dense-leaf identity is `@test_broken` (1.3e-2
-    # gap at equal parameters; do not widen atol). test_phylo_ordinal_xlv
-    # stays unwired (same flake class; not in #948).
+    # gap at equal parameters; do not widen atol). The Gamma and ordinal files
+    # follow the same rule since D-388, item 22 (#1218): their fits run here,
+    # their profile intervals only with GLLVM_XLV_CANARY=1.
     _shard_include("test_phylo_binomial_xlv.jl")
     _shard_include("test_phylo_nb_xlv.jl")
     _shard_include("test_phylo_nb_xlv_mode_1125.jl")
     _shard_include("test_xlv_nb_binomial_wired.jl")
 
-    #   include("test_phylo_ordinal_xlv.jl")
     #   test_sparse_phy_grad.jl is now opt-in: GLLVM_SPARSE_PHY_GRAD_TESTS=1 (end of the list).
 
 
@@ -895,6 +895,9 @@ println(_SHARD === nothing ?
     _shard_include("test_gaussian_fixed_residual.jl")
     _shard_include("test_gaussian_pervar_fallback.jl")
     _shard_include("test_gaussian_pervar_heywood_736.jl")   # #736
+    _shard_include("test_gaussian_heywood_status_1284.jl")   # #1284
+    _shard_include("test_gaussian_convergence_rule_1120.jl")   # #1120
+    _shard_include("test_ordinal_cutpoint_boundary_1120.jl")   # #1120 ordinal
     _shard_include("test_formula_pervar.jl")
     _shard_include("test_formula_default_x_guard.jl")
     _shard_include("test_aicbic_newfits.jl")
@@ -919,6 +922,7 @@ println(_SHARD === nothing ?
     # select_lv result: the nine fields R prints (AICc, conv, pdHess added).
     _shard_include("test_select_lv_print.jl")
     _shard_include("test_binomial_ridge.jl")
+    _shard_include("test_binomial_family_marker_1523.jl")
     _shard_include("test_model_comparison.jl")
     # #108: tutorial gllvm_anova section (status vocabulary, claim boundary) and the behaviour it states.
     _shard_include("test_issue_108_anova_docs.jl")
@@ -1028,6 +1032,7 @@ println(_SHARD === nothing ?
     _shard_include("test_beta_binomial_verdict_515.jl")
     _shard_include("test_beta_binomial_phi_continuity_872.jl")
     _shard_include("test_beta_binomial_grouped_verdict_515.jl")
+    _shard_include("test_beta_binomial_laplace_weight_floor_1209.jl")
     _shard_include("test_zero_inflated.jl")
     _shard_include("test_zi_twin.jl")
     _shard_include("test_postfit_zi_twin_1547.jl")
@@ -1040,6 +1045,7 @@ println(_SHARD === nothing ?
     _shard_include("test_fix_1107.jl")   # #1107 derive Gaussian mask from missing
     _shard_include("test_issue_1430_docs.jl")   # #1430 docs: allowmissing before missing in Y
     _shard_include("test_issue_1502.jl")   # refs #1502 masked fit_gllvm(Normal()) trait-intercept route
+    _shard_include("test_issue_1501.jl")   # refs #1501 1×1 fit_gllvm(Normal())
     _shard_include("test_confint_na_y.jl")   # #1144 confint / profile_ci / bootstrap_ci refuse missing / NaN in y
     _shard_include("test_confint_sigma_phy_1178.jl")   # #1178
     _shard_include("test_confint_y_keyword_1524.jl")
@@ -1303,6 +1309,7 @@ println(_SHARD === nothing ?
     _shard_include("test_zip_observed_laplace.jl")
     # #926: ZIP betaz-hat matches the exact-likelihood betaz (Wald centre), not the Fisher-Laplace one.
     _shard_include("test_zip_betaz_wald_926.jl")
+    _shard_include("test_zip_observed_wall_1006.jl")
     _shard_include("test_zinb_observed_laplace.jl")
     _shard_include("test_zerostep_verdict_sweep.jl")
     # w2-structured: spde_fem refuses a vertex that belongs to no triangle (duplicate input point).
@@ -1371,10 +1378,8 @@ println(_SHARD === nothing ?
     # core070 covariance registries (self-contained modules), A4/S4 receipts,
     # kernel-latent unique bridge, #770 predictive_check binomial trials, #1022 NB mite regressions.
     # Gated at the end of this list (see _shard_include_if): test_sparse_phy_grad
-    # (912 s, opt-in) and test_destination_b_a4_s4_fixed_coordinate_evaluator (Julia 1.10.x only).
-    # Still unwired on purpose: test_phylo_ordinal_xlv and
-    # test_phylo_gamma_xlv (optimiser-sensitive canaries), test_binomial_case_contract
-    # (stale SHA pins).
+    # (912 s, opt-in) and test_destination_b_a4_s4_fixed_coordinate_evaluator (runs everywhere).
+    # Still unwired on purpose: test_binomial_case_contract (stale SHA pins).
     _shard_include("test_core070_covariance_registry.jl")
     _shard_include("test_core070_covariance_formula_registry.jl")
     _shard_include("test_destination_b_a4_s4_receipts.jl")
@@ -1394,6 +1399,7 @@ println(_SHARD === nothing ?
     _shard_include("parity/test_scorecard_miss_make_mesh.jl")
     # All-zero count column warning on the Poisson and ZIP fitters (shard 1, with test_poisson_fit.jl).
     _shard_include("test_zero_column_warning.jl")
+    _shard_include("test_issue_1464_zip_zinb_converged.jl")
     # Formula covariate columns typed Union{Missing,T} (refs #1190).
     _shard_include("test_formula_missing_covariate.jl")
     _shard_include("test_formula_unsupported_refusals.jl")
@@ -1516,7 +1522,7 @@ println(_SHARD === nothing ?
     _shard_include("test_fix_1161_links_rest.jl")
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
-    _shard_include_if(_IS_JULIA_110, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")
+    _shard_include_if(true, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")
     # Coverage round 8 (cursor-cloud-1125y8): profile, confint, laplace grad, grouped profile, MI, source, wald, em_squarem.
     _shard_include("test_cov_1125y8_profile_internals.jl")
     _shard_include("test_cov_1125y8_confint_profile_names.jl")
@@ -1534,6 +1540,9 @@ println(_SHARD === nothing ?
     _shard_include("test_coverage_1127_w4.jl")
     _shard_include("test_structured_postfit_phylo_dep_1164.jl")
     _shard_include("test_communality_denominator_docs_131.jl")
+    # #1048: Gamma and ordinal phylo xLV canaries (a phylogenetic effect is drawn).
+    _shard_include("test_phylo_gamma_xlv.jl")
+    _shard_include("test_phylo_ordinal_xlv.jl")
     # New test files go in test/auto/ and are picked up here; no line to add.
     for _f in _AUTO_FILES
         _auto_in_shard(_f) && include(joinpath("auto", _f))

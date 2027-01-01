@@ -1,0 +1,2 @@
+- **Printing a fit with latent-score predictors (`X_lv`) also shows the effect of each predictor on each trait (refs #1713).** The table has one row per trait and the numbers of `extract_lv_effects(fit)`, with the trait intercepts beside them where the fit has them (an ordinal fit has cut points instead, and a Gaussian fit without an intercept has none).
+  The fit and the compact one-line form are unchanged.
