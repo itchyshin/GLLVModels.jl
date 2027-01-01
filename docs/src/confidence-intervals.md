@@ -125,9 +125,10 @@ the asymptotic covariance; `lower/upper = θ̂ ± z·SE`. Returns an extra
 positive definite. Cheapest method; assumes approximate normality on the
 working scale. For the model parameters, `confint(fit, Y; method = :wald)` and
 `vcov(fit, Y)` throw an `ArgumentError` when `fit.converged` is `false`. The exception is a
-Student-t fit with an estimated `ν` above 1e6 (`fit.nu_boundary` is `true`). That limit
-always sets `converged = false`, and the Wald route conditions such a `ν` out. The flag then
-does not show whether the optimiser also failed for another reason. A second exception is a
+Student-t fit whose only fault is an estimated `ν` above 1e6 (`fit.limit_only` is `true`).
+That limit always sets `converged = false`, and the Wald route conditions such a `ν` out. A
+fit at the limit whose optimiser also stopped before finishing, for example at the iteration
+limit, is refused like any other. A second exception is a
 zero-inflated NB2, hurdle NB2 or row-effect fit whose only fault is a flagged NB2 size
 (`fit.size_flagged`): only `r` loses its standard error (see below).
 

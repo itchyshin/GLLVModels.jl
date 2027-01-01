@@ -4422,7 +4422,7 @@ end
 function _require_converged_for_wald!(fit, context::AbstractString)
     # The Student-t fitter sets `converged = false` when an estimated ν reaches its Gaussian
     # limit. The Wald route conditions such a ν out, so that alone is not a reason to refuse.
-    fit isa StudentTFit && fit.nu_boundary && return nothing
+    fit isa StudentTFit && fit.limit_only && return nothing
     # The same for an NB2 size the data cannot estimate (ZINB, hurdle NB2, row effects): when it
     # is the only fault, only `r` loses its standard error and limits (#2020, #2046).
     hasproperty(fit, :size_flagged) && fit.size_flagged && return nothing
@@ -4609,7 +4609,8 @@ leave out the uncertainty of an estimated power; bootstrap refits estimate it ag
                    cannot estimate. Those terms have `NaN` for `se`, `lower` and
                    `upper`, the others keep theirs, and `pd_hessian` is `false`.
                    Refused with an `ArgumentError` when `fit.converged` is
-                   `false`, except for a `StudentTFit` with `fit.nu_boundary`
+                   `false`, except for a `StudentTFit` whose only fault is an
+                   estimated `ν` at the Gaussian limit (`fit.limit_only`),
                    and a zero-inflated, hurdle NB2 or row-effect fit whose only
                    fault is a flagged NB2 size (`fit.size_flagged`).
   - `:profile`   — profile-likelihood intervals: invert `D(c)=2(ℓ̂−ℓ_p(c)) ~ χ²₁`

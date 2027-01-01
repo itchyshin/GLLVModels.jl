@@ -432,6 +432,9 @@ struct StudentTFit
     # ESTIMATED ν reached the ν→∞ boundary (any ν > 1e6, the same rule the
     # parity fixture diagnoses). Additive; `converged` semantics unchanged.
     nu_boundary::Bool
+    # `nu_boundary` is the only reason for `converged = false`: the search itself finished
+    # and no scale collapsed. Only such a fit keeps its Wald intervals (refs #780).
+    limit_only::Bool
 end
 
 _studentt_nu_boundary(estimated::Bool, ν) =
@@ -457,6 +460,11 @@ StudentTFit(β, Λ, ν, σ, link, loglik, converged, iterations, hessian::Symbol
             disp_group::Symbol, estimated_nu::Bool) =
     StudentTFit(β, Λ, ν, σ, link, loglik, converged, iterations, hessian,
                 disp_group, estimated_nu, _studentt_nu_boundary(estimated_nu, ν))
+# 12-positional compatibility: with no verdict on the search, the flag alone is taken.
+StudentTFit(β, Λ, ν, σ, link, loglik, converged, iterations, hessian::Symbol,
+            disp_group::Symbol, estimated_nu::Bool, nu_boundary::Bool) =
+    StudentTFit(β, Λ, ν, σ, link, loglik, converged, iterations, hessian,
+                disp_group, estimated_nu, nu_boundary, nu_boundary)
 
 function Base.show(io::IO, f::StudentTFit)
     p, K = size(f.Λ)
@@ -791,18 +799,20 @@ function _fit_studentt_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     # what makes the fit fail the GENERIC `sanity_multi`/`gllvmTMB_diagnose` gate
     # (diagnostics.jl), which reads `fit.converged` and nothing family-specific: no
     # diagnostics.jl edit needed, and no existing gate is weakened, only tightened.
+    finished = conv
     conv = conv && !boundary
     # Scale-collapse honesty: with no residual left for a σ to describe, the likelihood
     # rises without bound as σ → 0. The line search then ends on a zero-length step,
     # which Optim reports as converged, at whatever σ it stopped on.
-    collapse = settled && !boundary ? _studentt_scale_collapse(negll, θ̂, (p + rr + 1):(p + rr + ndisp), Y, nu, K,
+    collapse = settled ? _studentt_scale_collapse(negll, θ̂, (p + rr + 1):(p + rr + ndisp), Y, nu, K,
         θ -> Optim.minimizer(Optim.optimize(negll, θ, ls, opts; autodiff = :finite))) : nothing
     if collapse !== nothing
         @warn "fit_studentt_gllvm: the search did not settle at a maximum of the likelihood in the scale $(disp_group === :shared ? "σ = $(σ̂)" : "σ = $(σ̂[collapse.trait]) of trait $(collapse.trait)"): $(collapse.reason). With one site, or with many exactly equal responses in a trait, the likelihood can rise without limit as σ goes to zero, and then it has no maximum and the search can stop at any σ. With many equal responses, a larger fixed nu, such as nu = 4, can give it one. Otherwise the search stopped too early; refitting with β_init and Λ_init from this fit and σ_init at half its σ can help. The fit is reported as not converged."
         conv = false
     end
     return StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
-                       disp_group, estimated, boundary)
+                       disp_group, estimated, boundary,
+                       boundary && finished && collapse === nothing)
 end
 
 # Is the fit below a higher point at smaller σ, or on its way to σ = 0? Returns `nothing`, or the
