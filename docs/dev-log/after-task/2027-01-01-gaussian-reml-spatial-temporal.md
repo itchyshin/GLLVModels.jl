@@ -86,9 +86,9 @@ On one Mac, Julia 1.13.5, after the core repairs and the repairs of section 4.
 - ML: 60 fits of the touched fitters give identical printed results before (`75457c12ad`) and after. The numeric,
   string and symbol fields of each result were compared, not nested objects.
 - `Test.detect_ambiguities` reports nothing.
-- 13 deliberate faults in the wiring, one at a time, at `0fd3f37aa4`. All make a test fail, one only after a test was
-  added. Not repeated since.
-- The examples on the help pages were run once. The help pages were not built.
+- 16 deliberate faults in the wiring, one at a time, at `274ca45def`. All make a test fail. In an earlier round one of
+  them passed, and a test was added.
+- The help pages build without errors, and the examples on them run.
 - gllvmTMB 0.9.3, compared by the reviewer and not stored as a test: three spatial models with `REML = TRUE` agree to about
   1e-9 in log-likelihood. It refuses REML with temporal terms, so the restricted likelihood was derived from its ML
   objective; four temporal models agree within 2e-8. No comparison with DRModels.jl.
@@ -142,4 +142,4 @@ Seconds through the public fitters, median of 3 after a warm-up, one BLAS thread
 - No REML for non-Gaussian families.
 - No row mask for the long-format temporal fitter. Missing responses go in as `missing`.
 - Temporal sources paired with other sources are not available for ML either.
-- The help pages were not built. Aqua and JET were not run on their own. No Rose audit.
+- Aqua and JET were not run on their own. No Rose audit.
