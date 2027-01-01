@@ -4,16 +4,13 @@ using Distributions: Poisson, Normal, quantile
 const W40_TREE = "((a:0.4,b:0.4):0.6,(c:0.3,d:0.3):0.7,e:1);"
 
 function w40_joint_data()
-    rng = MersenneTwister(2)
     tips = ["s" * lpad(i, 2, '0') for i in 1:20]
     K = [0.86^abs(i-j) for i in 1:20, j in 1:20]
     species_id = repeat(1:20; outer = 7)
     sites = repeat(1:7; inner = 20)
-    phy = cholesky(Symmetric(K)).L * randn(rng, 20)
-    ordinary = randn(rng, 20)
-    site_effect = randn(rng, 7)
-    y = [0.3 + 1.1 * phy[s] + 0.6 * ordinary[s] + 0.45 * site_effect[g] + 0.35 * randn(rng)
-         for (s, g) in zip(species_id, sites)]
+    # The response the R reference values were computed on, drawn on Julia 1.13
+    # from MersenneTwister(2). The seeded stream differs on 1.10, so it is stored.
+    y = parse.(Float64, readlines(joinpath(@__DIR__, "..", "fixtures", "w40_joint_y.txt")))
     return y, K, tips, species_id, sites
 end
 
