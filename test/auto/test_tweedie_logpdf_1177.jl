@@ -154,3 +154,11 @@ end
         @test (@allocated _alloc_check_1177()) == 0
     end
 end
+
+@testset "Tweedie logpdf derivative in μ at small dispersion (#1177)" begin
+    # The quadrature branch must accept a dual μ, as the direct series does.
+    for φ in (1e-2, 1e-7)
+        d = ForwardDiff.derivative(m -> tweedie_logpdf(2.0, m, φ, 1.5), 2.001)
+        @test d ≈ (2.0 - 2.001) * 2.001^(-1.5) / φ rtol = 1e-8
+    end
+end

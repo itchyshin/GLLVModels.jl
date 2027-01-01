@@ -148,7 +148,8 @@ end
 
 # Cancellation-free kernel(y, μ) + N, where N = -kernel(y, y) = y^(2-p)/(φ(p-1)(2-p)).
 # Equals 0 exactly at μ = y and avoids catastrophic O(1/φ) - O(1/φ) subtraction.
-@inline function _tweedie_kernel_plus_N(y::Float64, μ::Float64, φ::Float64, p::Float64)
+# `μ` may be a dual number (`tweedie_logpdf` leaves one alone), so it is not typed `Float64`.
+@inline function _tweedie_kernel_plus_N(y::Float64, μ::Real, φ::Float64, p::Float64)
     δ = log(μ / y)
     u1 = (1.0 - p) * δ
     u2 = (2.0 - p) * δ
