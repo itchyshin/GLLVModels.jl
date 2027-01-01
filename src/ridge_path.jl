@@ -45,12 +45,13 @@ function _ridge_trait_names(y::AbstractMatrix, trait_names)
     if trait_names === nothing
         return ["t$i" for i in 1:p]
     end
-    trait_names isa Union{AbstractVector,Tuple} ||
-        throw(ArgumentError("trait_names must be a vector or tuple"))
-    length(trait_names) == p ||
-        throw(ArgumentError("trait_names length ($(length(trait_names))) must equal p ($p)"))
-    any(ismissing, trait_names) && throw(ArgumentError("trait_names must not contain missing"))
-    names = collect(string.(trait_names))
+    trait_names isa Union{AbstractString,Symbol} &&
+        throw(ArgumentError("trait_names must be a collection of names, not one name"))
+    given = collect(trait_names)   # a generator or other collection of names is fine
+    length(given) == p ||
+        throw(ArgumentError("trait_names length ($(length(given))) must equal p ($p)"))
+    any(ismissing, given) && throw(ArgumentError("trait_names must not contain missing"))
+    names = vec(string.(given))
     allunique(names) || throw(ArgumentError("trait_names must be unique"))
     return names
 end

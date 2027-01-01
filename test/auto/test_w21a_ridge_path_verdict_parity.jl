@@ -82,6 +82,9 @@ using GLLVModels: _ridge_path_verdict, ridge_path_verdict
         for trait_names in (["a"], ["a", "a", "b"], ["a", missing, "b"], "abc")
             @test_throws ArgumentError ridge_path(y; K = 1, trait_names)
         end
+        # Any collection of p distinct names is accepted, including a generator.
+        gen = ridge_path(y; K = 1, tau = [1.0], trait_names = ("s$i" for i in 1:3))
+        @test gen.trait == ["s1", "s2", "s3"]
         @test_throws ArgumentError ridge_path(y[1:0, :]; K = 1)
         @test_throws ArgumentError ridge_path(y; K = 1, loading_ridge = Inf)
         path = ridge_path(y; K = 0, tau = [Inf, 1], trait_names = (:c, :b, :a))
