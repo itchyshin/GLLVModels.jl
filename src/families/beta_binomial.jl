@@ -21,7 +21,9 @@
 # This file therefore runs its OWN per-site Laplace (mirroring ordered_beta.jl):
 # the per-trait score s_t = ∂log p/∂η and weight W_t = −∂²log p/∂η² are obtained
 # by ForwardDiff on the scalar map η → log p (lower risk than the digamma score /
-# Hessian), with W_t clamped to ≥ 1e-8 for SPD. The trial counts N are threaded
+# Hessian). The Laplace log-determinant uses the raw observed weight; the inner
+# mode search floors each W_t to `_BB_WEIGHT_FLOOR` only to keep
+# `Λ'WΛ + I` SPD for Newton steps (#1209). The trial counts N are threaded
 # through the marginal and the fit exactly like families/binomial.jl threads them.
 
 """
@@ -119,14 +121,25 @@ function betabinomial_logp(y, η, N, φ; link::Link = LogitLink())
            _bb_shift(a, y) + _bb_shift(b, N - y) - _bb_shift(φ, N)
 end
 
-# Per-trait score s_t = ∂log p/∂η and weight W_t = −∂²log p/∂η², via ForwardDiff
-# on the scalar map η → log p. W clamped to ≥ 1e-8 to keep Λ'WΛ + I SPD.
-function _bb_score_weight(y, η, N, φ; link::Link = LogitLink())
+# Floor on the per-trait weight in the inner mode search only (`_beta_binomial_mode_search`),
+# where it keeps the Newton matrix positive definite. The log-determinant of the marginal
+# uses the raw weight: flooring there too gave a biased log-likelihood wherever the observed
+# curvature is negative (#1209).
+const _BB_WEIGHT_FLOOR = 1e-8
+
+# Per-trait score s_t = ∂log p/∂η and raw weight W_t = −∂²log p/∂η².
+function _bb_observed_score_weight(y, η, N, φ; link::Link = LogitLink())
     f = ηv -> betabinomial_logp(y, ηv, N, φ; link = link)
     g = ηv -> ForwardDiff.derivative(f, ηv)
     s = g(η)
     W = -ForwardDiff.derivative(g, η)
-    return s, max(W, 1e-8)
+    return s, W
+end
+
+# Mode-search score/weight: floor W so Λ'WΛ + I stays SPD for Newton steps only.
+function _bb_score_weight(y, η, N, φ; link::Link = LogitLink())
+    s, W = _bb_observed_score_weight(y, η, N, φ; link = link)
+    return s, max(W, _BB_WEIGHT_FLOOR)
 end
 
 # φ can be shared (scalar, existing API) or per-trait (length-p vector, the
@@ -274,11 +287,87 @@ function _beta_binomial_loglik_site(y::AbstractVector, N::AbstractVector,
         end
         φt = _bb_phi_at(φ, t)
         ℓ += betabinomial_logp(y[t], η[t], N[t], φt; link = link)
-        _, Wt = _bb_score_weight(y[t], η[t], N[t], φt; link = link)
+        _, Wt = _bb_observed_score_weight(y[t], η[t], N[t], φt; link = link)
         W[t] = Wt
     end
     A = Symmetric(Λ' * (W .* Λ) + I)
+    (size(A, 1) == 0 || isposdef(A)) || return -Inf      # raw weights can be negative
     return ℓ - 0.5 * dot(z, z) - 0.5 * _laplace_logdet(A)
+end
+
+# Shapes for the beta-binomial marginals and post-fit methods. Their site loops run under
+# `@inbounds` and take the trait count from `Λ`, so nothing downstream checks: fewer `Λ`
+# rows than `Y` rows dropped the extra traits with no message, and an `N`, `mask` or
+# `offset` with fewer columns than `Y` was read past its end.
+function _bb_check_shapes(who::AbstractString, Y::AbstractMatrix, N::AbstractMatrix,
+        Λ::AbstractMatrix, β::AbstractVector, mask, offset)
+    p, n = size(Y)
+    size(Λ, 1) == p || throw(DimensionMismatch(
+        "$who: Λ has $(size(Λ, 1)) rows; Y has $p (traits × units)"))
+    length(β) == p || throw(DimensionMismatch("$who: β has length $(length(β)); Y has $p traits"))
+    size(N) == (p, n) || throw(DimensionMismatch("$who: N is $(size(N)); Y is ($p, $n)"))
+    mask === nothing || size(mask) == (p, n) || throw(DimensionMismatch(
+        "$who: mask is $(size(mask)); Y is ($p, $n)"))
+    offset === nothing || size(offset) == (p, n) || throw(DimensionMismatch(
+        "$who: offset is $(size(offset)); Y is ($p, $n)"))
+    return nothing
+end
+
+# Observed successes must lie in 0:N. A `getLV`/`predict` call that omits `N` on a fit made
+# with trial counts above 1 otherwise reaches `loggamma` of a negative number (a raw
+# `DomainError`) from inside the mode search.
+function _bb_check_trials(who::AbstractString, Y::AbstractMatrix, N::AbstractMatrix, mask,
+        N_given::Bool)
+    for i in axes(Y, 2), t in axes(Y, 1)
+        (mask === nothing || mask[t, i]) || continue
+        y = Y[t, i]
+        (isfinite(y) && 0 <= y <= N[t, i]) && continue
+        throw(ArgumentError("$who: Y[$t, $i] = $y is outside 0:N with N[$t, $i] = $(N[t, i])" *
+            (N_given ? "." : "; `N` was not given and defaults to one trial per cell. " *
+                             "Pass the trial counts the fit was made with as `N`.") *
+            (mask === nothing ? " If this cell was masked or missing in the fit, pass the " *
+                "observation mask as `mask` (true = observed) to getLV or predict." : "")))
+    end
+    return nothing
+end
+
+# Number of observed cells whose observed curvature is not positive (raw weight below
+# `_BB_WEIGHT_FLOOR`) at the site modes, out of the number of observed cells. With K = 0
+# there is no Λ'WΛ term, so no weight enters the Laplace value and the count is 0.
+function _bb_negative_weight_cells(Y::AbstractMatrix, N::AbstractMatrix, Λ::AbstractMatrix,
+        β::AbstractVector, φ::Union{Real, AbstractVector}; link::Link = LogitLink(),
+        mask = nothing, offset::Union{Nothing, AbstractMatrix} = nothing,
+        maxiter::Integer = 100, tol::Real = 1e-9)
+    size(Λ, 2) == 0 && return (0, 0)
+    n_neg = 0; n_obs = 0
+    for i in axes(Y, 2)
+        mi = mask === nothing ? nothing : view(mask, :, i)
+        oi = offset === nothing ? nothing : view(offset, :, i)
+        z = _beta_binomial_mode(view(Y, :, i), view(N, :, i), Λ, β, φ; link = link, mask = mi,
+                                offset = oi, maxiter = maxiter, tol = tol)
+        η = β .+ (oi === nothing ? false : oi) .+ Λ * z
+        for t in axes(Y, 1)
+            (mi !== nothing && !mi[t]) && continue
+            n_obs += 1
+            _, W = _bb_observed_score_weight(Y[t, i], η[t], N[t, i], _bb_phi_at(φ, t); link = link)
+            n_neg += W < _BB_WEIGHT_FLOOR
+        end
+    end
+    return (n_neg, n_obs)
+end
+
+# Warn when a finished fit has such cells. The fit's `converged` is not changed: the
+# log-likelihood is right as a Laplace value, only the approximation is less certain.
+# No `maxlog`: the warning is the only sign, so every such fit gives it. Bootstrap refits pass
+# `_warn_negative_weights = false`.
+function _bb_warn_negative_weights(caller::AbstractString, loglik::Real, args...; kwargs...)
+    isfinite(loglik) || return nothing
+    n_neg, n_obs = _bb_negative_weight_cells(args...; kwargs...)
+    n_neg > 0 && @warn "$caller: at the fitted values the log-likelihood curves upwards in " *
+        "$n_neg of $n_obs observed cells (counts far from their fitted mean). The Laplace " *
+        "approximation can be less accurate there, so treat the log-likelihood and the " *
+        "intervals with some care."
+    return nothing
 end
 
 """
@@ -304,6 +393,7 @@ function betabinomial_marginal_loglik_laplace(Y::AbstractMatrix, N::AbstractMatr
         Λ::AbstractMatrix, β::AbstractVector, φ::Real; mask = nothing, link::Link = LogitLink(),
         offset::Union{Nothing, AbstractMatrix} = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
+    _bb_check_shapes("betabinomial_marginal_loglik_laplace", Y, N, Λ, β, mask, offset)
     acc = 0.0
     @inbounds for i in axes(Y, 2)
         mi = mask === nothing ? nothing : view(mask, :, i)
@@ -342,6 +432,7 @@ function betabinomial_grouped_marginal_loglik_laplace(Y::AbstractMatrix, N::Abst
         Λ::AbstractMatrix, β::AbstractVector, φvec::AbstractVector; mask = nothing,
         link::Link = LogitLink(), offset::Union{Nothing, AbstractMatrix} = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
+    _bb_check_shapes("betabinomial_grouped_marginal_loglik_laplace", Y, N, Λ, β, mask, offset)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
     acc = 0.0
@@ -353,6 +444,18 @@ function betabinomial_grouped_marginal_loglik_laplace(Y::AbstractMatrix, N::Abst
                                           maxiter = maxiter, tol = tol)
     end
     return acc
+end
+
+# `β_init` and `Λ_init` are packed into the start vector by position, so a wrong shape
+# shifted every later entry: the cutpoint / log φ slots were read from the loadings and the
+# search started (and could stop, `converged = true`) somewhere the caller never asked for.
+# Shared with `fit_ordered_beta_gllvm`.
+function _bb_check_init_shapes(β_init, Λ_init, p::Integer, K::Integer, caller::AbstractString)
+    β_init === nothing || length(β_init) == p || throw(DimensionMismatch(
+        "$caller: β_init has length $(length(β_init)); Y has $p traits (rows)."))
+    Λ_init === nothing || size(Λ_init) == (p, K) || throw(DimensionMismatch(
+        "$caller: Λ_init is $(size(Λ_init)); expected (traits, K) = ($p, $K)."))
+    return nothing
 end
 
 # ---------------------------------------------------------------------------
@@ -416,7 +519,7 @@ result then goes through [`_beta_binomial_verdict`](@ref) at the largest group
 precision `maximum(φg)`. One group at `φ ≥ _BB_PHI_STABLE` is enough: that
 group's Beta has collapsed to a point mass and its `φ` is not identifiable.
 Measured on origin/main 52ed4281b (Julia 1.10.12): a per-species grouped fit
-of genuine beta-binomial data (φ_true = 12, fixture `healthy_seed_9003`)
+of genuine beta-binomial data (`φ_true` = 12, fixture `healthy_seed_9003`)
 reported `converged = true` with one species at `φ ≈ 7.6e15`. Returns the
 triple in `_fit_verdict`'s order, ready for the result constructors.
 """
@@ -460,41 +563,49 @@ function _nparams(fit::BetaBinomialFit)
 end
 
 """
-    getLV(fit::BetaBinomialFit, Y; N=nothing, rotate=true) -> n×K matrix
+    getLV(fit::BetaBinomialFit, Y; N=nothing, rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a beta-binomial fit: the per-site Laplace
 mode `ẑₛ` (`_beta_binomial_mode`) at the fitted `(Λ, β)`, link, and precision `φ`.
 `Y` is the `p×n` matrix of integer successes; `N` the matching trial counts
 (default all-ones); `rotate=true` applies the canonical SVD rotation of loadings.
+`mask` (p×n Bool, `false` = unobserved) drops cells from the mode search, as in the
+fitter; their values in `Y` and `N` are not read.
 """
 function getLV(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real};
-        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true)
+        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true, mask = nothing)
     _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
+    _bb_check_shapes("getLV", Y, Nm, fit.Λ, fit.β, mask, nothing)
+    _bb_check_trials("getLV", Y, Nm, mask, N !== nothing)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
+        mi = mask === nothing ? nothing : view(mask, :, s)
         Z[:, s] = _beta_binomial_mode(view(Y, :, s), view(Nm, :, s),
-                                      fit.Λ, fit.β, fit.φ; link = fit.link)
+                                      fit.Λ, fit.β, fit.φ; link = fit.link, mask = mi)
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
 
 """
-    predict(fit::BetaBinomialFit, Y; N=nothing, type=:mean) -> p×n matrix
+    predict(fit::BetaBinomialFit, Y; N=nothing, type=:mean, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode `ẑ` (see `getLV`): `type=:link`
 returns the linear predictor `η = β + Λ ẑ`; `type=:mean` returns the success
 probability `μ = linkinv(link, η)` (η clamped). Note `:mean` is the per-trial
-success probability, not the count mean `E[y] = N·μ`.
+success probability, not the count mean `E[y] = N·μ`. `mask` is passed to `getLV`; a
+masked cell still gets its fitted value.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real};
-        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean)
+        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean, mask = nothing)
     type in (:link, :mean) ||
         throw(ArgumentError("type must be :link or :mean; got :$type"))
-    Z = getLV(fit, Y; N = N, rotate = false)          # n×K
+    Z = getLV(fit, Y; N = N, rotate = false, mask = mask)   # n×K
     η = fit.β .+ fit.Λ * Z'                            # p×n
     type === :link && return η
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
@@ -515,7 +626,8 @@ Fit a beta-binomial GLLVM by L-BFGS on the Laplace marginal
 (`betabinomial_marginal_loglik_laplace`), jointly estimating the Beta precision
 `φ` (gllvm parameterisation `a=μφ, b=(1−μ)φ`). `Y` is a p×n matrix of integer
 successes; `N` the matching trial counts (default all-ones, i.e. Bernoulli-
-overdispersed); `K` the latent dimension. The optimiser θ = `[β(p); pack_lambda(Λ)(rr); log φ]`.
+overdispersed; at observed cells each must be a finite whole number >= 0, whole-valued
+floats such as `5.0` are accepted, otherwise an `ArgumentError` names the cell); `K` the latent dimension. The optimiser θ = `[β(p); pack_lambda(Λ)(rr); log φ]`.
 Finite-difference gradient (the Laplace inner mode-finder is not forward-AD-friendly).
 Warm start = empirical link-mean intercepts (logit of `(y+0.5)/(N+1)` row means) +
 an SVD (PPCA-style) loadings init + a moderate `φ₀`, mirroring `fit_binomial_gllvm`
@@ -531,12 +643,16 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
         link::Link = LogitLink(), mask = nothing,
         β_init = nothing, Λ_init = nothing, φ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_negative_weights::Bool = true)
     _check_response_support(:binomial, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm", N = N)
+    _check_betabinomial_link(link, "fit_beta_binomial_gllvm")
+    _check_binomial_trials(N, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm")
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     rr = rr_theta_len(p, K)
+    _bb_check_init_shapes(β_init, Λ_init, p, K, "fit_beta_binomial_gllvm")
 
     # NA handling: derive the observation mask (explicit `mask`, else from `missing`)
     # and a sanitized success matrix with a safe placeholder (0) in masked cells.
@@ -560,6 +676,7 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm"; scalar = true)
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0)
@@ -570,7 +687,8 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
         v = try
             -betabinomial_marginal_loglik_laplace(Yc, Nm, Λ, β, φ; mask = msk, link = link,
                                                   maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -583,6 +701,21 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     φ̂ = exp(θ̂[p + rr + 1])
     conv, loglik, _reason = _beta_binomial_verdict(Optim.converged(res), Optim.minimum(res), φ̂)
+    if _warn_negative_weights
+        _bb_warn_negative_weights("fit_beta_binomial_gllvm", loglik, Yc, Nm, Λ̂, β̂, φ̂;
+            mask = msk, link = link, maxiter = newton_maxiter, tol = newton_tol)
+    end
+    # With one trial per observed cell the beta-binomial pmf is Bernoulli(μ) for every φ, so
+    # the objective is flat in φ and the reported φ is the start value, not an estimate.
+    # Keep the numbers, report the fit as not converged, and say which parameter is unidentified.
+    if all(<=(1), msk === nothing ? Nm : view(Nm, msk))
+        conv && _note_fit_at_limit()
+        conv = false
+        @warn string("fit_beta_binomial_gllvm: every observed cell has N <= 1, so the beta-binomial ",
+            "is a Bernoulli model and the precision φ is not identified; the reported φ = ",
+            round(φ̂; sigdigits = 4), " is the start value, not an estimate. Returning ",
+            "converged = false. Supply trial counts N > 1, or use fit_binomial_gllvm.")
+    end
     return BetaBinomialFit(β̂, Λ̂, link, φ̂, loglik, conv, Optim.iterations(res))
 end
 
@@ -646,14 +779,20 @@ end
 
 Conditional latent-variable scores for a grouped-precision beta-binomial fit,
 using the per-trait Beta precision `φ[group[t]]` in the same Laplace mode
-equations as `betabinomial_grouped_marginal_loglik_laplace`.
+equations as `betabinomial_grouped_marginal_loglik_laplace`. `mask` (p×n Bool,
+`false` = unobserved) and `missing` cells of `Y` are both read as unobserved: those
+cells contribute nothing to the scores, whatever value `Y` holds there.
 """
-function getLV(fit::BetaBinomialGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true, mask = nothing)
     _check_trait_rows(fit, Y, "getLV")
+    mask = _resolve_obs_mask_cells(mask, Y)       # explicit mask and/or `missing` cells
+    mask === nothing || (Y = _sanitize_unobserved(Y, mask, 0))
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
+    _bb_check_shapes("getLV", Y, Nm, fit.Λ, fit.β, mask, nothing)
+    _bb_check_trials("getLV", Y, Nm, mask, N !== nothing)
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
@@ -666,17 +805,22 @@ function getLV(fit::BetaBinomialGroupedFit, Y::AbstractMatrix{<:Real};
 end
 
 """
-    predict(fit::BetaBinomialGroupedFit, Y; N=nothing, type=:mean) -> p×n matrix
+    predict(fit::BetaBinomialGroupedFit, Y; N=nothing, type=:mean, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode `ẑ` (see `getLV`):
 `type=:link` returns `η = β + Λẑ`; `type=:mean` returns the per-trial success
-probability `μ = linkinv(link, η)`.
+probability `μ = linkinv(link, η)`. `mask` (p×n Bool, `false` = unobserved) and
+`missing` cells of `Y` are read as unobserved when the site scores are found, so
+a fit made with masked cells is predicted without the placeholder values there.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
-function predict(fit::BetaBinomialGroupedFit, Y::AbstractMatrix{<:Real};
-        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean)
+function predict(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
+        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean,
+        mask = nothing)
     type in (:link, :mean) ||
         throw(ArgumentError("type must be :link or :mean; got :$type"))
-    Z = getLV(fit, Y; N = N, rotate = false)           # n×K
+    Z = getLV(fit, Y; N = N, rotate = false, mask = mask)   # n×K
     η = fit.β .+ fit.Λ * Z'                              # p×n
     type === :link && return η
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
@@ -690,7 +834,8 @@ Fit a beta-binomial GLLVM with grouped / species-specific Beta precision
 (gllvm's `disp.group`; twin `log_phi_betabinom`): species `t` shares precision
 `φ[group[t]]`. `group` is a length-p vector of group ids (relabelled to `1..G`
 internally; default `1:p` = per-species). `N` is the matching p×n trial-count
-matrix (default all-ones). L-BFGS over `[β; vec(Λ); log φ_1 … log φ_G]`;
+matrix (default all-ones; at observed cells each count must be a finite whole number >= 0,
+else an `ArgumentError` names the cell). L-BFGS over `[β; vec(Λ); log φ_1 … log φ_G]`;
 finite-difference gradient (the Laplace inner mode-finder is not
 forward-AD-friendly); warm start from empirical link-mean intercepts + SVD
 loadings + a moderate per-group `φ₀`. With one group this matches
@@ -704,10 +849,12 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
         group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
         link::Link = LogitLink(), mask = nothing, φ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_negative_weights::Bool = true)
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
+    _check_binomial_trials(Nm, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     rr = rr_theta_len(p, K)
     labels = sort(unique(group))
@@ -716,7 +863,8 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:binomial, Y, msk; caller = "fit_beta_binomial_gllvm_grouped", N = Nm)
-    Yc = Integer.(_sanitize_missing(Y, 0))
+    _check_betabinomial_link(link, "fit_beta_binomial_gllvm_grouped")
+    Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
 
     Zemp = [linkfun(link, clamp((float(Yc[t, i]) + 0.5) / (float(Nm[t, i]) + 1),
                                 1e-4, 1 - 1e-4)) for t in 1:p, i in 1:n]
@@ -728,6 +876,7 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     @inbounds for j in 1:kk
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm_grouped"; scalar = true)
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
     θ0 = vcat(β0, pack_lambda(Λ0), fill(logφ0, G))
 
@@ -740,7 +889,8 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
             -betabinomial_grouped_marginal_loglik_laplace(Yc, Nm, Λ, β, φvec; link = link,
                                                            mask = msk, maxiter = newton_maxiter,
                                                            tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -752,9 +902,25 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     φ̂g = exp.(θ̂[(p + rr + 1):(p + rr + G)])
-    return BetaBinomialGroupedFit(β̂, Λ̂, φ̂g, gidx, link,
-                                  _beta_binomial_grouped_verdict(Optim.minimum(res), Optim.converged(res),
-                                                                 Optim.iterations(res), φ̂g)...)
+    ll, conv, iters = _beta_binomial_grouped_verdict(Optim.minimum(res), Optim.converged(res),
+                                                     Optim.iterations(res), φ̂g)
+    if _warn_negative_weights
+        _bb_warn_negative_weights("fit_beta_binomial_gllvm_grouped", ll, Yc, Nm, Λ̂, β̂, φ̂g[gidx];
+            mask = msk, link = link, maxiter = newton_maxiter, tol = newton_tol)
+    end
+    # As in `fit_beta_binomial_gllvm`: a dispersion group whose observed cells all have
+    # N <= 1 is Bernoulli for every φ, so its φ is the start value, not an estimate.
+    flat = [labels[g] for g in 1:G if all(Nm[t, i] <= 1 for t in 1:p, i in 1:n
+                                          if gidx[t] == g && (msk === nothing || msk[t, i]))]
+    if !isempty(flat)
+        conv && _note_fit_at_limit()
+        conv = false
+        @warn string("fit_beta_binomial_gllvm_grouped: every observed cell in dispersion group(s) ",
+            join(flat, ", "), " has N <= 1, so those traits are Bernoulli and their precision φ ",
+            "is not identified; the reported value is not an estimate. Returning converged = ",
+            "false. Supply trial counts N > 1, or use fit_binomial_gllvm.")
+    end
+    return BetaBinomialGroupedFit(β̂, Λ̂, φ̂g, gidx, link, ll, conv, iters)
 end
 
 # ===========================================================================
@@ -788,7 +954,14 @@ struct BetaBinomialGroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used —
                        # ALWAYS :fisher (see BetaBinomialGroupedFit above; G0 lock).
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+BetaBinomialGroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations,
+                          hessian) =
+    BetaBinomialGroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations,
+                              hessian, String[], String[])
 
 # Positional compatibility constructor (2026-08-28): fixed at `:fisher` — this
 # route has no `hessian` kwarg to record.
@@ -815,16 +988,23 @@ end
     getLV(fit::BetaBinomialGroupedCovFit, Y, X; N=nothing, rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait beta-binomial
-precision `φ[group[t]]`.
+precision `φ[group[t]]`. `mask` (p×n Bool, `false` = unobserved) and `missing`
+cells of `Y` are both read as unobserved.
 """
-function getLV(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix{<:Real},
+function getLV(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix,
         X::AbstractArray{<:Real, 3};
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true, mask = nothing)
+    mask = _resolve_obs_mask_cells(mask, Y)       # explicit mask and/or `missing` cells
+    mask === nothing || (Y = _sanitize_unobserved(Y, mask, 0))
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
+    (size(X, 1) == p && size(X, 2) == n && size(X, 3) == length(fit.γ)) ||
+        throw(DimensionMismatch("getLV: X must be (p, n, q) = ($p, $n, $(length(fit.γ))); got $(size(X))"))
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     O = _build_offset(X, fit.γ)
+    _bb_check_shapes("getLV", Y, Nm, fit.Λ, fit.β, mask, O)
+    _bb_check_trials("getLV", Y, Nm, mask, N !== nothing)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         mi = mask === nothing ? nothing : view(mask, :, s)
@@ -837,18 +1017,23 @@ function getLV(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix{<:Real},
 end
 
 """
-    predict(fit::BetaBinomialGroupedCovFit, Y, X; N=nothing, type=:mean) -> p×n matrix
+    predict(fit::BetaBinomialGroupedCovFit, Y, X; N=nothing, type=:mean, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode `ẑ` (see `getLV`):
 `type=:link` returns `η = β + Xγ + Λẑ`; `type=:mean` returns the per-trial
-success probability `μ = linkinv(link, η)`.
+success probability `μ = linkinv(link, η)`. `mask` (p×n Bool, `false` =
+unobserved) and `missing` cells of `Y` are read as unobserved when the site
+scores are found.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
-function predict(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix{<:Real},
+function predict(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix,
         X::AbstractArray{<:Real, 3};
-        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean)
+        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean,
+        mask = nothing)
     type in (:link, :mean) ||
         throw(ArgumentError("type must be :link or :mean; got :$type"))
-    Z = getLV(fit, Y, X; N = N, rotate = false)         # n×K
+    Z = getLV(fit, Y, X; N = N, rotate = false, mask = mask)   # n×K
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'                          # p×n
     type === :link && return η
@@ -862,11 +1047,13 @@ end
 
 Fit a beta-binomial GLLVM with **grouped / per-trait Beta precision** and
 **shared site covariates** `X` (`p×n×q`). This parameterisation uses per-trait
-`φ_t`, matching gllvmTMB's `log_phi_betabinom`, together with shared `γ`.
+`φ_t`, matching gllvmTMB's `log_phi_betabinom`, together with shared `γ`. `N` (default
+all-ones) must hold finite whole numbers >= 0 at observed cells, else an `ArgumentError`
+names the cell.
 Working vector `[β; γ_free; pack(Λ); log φ_1 … log φ_G]`; offset `O = Xγ` is
 passed into `betabinomial_grouped_marginal_loglik_laplace`.
 Finite-difference outer L-BFGS gradient (G0 lock; no `hessian=:observed`
-knob yet — unlike the NB1/Beta/Gamma grouped_cov siblings, this file's Laplace
+knob yet — unlike the NB1/Beta/Gamma `grouped_cov` siblings, this file's Laplace
 core has no analytic-Hessian variant). Keep `fit_beta_binomial_gllvm`
 for the shared-`φ`, no-X opt-in. Identity checks against a constant `φvec` +
 offset should use `group = ones(Int, p)`.
@@ -876,10 +1063,12 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
         group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
         link::Link = LogitLink(), mask = nothing, γ_fixed = nothing, φ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_negative_weights::Bool = true)
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
+    _check_binomial_trials(Nm, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm_grouped_cov")
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
@@ -895,7 +1084,8 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_beta_binomial_gllvm_grouped_cov"; obs = msk)
     _check_response_support(:binomial, Y, msk; caller = "fit_beta_binomial_gllvm_grouped_cov", N = Nm)
-    Yc = Integer.(_sanitize_missing(Y, 0))
+    _check_betabinomial_link(link, "fit_beta_binomial_gllvm_grouped_cov")
+    Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
     Zemp = [linkfun(link, clamp((float(Yc[t, i]) + 0.5) / (float(Nm[t, i]) + 1),
                                 1e-4, 1 - 1e-4)) for t in 1:p, i in 1:n]
     _mask_warmstart!(Zemp, msk)
@@ -906,6 +1096,7 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     @inbounds for j in 1:kk
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm_grouped_cov"; scalar = true)
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
     θ0 = vcat(β0, zeros(q), pack_lambda(Λ0), fill(logφ0, G))
 
@@ -921,7 +1112,8 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
                                                            mask = msk, offset = O,
                                                            maxiter = newton_maxiter,
                                                            tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -935,8 +1127,12 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     γ̂ = collect(Float64, _expand_fixed_zero(γ̂_free, γ_fixed_mask))
     Λ̂ = unpack_lambda(θ̂[(p + q + 1):(p + q + rr)], p, K)
     φ̂g = exp.(θ̂[(p + q + rr + 1):(p + q + rr + G)])
+    ll, conv, iters = _beta_binomial_grouped_verdict(Optim.minimum(res), Optim.converged(res),
+                                                     Optim.iterations(res), φ̂g)
+    if _warn_negative_weights
+        _bb_warn_negative_weights("fit_beta_binomial_gllvm_grouped_cov", ll, Yc, Nm, Λ̂, β̂, φ̂g[gidx];
+            mask = msk, link = link, offset = _build_offset(X_fit, γ̂_free), maxiter = newton_maxiter, tol = newton_tol)
+    end
     return BetaBinomialGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, φ̂g, gidx, link,
-                                     _beta_binomial_grouped_verdict(Optim.minimum(res),
-                                                                    Optim.converged(res),
-                                                                    Optim.iterations(res), φ̂g)...)
+                                     ll, conv, iters)
 end

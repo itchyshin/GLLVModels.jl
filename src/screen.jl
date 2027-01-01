@@ -1270,7 +1270,7 @@ end
     screen_gllvmTMB(...)
 
 EXPERIMENTAL: pre-fit binomial screen, the Julia twin of gllvmTMB's `screen_gllvmTMB()`
-for the Bernoulli and binomial tables. `GLLVModels.screen_gllvmTMB` is an unexported
+for the Bernoulli and binomial tables. `screen_gllvmTMB` is an exported
 alias of `screen_gllvmtmb` (R spelling).
 
 `Y` is a trait × unit matrix, the same orientation as [`fit_gllvm`](@ref).

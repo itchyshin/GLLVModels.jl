@@ -115,6 +115,12 @@ end
 # variance trials (σ² → 0 / Inf / NaN).
 const _PHYLO_PENALTY = 1e12
 
+# `exp(log σ²_eps)` can underflow to 0 or overflow to Inf; `build_node_perspecies` refuses 0.
+_phylo_eps_ok(σ²_eps::Real) = isfinite(σ²_eps) && σ²_eps > 0
+
+# Half-width of the admitted log-variance window, measured from log(var(y)).
+const _PHYLO_LOGVAR_HALFWIDTH = 50.0
+
 # A run that ends ON the penalty plateau did not converge, and its objective is not a
 # log-likelihood. Optim cannot tell the difference by itself: the finite-difference
 # gradient of a constant is exactly zero, so `g_converged` fires at iteration 0 and
@@ -151,7 +157,9 @@ Brownian-motion tip covariance of the tree, never formed densely.
 
 `phy` is an `AugmentedPhy` (from [`augmented_phy`](@ref)), an admitted
 [`PrecisionPhy`](@ref) payload, or a Newick string; `y` is the length-`p`
-trait vector in tip order. When `profile_mu` (default), `μ` is profiled out
+trait vector in tip order. `y` may have any real element type; it is converted to
+`Float64` and the fit runs in `Float64`, so a `Float32` or `BigFloat` vector gives the fit
+of the same values stored as `Float64`. When `profile_mu` (default), `μ` is profiled out
 by generalised least squares at every evaluation and only `(σ²_phy, σ²_eps)`
 are optimised; otherwise all three are optimised jointly. Variances are
 optimised on the log scale (kept strictly positive). The L-BFGS gradient is
@@ -166,7 +174,8 @@ function fit_phylo_gaussian(phy::AugmentedPhy, y::AbstractVector; kwargs...)
     p = phy.n_leaves
     length(y) == p ||
         throw(DimensionMismatch("length(y) = $(length(y)) ≠ number of tips $p"))
-    return _fit_phylo_gaussian_lbfgs(p, collect(float.(y)),
+    # Float64 trait vector: `float.(y)` keeps Float32 / BigFloat, which the worker does not take.
+    return _fit_phylo_gaussian_lbfgs(p, collect(Float64, y),
         (σ_phy, σ²_eps) -> build_node_perspecies(phy, σ_phy, σ²_eps); kwargs...)
 end
 
@@ -183,7 +192,8 @@ function fit_phylo_gaussian(pp::PrecisionPhy, y::AbstractVector; kwargs...)
     p = pp.n_leaves
     length(y) == p ||
         throw(DimensionMismatch("length(y) = $(length(y)) ≠ number of tips $p"))
-    return _fit_phylo_gaussian_lbfgs(p, collect(float.(y)),
+    # Float64 trait vector: `float.(y)` keeps Float32 / BigFloat, which the worker does not take.
+    return _fit_phylo_gaussian_lbfgs(p, collect(Float64, y),
         (σ_phy, σ²_eps) -> _build_precision_phy_fit_state(pp, σ_phy, σ²_eps);
         kwargs...)
 end
@@ -201,14 +211,30 @@ function _fit_phylo_gaussian_lbfgs(p::Integer, yf::Vector{Float64}, build_state;
         throw(ArgumentError("fit_phylo_gaussian: y contains non-finite values at indices " *
                             "$(findall(!isfinite, yf)); this fitter takes complete finite responses"))
     end
+    # A constant y has no maximum-likelihood variances: the fit came back with mu = NaN,
+    # both variances 0 and negll = Inf, not converged. Refuse like `fit_branch_re` does.
+    if isempty(yf) || all(==(first(yf)), yf)
+        throw(ArgumentError("fit_phylo_gaussian: y is constant (zero variance)"))
+    end
+    # Both variances are in y² units, so the trial guard below is centred on the
+    # data's own log-variance. It used to be `abs(log σ²) < 50` in absolute terms:
+    # y on a 1e12 or 1e-13 scale then started outside the guard, every evaluation
+    # returned the penalty, and the fit came back `negll = Inf`, not converged.
+    # Should the sample variance itself be 0 or not finite (under- or overflow), there
+    # is no scale to centre on and the absolute window is kept.
+    vy = var(yf)
+    scaled = isfinite(vy) && vy > 0
+    lv = scaled ? log(vy) : 0.0
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     opts = Optim.Options(g_tol = g_tol, iterations = iterations)
 
     if profile_mu
         # θ = (log σ²_phy, log σ²_eps); μ profiled at every evaluation.
         function negll2(θ)
-            (all(isfinite, θ) && abs(θ[1]) < 50 && abs(θ[2]) < 50) || return _PHYLO_PENALTY
+            (all(isfinite, θ) && abs(θ[1] - lv) < _PHYLO_LOGVAR_HALFWIDTH &&
+                abs(θ[2] - lv) < _PHYLO_LOGVAR_HALFWIDTH) || return _PHYLO_PENALTY
             σ²_phy = exp(θ[1]); σ²_eps = exp(θ[2])
+            _phylo_eps_ok(σ²_eps) || return _PHYLO_PENALTY
             st = build_state(fill(sqrt(σ²_phy), p), σ²_eps)
             v = _phylo_negll(st, yf, _phylo_profile_mu(st, yf))
             return isfinite(v) ? v : _PHYLO_PENALTY
@@ -217,24 +243,32 @@ function _fit_phylo_gaussian_lbfgs(p::Integer, yf::Vector{Float64}, build_state;
                              autodiff = :finite)
         θ̂ = Optim.minimizer(res)
         σ²_phy = exp(θ̂[1]); σ²_eps = exp(θ̂[2])
-        st = build_state(fill(sqrt(σ²_phy), p), σ²_eps)
-        μ̂ = _phylo_profile_mu(st, yf)
+        # A constant y starts, and stays, at log σ² = -Inf: no state to build, μ̂ is NaN.
+        μ̂ = _phylo_eps_ok(σ²_eps) ?
+            _phylo_profile_mu(build_state(fill(sqrt(σ²_phy), p), σ²_eps), yf) : NaN
         conv, nll = _phylo_verdict(Optim.converged(res) && _phylo_g_met(res, g_tol), Optim.minimum(res))
         return PhyloGaussianFit(μ̂, σ²_phy, σ²_eps, nll, conv, Optim.iterations(res))
     else
-        # θ = (μ, log σ²_phy, log σ²_eps); all three jointly.
+        # θ = (standardised μ, log σ²_phy, log σ²_eps); all three jointly. μ is
+        # optimised as (μ − mean(y)) / sd(y): on the raw scale the finite-difference
+        # step (about 6e-6 in absolute terms) is far larger than y itself when y is
+        # tiny, and the search stalled at the start.
+        my = scaled ? mean(yf) : 0.0
+        sy = scaled ? sqrt(vy) : 1.0
         function negll3(θ)
-            (all(isfinite, θ) && abs(θ[2]) < 50 && abs(θ[3]) < 50) || return _PHYLO_PENALTY
-            μ = θ[1]; σ²_phy = exp(θ[2]); σ²_eps = exp(θ[3])
+            (all(isfinite, θ) && abs(θ[2] - lv) < _PHYLO_LOGVAR_HALFWIDTH &&
+                abs(θ[3] - lv) < _PHYLO_LOGVAR_HALFWIDTH) || return _PHYLO_PENALTY
+            μ = my + sy * θ[1]; σ²_phy = exp(θ[2]); σ²_eps = exp(θ[3])
+            _phylo_eps_ok(σ²_eps) || return _PHYLO_PENALTY
             st = build_state(fill(sqrt(σ²_phy), p), σ²_eps)
             v = _phylo_negll(st, yf, μ)
             return isfinite(v) ? v : _PHYLO_PENALTY
         end
-        res = Optim.optimize(negll3, [float(μ0), float(logσ²phy0), float(logσ²eps0)],
+        res = Optim.optimize(negll3, [(float(μ0) - my) / sy, float(logσ²phy0), float(logσ²eps0)],
                              ls, opts; autodiff = :finite)
         θ̂ = Optim.minimizer(res)
         conv, nll = _phylo_verdict(Optim.converged(res) && _phylo_g_met(res, g_tol), Optim.minimum(res))
-        return PhyloGaussianFit(θ̂[1], exp(θ̂[2]), exp(θ̂[3]), nll, conv,
+        return PhyloGaussianFit(my + sy * θ̂[1], exp(θ̂[2]), exp(θ̂[3]), nll, conv,
                                 Optim.iterations(res))
     end
 end

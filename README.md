@@ -97,6 +97,10 @@ GLLVModels.profile_ci(fit_shared, "sigma_eps"; y = y)                 # profile 
 GLLVModels.bootstrap_ci(fit_shared; y = y, n_boot = 20, seed = 42)    # parametric bootstrap; use 1000 or more for real work
 ```
 
+For complete Gaussian data with a known kernel and known observation variances,
+the experimental, opt-in `calibrated_confset` method builds confidence sets for
+covariance targets at supplied ranks. See the [confidence interval guide](docs/src/confidence-intervals.md#experimental-calibrated-confidence-sets).
+
 ## Prior-table adapter
 
 The Binomial covariate Laplace route accepts named Normal or Student-t priors
@@ -321,11 +325,12 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   It also describes blocked selection for complete NB2 counts and rank
   selection for mixtures of Gaussian, Poisson, Exponential, and
   Bernoulli logit traits. Further examples cover mixtures of Gaussian
-  measurements, Poisson counts and Gamma amounts, and Poisson with NB2
-  count traits.
+  measurements, Poisson counts and Gamma amounts, and Gaussian or Poisson
+  paired with NB2 count traits.
 - Wald / profile / bootstrap CI routes across scalar-dispersion GLM, grouped
-  NB2/NB1/Beta/Gamma, and two-part families; grouped Tweedie, per-trait
-  ordinal, and bridge-only edge rows remain status-gated before promotion
+  NB2/NB1/Beta/Gamma/Tweedie, per-trait ordinal, and two-part families;
+  bridge-only edge rows remain status-gated before promotion, and the R bridge
+  still refuses intervals for per-trait ordinal fits
 - Predictor-informed latent-score effect CIs target `B_lv = Lambda * alpha_lv'`
   for admitted ordinary Gaussian, Poisson, NB2, Binomial, Beta, Gamma, and
   shared-cutpoint Ordinal fits; profile-likelihood calls can be limited to
@@ -364,8 +369,8 @@ route supports precision-only fits and a bounded joint independent-grouping
 model; source-specific covariance and full-marginal interval diagnostics remain
 separate from frozen-R admission and recovery evidence.
 GLLVModels.jl remains an experimental partial R-to-Julia bridge, not 0.7 parity.
-Precision-only fitting offers `residual_mode=:shared` alongside the unchanged
-trait-specific default; the joint grouping route remains trait-specific.
+Precision-only fitting and the joint grouping route offer `residual_mode=:shared`
+(one residual variance for all traits) alongside the unchanged trait-specific default.
 Eligible independent Gaussian grouping models also have an explicit
 `grouped_gaussian_variance_profile(Y, fit; term=:unit, trait=1)` route;
 inspect its status and limitations in the grouping guide before using endpoints.
@@ -381,6 +386,34 @@ P1; promotion pending).
 `fit_gaussian_sources(...; sigma_eps_fixed=s)` also supports a specified positive
 residual SD; omitted means it is estimated. Fixed coordinates are excluded from
 `dof`, gradients and Hessians. This does not establish full source-model parity.
+
+Use `gllvm(:(y ~ 1 + phylo_latent(group, vcv=K, d=1) + latent(group, d=0)),
+Y, data; kernel_env=(K=K,), kernel_labels=labels, sigma_eps_fixed=known_sd)`
+for trait intercepts and two sources on the same grouping column. Here `labels`
+follow the matrix row order. With one measurement per group, use a known
+positive observation SD for this rank-zero ordinary term. A phylogenetic pair
+also accepts `d = "auto"`.
+For a supplied animal relationship matrix, use
+`animal_latent(group, A=K, d=1)` with numeric ranks, or use `d = "auto"` in
+`0 + trait | group` terms for complete Gaussian responses with BIC. Supply a
+positive fixed observation SD for one measurement per group, or omit it
+to estimate a common observation SD with repeated measurements.
+Gaussian–NB2 and Gaussian–Gamma–NB2 mixtures support BIC and
+whole-group blocked CV with repeated measured Gaussian responses and an
+estimated Gaussian observation SD. Use `missing` for unmeasured cells.
+With complete Gaussian responses, quoted `animal_indep`, `animal_dep`,
+`phylo_indep`, and `phylo_dep` also accept fixed labelled matrices. Use them
+alone or pair them with ordinary `latent` to choose that term's rank.
+Quoted Gaussian formulas also accept two named `kernel_latent` terms
+on a common grouping with fixed positive `sigma_eps_fixed`. Use numeric
+`d` for fixed ranks or `d = "auto"` with named candidates, `criterion`
+and `folds`. For supported Gaussian blocked CV, `gaussian_restarts=true`
+opts into training-only restarts, including a fixed positive companion rank. In the explicit source API,
+`count_restarts=true` enables bounded restarts for the supported NB1 and
+zero-inflated NB2 layouts. `nb1_restarts=true` remains available for NB1.
+`delta_restarts=true` enables one bounded restart for masked `DeltaGamma` blocked CV
+(the `(phy = 1, tip = 0)` candidate only); it cannot be combined with the other restart options.
+See the [paired R and Julia examples](docs/src/rank-selection.md).
 
 Local development candidate: `SourceCovariance` and `fit_gaussian_sources`
 represent fixed covariance among source nodes with explicit observation-to-node

@@ -156,6 +156,12 @@ end
 
 Result of [`fit_censored_poisson_gllvm`](@ref). Packing is Poisson-identical:
 `θ = [β; pack(Λ)]` — no dispersion; censor limits are data, not parameters.
+
+`Yc` and `Nc` are the Laplace-slot encoding used for the fit (see
+[`censored_poisson_marginal_loglik_laplace`](@ref)); [`confint`](@ref) rebuilds the
+objective from these slots so callers need not resupply the censor design. [`getLV`](@ref),
+[`predict`](@ref) and [`residuals`](@ref) read the censoring limits from `Nc` too.
+`offset` is the p×n training offset, or `nothing` for a fit made without one.
 """
 struct CensoredPoissonFit
     β::Vector{Float64}
@@ -165,7 +171,13 @@ struct CensoredPoissonFit
     converged::Bool
     iterations::Int
     theta_packed::Vector{Float64}
+    Yc::Matrix{Int}
+    Nc::Matrix{Int}
+    offset::Union{Nothing,Matrix{Float64}}
 end
+# Pre-offset compat tier (9 positional args): no stored training offset.
+CensoredPoissonFit(β, Λ, link, loglik, converged, iterations, theta_packed, Yc, Nc) =
+    CensoredPoissonFit(β, Λ, link, loglik, converged, iterations, theta_packed, Yc, Nc, nothing)
 
 function Base.show(io::IO, f::CensoredPoissonFit)
     p, K = size(f.Λ)
@@ -179,7 +191,7 @@ end
     fit_censored_poisson_gllvm(Y; K, censored=nothing, lower=nothing, upper=nothing, …)
 
 Fit a right-censored Poisson GLLVM by Laplace + LBFGS (finite-difference outer
-gradient). **Julia-forward** — twin constructor-only; no twin Δ.
+gradient). The twin `gllvmTMB` fits the same model with `censored_poisson()`.
 
 Censor encoding (interval-ready):
 
@@ -260,8 +272,10 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
             end
         end
     end
+    # Start values are taken to Float64: `float.(x)` keeps a Float32 start as Float32, and
+    # with no Float64 dispersion entry in θ0 the whole optimisation then ran in Float32.
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
-         _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = msk,
+         _rescue_beta_init(collect(Float64, β_init), Zemp, offset; mask = msk,
                            guarded = _eta_cap_guarded(link), caller = "fit_censored_poisson_gllvm")   # #874
     Zc = Zemp .- β0
     Λ0 = if Λ_init === nothing
@@ -273,7 +287,7 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
         end
         Lmat
     else
-        collect(float.(Λ_init))
+        collect(Float64, Λ_init)
     end
 
     θ0 = vcat(β0, pack_lambda(Λ0))
@@ -285,7 +299,8 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
             -marginal_loglik_laplace(CensoredPoisson(), Yc, Nc, Λ, β, link;
                                      mask = msk, offset = offset,
                                      maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -299,5 +314,6 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk,
                             caller = "fit_censored_poisson_gllvm")   # #869
-    return CensoredPoissonFit(β̂, Λ̂, link, ll, conv, iters, collect(Float64, θ̂))
+    return CensoredPoissonFit(β̂, Λ̂, link, ll, conv, iters, collect(Float64, θ̂), Yc, Nc,
+                              offset === nothing ? nothing : Matrix{Float64}(offset))
 end
