@@ -62,6 +62,8 @@ predictor-informed score mean; use [`extract_lv_effects`](@ref) for the
 rotation-stable trait-scale product `Λ * alpha_lv'`. `offset` is the p×n training
 offset the fit was made with (`nothing` when the fit had none); [`predict`](@ref)
 and [`getLV`](@ref) use it by default.
+`variational` is `true` for a fit from [`fit_nb_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct NBFit
     β::Vector{Float64}
@@ -76,7 +78,11 @@ struct NBFit
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     optimizer_info::Union{Nothing,OptimizerRecord}
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+# Before the `variational` field (12 positional args): not a variational fit.
+NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, optimizer_info) =
+    NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, optimizer_info, false)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
@@ -101,7 +107,7 @@ function Base.show(io::IO, f::NBFit)
     print(io, "NBFit(p=", p, ", K=", K, ", r=", round(f.r; sigdigits = 4),
           ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
@@ -217,26 +223,33 @@ end
 # lower-triangular draw (the same seeds as the Poisson fitter). Converged fits rank before
 # unconverged ones, then higher `loglik`; ties keep the earlier start, so `n_init = 1` and any
 # case where start 1 wins are exactly the single-start fit. `fitter` is the single-start function.
+# `better(a, b)` is the ranking rule and `loading_scale` puts the drawn loadings in the units of
+# an identity-link response (#1153, Student-t; a function is evaluated after start 1); the
+# defaults are the #1022 rule for counts.
 # With `reports_stall`, `fitter` says through its keyword `stalled` that the optimiser finished
 # and only the shared rule for a stop on "no change" refused the fit (refs #505). The
 # log-likelihood of such a start is real, so it is not dropped for a converged start at a lower
 # optimum: it ranks with the converged ones, and one of those wins when it is within the `eta`
-# of the rule.
-function _best_of_starts(fitter, Y, K, n_init, kwargs; reports_stall::Bool = false)
+# of the rule. A comparison with no stalled start is left to `better`.
+function _best_of_starts(fitter, Y, K, n_init, kwargs; reports_stall::Bool = false,
+        better = (a, b) -> a.converged != b.converged ? a.converged : a.loglik > b.loglik,
+        loading_scale = 1.0)
     stalled = Ref(false)
     extra = reports_stall ? (; stalled = stalled) : (;)
     best = fitter(Y; K = K, kwargs..., extra...)
     n_init == 1 && return best
     best_stalled = stalled[]
     p = size(Y, 1)
-    function better(a, a_stalled, b, b_stalled)
+    scale = loading_scale isa Function ? loading_scale() : loading_scale
+    function ranks_above(a, a_stalled, b, b_stalled)
+        a_stalled || b_stalled || return better(a, b)
         a_usable, b_usable = a.converged || a_stalled, b.converged || b_stalled
         a_usable == b_usable || return a_usable
         a_stalled == b_stalled && return a.loglik > b.loglik
         return a_stalled ? a.loglik > b.loglik + _STATIONARITY_ETA : a.loglik >= b.loglik - _STATIONARITY_ETA
     end
     for s in 2:n_init
-        L = 0.3 .* randn(Random.Xoshiro(915 + s), p, K)
+        L = (0.3 * scale) .* randn(Random.Xoshiro(915 + s), p, K)
         for k in 1:K, i in 1:min(k - 1, p)
             L[i, k] = 0.0
         end
@@ -246,7 +259,7 @@ function _best_of_starts(fitter, Y, K, n_init, kwargs; reports_stall::Bool = fal
             e isa InterruptException && rethrow()
             nothing
         end
-        cand !== nothing && isfinite(cand.loglik) && better(cand, stalled[], best, best_stalled) &&
+        cand !== nothing && isfinite(cand.loglik) && ranks_above(cand, stalled[], best, best_stalled) &&
             ((best, best_stalled) = (cand, stalled[]))
     end
     return best

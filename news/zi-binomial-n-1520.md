@@ -1,0 +1,1 @@
+- **`fit_gllvm` and `fit_zi_gllvm` accept `N` as another name for `trials` with `zi_binomial()` (refs #1511, refs #1520).** The other binomial routes already take `N`. Passing both is an `ArgumentError`, and so is `N` with `zi_poisson()` or `zi_nbinom2()`. A keyword given as `nothing` counts as not given.
