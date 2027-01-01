@@ -46,12 +46,11 @@ function gaussian_sources_nll_at(Y::AbstractMatrix{<:Real}, source;
         mode = source.mode, rank = source.rank, unique = source.unique,
         common = source.common)
     ss = SourceCovariance[snap]
-    S = [s.projection * s.covariance * s.projection' for s in ss]
     L = loading_factor_from_crossprod(crossprod, source.rank)
     theta = vcat(Float64.(beta), GLLVModels.pack_lambda(L),
                  0.5 * log(Float64(residual_variance)))
     return GLLVModels._gaussian_sources_nll(Matrix{Float64}(Y), ss, theta;
-        projected = S, sigma_eps_fixed = nothing, X = nothing)
+        sigma_eps_fixed = nothing, X = nothing)
 end
 
 # ---------------------------------------------------------------------------
