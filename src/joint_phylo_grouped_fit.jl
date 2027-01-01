@@ -183,6 +183,11 @@ its mode and every post-fit path rebuilds the objective with it. Under `:shared`
 the likelihood was compared with gllvmTMB 0.7.1 on one simulated data set (8 species,
 3 traits); no other design was compared. This optimizer does not establish
 qualification or R parity.
+
+`reml = true` (experimental) fits the model by restricted maximum likelihood instead and returns
+a [`GaussianREMLTermsFit`](@ref) (`model = :phylo`). `algorithm` is `:ai_reml` (the default) or
+`:lbfgs`, and `iterations` limits each search; leave `start` and `g_tol` out. Missing cells,
+marked by `missing` or `mask`, are allowed.
 """
 function fit_joint_phylo_grouped_gaussian(Y::AbstractMatrix{<:Real}, phy::PrecisionPhy; mask = nothing,
         rank::Integer = 1, phylo_mode::Symbol = :barelowrank, terms,

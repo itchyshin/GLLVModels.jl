@@ -449,6 +449,7 @@ function fit_branch_re(phy::EdgePhy, y::AbstractVector;
                        max_iter::Integer = 500, tol::Real = 1e-9,
                        reml::Bool = false, algorithm::Union{Nothing,Symbol} = nothing)
     if reml
+        max_iter >= 1 || throw(ArgumentError("fit_branch_re: max_iter must be at least 1."))
         search = _reml_controls("fit_branch_re", true, algorithm, (; σ²_init = (σ²_init, nothing),
             σ²_eps_init = (σ²_eps_init, nothing), tol = (tol, 1e-9)))
         keep = filter(!=(phy.root_index), 1:phy.n_nodes)

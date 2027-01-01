@@ -1,4 +1,4 @@
-using Test, GLLVModels, Random, LinearAlgebra, Statistics, SparseArrays, StableRNGs
+using Test, GLLVModels, Random, LinearAlgebra, Statistics, SparseArrays, StableRNGs, ForwardDiff
 
 # REML for the one-trait tree fitters, `fit_phylo_gaussian` and `fit_branch_re` (issue #2172):
 # y ~ N(μ, σ² C + σ²_eps I). The oracle below is the restricted likelihood written from C.
@@ -51,6 +51,19 @@ _t1_quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
         @test dof(f) == 3 && nobs(f) == 30
         @test extract_Sigma(f; level = :phylo).Sigma[1, 1] == s
         @test extract_Sigma(f; level = :residual).Sigma[1, 1] ≈ e
+        # Observed information of the dense likelihood.
+        H = ForwardDiff.hessian(x -> -_t1_dense(y, C, x[1], x[2]), [s, e])
+        @test f.se_Σ[1][1] ≈ sqrt(inv(H)[1, 1]) rtol = 1e-4
+    end
+
+    @testset "tips listed in another order than the nodes" begin
+        pp = PrecisionPhy(phy)
+        o = randperm(StableRNG(3), 30)
+        moved = PrecisionPhy(pp.n_leaves, pp.n_aug, pp.Q, pp.log_det, pp.scale,
+            pp.species_aug_id[o], pp.node_labels)
+        g = fit_phylo_gaussian(moved, y[o]; reml = true)
+        @test g.reml_loglik ≈ f.reml_loglik atol = 1e-8
+        @test g.Σ[1][1] ≈ s rtol = 1e-5
     end
 
     @testset "every tree type and both searches" begin
@@ -62,7 +75,10 @@ _t1_quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
             @test g.reml_loglik ≈ f.reml_loglik atol = 1e-7
             @test g.Σ[1][1] ≈ s rtol = 1e-4
             @test g.sigma_eps^2 ≈ e rtol = 1e-4
+            @test f.reml_loglik >= g.reml_loglik - 1e-7
         end
+        @test fit_phylo_gaussian(phy, y; reml = true, algorithm = :lbfgs).algorithm === :lbfgs
+        @test fit_branch_re(edge, y; reml = true, algorithm = :lbfgs).algorithm === :lbfgs
         unit = augmented_phy("((a:1,b:1):2,(c:2,(d:1,e:1):1):1);"; correlation = true)
         x = [1.0, 2.0, 0.0, 3.0, 2.5]
         g = _t1_quiet(() -> fit_phylo_gaussian(unit, x; reml = true))
@@ -211,6 +227,8 @@ _t1_quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
         @test_throws "needs reml = true" fit_phylo_gaussian(phy, y; algorithm = :lbfgs)
         @test_throws "needs reml = true" fit_phylo_gaussian(PrecisionPhy(phy), y; algorithm = :lbfgs)
         @test_throws "needs reml = true" fit_branch_re(edge, y; algorithm = :lbfgs)
+        @test_throws "fit_branch_re: max_iter must be at least 1" fit_branch_re(edge, y;
+            reml = true, max_iter = 0)
         for fit in (x -> fit_phylo_gaussian(phy, x; reml = true), x -> fit_branch_re(edge, x; reml = true))
             @test_throws "missing values" fit(vcat(missing, y[2:end]))
             @test_throws "non-finite" fit(vcat(NaN, y[2:end]))
@@ -227,4 +245,27 @@ _t1_quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
         @test c isa GLLVModels.BranchREFit
         @test (c.μ, c.σ², c.σ²_eps, c.negll) == (d.μ, d.σ², d.σ²_eps, d.negll)
     end
+end
+
+# L-BFGS can run a residual SD down to where nothing can be computed. The fit then failed with a
+# log-likelihood of -Inf, depending on rounding (so on the units of y).
+@testset "L-BFGS runs the residual SD too low" begin
+    # One start: the residual SD is put back at the floor.
+    z = [0.8699, 0.7251, 0.0232, 0.02072, -0.07772, -0.02202, 0.3928, -0.04952, -12.98, 0.8113]
+    y = [-0.216, 0.1573, 0.02559, 0.01774, -0.0928, 0.02324, -0.1732, 0.05911, -4.75, -2.139]
+    slopes(c, algorithm) = _t1_quiet(() -> fit_per_trait_random_slope_gaussian(
+        reshape(c .* y, 1, 10), collect(1:10), reshape(z, 10, 1); reml = true, algorithm))
+    best = slopes(1.0, :ai_reml).reml_loglik
+    for c in (1.0, 1e4, 1e-4)
+        f = slopes(c, :lbfgs)
+        @test f.status === :boundary
+        @test f.reml_loglik + 9 * log(c) ≈ best atol = 1e-4
+    end
+    # A tree, from the first of several starts.
+    tree = "(t4:1.69,((t3:0.88,t5:0.88):0.48,(t1:0.19,t2:0.19):1.17):0.34);"
+    x = [1.636, 0.771, 1.68, 0.073, 0.227]
+    g = _t1_quiet(() -> fit_phylo_gaussian(augmented_phy(tree), 1e-4 .* x; reml = true,
+        algorithm = :lbfgs))
+    @test g.status === :boundary
+    @test g.reml_loglik + 4 * log(1e-4) ≈ -4.166714 atol = 1e-4
 end

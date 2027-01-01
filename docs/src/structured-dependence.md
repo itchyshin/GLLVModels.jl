@@ -469,6 +469,108 @@ very small differences, and add `1e-8I` to `K` yourself for a closer comparison.
 **Coevolution.** [`fit_coevolution_gaussian`](@ref) also takes `reml = true`. Its variances are then
 the maximum likelihood ones times `n / (n - 1)` for `n` species, so correlations do not change.
 
+### [REML with a tree or pedigree](@id reml-tree)
+
+Use `reml = true` when the columns of `Y` are plants, animals or other records of species on a
+tree, or of individuals in a pedigree. It is experimental, and Gaussian only. Maximum likelihood
+stays the default. As with a [relatedness matrix](@ref reml-relatedness), REML allows for the means
+that were estimated.
+
+| Function | What you give | Residual SD |
+|---|---|---|
+| [`fit_phylo_latent_gllvm`](@ref) | species labels, with `tree`, `vcv`, `A` or `Ainv` | one shared |
+| [`fit_gllvm`](@ref)`(Y; phylo = ...)` and [`gllvm`](@ref) | a [`PrecisionPhy`](@ref), with or without `grouping` | one per trait; one shared with `residual_mode = :shared` |
+| [`fit_phylo_gaussian`](@ref) | one trait, a tree or a `PrecisionPhy` | one |
+| [`fit_branch_re`](@ref) | one trait, an `edge_phy` tree | one |
+
+The internal functions `fit_precision_multivariate` and `fit_joint_phylo_grouped_gaussian`, which
+`fit_gllvm` calls, take the same keyword.
+
+All of them return a [`GaussianREMLTermsFit`](@ref) with `model = :phylo`. `algorithm` is
+`:ai_reml` (the default) or `:lbfgs`.
+
+Here three plants from each of eight species are measured for three traits, and one value is
+missing. `Y` is traits × plants, and `species[i]` names the species of plant `i`.
+
+```@example reml_tree
+using GLLVModels, LinearAlgebra, Random
+rng = Xoshiro(2172)
+tree = "(((a:1,b:1):1,(c:1,d:1):1):1,((e:1,f:1):1,(g:1,h:1):1):1);"
+species = repeat(["a", "b", "c", "d", "e", "f", "g", "h"]; inner=3)
+C = sigma_phy_dense(augmented_phy(tree)) ./ 3        # correlations between species (height 3)
+genetic = cholesky(Symmetric(C)).L * randn(rng, 8)   # one shared evolutionary axis
+Y = [1.0, 2.0, 0.5] .+ [0.9, 0.7, -0.6] .* repeat(genetic; inner=3)' .+ 0.5 .* randn(rng, 3, 24)
+Y = Matrix{Union{Missing,Float64}}(Y)
+Y[2, 5] = missing                                    # one trait not measured on one plant
+
+fit = fit_phylo_latent_gllvm(Y, species; d=1, tree, reml=true)
+println(fit.status)
+G = extract_Sigma(fit; level=:phylo).Sigma           # covariance between traits along the tree
+show(stdout, "text/plain", round.(G; digits=3))
+println("\nresidual SD: ", round(fit.sigma_eps; digits=3))
+println("95% intervals for the trait means:")
+show(stdout, "text/plain", round.(confint(fit); digits=3))
+```
+
+Read the result as follows.
+
+- `fit.status` is `:interior` for an ordinary fit. Check it first.
+- `:boundary` means a variance is estimated at zero, and `fit.boundary` names it. With one residual
+  SD per trait, the name includes the trait.
+- `:no_maximum` means the likelihood keeps rising as a residual SD goes to zero. `:failed` means
+  the search did not finish. Do not interpret either fit.
+- `extract_Sigma(fit; level = :phylo)` is the tree covariance (`:phy` also works), and
+  `level = :residual` the residual one. A grouping is read by its own name.
+- One residual SD per trait is in `fit.sigma_eps_trait`, and `fit.sigma_eps` is then `NaN`. A shared
+  one is in `fit.sigma_eps`.
+- [`extract_phylo_signal`](@ref) works on the multi-trait fits. With a grouping, name the one that
+  groups the plants by species in `species_level`.
+
+Missing responses are allowed in the multi-trait fits; give them as `missing`.
+`fit_phylo_gaussian` and `fit_branch_re` need complete data.
+
+**Pedigree.** Sort the pedigree so that parents come before their offspring. Build `A` with
+[`pedigree_to_A`](@ref) and pass it with the IDs in the same order.
+
+```@example reml_tree
+ped = (id=["s1", "s2", "d1", "d2", "o1", "o2", "o3", "o4"],
+       sire=[missing, missing, missing, missing, "s1", "s1", "s2", "s2"],
+       dam=[missing, missing, missing, missing, "d1", "d1", "d2", "d2"])
+A = pedigree_to_A(ped)
+animal = repeat(ped.id; inner=3)                     # who each column of Y is
+fit_ped = fit_phylo_latent_gllvm(Y, animal; d=1, A, tip_labels=ped.id, reml=true)
+println(fit_ped.status)
+```
+
+Do not wrap [`pedigree_to_Ainv_sparse`](@ref) in a `PrecisionPhy` by hand. It reorders the
+individuals and returns no labels, so records can be assigned to the wrong animal without an error.
+
+**What REML refuses.**
+
+- `predict`, `fitted`, `residuals`, `simulate`, bootstrap and profile intervals, and the interval
+  functions written for maximum likelihood fits. Each stops with an `ArgumentError`. `coef(fit)`,
+  `vcov(fit)`, `confint(fit)` and `extract_Sigma` work, without the data as an argument.
+- The search settings of maximum likelihood, such as `start` and `g_tol`.
+- Variances that cannot be told apart. For one trait with one record per species, two species, or
+  species that are all equally related, give only a combination of the tree and residual variances.
+- A tree or pedigree across the traits with one effect shared by all sites. See
+  [the reasons above](@ref reml-relatedness).
+
+**Limits.**
+
+- Each multi-trait fit is run from several starts. This does not guarantee the highest maximum.
+- With very few columns for the number of traits and axes, there may be no highest value at all.
+  The starts do not always find this, and the fit can then report `:boundary`.
+- Tips of almost no length lose accuracy. In a check with 40 species, branches of `1e-12` changed the
+  log-likelihood by about `1e-4`, and branches of `1e-14` by 0.03, on a tree with other branches
+  near 1. `fit_phylo_latent_gllvm` refuses very short branches.
+- A large tree or precision with few traits is used in sparse form. With complete data and many
+  traits for the number of columns, the fit uses a dense matrix between the columns, which is faster
+  there but needs more memory. `vcv`, `A` and `Ainv` are always dense.
+- With only a few more species than traits, a fit can end as `:failed` although a maximum exists.
+- Some large fits take much longer than maximum likelihood. With 1,000 species, 3 traits, 3 records
+  each and 30 sites crossed with them, one AI-REML fit took about half a minute on a Mac.
+
 ### Post-fit (`fit_phylo_dep_gllvm` pilot)
 
 [`fit_phylo_dep_gllvm`](@ref) returns a [`GllvmFit`](@ref) with a row-phylogeny

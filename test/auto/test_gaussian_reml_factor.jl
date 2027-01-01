@@ -82,8 +82,9 @@ end
 
 # The designs: p traits on the n species of `tree`, `reps` observations each. The tree term has
 # `K` loadings and a variance per trait; `second` adds an independent effect of the species.
+# `zero_` puts the loadings, or the first variance per trait of the tree, at zero.
 function _rf_design(rng, tree; p = 2, reps = 2, K = 1, second = false, missing_ = 0.0,
-        covariate = false, observed = axes(tree.A, 1))
+        covariate = false, per_trait = false, zero_ = :none, observed = axes(tree.A, 1))
     species = repeat(repeat(collect(observed); inner = p), reps)
     N = length(species)
     trait = repeat(1:p, N ÷ p)
@@ -99,8 +100,10 @@ function _rf_design(rng, tree; p = 2, reps = 2, K = 1, second = false, missing_ 
     covariate && pop!(terms)
     second && push!(terms, _RGD.term("species", species, W; shape = :diag))
     X = covariate ? hcat(W', x .- 2000) : W'
-    D = _RGD.design(randn(rng, N), X, terms)
+    D = _RGD.design(randn(rng, N), X, terms; resid = per_trait ? trait : ones(Int, N))
     θ = _RGD.generic(rng, D)
+    zero_ === :loadings && (θ[_RGD.term_range(D, "tree")] .= 0)
+    zero_ === :variance && (θ[first(_RGD.term_range(D, "tree diag"))] = 0)
     return _RGD.redraw(D, θ, rng), θ, species
 end
 
@@ -108,7 +111,7 @@ end
 function _rf_model(D, F)
     terms = _RGP._REMLTerm[_RGP._REMLTerm(t.name, t.level, t.W;
         factor = t.C === nothing ? nothing : F, K = t.K, shape = t.shape) for t in D.terms]
-    return _RGP._REMLModel(D.y, D.X, terms)
+    return _RGP._REMLModel(D.y, D.X, terms; resid = D.resid)
 end
 
 function _rf_cases()
@@ -123,6 +126,12 @@ function _rf_cases()
         ("unobserved tips", _rf_random_tree(rng, 14), (; observed = [2, 3, 5, 7, 8, 11, 14])),
         ("missing cells", _rf_random_tree(rng, 10), (; p = 3, K = 2, second = true, missing_ = 0.3)),
         ("uncentred covariate", _rf_random_tree(rng, 9), (; reps = 4, covariate = true, K = 2)),
+        ("residual per trait, rank p - 1", _rf_random_tree(rng, 9),
+            (; p = 3, K = 2, per_trait = true)),
+        ("rank p", _rf_random_tree(rng, 8), (; p = 3, K = 3, per_trait = true, missing_ = 0.2)),
+        ("loadings at zero", _rf_random_tree(rng, 9),
+            (; p = 3, K = 2, per_trait = true, zero_ = :loadings)),
+        ("a variance at zero", _rf_random_tree(rng, 9), (; second = true, zero_ = :variance)),
     ]
 end
 
@@ -184,6 +193,23 @@ end
         @test a.value ≈ b.value rtol = 1e-8
     end
 
+    @testset "a lost variance with a residual per trait" begin
+        rng = StableRNG(41)
+        tree = _rf_random_tree(rng, 9)
+        D, _, _ = _rf_design(rng, tree; p = 3, per_trait = true)
+        F = _RGP._reml_precision_factor(tree.Q, tree.tips)
+        @test isempty(_RGP._reml_lost(_rf_model(D, F)))
+        # Trait 3 in one cell: its residual variance and its loading cannot be told apart.
+        trait = [findfirst(==(1), view(D.terms[1].W, :, i)) for i in eachindex(D.y)]
+        keep = vcat(findall(!=(3), trait), findfirst(==(3), trait))
+        cut(t) = _RGD.term(t.name, t.level[keep], t.W[:, keep]; C = t.C, K = t.K, shape = t.shape)
+        Dc = _RGD.design(D.y[keep], D.X[keep, :], map(cut, D.terms); resid = D.resid[keep])
+        @test _RGD.visible(Dc).nullity > 0
+        M, Md = _rf_model(Dc, F), _rg_model(Dc)
+        @test !isempty(_RGP._reml_lost(M))
+        @test _RGP._reml_lost(M) == _RGP._reml_lost(Md)
+    end
+
     @testset "_reml_rotate" begin
         rng = StableRNG(5)
         tree = _rf_random_tree(rng, 10)
@@ -210,6 +236,22 @@ end
         Dm, _, _ = _rf_design(rng, tree; p, reps = 2, missing_ = 0.2)
         Mm = _rf_model(Dm, F)
         @test _RGP._reml_rotate(Mm, p, n; factors = true) === Mm
+        # A whole column without data: every other column is complete, but there are not p n cells.
+        Ms = _RGP._REMLModel(D.y[1:(end - p)], D.X[1:(end - p), :], [_RGP._REMLTerm(t.name,
+            D.terms[1].level[1:(end - p)], D.terms[1].W[:, 1:(end - p)]; factor = F, shape = :diag)
+            for t in D.terms[1:1]])
+        @test _RGP._reml_rotate(Ms, p, n; factors = true) === Ms
+        # Many columns: the sparse factor is kept. The limit is 300 p columns for each term with a
+        # factor, here 2 terms and p = 2.
+        big = _rf_random_tree(rng, 200)
+        Fb = _RGP._reml_precision_factor(big.Q, big.tips)
+        for (reps, rotates) in ((6, true), (7, false))
+            Db, θb, _ = _rf_design(rng, big; p, reps)
+            Mb = _rf_model(Db, Fb)
+            Rb = _RGP._reml_rotate(Mb, p, 200reps; factors = true)
+            @test (Rb !== Mb) == rotates
+            rotates && @test _RGP._reml_value(θb, Rb) ≈ _RGP._reml_value(θb, Mb) rtol = 1e-10
+        end
     end
 
     @testset "named terms: factor and dense C give the same fit" begin

@@ -109,11 +109,13 @@ end
 
 # For functions that pass their keywords on to a Gaussian fitter but then need its maximum
 # likelihood fit. `shared_effect` marks relatedness between the rows of Y with one effect per row
-# shared by all sites; it says which mean the fit has: `:none` or `:per_row`.
-function _refuse_reml_route(caller::AbstractString, kwargs; shared_effect::Symbol = :no)
+# shared by all sites; it says which mean the fit has: `:none`, `:per_row` or `:common` (`:no`
+# when the effect is not of that kind).
+function _refuse_reml_route(caller::AbstractString, kwargs; shared_effect::Symbol = :no,
+        family = Normal())
     get(kwargs, :reml, false) === false && return nothing
     # `fit_gllvm` and `gllvm` with Σ_phy give that effect one intercept for all cells.
-    shared_effect === :no && caller in ("fit_gllvm", "gllvm") &&
+    shared_effect === :no && caller in ("fit_gllvm", "gllvm") && family isa Normal &&
         get(kwargs, :Σ_phy, nothing) !== nothing && (shared_effect = :common)
     shared_effect === :no && throw(ArgumentError(
         "$caller: reml = true is not available here. Call a Gaussian fitter that has it, for " *
@@ -123,9 +125,9 @@ function _refuse_reml_route(caller::AbstractString, kwargs; shared_effect::Symbo
         "This fit has an intercept per row, which explains that effect completely and leaves " *
         "nothing to estimate its variance from." :
         shared_effect === :none ?
-        "This fit has no mean by default, so REML would give the maximum likelihood estimates; " *
-        "with an intercept per row in X, nothing is left to estimate the variance of that " *
-        "effect from." :
+        "This fit has no mean by default, and then REML is maximum likelihood. With an " *
+        "intercept per row in X, nothing is left to estimate the variance of that effect from; " *
+        "for other X, REML is not offered." :
         "By default this fit has one intercept for all cells, where REML is possible but is not " *
         "offered; with an intercept per row, nothing is left to estimate the variance of that " *
         "effect from."

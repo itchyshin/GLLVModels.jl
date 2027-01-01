@@ -204,7 +204,10 @@ end
 for _f in (:fit_precision_multivariate, :fit_joint_phylo_grouped_gaussian)
     @eval function $_f(Y::AbstractMatrix{<:Union{Missing, Real}}, phy::PrecisionPhy;
             reml::Bool = false, kwargs...)
-        reml && return _fit_phylo_reml($(string(_f)), Y, phy; kwargs...)    # REML takes missing cells
+        if reml                                                           # REML takes missing cells
+            _phylo_reml_keywords($(string(_f)), kwargs)
+            return _fit_phylo_reml($(string(_f)), Y, phy; kwargs...)
+        end
         _refuse_mask_route($(string(_f)), nothing, Y)
         Yc = convert(Matrix{nonmissingtype(eltype(Y))}, Y)
         _refuse_na_response($(string(_f)), Yc; nan = true)
@@ -219,10 +222,23 @@ end
 # type (transposed, view and sparse included). The builders return `PrecisionPhy{Float64}`; one
 # filled by hand with another real type is converted by the fitter and has to come here too.
 # `reml = true` is taken here as well, and goes to `_fit_phylo_reml`.
+"""
+    fit_precision_multivariate(Y, phy::PrecisionPhy; reml = true, algorithm = :ai_reml, ...)
+        -> GaussianREMLTermsFit
+
+`reml = true` (experimental) fits the model of `fit_precision_multivariate` by restricted maximum
+likelihood and returns a [`GaussianREMLTermsFit`](@ref) (`model = :phylo`). `rank`, `mode`,
+`residual_mode`, `species_id`, `X` and `coefficient_names` mean what they do for maximum
+likelihood. `algorithm` is `:ai_reml` or `:lbfgs`, and `iterations` limits each search; leave
+`start` and `g_tol` out. Missing cells, marked by `missing` or `mask`, are allowed.
+"""
 function fit_precision_multivariate(Y::AbstractMatrix{<:Real}, phy::PrecisionPhy{<:Real};
                                     mask = nothing, reml::Bool = false, algorithm = nothing,
                                     kwargs...)
-    reml && return _fit_phylo_reml("fit_precision_multivariate", Y, phy; mask, algorithm, kwargs...)
+    if reml
+        _phylo_reml_keywords("fit_precision_multivariate", kwargs)
+        return _fit_phylo_reml("fit_precision_multivariate", Y, phy; mask, algorithm, kwargs...)
+    end
     _reml_controls("fit_precision_multivariate", false, algorithm)
     _refuse_mask_route("fit_precision_multivariate", mask)
     _refuse_na_response("fit_precision_multivariate", Y; nan = true)
@@ -730,7 +746,7 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    priors=nothing, response_names=nothing, kwargs...)
     # Gaussian grouping terms and `phylo =` are the routes here with REML.
     (grouping !== nothing || phylo !== nothing) && family isa Normal ||
-        _refuse_reml_route("fit_gllvm", kwargs)
+        _refuse_reml_route("fit_gllvm", kwargs; family)
     Y = _ordinary_response(Y; caller = "fit_gllvm")
     _check_nonempty_Y(Y, "fit_gllvm")
     family isa Normal && (Y = _narrow_loose_response(Y, "fit_gllvm"; allow_missing = true))
@@ -865,6 +881,15 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
         if grouping === nothing
             all(isnothing, (unit, unit_obs, cluster, cluster2)) || throw(ArgumentError(
                 "group identifiers do not add random effects; supply explicit grouping terms"))
+        end
+        if get(kwargs, :reml, false) === true
+            rest = Base.structdiff(NamedTuple(kwargs), NamedTuple{(:reml,)})
+            _phylo_reml_keywords("fit_gllvm", rest)
+            return _fit_phylo_reml("fit_gllvm", Y, phylo; rank=rank, mode=mode,
+                species_id=mapping, terms=grouping, unit=unit, unit_obs=unit_obs,
+                cluster=cluster, cluster2=cluster2, rest...)
+        end
+        if grouping === nothing
             return fit_precision_multivariate(Y, phylo; rank=rank, mode=mode,
                 species_id=mapping, kwargs...)
         end

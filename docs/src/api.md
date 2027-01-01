@@ -32,7 +32,9 @@ The explicit Gaussian `phylo=PrecisionPhy` route supports precision-only
 `residual_mode=:trait` (default) or `:shared`, and so does the joint route with
 ordinary grouping terms. See the [developer guide](precision-bridge-development.md)
 for the Julia-side interface, interval diagnostics, and the fact that this model
-is not currently available through the public R bridge.
+is not currently available through the public R bridge. Both routes, and
+`fit_phylo_latent_gllvm`, also take `reml = true` (experimental); see
+[REML with a tree or pedigree](@ref reml-tree).
 
 `fit_phylo_latent_gllvm` is the named twin of gllvmTMB's bare Gaussian
 `phylo_latent(species, d = K)`: species matched by label, a `tree` (Newick or

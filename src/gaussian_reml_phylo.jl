@@ -6,9 +6,23 @@
 # `phy` is a `PrecisionPhy` (C = the tip block of Q⁻¹, used through a sparse factor) or C itself.
 # The terms go to `_reml_terms_fit`; the result is a `GaussianREMLTermsFit` with model `:phylo`.
 #
-# Callers: `fit_phylo_latent_gllvm`, `fit_precision_multivariate` and
-# `fit_joint_phylo_grouped_gaussian` (`fit_gllvm(phylo = ...)` reaches the last two).
+# Callers: `fit_phylo_latent_gllvm`, `fit_gllvm(phylo = ...)`, `fit_precision_multivariate` and
+# `fit_joint_phylo_grouped_gaussian`.
 # `fit_phylo_gaussian` and `fit_branch_re` use `_fit_tree_reml` below.
+
+# `fit_gllvm` and the added methods of `fit_precision_multivariate` and
+# `fit_joint_phylo_grouped_gaussian` pass their keywords on: refuse, under the name the user
+# called, one that maximum likelihood does not take.
+function _phylo_reml_keywords(caller::AbstractString, kwargs)
+    own = caller == "fit_gllvm" ? () : caller == "fit_precision_multivariate" ? (:mode,) :
+        (:phylo_mode, :terms, :unit, :unit_obs, :cluster, :cluster2)
+    both = (:rank, :residual_mode, :species_id, :mask, :X, :coefficient_names, :algorithm, :start,
+        :g_tol, :iterations)
+    for k in keys(kwargs)
+        k in own || k in both || throw(ArgumentError("$caller has no keyword $k."))
+    end
+end
+
 function _fit_phylo_reml(caller::AbstractString, Y::AbstractMatrix,
         phy::Union{PrecisionPhy, Matrix{Float64}};
         rank::Integer = 1, mode::Symbol = :barelowrank, phylo_mode::Symbol = mode,
@@ -31,7 +45,10 @@ function _fit_phylo_reml(caller::AbstractString, Y::AbstractMatrix,
         throw(ArgumentError("$caller: species_id must map every observation to a valid tip"))
     # As for maximum likelihood, the joint fitter needs groupings, each with a variance per trait.
     termvec = GroupingTerm[]
-    if terms !== nothing
+    if terms === nothing
+        all(isnothing, (unit, unit_obs, cluster, cluster2)) || throw(ArgumentError(
+            "$caller: group identifiers do not add random effects; supply explicit grouping terms"))
+    else
         all(t -> t isa GroupingTerm, terms) || throw(ArgumentError(
             "$caller: terms must contain GroupingTerm objects"))
         termvec = GroupingTerm[terms...]
@@ -158,3 +175,25 @@ precision_multivariate_intervals(f::_GaussianREMLVarianceFit, args...; kwargs...
     _refuse_reml_reader("precision_multivariate_intervals", f)
 joint_phylo_grouped_intervals(f::_GaussianREMLVarianceFit; kwargs...) =
     _refuse_reml_reader("joint_phylo_grouped_intervals", f)
+for _f in (:bootstrap_Sigma, :bootstrap_ci, :profile_ci, :profile_ci_phylo_signal,
+        :profile_phylo_signal, :profile_ci_total_variance, :profile_targets, :tmbprofile_wrapper,
+        :phylo_signal_wald_ci, :correlation_wald_ci, :communality_wald_ci, :confint_inspect,
+        :simulate, :extract_latent_scores, :extract_communality, :extract_correlations,
+        :extract_proportions)
+    @eval $_f(f::_GaussianREMLVarianceFit, args...; kwargs...) =
+        _refuse_reml_reader($(string(_f)), f)
+end
+StatsAPI.coeftable(f::_GaussianREMLVarianceFit, args...; kwargs...) =
+    _refuse_reml_reader("coeftable", f)
+# The forms that take data or a count; the one-argument methods do work on a REML fit.
+for _f in (:bic, :loglikelihood, :nobs, :stderror, :vcov, :confint)
+    @eval StatsAPI.$_f(f::_GaussianREMLVarianceFit, ::Union{Integer, AbstractVecOrMat}; kwargs...) =
+        _refuse_reml_reader($("$_f with data"), f)
+end
+grouped_gaussian_intervals(::AbstractMatrix{<:Real}, f::_GaussianREMLVarianceFit; kwargs...) =
+    _refuse_reml_reader("grouped_gaussian_intervals", f)
+Base.summary(f::_GaussianREMLVarianceFit, ::AbstractMatrix) =
+    _refuse_reml_reader("summary with data", f)
+StatsAPI.deviance(f::_GaussianREMLVarianceFit, args...) = throw(ArgumentError(
+    "deviance is not available for a REML fit (:$(f.model)): its likelihood is restricted. " *
+    "Read reml_loglik, or refit with reml = false."))

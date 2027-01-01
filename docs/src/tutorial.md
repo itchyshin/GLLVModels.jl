@@ -853,7 +853,8 @@ tree are admitted as R admits them. Report `Sigma_phy = Lambda * Lambda'`:
 the loadings themselves are fixed only up to rotation and sign of their
 columns. `Ainv = P` (with `tip_labels`) is inverted first and then follows the dense
 route, as R's keyword does. `rho != 1` is refused by a labelled scope fence for
-now.
+now. `reml = true` (experimental) gives restricted maximum likelihood instead; see
+[REML with a tree or pedigree](@ref reml-tree).
 
 ## 7. Choosing a family
 

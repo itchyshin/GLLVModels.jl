@@ -430,9 +430,10 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                sources = nothing, grouping=nothing,
                pervar::Bool = false,
                contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)
-    (get(kwargs, :phylo, nothing) === nothing ? grouping !== nothing || sources !== nothing :
-        sources === nothing) && family isa Normal ||
-        _refuse_reml_route("gllvm", kwargs)
+    get(kwargs, :phylo, nothing) === nothing || sources === nothing ||
+        throw(ArgumentError("gllvm: phylo and sources cannot be combined"))
+    (grouping !== nothing || sources !== nothing || get(kwargs, :phylo, nothing) !== nothing) &&
+        family isa Normal || _refuse_reml_route("gllvm", kwargs; family)
     _refuse_offset_term(formula.rhs)
     haskey(kwargs, :numlv) && throw(ArgumentError(
         "gllvm: keyword `numlv` is not accepted; use `K` for the number of latent variables"))
@@ -1457,7 +1458,7 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
         kwargs = Base.structdiff((; kwargs...), NamedTuple{(:link,)})
     end
     if !kernel_pair && automatic && :animal in names
-        _refuse_reml_route("gllvm", kwargs)
+        _refuse_reml_route("gllvm", kwargs; family)
         rho = something(animal_rho, 1)
         rho isa Real && !(rho isa Bool) && rho == 1 ||
             throw(ArgumentError("automatic animal rank selection requires rho=1"))
@@ -1515,7 +1516,7 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
         throw(ArgumentError("numeric formula ranks are fixed; omit ranks"))
     reml = get(kwargs, :reml, false) === true
     reml && (automatic || return_selection || !(family isa Normal) ||
-        any(key -> haskey(kwargs, key), (:mask, :criterion))) && _refuse_reml_route("gllvm", kwargs)
+        any(key -> haskey(kwargs, key), (:mask, :criterion))) && _refuse_reml_route("gllvm", kwargs; family)
     if family isa Normal && get(kwargs, :sigma_eps_fixed, nothing) === nothing
         ntraits = size(Y, 1)
         check_sources = resolved

@@ -40,8 +40,9 @@ is empty for a term without variances per row. For an unstructured covariance bo
 `sigma_eps` is the residual SD, held at a given value if `sigma_fixed`. A `:phylo` fit with
 `residual_mode = :trait` has one residual SD per trait in `sigma_eps_trait`, and `sigma_eps` is
 `NaN`; otherwise `sigma_eps_trait` is empty. `species_terms` names the groupings of a `:phylo`
-fit that group the columns as the species do (`:residual` for the one-trait tree fitters). [`slope_sd_ci`](@ref) gives intervals for the SDs of the slopes, and
-[`column_coef`](@ref) the table of fixed effects of a `:column_coef` fit.
+fit that group the columns as the species do (`:residual` for the one-trait tree fitters).
+[`slope_sd_ci`](@ref) gives intervals for the SDs of the slopes, and [`column_coef`](@ref) the
+table of fixed effects of a `:column_coef` fit.
 
 Means: `β`, `coefnames` and `vcov_β` (generalised least squares at the estimated variances; it
 does not allow for their uncertainty). [`coef`](@ref), [`vcov`](@ref), [`stderror`](@ref) and
@@ -56,9 +57,13 @@ only between fits with the same mean model and the same observed cells, and so c
 estimates are usable, and the standard errors hold the named variances at zero.
 
 The likelihood can have several maxima. Where this was found to matter, the fit is run from several
-starts, some only for a few steps, and the best answer is kept: groupings with `unique = true` or with two or
-more latent terms, slopes on two or more columns of `Z`, `||` column coefficients, and all sources. The other
-models have one start, and one more when a variance is at zero. None of this guarantees the highest maximum.
+starts, some only for a few steps, and the best answer is kept: groupings with `unique = true` or
+with two or more latent terms, slopes on two or more columns of `Z`, `||` column coefficients, all
+sources and all `:phylo` fits. The other models have one start, and one more when a variance is at
+zero. None of this guarantees the highest maximum. With very few columns per trait for the number of
+loadings, the restricted likelihood can have no highest value (it keeps rising as residual SDs go to
+zero); the starts do not always find this, and the fit can then report `:boundary` at a maximum that
+is only local.
 
 `algorithm` is the search that gave the result (`:ai_reml` or `:lbfgs`), and `fallback_used` says
 that L-BFGS had to finish an AI-REML search. `iterations` counts the steps from every start. The
@@ -130,6 +135,9 @@ function _reml_rotate(M::_REMLModel, p::Int, n::Int; factors::Bool = false)
     N == p * n && any(related, M.terms) || return M
     # With many columns per level the eigenvectors cost more than they save.
     n <= 4 * p * sum(length(unique(t.level)) for t in M.terms if related(t)) || return M
+    # The eigenvectors cost n³, a sparse factor grows about linearly in n: past this it wins.
+    nf = count(t -> t.factor !== nothing, M.terms)
+    nf == 0 || n <= 300 * p * nf || return M
     first_(i) = (i - 1) % p + 1
     all(i -> M.known[i] == M.known[first_(i)] && M.resid[i] == M.resid[first_(i)], 1:N) &&
         all(t -> all(i -> view(t.W, :, i) == view(t.W, :, first_(i)) &&

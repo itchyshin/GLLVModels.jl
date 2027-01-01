@@ -219,8 +219,10 @@ function fit_phylo_gaussian(pp::PrecisionPhy, y::AbstractVector; reml::Bool = fa
 end
 
 function _fit_phylo_gaussian_reml(Q, tips, y; algorithm, profile_mu::Bool = true, μ0 = nothing,
-        logσ²phy0 = nothing, logσ²eps0 = nothing, g_tol::Real = 1e-5, iterations::Integer = 500)
+        logσ²phy0 = nothing, logσ²eps0 = nothing, g_tol::Real = 1e-5, iterations::Integer = 500,
+        other...)
     caller = "fit_phylo_gaussian"
+    isempty(other) || throw(ArgumentError("$caller has no keyword $(first(keys(other)))."))
     search = _reml_controls(caller, true, algorithm, (; profile_mu = (profile_mu, true),
         μ0 = (μ0, nothing), logσ²phy0 = (logσ²phy0, nothing),
         logσ²eps0 = (logσ²eps0, nothing), g_tol = (g_tol, 1e-5)))

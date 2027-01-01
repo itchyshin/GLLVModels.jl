@@ -353,7 +353,7 @@ _rt_diag = column_coef(:(1 + x || trait))
         @test (@test_logs (:warn, r"restricted likelihood") match_mode = :any aic(f)) ≈ 2dof(f) - 2f.reml_loglik
         @test bic(f) ≈ log(nobs(f)) * dof(f) - 2f.reml_loglik
         @test_throws "reml = false" GLLVModels.gllvm_anova(f, f)
-        @test_throws MethodError grouped_gaussian_intervals(Y, f; unit, cluster = cl)
+        @test_throws "is not available for a REML fit" grouped_gaussian_intervals(Y, f; unit, cluster = cl)
         @test_throws "slope_sd_ci needs" slope_sd_ci(f)
         @test_throws "column_coef needs" column_coef(f)
         d = _rt_quiet(() -> fit_gllvm(Y; grouping = [GroupingTerm(:unit; mode = :dep)], unit, reml = true))

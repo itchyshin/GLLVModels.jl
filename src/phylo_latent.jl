@@ -384,7 +384,9 @@ residual standard deviation, the estimates are kept, a warning says so,
 `reml = true` (experimental) fits the same model by restricted maximum likelihood and returns a
 [`GaussianREMLTermsFit`](@ref) (`model = :phylo`, no species labels). `Y` may then have `missing`
 cells, `algorithm` is `:ai_reml` (the default) or `:lbfgs`, and `start` and `g_tol` are refused.
-A `tree` is used in sparse form, so large trees are affordable; `vcv`, `A` and `Ainv` stay dense.
+A `tree` is used in sparse form for large trees with few traits. With complete data and many traits
+for the number of columns, a dense matrix between the columns is faster and is used instead. `vcv`,
+`A` and `Ainv` are always dense.
 Each fit is run from several starts, which does not guarantee the highest maximum.
 """
 function fit_phylo_latent_gllvm(Y0::AbstractMatrix{<:Union{Missing,Real}}, species::AbstractVector;
