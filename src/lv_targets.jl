@@ -28,6 +28,8 @@ function _eta_realized_lv_effects(X_lv::AbstractMatrix,
     size(Z_truth, 2) == K || throw(ArgumentError(
         "Z_truth columns ($(size(Z_truth, 2))) must match Lambda columns ($K)"))
 
+    q > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+    _check_finite_covariates(X_lv, "_eta_realized_lv_effects"; unit = :site, name = "X_lv")
     Xc = _center_columns(X_lv)
     rank(Xc) == q || throw(ArgumentError(
         "centered X_lv must have full column rank $q to define B_eta_realized"))
