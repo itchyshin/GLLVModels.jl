@@ -206,7 +206,7 @@ end
 # After exact Gaussian conditioning, use observed curvature to optimize
 # the concave joint log density of the remaining cells.
 function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, positive, bernoulli, shapes, nb2, sizes;
-                                     roundoff_refinement=false)
+                                     exponential, roundoff_refinement=false)
     has_bernoulli = any(bernoulli)
     has_nb2 = any(nb2)
     (any(positive) || has_bernoulli || has_nb2) ||
@@ -217,11 +217,16 @@ function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, positive, b
     mode = zeros(size(loading, 2))
     mode_tolerance = 1e-10
     nb2_y = y[nb2]
+    # R's .lv_mixed_laplace evaluates y / mean on the log scale for
+    # Exponential cells. Their units need not match the count mean floor.
+    bounded = log_link .& .!exponential
+    log_amounts = log.(y[exponential])
     function terms(eta; record_scale=false)
-        all(isfinite, eta) && all(x -> _clamp_eta(x) == x, view(eta, log_link)) || return nothing
-        mean = exp.(ifelse.(bernoulli, 0.0, eta))
+        all(isfinite, eta) && all(x -> _clamp_eta(x) == x, view(eta, bounded)) || return nothing
+        mean = exp.(ifelse.(bounded, eta, 0.0))
         all(>=(1e-12), mean) || return nothing
         weight = ifelse.(positive, shapes .* (y ./ mean), mean)
+        weight[exponential] .= exp.(log_amounts .- eta[exponential])
         score = ifelse.(positive, weight .- shapes, y .- weight)
         binary = _mixed_rank_bernoulli_terms.(view(y, bernoulli), view(eta, bernoulli))
         weight[bernoulli] .= getproperty.(binary, :weight)
@@ -342,28 +347,31 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
         other_intercept = intercept[nongaussian] + loading[nongaussian, :] * normal_mode
         other_mode = _mixed_rank_nongaussian_mode(y[nongaussian], trials[nongaussian], other_loading,
                                                   other_intercept, positive[nongaussian], bernoulli[nongaussian],
-                                                  shapes[nongaussian], nb2[nongaussian], sizes)
+                                                  shapes[nongaussian], nb2[nongaussian], sizes;
+                                                  exponential=exponential[nongaussian])
         other_mode === nothing && return nothing
         normal_mode + normal_precision.U \ other_mode
     else
         _mixed_rank_nongaussian_mode(y, trials, loading, intercept, positive, bernoulli, shapes, nb2, sizes;
-                                     roundoff_refinement=true)
+                                     exponential, roundoff_refinement=true)
     end
     mode === nothing && return nothing
     eta = intercept + loading * mode
-    all(isfinite, eta) && all(x -> _clamp_eta(x) == x, eta[log_link]) || return nothing
+    all(isfinite, eta) && all(x -> _clamp_eta(x) == x, eta[log_link .& .!exponential]) || return nothing
     count_mean = exp.(eta[counts])
     all(x -> _clamp_mu(Poisson(), x) == x, count_mean) || return nothing
-    positive_mean = exp.(eta[positive])
-    all(>=(1e-12), positive_mean) || return nothing
-    ratio = y[positive] ./ positive_mean
-    all(isfinite, ratio) || return nothing
+    gamma_mean = exp.(eta[gamma])
+    all(>=(1e-12), gamma_mean) || return nothing
+    amount_weight = exp.(log.(y[exponential]) .- eta[exponential])
+    gamma_ratio = y[gamma] ./ gamma_mean
+    all(isfinite, amount_weight) && all(isfinite, gamma_ratio) || return nothing
     binary = _mixed_rank_bernoulli_terms.(view(y, bernoulli), view(eta, bernoulli))
     residual = y - eta
     residual[counts] .= y[counts] .- count_mean
     score = copy(residual)
     has_gaussian && (score[gaussian] ./= variance)
-    score[positive] .= shapes[positive] .* (ratio .- 1)
+    score[exponential] .= amount_weight .- 1
+    score[gamma] .= shapes[gamma] .* (gamma_ratio .- 1)
     nb2_mean = exp.(eta[nb2])
     score[nb2] .= (y[nb2] .- nb2_mean) ./ (1 .+ nb2_mean ./ sizes)
     score[bernoulli] .= getproperty.(binary, :score)
@@ -371,7 +379,8 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     weight = similar(eta)
     has_gaussian && (weight[gaussian] .= inv(variance))
     weight[counts] .= count_mean
-    weight[positive] .= shapes[positive] .* ratio
+    weight[exponential] .= amount_weight
+    weight[gamma] .= shapes[gamma] .* gamma_ratio
     weight[nb2] .= _nb2_observed_weight.(nb2_mean, sizes, y[nb2])
     weight[bernoulli] .= getproperty.(binary, :weight)
     weight_eta = ifelse.(gaussian, 0.0, ifelse.(positive, -weight, weight))
@@ -382,8 +391,7 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     isposdef(curvature) || return nothing
     normal_ll = has_gaussian ? sum(logpdf.(Normal(0.0, sigma), residual[gaussian])) : 0.0
     count_ll = isempty(count_mean) ? 0.0 : sum(logpdf.(Poisson.(count_mean), Int.(y[counts])))
-    exponential_ll = -sum(eta[exponential]) - sum(y[exponential] ./ exp.(eta[exponential]))
-    gamma_mean = exp.(eta[gamma])
+    exponential_ll = -sum(eta[exponential]) - sum(amount_weight)
     gamma_ll = sum(_gamma_logker.(gamma_mean, shapes[gamma], y[gamma]))
     bernoulli_ll = sum(cell -> cell.density, binary; init=0.0)
     nb2_ll = sum(_nb2_logpdf_mean.(nb2_mean, sizes, Int.(y[nb2])))

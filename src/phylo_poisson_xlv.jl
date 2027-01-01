@@ -112,7 +112,8 @@ function _phylo_poisson_xlv_mode(Y, beta, Lambda, mean_eta, Q, leaf_pos;
                                                   leaf_pos, eps, u)
         cholH = try
             cholesky(Symmetric(H))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return nothing, nothing, nothing
         end
         delta = cholH \ grad
@@ -169,7 +170,8 @@ function _phylo_poisson_xlv_mode(Y, beta, Lambda, mean_eta, Q, leaf_pos;
                                            leaf_pos, eps, u)
     cholH = try
         cholesky(Symmetric(H))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return nothing, nothing, nothing
     end
     return eps, u, cholH
@@ -203,7 +205,8 @@ function _phylo_poisson_xlv_marginal_loglik(Y::AbstractMatrix,
     Q = Matrix(Q_cond ./ float(sigma2_phy))
     cholQ = try
         cholesky(Symmetric(Q))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return -Inf
     end
 

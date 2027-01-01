@@ -551,7 +551,7 @@ end
 _default_hessian(::StudentTFamily, ::IdentityLink) = :observed
 
 """
-    fit_studentt_gllvm(Y; K, nu=nothing, link=IdentityLink(), σ_init=nothing, nu_init=nothing, …) -> StudentTFit
+    fit_studentt_gllvm(Y; K, n_init=1, nu=nothing, link=IdentityLink(), σ_init=nothing, nu_init=nothing, …) -> StudentTFit
 
 Fit a Student-t GLLVM by L-BFGS over `[β; vec(Λ); log σ; log(ν-1)]` on the Laplace
 marginal (`studentt_marginal_loglik_laplace`). When `nu === nothing` (default),
@@ -583,8 +583,102 @@ reported as not converged, and a warning names the site and suggests `hessian = 
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
 
 A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
+
+`n_init` (default `1`, a single call of the fit described above) fits from `n_init` starts and
+returns the best one by the ranking given below, which is not always the one with the highest
+log-likelihood. With several starts, only the warnings of the returned fit are shown. Start 1 is the usual start (or your `Λ_init`);
+starts `2:n_init` use lower-triangular random loadings from fixed seeds, `0.3` times the
+root-mean-square of the row-centred response, so the result is reproducible and the global random
+stream is untouched. A start
+that did not converge and has a σ below 0.001 of the response spread (a scale running to zero,
+where the log-likelihood can rise without limit) ranks below all others. Among the rest, converged
+fits rank before unconverged ones, even when an unconverged one has a higher log-likelihood (this
+includes a start whose search finished but failed the stationarity test). A fit with an estimated
+`ν` at the Gaussian limit (`nu_boundary`, which always sets `converged = false`, whatever the
+optimiser reported) ranks with the converged ones: it can be the highest maximum, and it keeps
+`converged = false` when returned. The
+likelihood can have several local maxima, and `converged = true` marks a stationary point only; the
+single default start can end several log-likelihood units low (#1153). More starts do not guarantee
+the global maximum. Fit time is roughly `n_init` times the single-start time.
 """
-function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
+function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    # An unknown keyword is reported against this function, not the single-start one.
+    all(in(_STUDENTT_KEYWORDS), keys(kwargs)) || throw(MethodError(Core.kwcall,
+        ((; K, n_init, kwargs...), fit_studentt_gllvm, Y), Base.get_world_counter()))
+    n_init >= 1 || throw(ArgumentError("fit_studentt_gllvm: n_init must be at least 1; got $n_init"))
+    # Called only after start 1 has validated the inputs (the response is not read before that).
+    function spread()
+        s = norm(Y .- mean(Y; dims = 2)) / sqrt(length(Y))
+        return isfinite(s) && s > 0 ? s : 1.0
+    end
+    n_init == 1 && return _fit_studentt_gllvm_start(Y; K = K, kwargs...)
+    return _log_chosen_start_only(_fit_studentt_gllvm_start) do fitter
+        _best_of_starts(fitter, Y, K, n_init, kwargs;
+                        better = (a, b) -> _studentt_better_start(a, b, Y), loading_scale = spread)
+    end
+end
+
+# The keywords of `_fit_studentt_gllvm_start` other than `K`.
+const _STUDENTT_KEYWORDS = (:mask, :nu, :link, :hessian, :disp_group, :β_init, :Λ_init, :σ_init,
+                            :nu_init, :g_tol, :iterations, :newton_maxiter, :newton_tol)
+
+# A logger that keeps the messages the `parent` logger would take.
+struct _HeldLogger{L <: Base.CoreLogging.AbstractLogger} <: Base.CoreLogging.AbstractLogger
+    parent::L
+    records::Vector{Any}
+end
+Base.CoreLogging.min_enabled_level(l::_HeldLogger) = Base.CoreLogging.min_enabled_level(l.parent)
+Base.CoreLogging.shouldlog(l::_HeldLogger, args...) = Base.CoreLogging.shouldlog(l.parent, args...)
+Base.CoreLogging.catch_exceptions(l::_HeldLogger) = Base.CoreLogging.catch_exceptions(l.parent)
+Base.CoreLogging.handle_message(l::_HeldLogger, args...; kwargs...) =
+    (push!(l.records, (args, values(kwargs))); nothing)
+
+# `search` is given `fitter` with its log messages held back, and returns one of the fits made
+# by it. Only the messages of that fit are passed on: a warning from a discarded start says
+# nothing about the result.
+function _log_chosen_start_only(search, fitter)
+    parent = Base.CoreLogging.current_logger()
+    held = IdDict{Any, Vector{Any}}()
+    function quiet(Y; kwargs...)
+        logger = _HeldLogger(parent, Any[])
+        fit = Base.CoreLogging.with_logger(() -> fitter(Y; kwargs...), logger)
+        held[fit] = logger.records
+        return fit
+    end
+    best = search(quiet)
+    for (args, kwargs) in held[best]
+        Base.CoreLogging.handle_message(parent, args...; kwargs...)
+    end
+    return best
+end
+
+# The same, after putting a run-away start below every other: it can have the highest
+# log-likelihood.
+function _studentt_better_start(a, b, Y)
+    ra, rb = _studentt_runaway(a, Y), _studentt_runaway(b, Y)
+    return ra != rb ? rb : _studentt_better_start(a, b)
+end
+
+# A run-away start: not converged, with a scale below 0.001 of the response spread it describes
+# (the root-mean-square of the row-centred response, per trait when each trait has its own σ).
+# The log-likelihood can rise without limit as σ goes to zero, so such a value says nothing
+# about the fit. A converged fit is never counted: nearly noise-free data has a small σ too.
+function _studentt_runaway(fit, Y)
+    fit.converged && return false
+    r = abs2.(Y .- mean(Y; dims = 2))
+    s = fit.σ isa AbstractVector ? sqrt.(vec(mean(r; dims = 2))) : sqrt(mean(r))
+    return any(fit.σ .< 1e-3 .* s)
+end
+
+# Ranking of `n_init` candidates: a fit with `ν` at the Gaussian limit counts as
+# converged here, so that the highest maximum is not passed over for a lower interior one.
+function _studentt_better_start(a, b)
+    ua, ub = a.converged || a.nu_boundary, b.converged || b.nu_boundary
+    return ua != ub ? ua : a.loglik > b.loglik
+end
+
+# One Student-t Laplace fit from a single start (the historical `fit_studentt_gllvm` body).
+function _fit_studentt_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         nu::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,
         link::Link = IdentityLink(),
         hessian::Symbol = _default_hessian(StudentTFamily(4.0, 1.0), link),
