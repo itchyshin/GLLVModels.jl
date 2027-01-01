@@ -837,6 +837,9 @@ standard error of the range.
 **Comparing fits.** [`aic`](@ref) and [`bic`](@ref) of REML fits warn. Compare them only between
 REML fits with the same mean model and the same observed cells.
 
+**Speed.** REML uses a full site by site matrix, where ML uses the sparse mesh. In one test with 1,000 sites, REML took
+about 6 seconds and ML about 0.1. More sites than that have not been tried.
+
 **Missing values.** REML allows them: give them as `missing`, or use `mask`. Fits with missing cells are slower,
 because a shortcut for complete data cannot be used.
 

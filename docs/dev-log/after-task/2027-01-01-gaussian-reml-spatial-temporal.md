@@ -38,7 +38,22 @@ No new exported names. The three hash-locked files are unchanged.
   existed. The search kept bounds from an earlier, different maximum. Fixed in `908e07b287`.
 - A deliberate fault that dropped the range from `boundary` passed the tests. A test was added.
 
-**[GAP: the eight core repairs.]**
+- An independent review of the search at `2704618b9a` compared about 1,840 random fits with a dense calculation of its
+  own. The likelihood, its gradient and the standard errors were right. It found eight faults in the search and the engine:
+  1. The search could keep a zero field or a worse maximum, and report it as converged (up to 1.03 in log-likelihood).
+     Every grid point is now also fitted from scratch.
+  2. Data with a small residual variance could end as `:failed`. Repaired in part: see section 6.
+  3. With a dense relatedness matrix that is slightly indefinite, the gradient and the value used different matrices. This
+     came with PR 8 and reached REML fits of earlier PRs. Both now use the same matrix.
+  4. The sign of an AR1 correlation was reported when the data cannot tell it. The fit now has the status `:flat`, with
+     `"sign of AR1"` in `boundary`.
+  5. An eigenvalue routine could stop with an error. Another method is tried.
+  6. AR1 with very large gaps was refused. Gaps up to 1,000,000 now work.
+  7. An answer at an end of the range could be called `:flat`.
+  8. A model without fixed effects stopped with an error in the rotation.
+- Over the reviewer's 1,560 random data sets, failed fits fell from 13 to 3, fits that stopped with an error from 3 to 0,
+  and fits more than 0.001 short of the best answer from 17 to 3. No fit that was right got worse by more than 1.2e-4. Those
+  nine small changes have missing cells and sit at an end of the range, which now depends on the observed occasions only.
 
 A review of the fitters at `0fd3f37aa4` found no wrong number in a converged fit, and nine smaller faults. All nine were
 repaired:
@@ -54,7 +69,10 @@ repaired:
 9. `algorithm` as a string, a `mask` that is not Boolean, `reml` that is not Boolean, `aicc` and extra keywords of
    `confint` now give clear errors. The `spatial_scalar` docstring mentions REML.
 
-**[GAP: final review.]**
+A last check of the repairs at `274ca45def` used 600 new random data sets. None was short by more than 0.001, and none
+stopped with an error. It found four small points. Three were repaired in `971d1fb61c`: blocks of very different size in a
+slightly indefinite matrix, edge names lost beside `"sign of AR1"`, and the standard error of `phi` for extreme gaps. The
+fourth is in section 6.
 
 ## 5. Checks
 
@@ -71,18 +89,39 @@ On one Mac, Julia 1.13.5, after the core repairs and the repairs of section 4.
 - 13 deliberate faults in the wiring, one at a time, at `0fd3f37aa4`. All make a test fail, one only after a test was
   added. Not repeated since.
 - The examples on the help pages were run once. The help pages were not built.
-- No reference values from gllvmTMB or DRModels.jl were made for these REML fits.
+- gllvmTMB 0.9.3, compared by the reviewer and not stored as a test: three spatial models with `REML = TRUE` agree to about
+  1e-9 in log-likelihood. It refuses REML with temporal terms, so the restricted likelihood was derived from its ML
+  objective; four temporal models agree within 2e-8. No comparison with DRModels.jl.
 
 **[GAP: full suite.]**
 
 `test/parity` (needs R) and the GitHub checks have not been run.
 
-**[GAP: timings table.]** Script: `.gllvm-pr8-work/timings.jl` (outside the repository).
+Seconds through the public fitters, median of 3 after a warm-up, one BLAS thread, on a busy Mac (load 37 to 71), at
+`c841221b0e`. Every fit ended `:interior`. The values marked * are single runs. Script: `.gllvm-pr8-work/timings.jl`
+(outside the repository).
+
+| Model | ML | AI-REML | L-BFGS REML |
+|:--|--:|--:|--:|
+| spatial, 1 trait, 100 sites | 0.082 | 0.086 | 0.11 |
+| spatial, 1 trait, 1,000 sites | 0.09 | 5.5 | 5.7 |
+| `spatial_indep`, 3 traits, 200 sites | 0.44 | 0.28 | 0.71 |
+| the same, 10% missing | - | 4.9 | 14 |
+| AR1 indep, 50 series, 20 times, 3 traits | 4.2 | 9.0 | 140* |
+| the same, 10% missing | - | 8.6 | 130* |
 
 ## 6. Limits
 
 - Experimental. The best of several maxima is kept. A better one between grid points can be missed.
 - Standard errors are checked less tightly in the tests than estimates (relative tolerance 0.02).
+- A residual variance below about 1e-10 of the variance of a row is refused by the engine. Near that limit a fit can end
+  as `:failed` although a maximum exists (3 of the 1,560 data sets, 2 of the 600 new ones). A lower limit made the value
+  inaccurate, so it was kept.
+- Two of the 1,560 data sets ended as `:interior` at a maximum 0.003 and 0.005 below the best one, which is very narrow.
+- When the first answer is poor and the search moves from `phi` to `-phi`, it can end as `:failed`. This was seen only when
+  the reviewer forced a poor first answer.
+- REML uses a dense matrix over sites or occasions. With 1,000 sites it took about 60 times as long as ML. More than 1,000
+  sites were not tried.
 - Missing cells make fits slower, because the rotation for complete data cannot be used.
 - The range, `phi` or the OU rate can end at a limit of the search. It then has no standard error.
 - In small composed temporal fits a variance per trait at the unit level was often estimated at zero. Five of five
