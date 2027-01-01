@@ -5,11 +5,11 @@ using Test, GLLVModels, LinearAlgebra, Random
 
 @testset "Gaussian REML with a small residual SD (#2172)" begin
     GM = GLLVModels
-    for sd in (0.3, 0.1, 0.01), seed in 1:4
+    for algorithm in (:lbfgs, :ai_reml), sd in (0.3, 0.1, 0.01), seed in 1:4
         rng = MersenneTwister(300000 + seed)
         X = randn(rng, 8, 120, 3)
         y = 2 .* randn(rng, 8, 2) * randn(rng, 2, 120) .+ sd .* randn(rng, 8, 120)
-        fit = fit_gaussian_reml(y, X; K = 2)
+        fit = fit_gaussian_reml(y, X; K = 2, algorithm)
         @test fit.converged
         @test fit.σ_eps ≈ sd rtol = 0.1
 
@@ -25,5 +25,7 @@ using Test, GLLVModels, LinearAlgebra, Random
     rng = MersenneTwister(300001)
     X = randn(rng, 8, 120, 3)
     y = 2 .* randn(rng, 8, 2) * randn(rng, 2, 120) .+ 0.1 .* randn(rng, 8, 120)
-    @test !fit_gaussian_reml(y, X; K = 2, iterations = 3).converged
+    for algorithm in (:lbfgs, :ai_reml)
+        @test !fit_gaussian_reml(y, X; K = 2, algorithm, iterations = 3).converged
+    end
 end
