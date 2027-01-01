@@ -29,6 +29,7 @@ makedocs(;
             "What is a GLLVM?" => "index.md",
             "Fit your first model" => "quickstart.md",
             "Coming from R?" => "choose-r-julia-bridge.md",
+            "Find a gllvmTMB call in Julia" => "r-julia-api-map.md",
             "Common pitfalls" => "pitfalls.md",
         ],
         "Choose a scientific question" => [
