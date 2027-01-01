@@ -252,8 +252,9 @@ _rt_fit(data, mode; process = :ar1, unique_ = false, replicate = nothing, kw...)
         @test extract_Sigma(f; level = :re_int).Sigma == f.Σ[4]
         @test extract_Sigma(f; level = :unit, part = :shared).Sigma ≈ f.Λ[2] * f.Λ[2]'
         @test extract_Sigma(f; level = :residual).Sigma ≈ Matrix(f.sigma_eps^2 * I, 3, 3)
-        # An unstructured unit term in place of the loadings: an interior maximum, so the
-        # standard errors of the whole composition are checked too.
+        # An unstructured unit term in place of the loadings: an interior maximum, with
+        # no variance near zero, so the standard errors of the whole composition are checked too.
+        data = _rt_data(8; S = 12, T = 5, reps = 2, unit = 1.2, obs = 0.5, group = 0.6, σ = 0.2)
         d = _rt_fit(data, :indep; replicate = :rep, unit_obs = :obs,
             structure = [:(dep(0 + trait | series)), :(indep(0 + trait | obs)), :(1 | g)])
         @test d.sigma_fixed && d.status === :interior
@@ -380,6 +381,26 @@ _rt_fit(data, mode; process = :ar1, unique_ = false, replicate = nothing, kw...)
         # Gaps that are all even cannot tell φ from -φ.
         g = _rt_fit(merge(_rt_data(3), (occ = 2 .* _rt_data(3).occ,)), :indep)
         @test g.relation.value > 0
+    end
+
+    @testset "the sign of phi" begin
+        # One trait seen at odd occasions and two at even ones: φ and −φ, with the sign of the
+        # covariance between them changed, are the same model.
+        d = _rt_data(3; S = 4, T = 20, φ = 0.8, shared = 1.0, own = 0.0, σ = 0.4)
+        value = [isodd(Int(o)) == (t == "t1") ? v : missing
+                 for (v, o, t) in zip(d.value, d.occ, d.trait)]
+        fit(data) = fit_temporal_gllvm(data; formula = _RT_F, reml = true,
+            temporal = temporal_latent(_RT_BAR, :occ; d = 1))
+        f = @test_logs (:warn, r"size of the AR1 correlation but not its sign") match_mode = :any fit(
+            merge(d, (; value)))
+        @test f.status === :flat && !f.converged && f.boundary == ["sign of AR1"]
+        @test f.relation.value > 0.3 && isnan(f.relation.se) && all(isnan, stderror(f))
+        # With complete data the sign is known.
+        @test !("sign of AR1" in fit(d).boundary)
+        # Occasions without data do not count: every gap is then even, and φ ≥ 0.
+        value = [isodd(Int(o)) ? v : missing for (v, o) in zip(d.value, d.occ)]
+        g = fit(merge(d, (; value)))
+        @test g.status !== :failed && g.relation.value >= 0
     end
 
     @testset "messages and readers" begin

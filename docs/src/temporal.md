@@ -168,6 +168,7 @@ which). Under REML, `phi = tanh(θ)`, without the factor `1 - 1e-6` used by ML.
 | `:interior` | An ordinary maximum. | Use the fit. |
 | `:boundary` | A variance is zero, or `phi` or the rate is at a limit of the search. `fit.boundary` names it. | Estimates can be used. See below for `phi`. |
 | `:flat` | The data do not determine `phi` or the rate. | Do not use it or the covariances that go with it. |
+| `:flat`, with `"sign of AR1"` in `fit.boundary` | The data determine the size of `phi` but not its sign. | Do not interpret the sign of `phi`, or the sign of a covariance between traits. |
 | `:no_maximum` | The likelihood keeps rising, or the residual SD is too small to compute. | Do not use the estimates. |
 | `:failed` | The search did not finish. | Do not use the estimates. |
 
@@ -177,7 +178,7 @@ rate is not defined and `fit.relation.value` is `NaN`.
 `phi` can end at a limit close to 1 (or to -1), and the OU rate at a very small or very large
 value. `fit.boundary` then has `"AR1"` or `"OU rate"`, and the value has no standard error. A stable
 difference between series, with no term for it, can push `phi` towards 1. Consider an ordinary
-`unit` term. When every gap between occasions is even, `phi` and `-phi` give the same model, so
+`unit` term. When every gap between occasions with data is even, `phi` and `-phi` give the same model, so
 `phi` is not negative.
 
 **Comparing fits.** [`aic`](@ref) and [`bic`](@ref) of REML fits warn. Compare them only between

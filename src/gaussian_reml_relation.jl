@@ -67,7 +67,13 @@ function _reml_relation_fit(caller::AbstractString, model::Symbol, y::Vector{Flo
         relation.name in r.edges && push!(boundary, relation.name)
         isempty(boundary) && append!(boundary, r.edges)
     end
-    if status === :flat
+    sign_only = status === :flat && "sign of $(relation.name)" in r.edges
+    sign_only && append!(boundary, r.edges)
+    if sign_only
+        @warn "$caller: the data determine the size of the $(relation.name) correlation but not " *
+            "its sign: φ and -φ, with the signs of some covariances between traits changed, fit " *
+            "equally well. The fit with φ ≥ 0 is reported, with status = :flat and no standard errors."
+    elseif status === :flat
         @warn "$caller: the data do not determine the $(relation.name): the restricted " *
             "likelihood is flat in it. The fit is reported with status = :flat. Do not use the " *
             "$(relation.name) or the covariances that go with it."

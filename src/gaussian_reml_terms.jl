@@ -66,7 +66,8 @@ only between fits with the same mean model and the same observed cells, and so c
 [`aic`](@ref) and [`bic`](@ref), which warn. `nobs` counts the observed cells.
 
 `status` is `:interior`, `:boundary` (a maximum with the variances named in `boundary` at zero),
-`:flat` (`:spatial` and `:temporal` only: the data do not determine the range or correlation),
+`:flat` (`:spatial` and `:temporal` only: the data do not determine the range or correlation, or,
+with `"sign of AR1"` in `boundary`, not its sign),
 `:no_maximum` or `:failed`. `converged` is `true` only for `:interior`. At a `:boundary` the
 estimates are usable, and the standard errors hold the named variances at zero.
 
