@@ -1407,23 +1407,30 @@ function _tidy_rows_from_coef_table(ct::GllvmCoefTable, effect::Symbol, link;
             conf_high = conf_int ? ct.upper[i] : NaN) for i in 1:n]
 end
 
-# `coef_table` refuses a fit that did not converge (refs #1608). The estimates do not need
-# the Wald covariance, so their rows stay, with `NaN` standard errors and bounds. An `X_lv`
-# fit gets no rows, as on a converged fit.
-function _tidy_rows_unconverged(fit::GllvmFit, parm::AbstractString, effect::Symbol, link)
+# `coef_table` refuses a fit that did not converge (refs #1608) and a prior-table fit. The
+# estimates do not need the Wald covariance, so their rows stay, with `NaN` standard errors and
+# bounds; the rows of a prior-table fit also say why, in `se_reason`. An `X_lv` fit gets no rows,
+# as on a converged fit.
+function _tidy_rows_without_se(fit::GllvmFit, parm::AbstractString, effect::Symbol, link;
+                               se_reason::Union{Nothing, String} = nothing)
     _has_lv_predictor(fit) && return NamedTuple[]
     terms, kinds = _confint_all_term_names(fit)
     θ̂ = fit.pars.θ_packed
-    return [(effect = effect, term = terms[i],
+    sel = _confint_select_indices(parm, terms)
+    names = se_reason === nothing ? terms : _formula_terms(fit, terms)
+    extra = se_reason === nothing ? (;) : (; se_reason = se_reason)
+    return NamedTuple[merge((effect = effect, term = names[i],
             estimate = Float64(kinds[i] === :log_sd ? exp(θ̂[i]) : θ̂[i]),
-            std_error = NaN, link = link, conf_low = NaN, conf_high = NaN)
-            for i in _confint_select_indices(parm, terms)]
+            std_error = NaN, link = link, conf_low = NaN, conf_high = NaN), extra)
+            for i in sel]
 end
 
 function _tidy_fixed_rows(fit::GllvmFit, Y::AbstractMatrix;
                           conf_int::Bool, conf_level::Real,
                           X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing)
-    fit.converged || return _tidy_rows_unconverged(fit, "beta", :fixed, :identity)
+    reason = _prior_refusal(fit, "A standard error or interval")
+    (fit.converged && reason === nothing) ||
+        return _tidy_rows_without_se(fit, "beta", :fixed, :identity; se_reason = reason)
     try
         ct = coef_table(fit, Y; parm = "beta", level = conf_level, X = X)
         return _tidy_rows_from_coef_table(ct, :fixed, :identity; conf_int = conf_int)
@@ -1440,7 +1447,7 @@ function _tidy_ran_pars_rows(fit::GllvmFit, Y::AbstractMatrix;
     rows = NamedTuple[]
     for parm in ("sigma_B", "sigma_W")
         if !fit.converged
-            append!(rows, _tidy_rows_unconverged(fit, parm, :ran_pars, missing))
+            append!(rows, _tidy_rows_without_se(fit, parm, :ran_pars, missing))
             continue
         end
         try
@@ -1486,8 +1493,12 @@ returns `NaN` standard errors for the `:fixed` tier.
 When `fit.converged` is `false`, the rows carry the estimates with `NaN` standard
 errors and bounds, because [`confint`](@ref) refuses Wald intervals on such a fit.
 
+A fit made with `priors` also keeps its estimates, with `NaN` standard errors and bounds,
+because [`confint`](@ref) refuses it. Each of its rows has one more field, `se_reason`, the
+text of that refusal.
+
 Returns a `Vector{NamedTuple}`, ROW-UNIFIED across tiers: `(effect, term,
-estimate, std_error, link, conf_low, conf_high)`.
+estimate, std_error, link, conf_low, conf_high)`, plus `se_reason` on a prior-table fit.
 """
 function tidy(fit::GllvmFit, Y::AbstractMatrix;
              effects::Union{Symbol, AbstractVector{Symbol}, NTuple{N, Symbol} where N} = (:fixed,),
@@ -1553,8 +1564,8 @@ split, which sums to `sigma_y_site(fit)`; equal to `extract_Sigma` at
 `level=:unit`/`:unit_obs`, except that `extract_Sigma` at `:unit` is the
 identified total when `has_diag = true` and `K_W == 0`), `ICC` ([`extract_ICC_site`](@ref)),
 `communality` ([`extract_communality`](@ref)), `se_status`
-(`:ok`/`:sdreport_nonfinite`/`:sdreport_error`, see `Base.summary` docstring
-below).
+(`:ok`/`:sdreport_nonfinite`/`:sdreport_error`/`:prior_penalised`, see `Base.summary`
+docstring below).
 """
 struct GllvmSummary
     p::Int
@@ -1603,7 +1614,9 @@ was passed to `fit_gaussian_gllvm`) whenever the fit has fixed effects —
 see [`tidy`](@ref)'s equivalent note; omitting it silently degrades
 `fixef`'s standard errors and `se_status` to all-`NaN`.
 
-`se_status` is the three-way classification R's `.gllvmTMB_se_status`
+`se_status` is `:prior_penalised` for a fit made with `priors`: `fixef` has the estimates
+with `NaN` standard errors and bounds, and the reason in `se_reason` (also printed by
+`show`). Otherwise it is the three-way classification R's `.gllvmTMB_se_status`
 computes: `:sdreport_error` when the Wald machinery itself fails (the
 analogue of R's `sd_report` being `NULL`) or the fit did not converge; `:sdreport_nonfinite` when EVERY
 standard error is non-finite (R's non-PD-Hessian signature — one `NaN`
@@ -1617,7 +1630,8 @@ function Base.summary(fit::GllvmFit, Y::AbstractMatrix;
     Sigma_W = _sigma_unit_obs(fit)
     ICC = extract_ICC_site(fit)
     comm = extract_communality(fit)
-    status = _gllvm_se_status(fit, Y; X = X)
+    status = _prior_refusal(fit, "A standard error or interval") === nothing ?
+             _gllvm_se_status(fit, Y; X = X) : :prior_penalised
     return GllvmSummary(m.p, m.K, m.K_W, m.has_diag, m.K_phy, m.has_phy_unique,
                         :ML, fit.logLik, fit.converged, fit.n_iter, fixef,
                         Matrix(Sigma_B), Matrix(Sigma_W), collect(Float64, ICC),
@@ -1629,6 +1643,9 @@ function Base.show(io::IO, s::GllvmSummary)
     println(io, "  estimator: $(s.estimator)   logLik: $(round(s.logLik; sigdigits = 6))" *
                 "   converged: $(s.converged) ($(s.n_iter) iters)   se_status: $(s.se_status)")
     println(io, "  fixef: $(length(s.fixef)) coefficient(s)")
+    if s.se_status === :prior_penalised
+        println(io, "  standard errors and intervals unavailable: ", first(s.fixef).se_reason)
+    end
     println(io, "  ICC (per trait): ", round.(s.ICC; sigdigits = 4))
     println(io, "  communality (per trait): ", round.(s.communality; sigdigits = 4))
 end

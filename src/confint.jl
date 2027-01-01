@@ -780,6 +780,17 @@ function _confint_check_unpinned(fit::GllvmFit, method::Symbol, label::AbstractS
         "(profile and bootstrap refits would drop the pins and fit a different model)"))
 end
 
+# Why a prior-table fit has no standard errors or intervals; `nothing` for a fit made without
+# priors. `tidy`, `summary` and `sanity_multi` report its point estimates with this reason.
+function _prior_refusal(fit::GllvmFit, fname::AbstractString)
+    res = get(fit.pars, :prior_resolution, nothing)
+    (res === nothing || isempty(res.rows)) && return nothing
+    return "$fname is not available for a prior-penalised Gaussian fit (fit_gllvm(...; " *
+           "priors = ...)): the estimate is a penalised (MAP) one and its curvature has not " *
+           "been calibrated for uncertainty. Refit without `priors` for ordinary " *
+           "likelihood-based intervals"
+end
+
 # A fit made with a finite `loading_ridge` or with a prior table
 # (`fit_gllvm(Y; family = Normal(), K = 0, priors = ...)`) is a penalised (MAP) estimate. The
 # fit records the ridge in `pars.loading_ridge` (absent or `Inf` means no ridge) and the prior
@@ -788,12 +799,8 @@ end
 # would describe a different estimator. Refuse, as `_binomial_ridge_ci_guard` does for
 # `BinomialFit`.
 function _check_unpenalised_gaussian(fit::GllvmFit, fname::AbstractString)
-    res = get(fit.pars, :prior_resolution, nothing)
-    res === nothing || isempty(res.rows) || throw(ArgumentError(
-        "$fname is not available for a prior-penalised Gaussian fit (fit_gllvm(...; " *
-        "priors = ...)): the estimate is a penalised (MAP) one and its curvature has not " *
-        "been calibrated for uncertainty. Refit without `priors` for ordinary " *
-        "likelihood-based intervals"))
+    refusal = _prior_refusal(fit, fname)
+    refusal === nothing || throw(ArgumentError(refusal))
     ridge = get(fit.pars, :loading_ridge, Inf)
     (isfinite(ridge) && ridge > 0) || return nothing
     throw(ArgumentError(
