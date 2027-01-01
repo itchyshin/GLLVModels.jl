@@ -1,0 +1,2 @@
+- **`fit_gaussian_pervar_gllvm` accepts observation weights (refs #1649).**
+  `weights` multiplies each cell's Gaussian log-density, as gllvmTMB does. It takes a number, one value per unit, or a matrix the shape of `Y`, and needs `fixed_residual_sd > 0`. Without weights, or with weights that are all 1, the fit is the one you already had. A weighted fit has no ordinary log-likelihood, so `loglikelihood`, `aic` and `bic` refuse it, as gllvmTMB's `logLik()` does. `fit_gllvm(...; pervar = true)` does not take weights yet.

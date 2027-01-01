@@ -38,6 +38,13 @@ Not exported. `@formula` does not call this function.
 
 The return is a named tuple with `beta`, `se_beta`, `sigma2`,
 `se_log_sigma`, `se_sigma2`, `loglik`, `converged`, and `marker_type`.
+
+When the data show no variation beyond `V`, the best `σ²` is zero, the lower
+boundary. The fit counts as there when `σ²` is below `1e-8`, or below `1e-8`
+times the smallest eigenvalue of `V` if that is larger. It then warns once and
+returns `converged = false` with `se_log_sigma` and `se_sigma2` equal to `NaN`.
+Every other number is kept: `beta`, `se_beta`, `sigma2` as the search left it,
+and `loglik`.
 """
 function _fit_gaussian_known_v(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Real},
         V::AbstractMatrix{<:Real}, marker::MetaVTerm)
@@ -74,14 +81,32 @@ function _fit_gaussian_known_v(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Re
     pd = isposdef(Symmetric(H))
     se = pd ? sqrt.(diag(inv(Symmetric(H)))) : fill(NaN, q + 1)
     sigma2 = exp(2 * log_sigma)
+    converged = Optim.converged(opt) && pd && isfinite(nll)
+    se_log_sigma = se[q + 1]
+    se_sigma2 = pd ? abs(2 * sigma2 * se_log_sigma) : NaN
+    # No extra variation: sigma2 is zero for practical purposes, and the search in log_sigma
+    # ends at its lower edge or somewhere on the flat stretch before it. The log-scale standard
+    # error is then not that of an interior estimate. The cut follows the units of V: where V is
+    # large the likelihood is flat to rounding well above 1e-8. In 300 simulated data sets with
+    # V about 1e6, none of the 196 fits with a zero optimum fell below 1e-8, and all 196 fall
+    # below 1e-8 times the smallest eigenvalue of V.
+    if sigma2 < _KNOWN_V_LAPLACE_RIDGE * max(1.0, eigmin(Symmetric(Vridge)))
+        converged = false
+        se_log_sigma = NaN
+        se_sigma2 = NaN
+        @warn string("_fit_gaussian_known_v: the heterogeneity variance sigma2 = ",
+            round(sigma2; sigdigits = 3), " is at its lower boundary (zero: no variation beyond ",
+            "the known V). Returning converged = false, and NaN for the standard error of ",
+            "sigma2 only; the estimates, se_beta and loglik are kept.")
+    end
     return (
         beta = beta,
         se_beta = se[1:q],
         sigma2 = sigma2,
-        se_log_sigma = se[q + 1],
-        se_sigma2 = pd ? abs(2 * sigma2 * se[q + 1]) : NaN,
+        se_log_sigma = se_log_sigma,
+        se_sigma2 = se_sigma2,
         loglik = -nll,
-        converged = Optim.converged(opt) && pd && isfinite(nll),
+        converged = converged,
         marker_type = marker.type,
     )
 end

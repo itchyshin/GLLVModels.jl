@@ -1,0 +1,1 @@
+- **`predict(fit::GroupedNonGaussianFit, new_design; type = :link)` on a Binomial fit no longer requires `N`.** The linear predictor does not use the trials, so `:link` works on a new design without them; an `N` that is passed is still checked. `type = :response` and `:mean` on a new design still require an explicit `N`.
