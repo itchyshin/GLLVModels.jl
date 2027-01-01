@@ -88,18 +88,11 @@ end
     end
 
     @testset "nested rank-1 Poisson AGHQ profile: zero-delta, U-shape, Tables.jl, and trait lookup" begin
-        rng = MersenneTwister(8123)
-        n = 45
-        p = 3
-        z_true = randn(rng, n)
-        beta_true = [0.2, -0.15, 0.45]
-        lam_true = [0.65, -0.45, 0.55]
-        sd_true = [0.45, 0.50, 0.65]
-        Y = Matrix{Int}(undef, p, n)
-        for s in 1:n, t in 1:p
-            eta = beta_true[t] + lam_true[t] * z_true[s] + sd_true[t] * randn(rng)
-            Y[t, s] = rand(rng, Poisson(exp(eta)))
-        end
+        # Drawn on Julia 1.13 from MersenneTwister(8123) (rank-1 factor plus
+        # unique effects). The seeded stream differs on 1.10, so it is stored.
+        Y = [0 1 3 1 2 3 1 6 2 0 3 0 1 0 1 1 0 1 6 4 2 3 1 1 2 7 1 4 0 0 0 0 11 0 0 2 1 1 6 3 0 0 1 2 0;
+             0 2 1 0 1 0 1 0 2 2 2 1 1 1 2 3 1 0 0 1 1 1 3 1 1 1 2 1 3 0 1 1 2 1 0 0 1 0 1 2 2 1 2 0 0;
+             1 1 1 1 2 3 5 3 4 2 0 1 7 3 0 1 2 0 2 3 0 14 0 2 2 0 0 1 0 2 6 2 4 2 4 4 1 3 5 2 0 0 0 7 0]
 
         fit = GLLVModels.fit_poisson_nested_aghq(Y; aghq=11,
             trait_names=["a", "b", "c"],
@@ -191,10 +184,10 @@ end
     end
 
     @testset "public PoissonFit (loadings-only) support" begin
-        rng = MersenneTwister(42)
-        n = 25
-        z = randn(rng, n)
-        Y = [rand(rng, Poisson(exp(0.3 + 0.5 * z[s]))) for t in 1:3, s in 1:n]
+        # Drawn on Julia 1.13 from MersenneTwister(42); stored for the same reason.
+        Y = [2 1 2 1 1 1 4 1 1 4 0 2 0 0 2 0 0 2 1 0 1 2 4 2 1;
+             4 0 2 2 1 2 1 1 1 2 1 0 1 1 2 2 1 2 2 1 3 1 2 2 4;
+             3 1 1 2 0 3 2 1 0 1 1 1 1 0 1 0 0 2 1 1 1 0 2 4 4]
         fit_p = fit_poisson_gllvm(Y; K=1, aghq=7, aghq_control=(multistart=false,))
         @test fit_p.converged
         @test fit_p.integration.actual === :aghq
