@@ -1,0 +1,2 @@
+- **EXPERIMENTAL: `fit_gllvm_mi` can estimate one dispersion per trait (refs #1649).**
+  The new keyword `disp_group = :species` does this for NB2, Gamma and Beta responses, as gllvmTMB does. A vector of integers, one per trait, gives traits with the same number one common dispersion. The default, `:shared`, is the fit you already had. When a trait's counts are no more variable than Poisson counts, its NB2 size has no finite estimate, so the size and its standard error differ from gllvmTMB while the log-likelihood agrees; read such a size as "Poisson".

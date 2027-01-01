@@ -18,7 +18,7 @@ using LinearAlgebra: diag
 
     for f in (StatsAPI.vcov, StatsAPI.stderror)
         for fit in (pois, bin, covfit)
-            call = fit === covfit ? "$f(fit, Y; X = X)" : "$f(fit, Y)"
+            call = "$f(fit, Y)"
             err = try
                 f(fit)
             catch e
@@ -26,6 +26,7 @@ using LinearAlgebra: diag
             end
             @test err isa ArgumentError
             @test occursin(call, sprint(showerror, err))
+            fit === covfit && @test occursin("X = X", sprint(showerror, err))
         end
         for T in (GLLVModels.GllvmFit, GLLVModels.JointPhyloGroupedGaussianFit,
                   GLLVModels.GroupedGaussianFit, GLLVModels.GroupedNonGaussianFit,
@@ -67,6 +68,13 @@ using LinearAlgebra: diag
     @test StatsAPI.nobs(fit, Y; weights = w) == used
     @test StatsAPI.bic(fit, Y; weights = w) == score(used)
     @test StatsAPI.nobs(fit, Y; mask, weights = w) == used - 1
+    # a training mask kept on the fit applies to the weighted count as well
+    mfit = fit_gllvm(Y; family = Poisson(), K = 1, weights = w, mask)
+    @test StatsAPI.nobs(mfit, Y; weights = w) == used - 1
+    # weights of 0 and 1: the ordinary `bic(fit, Y)` rule is unchanged by the keyword
+    w01 = Float64.(w .> 0)
+    fit01 = fit_gllvm(Y; family = Poisson(), K = 1, weights = w01)
+    @test StatsAPI.bic(fit01, Y; weights = w01) == StatsAPI.bic(fit01, Y)
     @test StatsAPI.nobs(fit, Ym; mask = vec(mask), weights = w) == used - 2
     @test StatsAPI.bic(fit, Ym; mask, weights = w) == score(used - 2)
     for f in (StatsAPI.nobs, StatsAPI.bic)
