@@ -23,8 +23,21 @@ EXPERIMENTAL. REML fit of a Gaussian model with named random terms, from
 [`fit_per_trait_random_slope_gaussian`](@ref), [`fit_gaussian_column_coef`](@ref) or
 [`fit_gaussian_sources`](@ref) and the functions that call it, or from a model with a tree, pedigree
 or precision between the columns of `Y` ([`fit_phylo_latent_gllvm`](@ref), `phylo =`,
-[`fit_phylo_gaussian`](@ref), [`fit_branch_re`](@ref)). `model`
-is `:grouped`, `:per_trait_slope`, `:column_coef`, `:sources` or `:phylo`.
+[`fit_phylo_gaussian`](@ref), [`fit_branch_re`](@ref)), a spatial field
+([`fit_spde_gaussian`](@ref), [`spatial_indep`](@ref), [`spatial_latent`](@ref) and the rest) or a
+time series ([`fit_temporal_gllvm`](@ref)). `model`
+is `:grouped`, `:per_trait_slope`, `:column_coef`, `:sources`, `:phylo`, `:spatial` or `:temporal`.
+
+A `:spatial` or `:temporal` fit also estimates the one number of the relatedness, in `relation`
+(empty for the other models). Spatial: `(parameter = :kappa, value, se, tau, se_tau, alpha)`.
+`Σ` of the term `:spatial` is for the field with `τ = 1` (gllvmTMB's convention: `Λ` carries the
+scale), so only `Λ / τ` is identified. With a variance per trait, `tau[t] = 1 / sqrt(Σ[t, t])`;
+with loadings `tau` is 1 and `se_tau` is `NaN`. For `alpha = 2` the marginal variance of the field,
+away from the mesh boundary, is `Σ / (4π κ²)`. Temporal: `(parameter, value, se)`, where
+`parameter` is `:phi`, the AR1 correlation `tanh(θ)` (maximum likelihood uses
+`(1 - 1e-6) tanh(θ)`), or `:ou_rate`. `value` is `NaN` where every term that uses it is zero, and
+`se` is `NaN` there and where `value` is at an end of the search, named in `boundary` as `range`,
+`AR1` or `OU rate`.
 
 It is a type of its own, so that functions which recompute the maximum likelihood (intervals,
 profiles, standard errors) stop with an error and do not mix the two.
@@ -45,7 +58,8 @@ fit that group the columns as the species do (`:residual` for the one-trait tree
 table of fixed effects of a `:column_coef` fit.
 
 Means: `β`, `coefnames` and `vcov_β` (generalised least squares at the estimated variances; it
-does not allow for their uncertainty). [`coef`](@ref), [`vcov`](@ref), [`stderror`](@ref) and
+does not allow for their uncertainty, except that for `:spatial` and `:temporal` it does allow
+for that of the range, `phi` or rate, not of the other variances). [`coef`](@ref), [`vcov`](@ref), [`stderror`](@ref) and
 [`confint`](@ref) read these.
 
 `reml_loglik` is the maximised restricted log-likelihood, constants included. It can be compared
@@ -53,6 +67,8 @@ only between fits with the same mean model and the same observed cells, and so c
 [`aic`](@ref) and [`bic`](@ref), which warn. `nobs` counts the observed cells.
 
 `status` is `:interior`, `:boundary` (a maximum with the variances named in `boundary` at zero),
+`:flat` (`:spatial` and `:temporal` only: the data do not determine the range or correlation, or,
+with `"sign of AR1"` in `boundary`, not its sign),
 `:no_maximum` or `:failed`. `converged` is `true` only for `:interior`. At a `:boundary` the
 estimates are usable, and the standard errors hold the named variances at zero.
 
@@ -95,6 +111,7 @@ struct GaussianREMLTermsFit <: _GaussianREMLVarianceFit
     nobs::Int
     sigma_eps_trait::Vector{Float64}
     species_terms::Vector{Symbol}
+    relation::NamedTuple
 end
 
 # One random term of the model. `level` and the columns of `W` run over all p·n cells of Y.
@@ -147,19 +164,48 @@ function _reml_rotate(M::_REMLModel, p::Int, n::Int; factors::Bool = false)
         t.factor === nothing || return (F = t.factor[g, :]; Matrix(Symmetric(Matrix(F * F'))))
         t.C === nothing ? Float64.(g .== g') : t.C[g, g]
     end
-    U = eigen(Symmetric(sum(sqrt(k) .* A ./ max(tr(A), floatmin()) for (k, A) in enumerate(S)))).vectors
+    # One set of columns that no S_k ties to the others at a time, such as a time series.
+    sets = _reml_blocks(sum(abs.(A) for A in S))
+    Us = map(sets) do b
+        _reml_eigenvectors(sum(sqrt(k) .* A[b, b] ./ max(tr(A), floatmin()) for (k, A) in enumerate(S)))
+    end
+    any(isnothing, Us) && return M
     column = [(i - 1) ÷ p + 1 for i in 1:N]
     terms = _REMLTerm[]
     for (t, A) in zip(M.terms, S)
-        R = U' * A * U
-        v = diag(R)
-        norm(R - Diagonal(v)) <= 1e-12 * norm(A) || return M
+        v, off = zeros(n), 0.0
+        for (b, U) in zip(sets, Us)
+            R = U' * A[b, b] * U
+            v[b] = diag(R)
+            off += sum(abs2, R - Diagonal(v[b]))
+        end
+        sqrt(off) <= 1e-12 * norm(A) || return M
         v[v .<= n * eps() * maximum(v)] .= 0
         push!(terms, _REMLTerm(t.name, column, t.W .* sqrt.(v[column])'; K = t.K, shape = t.shape))
     end
-    turn(x) = vec(reshape(x, p, n) * U)
-    X = reduce(hcat, [turn(x) for x in eachcol(M.X)])
+    function turn(x)
+        x = copy(reshape(x, p, n))
+        for (b, U) in zip(sets, Us)
+            x[:, b] = x[:, b] * U
+        end
+        return vec(x)
+    end
+    X = reduce(hcat, [turn(x) for x in eachcol(M.X)]; init = zeros(N, 0))
     return _REMLModel(turn(M.y), X, terms; resid = M.resid, known = M.known)
+end
+
+# LAPACK's default method for a symmetric matrix can stop with an error when entries are near the
+# smallest number (correlations between distant occasions). The QR iteration does not use the same
+# steps. `nothing` if both fail.
+function _reml_eigenvectors(A::Matrix{Float64})
+    for method in (A -> eigen(Symmetric(A)).vectors, A -> LAPACK.syev!('V', 'U', copy(A))[2])
+        try
+            return method(A)
+        catch e
+            e isa LinearAlgebra.LAPACKException || rethrow()
+        end
+    end
+    return nothing
 end
 
 # `design` is (D, A, names) as in `_reml_trait_design`.
@@ -232,7 +278,7 @@ function _reml_terms_fit(caller::AbstractString, model::Symbol, Y::Matrix{Float6
         something(fixed_sd, per_trait || M.nresid == 0 ? NaN : exp(a.theta[end])), fixed_sd !== nothing,
         -a.value, status, status === :interior, boundary, a.algorithm,
         a.fallback_used, a.iterations, length(β) + _reml_npar(M), length(cells),
-        per_trait ? exp.(a.theta[(end - p + 1):end]) : Float64[], species_terms)
+        per_trait ? exp.(a.theta[(end - p + 1):end]) : Float64[], species_terms, (;))
 end
 
 # The variances of one term that are at zero, by name.
@@ -404,6 +450,8 @@ function Base.show(io::IO, f::GaussianREMLTermsFit)
         ", σ_eps=", isempty(f.sigma_eps_trait) ? round(f.sigma_eps; sigdigits = 4) :
             "[" * join(round.(f.sigma_eps_trait; sigdigits = 4), ", ") * "] by trait",
         f.sigma_fixed ? " (fixed)" : "",
+        isempty(f.relation) ? "" : ", " * (f.relation.parameter === :kappa ? "κ" :
+            String(f.relation.parameter)) * "=" * string(round(f.relation.value; sigdigits = 4)),
         ", reml_loglik=", round(f.reml_loglik; sigdigits = 7), _reml_show_status(f), ")")
 end
 
@@ -413,7 +461,8 @@ Base.summary(f::GaussianREMLTermsFit) = sprint(show, f)
     extract_Sigma(fit::GaussianREMLTermsFit; level, part = :total) -> NamedTuple
 
 Covariance of the random term `level` of a REML fit, one of `fit.term_names`; `level = :residual`
-gives the residual covariance of a `:grouped`, `:sources` or `:phylo` fit, and `level = :phy`
+gives the residual covariance of a `:grouped`, `:sources`, `:phylo`, `:spatial` or `:temporal` fit,
+and `level = :phy`
 the tree term of a `:phylo` fit. `part` is `:total`, `:shared` (`Λ Λᵀ`) or
 `:unique` (the variances per trait). An unstructured covariance is all `:shared`.
 
@@ -426,7 +475,7 @@ function extract_Sigma(f::GaussianREMLTermsFit;
     f.model === :column_coef && return _reml_column_coef_Sigma(f, level, part)
     part in (:total, :shared, :unique) || throw(ArgumentError(
         "part must be one of :total, :shared, :unique; got :$part"))
-    has_residual = f.model in (:grouped, :sources, :phylo)
+    has_residual = f.model in (:grouped, :sources, :phylo, :spatial, :temporal)
     residual = level === :residual && has_residual
     k = findfirst(==(f.model === :phylo && level === :phy ? :phylo : level), f.term_names)
     k === nothing && !residual && throw(ArgumentError(

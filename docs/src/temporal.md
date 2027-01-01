@@ -121,6 +121,89 @@ scores of a `latent` or `dep` unit term, one row per unit (for a rank-one
 `simulate(fit; condition_on_RE = false)` redraws every ordinary tier as well
 as the temporal states, and [`update`](@ref) refits with named overrides.
 
+## [REML](@id reml-temporal)
+
+Maximum likelihood (ML) is the default. `fit_temporal_gllvm(...; reml = true)` asks for restricted
+maximum likelihood (REML), which allows for the means that were estimated. It is experimental. It
+works for AR1 and OU, for `temporal_indep`, `temporal_dep` and `temporal_latent` (with and without
+`unique = true`), and beside the ordinary terms above. `algorithm` is `:ai_reml` (the default) or
+`:lbfgs`. The result is a [`GaussianREMLTermsFit`](@ref) with `model = :temporal`.
+
+Here three traits are measured on 12 series at 10 occasions, with AR1 correlation 0.7.
+
+```@example reml_temporal
+using GLLVModels, LinearAlgebra, Random
+rng = Xoshiro(2172)
+rows = [(s, o, t) for s in 1:12 for o in 1:10 for t in 1:3]
+state = zeros(3, 10, 12)
+for s in 1:12, o in 1:10
+    state[:, o, s] = o == 1 ? randn(rng, 3) : 0.7 .* state[:, o - 1, s] .+ sqrt(0.51) .* randn(rng, 3)
+end
+data = (series = ["s$s" for (s, o, t) in rows], occasion = [o for (s, o, t) in rows],
+        trait = ["t$t" for (s, o, t) in rows],
+        value = [t + state[t, o, s] + 0.4 * randn(rng) for (s, o, t) in rows])
+
+fit = fit_temporal_gllvm(data; formula = @formula(value ~ 0 + trait),
+                         temporal = temporal_indep(:(0 + trait | series), :occasion),
+                         reml = true)
+println("status:              ", fit.status)
+println("AR1 correlation phi: ", round(fit.relation.value; digits = 2),
+        " (SE ", round(fit.relation.se; digits = 2), ")")
+println("temporal variances:  ",
+        round.(diag(extract_Sigma(fit; level = :temporal).Sigma); digits = 2))
+println("residual SD:         ", round(fit.sigma_eps; digits = 2))
+println("trait means and 95% intervals:")
+show(stdout, "text/plain", round.([coef(fit) confint(fit)]; digits = 2))
+```
+
+Read the estimates from `fit.relation` and `extract_Sigma`. [`extract_temporal`](@ref) is for ML
+fits. `fit.relation.value` is `phi` for AR1 and the rate for OU (`fit.relation.parameter` says
+which). Under REML, `phi = tanh(θ)`, without the factor `1 - 1e-6` used by ML.
+`extract_Sigma` takes `level = :temporal`, `:unit`, `:unit_obs`, `:re_int` or `:residual`.
+
+**Check `fit.status` first.**
+
+| `status` | Meaning | What to do |
+|---|---|---|
+| `:interior` | An ordinary maximum. | Use the fit. |
+| `:boundary` | A variance is zero, or `phi` or the rate is at a limit of the search. `fit.boundary` names it. | Estimates can be used. See below for `phi`. |
+| `:flat` | The data do not determine `phi` or the rate. | Do not use it or the covariances that go with it. |
+| `:flat`, with `"sign of AR1"` in `fit.boundary` | The data determine the size of `phi` but not its sign. | Do not interpret the sign of `phi`, or the sign of a covariance between traits. |
+| `:no_maximum` | The likelihood keeps rising, or the residual SD is too small to compute. | Do not use the estimates. |
+| `:failed` | The search did not finish. | Do not use the estimates. |
+
+`fit.converged` is `true` only for `:interior`. If every temporal variance is zero, `phi` or the
+rate is not defined and `fit.relation.value` is `NaN`.
+
+`phi` can end at a limit close to 1 (or to -1), and the OU rate at a very small or very large
+value. `fit.boundary` then has `"AR1"` or `"OU rate"`, and the value has no standard error. A stable
+difference between series, with no term for it, can push `phi` towards 1. Consider an ordinary
+`unit` term. When every gap between occasions with data is even, `phi` and `-phi` give the same model, so
+`phi` is not negative.
+
+**An open end.** An `:interior` fit can still have no limit on one side. The fit then warns: the
+restricted likelihood at that end of the search is within 0.5 of the best value, which is the drop
+that gives one standard error. The estimate stands and `fit.converged` is `true`, but do not trust
+its standard error. The lower end of an AR1 search at `phi = 0` (even gaps) does not warn.
+
+**A fixed residual SD.** Where a term has one row per trait and level in a replicated design,
+`sigma_eps` is fixed at `1e-3 * sd(y)`, as under ML. Trait means that differ a lot make `sd(y)`
+large. REML refuses when the fixed SD is more than 0.2 times the SD of the residuals from a
+least-squares fit of the means. Subtract a constant from each trait and fit again.
+
+**Comparing fits.** [`aic`](@ref) and [`bic`](@ref) of REML fits warn. Compare them only between
+REML fits with the same mean model and the same observed cells.
+
+**Missing values.** REML allows `missing` responses, which ML temporal fits refuse. Such fits are
+slower, because a shortcut for complete data cannot be used. `NaN` and `nothing` are refused in
+the response and `NaN` or `Inf` in a covariate.
+
+**What REML refuses.** [`extract_temporal`](@ref), [`forecast_temporal`](@ref),
+[`profile_temporal`](@ref), [`bootstrap_temporal`](@ref), [`compare_temporal`](@ref),
+[`extract_ordination`](@ref), [`update`](@ref), and the prediction, simulation and interval
+functions written for ML fits stop with an `ArgumentError`. So do `start` and `g_tol`.
+`coef`, `vcov`, `stderror`, `confint` and `extract_Sigma` work.
+
 ## Helper routes
 
 | Function | What it returns | Scope |

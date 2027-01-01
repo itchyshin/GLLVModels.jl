@@ -766,6 +766,88 @@ the fitted Matérn field to `new_locs`:
 μ_new = predict_spatial(fs, Y, locs, new_locs; type = :response)   # p×M′
 ```
 
+#### [REML for spatial fields](@id reml-spatial)
+
+Maximum likelihood (ML) is the default. `reml = true` asks for restricted maximum likelihood
+(REML), which allows for the trait means that were estimated. It is experimental and Gaussian only.
+
+It works in [`fit_spde_gaussian`](@ref) (one trait), [`spatial_indep`](@ref),
+[`spatial_scalar`](@ref), [`fit_spde_latent_gllvm`](@ref), [`spatial_latent`](@ref) and
+[`spatial_dep`](@ref). The last three need `family = Normal()`, from Distributions. `algorithm` is `:ai_reml` (the
+default) or `:lbfgs`. The result is a [`GaussianREMLTermsFit`](@ref) with `model = :spatial`.
+
+Here three traits are measured at 100 sites. Each trait has its own smooth spatial field.
+
+```@example reml_spatial
+using GLLVModels, LinearAlgebra, Random
+rng = Xoshiro(2172)
+locs = 10 .* rand(rng, 100, 2)                       # site coordinates, in km
+nodes, tris = spde_mesh_grid(locs; nx = 12, ny = 12)
+Cdiag, G = spde_fem(nodes, tris)
+A = spde_projector(nodes, tris, locs)
+κ = 1.0                                              # true range parameter, per km
+Q = spde_precision(Cdiag, G, κ, 1 / (sqrt(4π) * κ))  # field variance about 1
+field = A * (cholesky(Symmetric(Matrix(Q))).U \ randn(rng, size(nodes, 1), 3))
+Y = [1.0, 2.0, 0.5] .+ field' .+ 0.5 .* randn(rng, 3, 100)   # traits × sites
+
+fit = spatial_indep(Y, nodes, tris, locs; reml = true)
+κhat = fit.relation.value
+Σ = extract_Sigma(fit; level = :spatial).Sigma
+println("status:             ", fit.status)
+println("range parameter κ:  ", round(κhat; digits = 2), " (SE ", round(fit.relation.se; digits = 2), ")")
+println("range in km:        ", round(sqrt(8) / κhat; digits = 2))
+println("field variances:    ", round.(diag(Σ) ./ (4π * κhat^2); digits = 2))
+println("residual SD:        ", round(fit.sigma_eps; digits = 2))
+println("trait means and 95% intervals:")
+show(stdout, "text/plain", round.([coef(fit) confint(fit)]; digits = 2))
+```
+
+**What `Sigma` means.** `extract_Sigma(fit; level = :spatial).Sigma` is the covariance between
+traits for the field with `τ = 1`. It is not the variance of the field, and it can be much larger.
+For the default `α = 2`, the variance of the field away from the mesh edge is `Sigma / (4π κ²)`,
+as in the example. The distance at which the correlation has fallen to about 0.1 is
+`sqrt(8) / κ`. `fit.relation` holds `κ`, its standard error, and `tau`. With a variance per trait,
+`tau[t] = 1 / sqrt(Sigma[t, t])`. With loadings (`spatial_latent`, `spatial_dep`), `tau` is 1 and
+the loadings carry the scale. The standard errors in `fit.se_Σ` are for `Sigma`, not for
+`Sigma / (4π κ²)`.
+
+**Check `fit.status` first.**
+
+| `status` | Meaning | What to do |
+|---|---|---|
+| `:interior` | An ordinary maximum. | Use the fit. |
+| `:boundary` | A variance is zero, or the range is at a limit of the search. `fit.boundary` names it. | Estimates can be used. See below for the range. |
+| `:flat` | The data do not determine the range. | Do not use the range or the covariances that go with it. |
+| `:no_maximum` | The likelihood keeps rising, or the residual SD is too small to compute. | Do not use the estimates. |
+| `:failed` | The search did not finish. | Do not use the estimates. |
+
+`fit.converged` is `true` only for `:interior`. If every spatial variance is zero, the range is
+not defined and `fit.relation.value` is `NaN`.
+
+The range can end at a limit. `κ` is searched from 0.1 divided by the size of the mesh to 100
+divided by its shortest edge. At a lower limit the field is almost flat over the whole area. At an
+upper limit the field changes between neighbouring mesh nodes. `"range"` is then in
+`fit.boundary`, `κ` is that limit and has no standard error. The other standard errors hold it there.
+
+An `:interior` fit can also have no limit on one side. The fit then warns: the restricted
+likelihood at that end of the search is within 0.5 of the best value, which is the drop that gives
+one standard error. The estimate stands and `fit.converged` is `true`, but do not trust the
+standard error of the range.
+
+**Comparing fits.** [`aic`](@ref) and [`bic`](@ref) of REML fits warn. Compare them only between
+REML fits with the same mean model and the same observed cells.
+
+**Speed.** REML uses a full site by site matrix, where ML uses the sparse mesh. In one test with 1,000 sites, REML took
+about 6 seconds and ML about 0.1. More sites than that have not been tried.
+
+**Missing values.** REML allows them: give them as `missing`, or use `mask`. Fits with missing cells are slower,
+because a shortcut for complete data cannot be used.
+
+**What REML refuses.** [`predict_spatial`](@ref), [`getLV`](@ref), [`confint_spde_latent`](@ref),
+`coef_table`, and the other prediction, simulation and interval functions written for ML fits stop
+with an `ArgumentError`. So do the ML search settings, such as `g_tol` and `κ_init`.
+`coef`, `vcov`, `stderror`, `confint` and `extract_Sigma` work.
+
 ### Phylogenetic GLLVM
 
 `fit_phylo_glm` fits a per-species phylogenetic random intercept correlated

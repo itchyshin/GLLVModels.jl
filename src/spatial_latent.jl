@@ -53,6 +53,8 @@ identified. This wrapper does not change that estimator.
 
 The underlying fitter's default `family` is `Poisson()`. Pass
 `family = Normal()` for the Gaussian model R fits with `family = gaussian()`.
+With it, `reml = true` maximises the restricted likelihood and returns a
+[`GaussianREMLTermsFit`](@ref), as [`fit_spde_latent_gllvm`](@ref) does.
 """
 function spatial_latent end
 

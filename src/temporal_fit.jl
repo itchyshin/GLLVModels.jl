@@ -104,7 +104,8 @@ end
 """
     fit_temporal_gllvm(long_data; formula, temporal, trait = :trait,
                        structure = Expr[], unit = nothing, unit_obs = nothing,
-                       start = nothing, g_tol = 1e-6, iterations = 500)
+                       start = nothing, g_tol = 1e-6, iterations = 500, reml = false,
+                       algorithm = nothing)
 
 Fit a Gaussian model with one temporal covariance source to long data (one
 row per series, occasion, trait and optional replicate), by exact maximum
@@ -151,14 +152,26 @@ composed fits, as gllvmTMB does. Helper
 routes: [`extract_temporal`](@ref), [`forecast_temporal`](@ref),
 [`profile_temporal`](@ref), [`bootstrap_temporal`](@ref) and
 [`compare_temporal`](@ref).
+
+`reml = true` maximises the restricted likelihood instead and returns a
+[`GaussianREMLTermsFit`](@ref) (`model = :temporal`), with the terms `:temporal`, `:unit`,
+`:unit_obs` and `:re_int` (the `(1 | g)` variance), read by [`extract_Sigma`](@ref)`(fit; level)`.
+`relation` holds the AR1 correlation `phi` or the OU rate and its standard error. Response values
+may then be `missing`; the rows must still form the panels above. A fixed `sigma_eps` is held as a
+known variance. `algorithm` is `:ai_reml` (the default) or `:lbfgs`; `start` and `g_tol` are not
+used and must be left out. The temporal helpers above need a maximum likelihood fit.
 """
 function fit_temporal_gllvm(long_data; formula, temporal, trait::Symbol=:trait,
         structure=Expr[], unit=nothing, unit_obs=nothing, start=nothing,
-        g_tol::Real=1e-6, iterations::Integer=500)
+        g_tol::Real=1e-6, iterations::Integer=500, reml=false, algorithm=nothing)
     temporal isa TemporalTerm ||
         throw(ArgumentError("temporal must be a TemporalTerm from temporal_indep, temporal_dep or temporal_latent"))
     isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("g_tol must be finite and positive"))
     iterations >= 0 || throw(ArgumentError("iterations must be non-negative"))
+    search = _reml_controls("fit_temporal_gllvm", reml, algorithm,
+        (; start = (start, nothing), g_tol = (g_tol, 1e-6)))
+    reml && return _fit_temporal_reml(long_data; formula, temporal, trait, structure, unit,
+        unit_obs, algorithm = search, iterations)
     cols = Tables.columntable(long_data)
     formula isa StatsModels.FormulaTerm && formula.lhs isa StatsModels.Term ||
         throw(ArgumentError("formula must be a StatsModels formula with one response column, such as @formula(value ~ 0 + trait)"))

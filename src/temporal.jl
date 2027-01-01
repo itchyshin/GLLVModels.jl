@@ -455,7 +455,7 @@ rule: when a unit or `unit_obs` diagonal term is at the per-row level and the
 workflow is replicated, `sigma_eps` is fixed at `max(1e-3 sd(y), 1e-6)`.
 """
 function _temporal_composition(spec::TemporalSpec, structure, cols::NamedTuple,
-        y::AbstractVector; unit=nothing, unit_obs=nothing)
+        y::AbstractVector; unit=nothing, unit_obs=nothing, sd_y::Union{Nothing,Real}=nothing)
     unit === nothing || unit isa Symbol || throw(ArgumentError("`unit` must be a column name (Symbol) or nothing"))
     unit_obs === nothing || unit_obs isa Symbol || throw(ArgumentError("`unit_obs` must be a column name (Symbol) or nothing"))
     unit_col = unit === nothing ? spec.series_col : unit
@@ -520,7 +520,8 @@ function _temporal_composition(spec::TemporalSpec, structure, cols::NamedTuple,
         length(unique(zip(spec.trait_id, ids))) == n
     sigma_fixed = nothing
     if (per_row(W, uo_id) || per_row(B, unit_id)) && spec.workflow !== :unreplicated
-        sigma_fixed = max(1e-3 * std(y), 1e-6)
+        # `sd_y`: for REML with missing responses, where `y` holds zeros in their place.
+        sigma_fixed = max(1e-3 * (sd_y === nothing ? std(y) : sd_y), 1e-6)
         level_lab = per_row(W, uo_id) ? unit_obs : unit_col
         @info "Auto-suppressing `sigma_eps`: `indep(0 + trait | $(level_lab))` is at the per-row level, so it already absorbs the observation residual. Fixed at $(round(sigma_fixed; sigdigits=3)) (~1/1000 of sd(y)) to keep the Gaussian density well-defined; the row-level residual variance is fully captured by the per-row diagonal term."
     end

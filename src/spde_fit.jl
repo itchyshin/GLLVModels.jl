@@ -228,7 +228,8 @@ end
 
 """
     fit_spde_gaussian(y, nodes, tris, locs; α = 2, κ_init = nothing, τ_init = nothing,
-                      g_tol = 1e-5, iterations = 500) -> SPDEGaussianFit
+                      g_tol = 1e-5, iterations = 500, reml = false, algorithm = nothing,
+                      mask = nothing) -> SPDEGaussianFit
 
 Maximum-likelihood fit of the Gaussian SPDE spatial-field model
 
@@ -254,13 +255,28 @@ Check `fit.converged` before reading `κ` or `τ`. It is `false` when both staye
 their start and the fitted field did not change the log-likelihood. Rescale `y` to a
 standard deviation near 1 and refit. If the rescaled fit still reports no field, the
 data may contain no detectable spatial field.
+
+`reml = true` maximises the restricted likelihood instead and returns a
+[`GaussianREMLTermsFit`](@ref) (`model = :spatial`): `β[1]` is `μ`, `sigma_eps` the residual SD,
+and `relation` holds `κ`, `τ` and their standard errors. `y` may then have `missing` cells, or a
+Boolean `mask`. `algorithm` is `:ai_reml` (the default) or `:lbfgs`; `κ_init`, `τ_init` and
+`g_tol` are not used and must be left out.
 """
 function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix;
         α::Integer = 2, κ_init::Union{Nothing,Real} = nothing,
         τ_init::Union{Nothing,Real} = nothing,
-        g_tol::Real = 1e-5, iterations::Integer = 500)
+        g_tol::Real = 1e-5, iterations::Integer = 500, reml = false, algorithm = nothing,
+        mask = nothing)
 
+    search = _reml_controls("fit_spde_gaussian", reml, algorithm,
+        (; κ_init = (κ_init, nothing), τ_init = (τ_init, nothing), g_tol = (g_tol, 1e-5)))
+    if reml
+        return _fit_spatial_reml("fit_spde_gaussian", reshape(y, 1, :), nodes, tris, locs;
+            mask = mask === nothing ? nothing : reshape(mask, 1, :), α, diag = :common,
+            coefficient_names = ["(Intercept)"], algorithm = search, iterations)
+    end
+    _refuse_mask_route("fit_spde_gaussian", mask)
     yv = collect(float.(y))
     # NaN or Inf in y gave loglik = -Inf, converged = false and no error. No missing-data
     # route here: refuse, as the other Gaussian-field fitters do.

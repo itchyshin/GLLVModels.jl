@@ -266,7 +266,9 @@ function _reml_known(V::AbstractMatrix{<:Real}, N::Int)
 end
 _reml_known(v::AbstractVector{<:Real}, N::Int) = Vector{Float64}(v), spzeros(N, 0)
 
-# Z (F ⊗ I_m): row i is kron(F[g(i), :], w(i)).
+# Z (F ⊗ I_m): row i is kron(F[g(i), :], w(i)). Also the diagonal of C by row, and the term, with
+# F Fᵀ for a dense C that F does not reproduce (C slightly indefinite, or its rank cut): the
+# value uses F and the gradient C.
 function _reml_design(t::_REMLTerm)
     m, N = size(t.W)
     F = if t.factor !== nothing
@@ -276,6 +278,13 @@ function _reml_design(t::_REMLTerm)
         sparse(1.0I, n, n)
     else
         _reml_factor(t.C, "term \"$(t.name)\"")
+    end
+    if t.C !== nothing
+        A = Matrix(F)
+        A = A * A'
+        d = sqrt.(max.(diag(t.C), 0))                  # by entry: C can have blocks of very different size
+        all(abs(A[i, j] - t.C[i, j]) <= 1e-13 * d[i] * d[j] for j in axes(A, 2) for i in axes(A, 1)) ||
+            (t = _REMLTerm(t.name, t.level, t.W, A, nothing, t.K, t.shape))
     end
     Ft = sparse(F')
     I_, J_, V_ = Int[], Int[], Float64[]
@@ -290,7 +299,7 @@ function _reml_design(t::_REMLTerm)
             push!(V_, f * t.W[j, i])
         end
     end
-    return sparse(I_, J_, V_, N, size(F, 2) * m), cdiag
+    return sparse(I_, J_, V_, N, size(F, 2) * m), cdiag, t
 end
 
 # L as a sparse matrix whose stored pattern does not depend on θ.
@@ -385,7 +394,7 @@ function _REMLModel(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Real},
     end
     designs = [_reml_design(t) for t in terms]
     Zt = SparseMatrixCSC{Float64, Int}[d[1] for d in designs]
-    ts = Vector{_REMLTerm}(terms)
+    ts = _REMLTerm[d[3] for d in designs]
     return _REMLModel(Vector{Float64}(y), Xm, ts, Vector{Int}(resid), known, fixed,
         maximum(resid), Zt, Vector{Float64}[d[2] for d in designs], _reml_use_dense(ts, Zt, fixed)...)
 end
@@ -629,7 +638,11 @@ function _reml_grad!(G::AbstractVector, st, M::_REMLModel, dS)
     N = length(M.y)
     d, α, c, Mm = st.d, st.α, st.c, st.Mm
     Xw = (st.E ./ sqrt.(d)) / st.R                          # P = V⁻¹ − Xw Xwᵀ
-    lev = _reml_leverage(Mm, c)
+    # With a dense H and a dense C, D⁻¹ M H⁻¹ Mᵀ D⁻¹ as an N×N matrix costs less than one solve
+    # for every column of Z.
+    VM = c.perm === nothing && N <= 2 * size(Mm, 2) && any(t -> t.C !== nothing, M.terms) ?
+        (Y = _reml_fsolve(c, Matrix((Mm ./ d)')); Y' * Y) : nothing
+    lev = VM === nothing ? _reml_leverage(Mm, c) : diag(VM) .* d .^ 2
 
     # Residual groups: σ² Σ (P_ii − α_i²).
     o = _reml_npar(M) - M.nresid
@@ -645,10 +658,14 @@ function _reml_grad!(G::AbstractVector, st, M::_REMLModel, dS)
         Zt = M.Zt[k]
         m = size(t.W, 1)
         r = size(Zt, 2) ÷ m
-        B = Mm' * (spdiagm(1 ./ d) * Zt)
         # ½ Σ_{ij} C[g_i, g_j] (P − ααᵀ)_ij w_i w_jᵀ
         GS = (t.W .* (M.cdiag[k] ./ d)') * t.W'
-        GS .-= _reml_block_gram(c, c.perm === nothing ? B : sparse(B), m)
+        if VM !== nothing && t.C !== nothing
+            GS .-= t.W * (VM .* view(t.C, t.level, t.level)) * t.W'
+        else
+            B = Mm' * (spdiagm(1 ./ d) * Zt)
+            GS .-= _reml_block_gram(c, c.perm === nothing ? B : sparse(B), m)
+        end
         U = reshape(Matrix(Zt' * Xw), m, r * size(Xw, 2))
         mul!(GS, U, U', -1.0, 1.0)
         A = reshape(Vector(Zt' * α), m, r)
