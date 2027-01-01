@@ -21,7 +21,9 @@ Usage (from the repo root):
   python3 tools/core070_grouping_p1_receipts.py run [--oracle DIR]
       Refuses unless HEAD is clean and the runners and fixtures are tracked.
       Writes run/run-commit.json, runs both engines, the batch verifier, and
-      writes one receipt per level.
+      writes one receipt per level. DIR/build.json must be one of the tracked P1
+      build receipts under receipts/covariance/oracle/. Land the run commit with a
+      merge commit: after a squash merge it is no ancestor of main and --check fails.
   python3 tools/core070_grouping_p1_receipts.py --check
       Re-checks the fixtures against the generator, re-derives every receipt
       from the tracked raw outputs, re-hashes read_from, and checks that each
@@ -50,6 +52,7 @@ LEVELS = ("unit", "unit_obs", "cluster", "cluster2")
 RUNNERS = ("tools/core070_grouping_p1_fixtures.py", "tools/core070_grouping_p1_r.R",
            "tools/core070_grouping_p1_julia.jl", "tools/core070_grouping_p1_receipts.py")
 FIXTURES = tuple(f"{FIX_REL}/{n}" for n in ("manifest.json", *(f"{lvl}.csv" for lvl in LEVELS)))
+ORACLE_REL = "docs/dev-log/core070/true-parity-latest/receipts/covariance/oracle"
 RAW = tuple(f"{RUN_REL}/{n}" for n in ("run-commit.json", "r-results.json", "julia-results.toml", "verify.txt"))
 
 # Declared before comparison. logLik: 1e-6 absolute. Parameters: 1e-5 absolute,
@@ -103,14 +106,26 @@ def dirty_paths():
     return out
 
 
+def oracle_builds():
+    """sha256 of each tracked P1 oracle build receipt -> the library that build installed into."""
+    out = {}
+    for path in sorted((ROOT / ORACLE_REL).glob("build*.json")):
+        b = load(path)
+        if b["reference_commit"] == P1_SHA and b["exit_code"] == 0:
+            out[sha(path)] = next(a.removeprefix("--library=") for a in b["command"] if a.startswith("--library="))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Batch verifier: health of the run, independent of the paired numbers.
 # ---------------------------------------------------------------------------
 def verify(r, j, manifest):
     checks = []
     checks.append(("R pinned at P1", r.get("pin") == "P1" and r.get("reference_commit") == P1_SHA))
-    checks.append(("R gllvmTMB version 0.7.1 from the oracle library",
-                   r.get("gllvmTMB_version") == "0.7.1" and "a3cov-oracle/build/library" in r.get("loaded_path", "")))
+    library = oracle_builds().get(r.get("oracle_build_json_sha256"))
+    checks.append(("R gllvmTMB version 0.7.1 from the library of a tracked P1 oracle build",
+                   r.get("gllvmTMB_version") == "0.7.1" and library is not None
+                   and r.get("loaded_path") == f"{library}/gllvmTMB"))
     for lvl in LEVELS:
         rl, jl = r["levels"].get(lvl, {}), j["levels"].get(lvl, {})
         want = manifest["files"][f"{lvl}.csv"]
@@ -227,7 +242,9 @@ def run(oracle):
     subprocess.run([sys.executable, str(ROOT / RUNNERS[0]), "--check"], check=True, cwd=ROOT)
     run_dir = ROOT / RUN_REL
     run_dir.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", JULIA_NUM_THREADS="4")
+    # GLLVMTMB_P1_COMMIT: the P1 guard of the R runner reads it when the oracle library has no commit marker file.
+    env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", JULIA_NUM_THREADS="4",
+               GLLVMTMB_P1_COMMIT=load(Path(oracle) / "build.json")["reference_commit"])
     t0 = time.time()
     with open(run_dir / "r.log", "w") as log:
         subprocess.run(["Rscript", RUNNERS[1], oracle, f"{RUN_REL}/r-results.json"], check=True, cwd=ROOT,

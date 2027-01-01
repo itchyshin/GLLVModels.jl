@@ -31,6 +31,16 @@ using GLLVModels: StatsAPI, coef, vcov, nobs, dof, loglikelihood, aic, bic, stde
 
         ct = StatsAPI.coeftable(fit_gauss, y_gauss)
         @test ct isa GllvmCoefTable
+        @test sprint(show, MIME("text/plain"), StatsAPI.coeftable(fit_gauss; y = y_gauss)) ==
+              sprint(show, MIME("text/plain"), ct)
+
+        @test_throws ArgumentError StatsAPI.coeftable(fit_gauss)
+        err_ct = try
+            StatsAPI.coeftable(fit_gauss)
+        catch e
+            e
+        end
+        @test occursin("coeftable(fit, Y)", sprint(showerror, err_ct))
 
         s = summary(fit_gauss)
         @test occursin("Gaussian GLLVM fit", s)

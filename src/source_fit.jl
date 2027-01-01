@@ -99,7 +99,8 @@ function _source_fixed_sigma(value)
         throw(ArgumentError("sigma_eps_fixed must be a finite positive real representable as Float64"))
     sigma=try
         Float64(value)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         throw(ArgumentError("sigma_eps_fixed must be a finite positive real representable as Float64"))
     end
     isfinite(sigma) && sigma>0 ||
@@ -162,7 +163,8 @@ function _source_mean_design(X,p::Integer,n::Integer)
         throw(ArgumentError("X must be finite and real"))
     D=try
         Matrix{Float64}(raw)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         throw(ArgumentError("X must be convertible to finite Float64 values"))
     end
     all(isfinite,D) || throw(ArgumentError("X exceeds the Float64 range"))

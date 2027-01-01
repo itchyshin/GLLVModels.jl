@@ -51,6 +51,9 @@ using Test, GLLVModels, Random, Distributions, Logging
                 e = try confint(fit, Y; mask = msk, kw...); nothing catch err; err end
                 @test e isa ArgumentError                       # main: returned `ref`, mask dropped
                 @test e isa ArgumentError && occursin("mask is not supported for $(nameof(T))", e.msg)
+                # these types cannot read `missing` cells, so the message must not advise them
+                @test e isa ArgumentError && !occursin("Pass a Y with `missing`", e.msg)
+                @test e isa ArgumentError && occursin("not available for this fit type", e.msg)
                 # `stderror` has no method for every one of these fit types
                 applicable(stderror, fit, Y) && @test_throws ArgumentError stderror(fit, Y; mask = msk, kw...)
                 @test_throws ArgumentError vcov(fit, Y; mask = msk, kw...)
