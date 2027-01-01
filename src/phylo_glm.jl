@@ -232,7 +232,8 @@ otherwise), the `link` and `family`, the maximised Laplace `loglik`, the `conver
 flag, the `iterations`, a `convergence` record, the shared intercept `α` and the
 shared covariate coefficients `γ` (empty without `X`).
 
-The tree effect of the species (its conditional mode) is `fit.β .- fit.α`. `β` does
+The tree effect of the species (its conditional mode) is `fit.β .- fit.α`.
+`coef(fit)` returns `β`, as before #980; read `γ` from `fit.γ`. `β` does
 not include the covariate part: the linear predictor of species `t` at site `s` is
 `fit.β[t] + dot(X[t, s, :], fit.γ)`.
 
@@ -295,6 +296,8 @@ The fit maximises the augmented-state Laplace marginal
 ([`phylo_glm_marginal_loglik`](@ref)) by L-BFGS over `α`, `γ`, `σ²_phy` (on the log
 scale) and a dispersion parameter for the dispersion families, with a
 finite-difference outer gradient (the sparse-Cholesky marginal is not AD-friendly).
+The optimiser works on centred and scaled columns of `X` (so `g_tol` applies on that
+scale), and `α` and `γ` are reported for `X` as supplied.
 The result reports the species values `β = α + â` (see [`PhyloGLMFit`](@ref)).
 
 `gllvmTMB` fits the same model for one response with
@@ -339,6 +342,18 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         all(isfinite, X) || throw(ArgumentError("fit_phylo_glm: X must be finite"))
     end
     Xm = X === nothing ? zeros(p * n, 0) : Matrix{Float64}(reshape(X, p * n, q))
+    # Optimise on centred and scaled columns, so that the fit does not depend on the
+    # units or origin of X: the finite-difference gradient stalls on raw large values.
+    # With one shared intercept this is an exact reparametrisation. A column that is
+    # constant to rounding becomes zero, which the rank check refuses.
+    Xc, Xs = zeros(q), ones(q)
+    for k in 1:q
+        x = view(Xm, :, k)
+        c = sum(x) / length(x)
+        s = norm(x .- c) / sqrt(length(x))
+        Xc[k] = c
+        s > 1e-12 * maximum(abs, x) ? (Xs[k] = s; x .= (x .- c) ./ s) : (x .= 0)
+    end
     D = hcat(ones(p * n), Xm)                          # intercept, then covariates
     rank(D) == q + 1 || throw(ArgumentError(
         "fit_phylo_glm: the columns of X, together with the shared intercept, are not " *
@@ -369,8 +384,10 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
                          Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    α̂ = θ̂[1]
-    γ̂ = θ̂[2:(q + 1)]
+    γstd = θ̂[2:(q + 1)]
+    ηfix = reshape(θ̂[1] .+ Xm * γstd, p, n)            # α + x'γ
+    γ̂ = γstd ./ Xs                                     # back on the scale of X
+    α̂ = θ̂[1] - dot(Xc, γ̂)
     σ²_phŷ = exp(θ̂[q + 2])
     θdisp = θ̂[(q + 3):(q + 2 + nd)]
     disp = _spde_disp_value(family, θdisp)
@@ -381,7 +398,7 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
     # Species values: the shared intercept plus the conditional mode of the tree effect.
     Q_cond, leaf_pos = _phylo_qcond(phy)
     û, _ = _phylo_glm_mode(_spde_make_family(family, θdisp), Y, Ntr,
-        reshape(α̂ .+ Xm * γ̂, p, n), link, Q_cond ./ σ²_phŷ, leaf_pos, size(Q_cond, 1);
+        ηfix, link, Q_cond ./ σ²_phŷ, leaf_pos, size(Q_cond, 1);
         maxiter = newton_maxiter, tol = newton_tol)
     β̂ = û === nothing ? fill(NaN, p) : α̂ .+ û[leaf_pos]
     return PhyloGLMFit(β̂, σ²_phŷ, disp, link, family, loglik, gate.converged,

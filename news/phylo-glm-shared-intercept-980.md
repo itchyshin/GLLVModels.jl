@@ -1,5 +1,6 @@
 - **`fit_phylo_glm` now fits a shared intercept and shared covariate coefficients plus a tree-correlated species effect (refs #980). Behaviour change: results differ from before.** The model is `η[t,s] = α + x[t,s,:]'γ + a[t]` with `a ~ N(0, σ²_phy Σ_phy)`. Before, every species had its own free intercept, which took up the species effect, so `σ²_phy` was almost always estimated at zero.
   - `fit.β` still has one entry per species, but it is now `α` plus the species' estimated tree effect (shrunk towards the related species and `α`), not a freely estimated intercept. It does not include the covariate part.
+  - `coef(fit)` still returns `fit.β` (one value per species), not `γ`.
   - New keyword `X` (a `(p, n, q)` array) and new result fields `α` and `γ`; `show` prints them. A column of `X` that repeats the intercept, or any other rank-deficient design, is an `ArgumentError`.
   - `dof`, `aic` and `bic` count `α`, `γ`, `σ²_phy` and the dispersion, not one intercept per species, so they are not comparable with values from before. `loglik` changes too.
   - `phylo_glm_marginal_loglik` keeps its arguments and gains the keyword `offset` (a `p×n` matrix).

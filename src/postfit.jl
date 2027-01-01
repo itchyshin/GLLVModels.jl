@@ -1441,6 +1441,8 @@ StatsAPI.coef(fit::ZIBFit) = vcat(fit.βz, fit.βc)
 StatsAPI.coef(fit::OrdinalFit) = copy(fit.τ)
 StatsAPI.coef(fit::PhyloGaussianFit) = [fit.μ]
 StatsAPI.coef(fit::SPDEGaussianFit) = [fit.μ]
+# The species values, not the covariate coefficients that the fallback below would pick.
+StatsAPI.coef(fit::PhyloGLMFit) = copy(fit.β)
 StatsAPI.coef(fit::TwoLevelFit) = Float64[]
 StatsAPI.coef(fit::GaussianRandomSlopeFit) = Float64[]
 function StatsAPI.coef(fit::AnyGllvmFit)

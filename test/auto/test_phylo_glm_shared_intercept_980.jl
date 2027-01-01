@@ -90,8 +90,31 @@ end
                                       f.σ²_phy, phy; offset = X[:, :, 1] .* f.γ[1])
         @test f.loglik ≈ ℓ atol = 1e-6
         @test dof(f) == 3                         # α, γ, σ²_phy
+        @test coef(f) == f.β                      # species values, as before #980
         @test occursin("α=", sprint(show, f))
         @test occursin("γ=", sprint(show, f))
+    end
+
+    @testset "the fit does not depend on the units or origin of X" begin
+        tree = _pg980_tree(4); P = tree.n_leaves; S = 8
+        C = cholesky(Symmetric(_pg980_tipcov(tree))).L
+        for seed in (201, 202, 203)
+            rng = MersenneTwister(seed)
+            z = randn(rng, P, S)
+            a = sqrt(0.3) .* (C * randn(rng, P))
+            Y = [rand(rng, Poisson(exp(0.4 + 0.3 * z[t, s] + a[t]))) for t in 1:P, s in 1:S]
+            ref = fit_phylo_glm(Y, tree; X = reshape(z, P, S, 1))
+            @test ref.converged
+            for (shift, scale) in ((0.0, 1e4), (5e4, 1e4), (0.0, 1e5), (0.0, 1e-5))
+                f = fit_phylo_glm(Y, tree; X = reshape(shift .+ scale .* z, P, S, 1))
+                @test f.converged
+                @test f.loglik ≈ ref.loglik atol = 1e-4
+                @test f.σ²_phy ≈ ref.σ²_phy rtol = 1e-2
+                @test f.γ[1] * scale ≈ ref.γ[1] atol = 1e-3
+                @test f.α + f.γ[1] * shift ≈ ref.α atol = 1e-2
+                @test f.β .+ f.γ[1] * shift ≈ ref.β atol = 1e-2
+            end
+        end
     end
 
     @testset "X and offset are checked" begin
@@ -101,6 +124,8 @@ end
         # a constant column repeats the intercept
         @test_throws ArgumentError fit_phylo_glm(Y, phy; X = cat(X, ones(p, n, 1); dims = 3))
         @test_throws ArgumentError fit_phylo_glm(Y, phy; X = cat(X, 2 .* X; dims = 3))
+        @test_throws ArgumentError fit_phylo_glm(Y, phy; X = cat(1e5 .* X, fill(0.1, p, n, 1); dims = 3))
+        @test_throws ArgumentError fit_phylo_glm(Y, phy; X = zeros(p, n, 1))
         @test_throws ArgumentError phylo_glm_marginal_loglik(Poisson(), Y, ones(Int, p, n),
             zeros(p), 0.5, phy; offset = zeros(p, n - 1))
     end
