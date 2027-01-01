@@ -26,8 +26,8 @@ columns. `@formula` `kernel_indep()` syntax is not currently available.
 `Y` is traits × units (`size(Y, 2) == length(groups)`). `K` must be square PD;
 `groups[i]` maps unit `i` to a row of `K` (integer in `1:size(K, 1)`).
 
-Supply `groups` once, positionally or by keyword. Use a nonempty string or
-symbol for `name`. The independent model has no latent rank. Only numeric
+Supply `groups` once, positionally or by keyword. Use a string or symbol for
+`name`. The independent model has no latent rank. Only numeric
 `rho = 1` is supported. Remaining fitting options, including `X`, `start`,
 `sigma_eps_fixed` and `optimizer`, go to [`fit_gaussian_sources`](@ref).
 
@@ -60,13 +60,13 @@ function fit_kernel_indep_gllvm(Y::AbstractMatrix, K::AbstractMatrix, groups;
     length(groups) == n || throw(ArgumentError(
         "fit_kernel_indep_gllvm: length(groups) must equal n = $n; got $(length(groups))"))
     ids = collect(groups)
-    ids isa AbstractVector && all(g -> g isa Integer && !(g isa Bool) && 1 <= g <= m, ids) ||
+    all(g -> g isa Integer && !(g isa Bool) && 1 <= g <= m, ids) ||
         throw(ArgumentError(
-            "fit_kernel_indep_gllvm: groups must be one-based indices in 1:$m in a vector"))
-    name isa Union{Symbol, AbstractString} && !isempty(strip(String(name))) ||
-        throw(ArgumentError("fit_kernel_indep_gllvm: name must be a nonempty string or symbol"))
+            "fit_kernel_indep_gllvm: groups must be one-based indices in 1:$m"))
+    name isa Union{Symbol, AbstractString} ||
+        throw(ArgumentError("fit_kernel_indep_gllvm: name must be a string or symbol"))
     common isa Bool || throw(ArgumentError("fit_kernel_indep_gllvm: common must be Bool"))
-    rho isa Real && !(rho isa Bool) && isone(rho) || throw(ArgumentError(
+    isequal(rho, 1) || throw(ArgumentError(
         "fit_kernel_indep_gllvm: rho attenuation is not available; omit rho or pass 1."))
 
     # Only forward options supported by the Gaussian source engine.
@@ -76,10 +76,10 @@ function fit_kernel_indep_gllvm(Y::AbstractMatrix, K::AbstractMatrix, groups;
             "fit_kernel_indep_gllvm: `$key` is not a knob on kernel × indep."))
     end
     iterations = get(kwargs, :iterations, 500)
-    iterations isa Integer && !(iterations isa Bool) && 0 <= iterations <= typemax(Int) ||
+    iterations isa Integer && 0 <= iterations <= typemax(Int) ||
         throw(ArgumentError("fit_kernel_indep_gllvm: iterations must be a nonnegative integer"))
     tol = get(kwargs, :g_tol, 1e-6)
-    tol isa Real && !(tol isa Bool) && 0 < Float64(tol) < Inf ||
+    tol isa Real && 0 < tol < Inf ||
         throw(ArgumentError("fit_kernel_indep_gllvm: g_tol must be finite and positive"))
 
     # Allow complete matrices with a missing-capable or heterogeneous element type.

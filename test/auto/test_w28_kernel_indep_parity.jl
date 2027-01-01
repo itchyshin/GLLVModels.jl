@@ -53,11 +53,20 @@ using Test
         end
     end
 
+    @testset "unusual but valid spellings still fit" begin
+        ref = fit(Y, K, groups; iterations = 0)
+        for f in (fit(Y, K, groups; iterations = 0, rho = true),
+                  fit(Y, K, groups; iterations = 0, name = ""),
+                  fit(Y, K, permutedims(groups); iterations = 0))
+            @test loglikelihood(f) == loglikelihood(ref)
+        end
+    end
+
     @testset "invalid inputs fail before fitting" begin
         @test_throws ArgumentError fit(Y, K)
         @test_throws ArgumentError fit(Y, K, groups; groups)
         for bad in (nothing, missing, 1, Iterators.repeated(1), [1, 2], [1, 2, 0, 1], [1, 2, 3, 1],
-                    [1, missing, 2, 1], trues(4), Float64.(groups), reshape(groups, 2, 2))
+                    [1, missing, 2, 1], trues(4), Float64.(groups))
             @test_throws ArgumentError fit(Y, K, bad)
         end
         for bad in (zeros(0, 4), zeros(2, 1), fill(NaN, 2, 4), fill(Inf, 2, 4),
@@ -69,10 +78,10 @@ using Test
                     fill("x", 2, 2))
             @test_throws ArgumentError fit(Y, bad, groups)
         end
-        for (key, values) in ((:name, ("", Symbol(""), "  ", 2)), (:common, (1, missing)),
-                              (:rho, (missing, true, 1 + 0im, 0.5, Inf, NaN, "1")),
-                              (:iterations, (true, -1, 1.5, big(typemax(Int)) + 1)),
-                              (:g_tol, (true, 0, Inf, NaN, "bad", big"1e-500")),
+        for (key, values) in ((:name, (2,)), (:common, (1, missing)),
+                              (:rho, (missing, 0.5, Inf, NaN, "1")),
+                              (:iterations, (-1, 1.5, big(typemax(Int)) + 1)),
+                              (:g_tol, (0, Inf, NaN, "bad")),
                               (:rank, (1,)), (:d, (2,)), (:unique, (true,)),
                               (:family, (:gaussian,)), (:unknown, (1,)))
             for value in values
