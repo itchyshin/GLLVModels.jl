@@ -108,7 +108,8 @@ function gllvmTMB_check_consistency(fit::GllvmFit, y::AbstractMatrix;
         else
             push!(flags, "information_matrix_singular")
         end
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         push!(flags, "information_matrix_singular")
     end
 
@@ -273,7 +274,8 @@ function sanity_multi(fit; y = nothing, X = nothing, Σ_phy = nothing, grad_tol:
         gradient_ok || push!(messages, "gradient norm $(round(gradient_norm, digits = 6)) exceeds grad_tol")
         H = try
             ForwardDiff.hessian(nll, θ̂)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             nothing
         end
         H === nothing || isempty(pins) || (H = H[free, free])
@@ -1132,8 +1134,14 @@ same `p`, not specifically the R "two-ψ" family.
 Returns `(sigma_comparison::NamedTuple, loglik_dep::Float64,
 loglik_alt::Float64, aic_delta::Float64, bic_delta::Float64)` where
 the deltas are `alt − dep` (negative favours `fit_dep`).
+
+A variational fit (`fit_*_gllvm_va`) is an `ArgumentError`: its `loglik` is the ELBO,
+so the deltas would not compare likelihoods. [`compare_fits_Sigma_table`](@ref)
+accepts it.
 """
 function compare_fits_dep_vs_two_psi(fit_dep, fit_alt, n::Integer)
+    _refuse_variational_comparison("compare_fits_dep_vs_two_psi / compare_fits_indep_vs_two_psi",
+        fit_dep, fit_alt; hint = " To compare only the implied covariances, use `compare_fits_Sigma_table`.")
     sc = compare_fits_Sigma_table(fit_dep, fit_alt)
     ll_dep = _loglik(fit_dep)
     ll_alt = _loglik(fit_alt)
