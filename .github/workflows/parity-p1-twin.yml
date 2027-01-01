@@ -15,7 +15,7 @@ jobs:
   p1-twin-tests:
     name: gllvmTMB P1 twin tests (Julia-only; ${{ matrix.version }})
     if: ${{ true }}
-    runs-on: ${{ vars.USE_TOTORO == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.USE_TOTORO == 'true' && github.event_name != 'pull_request' && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:

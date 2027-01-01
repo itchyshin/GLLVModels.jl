@@ -14,7 +14,7 @@ jobs:
 
   negative-controls:
     if: ${{ true }}
-    runs-on: ${{ vars.USE_TOTORO == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.USE_TOTORO == 'true' && github.event_name != 'pull_request' && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v6
         with:
