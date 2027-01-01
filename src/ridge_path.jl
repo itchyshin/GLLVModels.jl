@@ -49,10 +49,7 @@ function _ridge_trait_names(y::AbstractMatrix, trait_names)
     given = collect(trait_names)   # a generator or other collection of names is fine
     length(given) == p ||
         throw(ArgumentError("trait_names length ($(length(given))) must equal p ($p)"))
-    any(ismissing, given) && throw(ArgumentError("trait_names must not contain missing"))
-    names = vec(string.(given))
-    allunique(names) || throw(ArgumentError("trait_names must be unique"))
-    return names
+    return vec(string.(given))   # repeated names are accepted; see `_ridge_names_repeat`
 end
 
 """Largest `|Λ[t,k]|` per trait row (unit-tier loadings only)."""
@@ -153,6 +150,16 @@ function _ridge_thresholds(elasticity_thresh, boundary_rel_thresh)
     end
 end
 
+# Rows are matched to traits by name. Two traits with one name show up as two
+# different loadings under the same name at the same tau.
+function _ridge_names_repeat(path)
+    seen = Dict{Any,Any}()
+    any(eachindex(path.trait)) do i
+        v = path.max_loading[i]
+        !isequal(get!(seen, (path.trait[i], path.tau[i]), v), v)
+    end
+end
+
 function _ridge_path_verdict(tau, max_loading; convergence = nothing,
         elasticity_thresh = 0.10, boundary_rel_thresh = 0.10)
     _ridge_thresholds(elasticity_thresh, boundary_rel_thresh)
@@ -216,6 +223,8 @@ and endpoints.
 function ridge_path_verdict(path::GllvmRidgePath;
         elasticity_thresh = 0.10, boundary_rel_thresh = 0.10)
     _ridge_thresholds(elasticity_thresh, boundary_rel_thresh)
+    _ridge_names_repeat(path) && throw(ArgumentError(
+        "trait names repeat, so the rows of a trait cannot be told apart; give distinct trait_names"))
     groups = Dict{String,Vector{Int}}()
     for (i, trait) in enumerate(path.trait)
         push!(get!(Vector{Int}, groups, trait), i)
@@ -240,6 +249,10 @@ function Base.show(io::IO, ::MIME"text/plain", path::GllvmRidgePath)
     end
     for row in zip(columns...)
         println(io, join(row, " "))
+    end
+    if _ridge_names_repeat(path)
+        print(io, "\nNo per-trait classification: trait names repeat.")
+        return
     end
     print(io, "\nPer-trait classification (see ?ridge_path for the boundary/elasticity rule):")
     for v in ridge_path_verdict(path)

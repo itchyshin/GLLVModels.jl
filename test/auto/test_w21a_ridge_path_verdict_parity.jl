@@ -79,8 +79,16 @@ using GLLVModels: _ridge_path_verdict, ridge_path_verdict
         for tau in (Float64[], [false], [-Inf], [NaN], [0], [-1], [big"1e500"], [big"1e-500"])
             @test_throws ArgumentError ridge_path(y; K = 1, tau)
         end
-        for trait_names in (["a"], ["a", "a", "b"], ["a", missing, "b"], "abc")
+        for trait_names in (["a"], "abc")
             @test_throws ArgumentError ridge_path(y; K = 1, trait_names)
+        end
+        # Repeated or missing names ran before and stay accepted; only the
+        # per-trait classification needs distinct names.
+        for trait_names in (["a", "a", "b"], ["a", missing, missing])
+            dup = ridge_path(y; K = 1, tau = [1.0], trait_names)
+            @test length(dup.trait) == 3
+            @test_throws ArgumentError ridge_path_verdict(dup)
+            @test occursin("trait names repeat", sprint(show, MIME"text/plain"(), dup))
         end
         # Any collection of p distinct names is accepted, including a generator.
         gen = ridge_path(y; K = 1, tau = [1.0], trait_names = ("s$i" for i in 1:3))

@@ -4,4 +4,5 @@
   - `ridge_path` now stops with an `ArgumentError` on: `loading_ridge` passed next to `tau`
     (it replaced the ridge at every grid point, so the `tau` labels were wrong), a
     value that is zero or infinite only after conversion to `Float64` in `tau`, data with no
-    traits, and `trait_names` that repeat, hold `missing` or are a single string.
+    traits, and `trait_names` given as a single string. Repeated trait names are accepted;
+    the per-trait classification is then not given.
