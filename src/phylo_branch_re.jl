@@ -417,6 +417,8 @@ _nparams(::BranchREFit) = 3
 """
     fit_branch_re(phy, y; σ²_init, σ²_eps_init, max_iter, tol, fix_σ²_eps)
         -> BranchREFit
+    fit_branch_re(phy, y; reml=true, algorithm=:ai_reml, max_iter, fix_σ²_eps)
+        -> GaussianREMLTermsFit
 
 ML fit of the single-variance branch random-effects model on a SINGLE trait
 `y` (length p). Optimises the 2-D profile −log-likelihood over
@@ -433,12 +435,29 @@ the log-variance coordinates; a variance at or below
 `_BRANCH_RE_VARIANCE_BOUNDARY_TOL * var(y)` (for `σ²`, the tip variance
 `σ²` × mean root-to-tip length) is reported via `sigma2_boundary` and forces
 `converged = false`.
+
+`reml = true` (experimental) fits the same model by restricted maximum likelihood and returns a
+[`GaussianREMLTermsFit`](@ref) (`model = :phylo`): `β[1]` is `μ`, `Σ[1][1, 1]` is `σ²` and
+`sigma_eps^2` is `σ²_eps`. `algorithm` is `:ai_reml` or `:lbfgs`, `max_iter` limits each start,
+and `σ²_init`, `σ²_eps_init` and `tol` are not used. The result has no branch read-outs; when
+both variances are above zero, `branch_blups(branch_re_cache(phy), y, σ², σ²_eps, μ)` gives them.
 """
 function fit_branch_re(phy::EdgePhy, y::AbstractVector;
                        σ²_init::Union{Nothing,Real} = nothing,
                        σ²_eps_init::Union{Nothing,Real} = nothing,
                        fix_σ²_eps::Union{Nothing,Real} = nothing,
-                       max_iter::Integer = 500, tol::Real = 1e-9)
+                       max_iter::Integer = 500, tol::Real = 1e-9,
+                       reml::Bool = false, algorithm::Union{Nothing,Symbol} = nothing)
+    if reml
+        search = _reml_controls("fit_branch_re", true, algorithm, (; σ²_init = (σ²_init, nothing),
+            σ²_eps_init = (σ²_eps_init, nothing), tol = (tol, 1e-9)))
+        keep = filter(!=(phy.root_index), 1:phy.n_nodes)
+        Q = (phy.B * spdiagm(0 => inv.(phy.branch_lengths)) * phy.B')[keep, keep]
+        tips = [l - (l > phy.root_index) for l in phy.leaf_indices]
+        return _fit_tree_reml("fit_branch_re", Q, tips, y; algorithm = search,
+            iterations = max_iter, fix_σ²_eps)
+    end
+    _reml_controls("fit_branch_re", false, algorithm)
     cache = branch_re_cache(phy)
     yv = collect(float.(y))
     _branch_re_check_y(yv, cache.p; caller = "fit_branch_re")

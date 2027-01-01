@@ -149,6 +149,7 @@ _phylo_g_met(res, g_tol) = (gres = Optim.g_residual(res);
 """
     fit_phylo_gaussian(phy, y; profile_mu=true, μ0, logσ²phy0, logσ²eps0,
                        g_tol=1e-5, iterations=500) -> PhyloGaussianFit
+    fit_phylo_gaussian(phy, y; reml=true, algorithm=:ai_reml, iterations=500) -> GaussianREMLTermsFit
 
 Fit the O(p) single-trait single-variance phylogenetic Gaussian model
 `y ~ N(μ·1, σ²_eps·I + σ²_phy·Σ_phy_unit)` by L-BFGS on the sparse, O(p)
@@ -169,11 +170,24 @@ gradient.
 A single exact gradient/likelihood evaluation scales linearly in the number of
 species `p` (≈0.8 ms at p=10,000), where dense phylogenetic GLLVMs cap near
 `p ≈ 500`.
+
+`reml = true` (experimental) fits the same model by restricted maximum likelihood and returns a
+[`GaussianREMLTermsFit`](@ref) (`model = :phylo`): `β[1]` is the mean, `Σ[1][1, 1]` is `σ²_phy`
+and `sigma_eps^2` is `σ²_eps`. `algorithm` is `:ai_reml` or `:lbfgs`; the other keywords of the
+maximum likelihood search are not used. A tree whose tips are all equally related, and a
+two-species tree, cannot separate the two variances and are refused.
 """
-function fit_phylo_gaussian(phy::AugmentedPhy, y::AbstractVector; kwargs...)
+function fit_phylo_gaussian(phy::AugmentedPhy, y::AbstractVector; reml::Bool = false,
+        algorithm::Union{Nothing,Symbol} = nothing, kwargs...)
     p = phy.n_leaves
     length(y) == p ||
         throw(DimensionMismatch("length(y) = $(length(y)) ≠ number of tips $p"))
+    if reml
+        keep = filter(!=(phy.root_index), 1:phy.n_total)
+        tips = [l - (l > phy.root_index) for l in phy.leaf_indices]
+        return _fit_phylo_gaussian_reml(phy.Q_topology[keep, keep], tips, y; algorithm, kwargs...)
+    end
+    _reml_controls("fit_phylo_gaussian", false, algorithm)
     # Float64 trait vector: `float.(y)` keeps Float32 / BigFloat, which the worker does not take.
     return _fit_phylo_gaussian_lbfgs(p, collect(Float64, y),
         (σ_phy, σ²_eps) -> build_node_perspecies(phy, σ_phy, σ²_eps); kwargs...)
@@ -188,14 +202,29 @@ Finite-difference L-BFGS; CHOLMOD still blocks forward-mode AD. Diagnostic:
 on the S3a 8-tip fixture this must match the tree-path σ² and log-likelihood
 to `1e-8`.
 """
-function fit_phylo_gaussian(pp::PrecisionPhy, y::AbstractVector; kwargs...)
+function fit_phylo_gaussian(pp::PrecisionPhy, y::AbstractVector; reml::Bool = false,
+        algorithm::Union{Nothing,Symbol} = nothing, kwargs...)
     p = pp.n_leaves
     length(y) == p ||
         throw(DimensionMismatch("length(y) = $(length(y)) ≠ number of tips $p"))
+    if reml
+        pp = _validate_precision_fit_input(pp)
+        return _fit_phylo_gaussian_reml(pp.Q, pp.species_aug_id, y; algorithm, kwargs...)
+    end
+    _reml_controls("fit_phylo_gaussian", false, algorithm)
     # Float64 trait vector: `float.(y)` keeps Float32 / BigFloat, which the worker does not take.
     return _fit_phylo_gaussian_lbfgs(p, collect(Float64, y),
         (σ_phy, σ²_eps) -> _build_precision_phy_fit_state(pp, σ_phy, σ²_eps);
         kwargs...)
+end
+
+function _fit_phylo_gaussian_reml(Q, tips, y; algorithm, profile_mu::Bool = true, μ0 = nothing,
+        logσ²phy0 = nothing, logσ²eps0 = nothing, g_tol::Real = 1e-5, iterations::Integer = 500)
+    caller = "fit_phylo_gaussian"
+    search = _reml_controls(caller, true, algorithm, (; profile_mu = (profile_mu, true),
+        μ0 = (μ0, nothing), logσ²phy0 = (logσ²phy0, nothing),
+        logσ²eps0 = (logσ²eps0, nothing), g_tol = (g_tol, 1e-5)))
+    return _fit_tree_reml(caller, Q, tips, y; algorithm = search, iterations)
 end
 
 function _fit_phylo_gaussian_lbfgs(p::Integer, yf::Vector{Float64}, build_state;

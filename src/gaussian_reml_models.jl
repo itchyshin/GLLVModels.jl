@@ -108,18 +108,31 @@ function _reml_controls(caller::AbstractString, reml::Bool, algorithm, ml::Named
 end
 
 # For functions that pass their keywords on to a Gaussian fitter but then need its maximum
-# likelihood fit.
-function _refuse_reml_route(caller::AbstractString, kwargs; shared_effect::Bool = false)
+# likelihood fit. `shared_effect` marks relatedness between the rows of Y with one effect per row
+# shared by all sites; it says which mean the fit has: `:none` or `:per_row`.
+function _refuse_reml_route(caller::AbstractString, kwargs; shared_effect::Symbol = :no)
     get(kwargs, :reml, false) === false && return nothing
-    # REML removes what the means can explain, and here that is the whole effect.
-    shared_effect && throw(ArgumentError(
-        "$caller: reml = true is not available here. The relatedness is between the rows of Y and " *
-        "one effect per row is shared by all sites, so an intercept per row explains it completely and " *
-        "leaves nothing to estimate its variance from. For relatedness between the columns of Y " *
-        "use fit_kernel_latent_gllvm, fit_kernel_dep_gllvm or fit_kernel_indep_gllvm."))
-    throw(ArgumentError(
+    # `fit_gllvm` and `gllvm` with Σ_phy give that effect one intercept for all cells.
+    shared_effect === :no && caller in ("fit_gllvm", "gllvm") &&
+        get(kwargs, :Σ_phy, nothing) !== nothing && (shared_effect = :common)
+    shared_effect === :no && throw(ArgumentError(
         "$caller: reml = true is not available here. Call a Gaussian fitter that has it, for " *
         "example fit_gaussian_gllvm(Y; K, X, reml = true)."))
+    # REML removes what the means can explain. With an intercept per row that is the whole effect.
+    why = shared_effect === :per_row ?
+        "This fit has an intercept per row, which explains that effect completely and leaves " *
+        "nothing to estimate its variance from." :
+        shared_effect === :none ?
+        "This fit has no mean by default, so REML would give the maximum likelihood estimates; " *
+        "with an intercept per row in X, nothing is left to estimate the variance of that " *
+        "effect from." :
+        "By default this fit has one intercept for all cells, where REML is possible but is not " *
+        "offered; with an intercept per row, nothing is left to estimate the variance of that " *
+        "effect from."
+    throw(ArgumentError(
+        "$caller: reml = true is not available here. The relatedness is between the rows of Y, " *
+        "with one effect per row shared by all sites. $why For relatedness between the columns " *
+        "of Y use fit_kernel_latent_gllvm, fit_kernel_dep_gllvm or fit_kernel_indep_gllvm."))
 end
 
 # (Y as Float64 with zeros in unobserved cells, observed cells as a Bool matrix).

@@ -405,7 +405,7 @@ _rt_diag = column_coef(:(1 + x || trait))
         @test_throws "reml = true is not available" fit_gllvm(C; family = Poisson(), grouping = g, unit, reml = true)
         @test_throws "reml = true is not available" fit_gllvm(Y; K = 1, reml = true)
         tree = sparse(1.0I, 3, 3)
-        @test_throws "reml = true is not available" fit_gllvm(Y; grouping = g, unit, phylo = tree, reml = true)
+        @test_throws "phylo must be a PrecisionPhy" fit_gllvm(Y; grouping = g, unit, phylo = tree, reml = true)
         @test_throws "reml = true is not available" gllvm(StatsModels.@formula(y ~ 1), Y, (; z = randn(n)); K = 1, reml = true)
         # a mask leaves cells out in the same way as `missing`
         M = trues(3, n); M[2, 5] = false

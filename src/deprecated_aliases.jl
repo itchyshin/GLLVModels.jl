@@ -54,7 +54,8 @@ function phylo_rr(species::Symbol; d::Integer = 1)
 end
 
 """
-    fit_phylo_latent_keyword(Y, species, kw::PhyloLatentKeyword; kwargs...) -> PrecisionMultivariateFit
+    fit_phylo_latent_keyword(Y, species, kw::PhyloLatentKeyword; kwargs...)
+        -> PrecisionMultivariateFit, or GaussianREMLTermsFit with reml = true
 
 EXPERIMENTAL: fit using a [`PhyloLatentKeyword`](@ref) marker (from [`phylo_latent`](@ref) or
 [`phylo_rr`](@ref)).

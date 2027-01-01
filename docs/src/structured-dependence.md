@@ -447,10 +447,13 @@ these data give no sign of that variation, not that it is absent in nature. `fit
 **What REML refuses.**
 
 - A tree or pedigree across the traits (the rows of `Y`) with one effect shared by all sites, as in
-  [`fit_phylo_dep_gllvm`](@ref), [`fit_animal_dep_gllvm`](@ref) and
-  [`fit_animal_latent_gllvm`](@ref). The trait means explain that effect completely, so nothing is
-  left to estimate its variance from. The same applies to `has_phy_unique` and `K_phy` in
-  [`fit_gaussian_gllvm`](@ref).
+  [`fit_phylo_dep_gllvm`](@ref), [`fit_animal_dep_gllvm`](@ref),
+  [`fit_animal_latent_gllvm`](@ref) and `has_phy_unique` or `K_phy` in
+  [`fit_gaussian_gllvm`](@ref). These fit no mean by default, so REML would give the maximum
+  likelihood estimates; with an intercept per row, that intercept explains the effect completely
+  and nothing is left to estimate its variance from. [`fit_phylo_glm`](@ref) has such intercepts.
+  [`fit_gllvm`](@ref) with `Σ_phy` has one intercept for all cells: REML is possible there but is
+  not offered.
 - A model whose variances cannot be told apart. An example is an identity `K` with one column per
   line next to a free residual SD. The error names the terms.
 - An exactly singular `K`, for example two clones entered as two rows. Give clones the same index in

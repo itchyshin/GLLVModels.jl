@@ -486,11 +486,16 @@ end
         tree = augmented_phy("((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);")
         W = randn(StableRNG(3), 4, 12)
         A = Matrix(1.0I, 4, 4) .+ 0.2
-        why = "one effect per row is shared by all sites"
+        why = "no mean by default"
         @test_throws why fit_phylo_dep_gllvm(W, tree; reml = true)
         @test_throws why fit_animal_dep_gllvm(W, A; reml = true)
         @test_throws why fit_animal_latent_gllvm(W, A, 1; reml = true)
-        @test_throws why fit_phylo_glm(W, tree; family = GLLVModels.Normal(), reml = true)
+        @test_throws "an intercept per row" fit_phylo_glm(W, tree; family = GLLVModels.Normal(), reml = true)
+        kw = (; K = 1, K_phy = 1, Σ_phy = sigma_phy_dense(tree))
+        @test_throws "one intercept for all cells" fit_gllvm(W; kw..., reml = true)
+        # the reasons: no mean in the first kind of fit, one intercept in the second
+        @test isempty(fit_phylo_dep_gllvm(W, tree).pars.β)
+        @test length(fit_gllvm(W; kw...).pars.β) == 1
         @test_throws "reml = true is not available" fit_phylo_glm(round.(Int, abs.(W)), tree; reml = true)
     end
 

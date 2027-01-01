@@ -189,7 +189,12 @@ function fit_joint_phylo_grouped_gaussian(Y::AbstractMatrix{<:Real}, phy::Precis
         unit = nothing, unit_obs = nothing, cluster = nothing, cluster2 = nothing,
         species_id::AbstractVector{<:Integer} = collect(1:phy.n_leaves),
         X = nothing, coefficient_names = nothing, start = nothing,
-        g_tol::Real = 1e-5, iterations::Integer = 200, residual_mode::Symbol = :trait)
+        g_tol::Real = 1e-5, iterations::Integer = 200, residual_mode::Symbol = :trait,
+        reml::Bool = false, algorithm = nothing)
+    reml && return _fit_phylo_reml("fit_joint_phylo_grouped_gaussian", Y, phy; mask, rank,
+        phylo_mode, terms, unit, unit_obs, cluster, cluster2, species_id, X, coefficient_names,
+        start, g_tol, iterations, residual_mode, algorithm)
+    _reml_controls("fit_joint_phylo_grouped_gaussian", false, algorithm)
     _refuse_mask_route("fit_joint_phylo_grouped_gaussian", mask)
     _refuse_na_response("fit_joint_phylo_grouped_gaussian", Y; nan = true)
     _pmv_residual_mode(residual_mode)

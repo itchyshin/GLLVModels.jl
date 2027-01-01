@@ -49,7 +49,7 @@ function fit_animal_latent_gllvm(Y::AbstractMatrix, A::AbstractMatrix, d::Intege
                                  Σ_animal = nothing,
                                  jitter::Real = 1e-6,
                                  kwargs...)
-    _refuse_reml_route("fit_animal_latent_gllvm", kwargs; shared_effect = true)
+    _refuse_reml_route("fit_animal_latent_gllvm", kwargs; shared_effect = :none)
     p = size(Y, 1)
     size(A, 1) == p && size(A, 2) == p ||
         throw(ArgumentError(

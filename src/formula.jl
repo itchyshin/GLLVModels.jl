@@ -387,7 +387,8 @@ Beta-logit and NB2-log responses; do not also supply `K`, `sources`, `X`, or
 `pervar`. Unsupported links and covariance combinations fail explicitly.
 Gaussian `grouping` terms without `phylo` also take `reml = true` (experimental) and return a
 [`GaussianREMLTermsFit`](@ref); see [`fit_gllvm`](@ref). Explicit `sources`, and formula source
-terms with numeric ranks, take `reml = true` too; see [`fit_gaussian_sources`](@ref).
+terms with numeric ranks, take `reml = true` too; see [`fit_gaussian_sources`](@ref). So does
+`phylo = precision`, with or without `grouping`.
 With `phylo=precision`, the same complete-design route supports Gaussian
 precision-only or precision-plus-grouping fits; `species_id=:tip_column`
 resolves the observation-to-tip map from `data`. Use `phylo_rank` for the
@@ -429,8 +430,8 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                sources = nothing, grouping=nothing,
                pervar::Bool = false,
                contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)
-    (grouping !== nothing || sources !== nothing) && get(kwargs, :phylo, nothing) === nothing &&
-        family isa Normal ||
+    (get(kwargs, :phylo, nothing) === nothing ? grouping !== nothing || sources !== nothing :
+        sources === nothing) && family isa Normal ||
         _refuse_reml_route("gllvm", kwargs)
     _refuse_offset_term(formula.rhs)
     haskey(kwargs, :numlv) && throw(ArgumentError(

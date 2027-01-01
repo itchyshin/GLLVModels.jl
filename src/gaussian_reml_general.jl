@@ -12,19 +12,20 @@
 # V = R + M Mᵀ, M = [Zt_k (I ⊗ L_k)  F], H = I + Mᵀ R⁻¹ M. Neither S nor C is inverted, so
 # zero loadings, zero SDs and a singular C are ordinary points.
 #
-# Limits of this form, and the pull request of the #2172 plan that takes each:
-# - loadings cannot be pinned (`lambda_constraint`) (PR 4);
-# - C is a covariance matrix, factored once here. A precision or sparse-factor input, as
-#   large trees and meshes need, is not taken (PR 7).
+# Limits of this form:
+# - loadings cannot be pinned (`lambda_constraint`) (PR 4 of the #2172 plan);
+# - C is given as a covariance matrix or as a sparse factor F, not as a precision. For a
+#   tree or pedigree precision, `_reml_precision_factor` makes the factor.
 #
 # Also: a dense C is not summed by level first, so its cost grows with N; a sparse M
 # of more than 10 000 columns has H always factored sparse, which is slow for crossed groupings; and a fixed
 # residual variance below 1e-10 of a row's random-effect variance gives `Inf`.
 
-#    _REMLTerm(name, level, W; C = nothing, K = size(W, 1), shape = :lower)
+#    _REMLTerm(name, level, W; C = nothing, factor = nothing, K = size(W, 1), shape = :lower)
 #
 # One random term: `level[i]` and the weights `W[:, i]` (m×N) for each row `i`. `C` is the
-# covariance between levels (`nothing` for independent levels; it may be singular).
+# covariance between levels (`nothing` for independent levels; it may be singular). In place
+# of C a term may carry `factor`, a sparse F (levels × r) with C = F Fᵀ.
 # `shape` gives `L` in `S = L Lᵀ`: `:lower` (m×K lower-trapezoidal, packed as
 # `pack_lambda`), `:diag` (m signed SDs) or `:common` (one signed SD for all m).
 # `K` is used by `:lower` only.
@@ -33,12 +34,13 @@ struct _REMLTerm
     level::Vector{Int}
     W::Matrix{Float64}
     C::Union{Nothing, Matrix{Float64}}
+    factor::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     K::Int
     shape::Symbol
 end
 
 function _REMLTerm(name::AbstractString, level::AbstractVector{<:Integer}, W::AbstractMatrix{<:Real};
-        C = nothing, K::Integer = size(W, 1), shape::Symbol = :lower)
+        C = nothing, factor = nothing, K::Integer = size(W, 1), shape::Symbol = :lower)
     label = "term \"$name\""
     m, N = size(W)
     m >= 1 || throw(ArgumentError("$label: W needs at least one row"))
@@ -57,7 +59,15 @@ function _REMLTerm(name::AbstractString, level::AbstractVector{<:Integer}, W::Ab
         isempty(level) || maximum(level) <= size(Cm, 1) || throw(ArgumentError(
             "$label: C has $(size(Cm, 1)) levels but level goes up to $(maximum(level))"))
     end
-    return _REMLTerm(String(name), Vector{Int}(level), Matrix{Float64}(W), Cm,
+    Fm = nothing
+    if factor !== nothing
+        C === nothing || throw(ArgumentError("$label: give C or factor, not both"))
+        Fm = SparseMatrixCSC{Float64, Int}(factor)
+        all(isfinite, nonzeros(Fm)) || throw(ArgumentError("$label: factor must be finite"))
+        isempty(level) || maximum(level) <= size(Fm, 1) || throw(ArgumentError(
+            "$label: factor has $(size(Fm, 1)) levels but level goes up to $(maximum(level))"))
+    end
+    return _REMLTerm(String(name), Vector{Int}(level), Matrix{Float64}(W), Cm, Fm,
         shape === :lower ? Int(K) : m, shape)
 end
 
@@ -124,6 +134,120 @@ function _reml_factor(C::Matrix{Float64}, label::String)
     return sparse(I_, J_, V_, n, r)
 end
 
+# An elimination order that keeps the Cholesky factor of a forest-shaped Q sparse whatever the
+# shape (a comb tree fills in under the default order): the centroid of each piece is
+# eliminated after the rest of the piece. `nothing` if the graph of Q has a cycle.
+function _reml_centroid_order(Q::SparseMatrixCSC)
+    n = size(Q, 1)
+    rows = rowvals(Q)
+    removed = falses(n)
+    parent, sizes = zeros(Int, n), zeros(Int, n)
+    function piece(s)                                       # breadth first from s
+        found = [s]
+        parent[s] = 0
+        h = 0
+        while h < length(found)
+            v = found[h += 1]
+            for q in nzrange(Q, v)
+                w = rows[q]
+                (w == v || removed[w] || w == parent[v]) && continue
+                parent[w] = v
+                push!(found, w)
+            end
+        end
+        return found
+    end
+    # A forest has one edge less than nodes in every piece; check before walking the pieces.
+    root = collect(1:n)
+    top(i) = (while root[i] != i; root[i] = root[root[i]]; i = root[i]; end; i)
+    for j in 1:n, q in nzrange(Q, j)
+        i = rows[q]
+        i > j || continue
+        a, b = top(i), top(j)
+        a == b && return nothing
+        root[a] = b
+    end
+    queue = [s for s in 1:n if top(s) == s]
+    order = Int[]
+    k = 0
+    while k < length(queue)
+        found = piece(queue[k += 1])
+        for v in found
+            sizes[v] = 1
+        end
+        for v in Iterators.reverse(found)
+            parent[v] > 0 && (sizes[parent[v]] += sizes[v])
+        end
+        c = first(found)
+        for v in found
+            big = length(found) - sizes[v]
+            for q in nzrange(Q, v)
+                w = rows[q]
+                (w == v || removed[w] || w == parent[v]) || (big = max(big, sizes[w]))
+            end
+            if big <= length(found) ÷ 2
+                c = v
+                break
+            end
+        end
+        removed[c] = true
+        push!(order, c)
+        for q in nzrange(Q, c)
+            w = rows[q]
+            (w == c || removed[w]) || push!(queue, w)
+        end
+    end
+    return reverse!(order)
+end
+
+# A sparse F with F Fᵀ = (Q⁻¹)[keep, keep], for a sparse precision Q (a tree, with unobserved
+# nodes, or a pedigree). With P Q Pᵀ = L Lᵀ, row j of F is (L⁻¹ P e_keep[j])ᵀ; each solve
+# visits only the columns of L it can reach. Columns of F that no row uses are dropped.
+function _reml_precision_factor(Q::SparseMatrixCSC, keep::AbstractVector{<:Integer})
+    A = dropzeros!(SparseMatrixCSC{Float64, Int}(Q))
+    n = size(A, 1)
+    order = _reml_centroid_order(A)
+    c = order === nothing ? cholesky(Symmetric(A); check = false) :
+        cholesky(Symmetric(A); perm = order, check = false)
+    issuccess(c) || throw(ArgumentError("the precision matrix must be positive definite"))
+    L = dropzeros!(sparse(c.L))
+    iperm = invperm(Vector{Int}(c.p))
+    rows, vals = rowvals(L), nonzeros(L)
+    I_, J_, V_ = Int[], Int[], Float64[]
+    x = zeros(n)
+    mark = falses(n)
+    reach = Int[]
+    for (j, node) in enumerate(keep)
+        s = iperm[node]
+        x[s] = 1
+        mark[s] = true
+        push!(reach, s)
+        h = 0
+        while h < length(reach)
+            for q in nzrange(L, reach[h += 1])
+                i = rows[q]
+                mark[i] || (mark[i] = true; push!(reach, i))
+            end
+        end
+        sort!(reach)
+        for col in reach
+            s1 = L.colptr[col]                          # the diagonal is stored first
+            v = x[col] / vals[s1]
+            for q in (s1 + 1):(L.colptr[col + 1] - 1)
+                x[rows[q]] -= vals[q] * v
+            end
+            push!(I_, j)
+            push!(J_, col)
+            push!(V_, v)
+            x[col] = 0
+            mark[col] = false
+        end
+        empty!(reach)
+    end
+    F = sparse(I_, J_, V_, length(keep), n)
+    return F[:, findall(>(0), diff(F.colptr))]
+end
+
 # A known sampling covariance as Diagonal(d) + F Fᵀ. Almost all of the smallest eigenvalue of
 # each block goes into d, which keeps H well conditioned; a row on its own is all in d.
 function _reml_known(V::AbstractMatrix{<:Real}, N::Int)
@@ -145,7 +269,9 @@ _reml_known(v::AbstractVector{<:Real}, N::Int) = Vector{Float64}(v), spzeros(N, 
 # Z (F ⊗ I_m): row i is kron(F[g(i), :], w(i)).
 function _reml_design(t::_REMLTerm)
     m, N = size(t.W)
-    F = if t.C === nothing
+    F = if t.factor !== nothing
+        t.factor
+    elseif t.C === nothing
         n = maximum(t.level; init = 0)
         sparse(1.0I, n, n)
     else
@@ -588,7 +714,7 @@ function _reml_rebase(M::_REMLModel, Bs, s::Real)
     terms = _REMLTerm[]
     Zt = SparseMatrixCSC{Float64, Int}[]
     for (k, t) in enumerate(M.terms)
-        push!(terms, _REMLTerm(t.name, t.level, Bs[k] * t.W, t.C, t.K, t.shape))
+        push!(terms, _REMLTerm(t.name, t.level, Bs[k] * t.W, t.C, t.factor, t.K, t.shape))
         r = size(M.Zt[k], 2) ÷ size(t.W, 1)
         push!(Zt, M.Zt[k] * kron(sparse(1.0I, r, r), sparse(Bs[k]')))
     end
@@ -755,7 +881,7 @@ function _reml_centred(t::_REMLTerm, Qx::Matrix{Float64})
     end
     W == t.W && return t, ones(m)
     noise = [(n = norm(view(W, j, :))) > 0 ? norm(view(t.W, j, :)) / n : 1.0 for j in 1:m]
-    return _REMLTerm(t.name, t.level, W, t.C, t.K, t.shape), noise
+    return _REMLTerm(t.name, t.level, W, t.C, t.factor, t.K, t.shape), noise
 end
 
 # Maps the parameters in θ to those of the basis coordinates: B⁻ᵀ user[p] B⁻¹ = Σ_q T[q,p] dS[q].
