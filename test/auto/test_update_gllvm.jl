@@ -313,6 +313,19 @@ using StatsModels: @formula
         @test maximum(abs, coef(rep_x) .- coef(fit_x)) <= 1e-10
         @test optimizer_info(rep_x).requested === :bfgs
 
+        # A refit that leaves out an input the fit was made with is refused, not
+        # silently fitted as a different model.
+        @test_throws ArgumentError update(fit_x; Y = Y)
+        offs = fill(0.5, p, n)
+        fit_off = fit_gllvm(Y; family = Normal(), K = 1, offset = offs)
+        @test_throws ArgumentError update(fit_off; Y = Y)
+        @test abs(update(fit_off; Y = Y, offset = offs).logLik - fit_off.logLik) <= 1e-8
+        msk = trues(p, n)
+        msk[1, 1] = false
+        fit_msk = fit_gllvm(Y; family = Normal(), K = 1, mask = msk)
+        @test_throws ArgumentError update(fit_msk; Y = Y)
+        @test abs(update(fit_msk; Y = Y, mask = msk).logLik - fit_msk.logLik) <= 1e-8
+
         # 4. Switching family via update(fit; Y = ..., family = Poisson(), K = 1)
         Y_counts = rand(MersenneTwister(20261231), Poisson(3.0), p, n)
         fit_pois = update(fit_zero; Y = Y_counts, family = Poisson(), K = 1)

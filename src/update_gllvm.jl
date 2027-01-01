@@ -102,6 +102,25 @@ function _update_prior_table_spec(fit::GllvmFit, overrides::NamedTuple)
     return (fn = fit_gllvm, Y = Y_use, kwargs = kw)
 end
 
+# An ordinary fit keeps no call, so a refit without an input the fit was made with would
+# silently be a different model. Refuse it for the inputs the fit shows it had. Passing
+# the keyword as `nothing` drops that input on purpose.
+function _update_require_inputs(fit::GllvmFit, Y, rest::NamedTuple)
+    need = Symbol[]
+    !isempty(fit.pars.β) && !_has_intercept_design(fit) && !haskey(rest, :X) && push!(need, :X)
+    get(fit.pars, :alpha_lv, nothing) !== nothing && !haskey(rest, :X_lv) && push!(need, :X_lv)
+    if _has_gaussian_record(fit)
+        d = fit.integration.data
+        any(!iszero, d.offset) && !haskey(rest, :offset) && push!(need, :offset)
+        !all(d.mask) && !haskey(rest, :mask) && !any(ismissing, Y) && push!(need, :mask)
+    end
+    isempty(need) || throw(ArgumentError(
+        "update: this fit was made with " * join(("`$k`" for k in need), ", ") * ", which " *
+        "an ordinary GllvmFit cannot replay. Pass it again as a keyword argument " *
+        "(or pass it as `nothing` to refit without it)."))
+    return nothing
+end
+
 function _update_ordinary_spec(fit::GllvmFit, overrides::NamedTuple)
     if !haskey(overrides, :Y) || overrides.Y === nothing
         throw(ArgumentError(
@@ -114,6 +133,7 @@ function _update_ordinary_spec(fit::GllvmFit, overrides::NamedTuple)
         "update: `Y` must be an AbstractMatrix; got $(typeof(Y_use))"))
 
     rest = Base.structdiff(overrides, NamedTuple{(:Y,)})
+    _update_require_inputs(fit, Y_use, rest)
 
     use_fit_gllvm = _has_intercept_design(fit) ||
                     any(k -> haskey(rest, k), _UPDATE_FIT_GLLVM_KWARGS)
@@ -217,7 +237,9 @@ Refit or reconstruct the call for a `GllvmFit`, twin of gllvmTMB's
   or `update(fit, Y; ...)`) refits via `fit_gaussian_gllvm` (or `fit_gllvm` for
   trait-intercept fits or when `family` / `priors` / other `fit_gllvm` options are
   supplied), inheriting `fit.model.K` and any non-default structural blocks unless
-  overridden. Passing `evaluate = false` alongside `Y` returns the reconstructed
+  overridden. Other inputs of the original call are not stored: pass `X`, `X_lv`,
+  `mask` and `offset` again (an `ArgumentError` names one the fit shows it had), and
+  any other option that was not a default. Passing `evaluate = false` alongside `Y` returns the reconstructed
   call specification without fitting.
 """
 function update(fit::GllvmFit; evaluate = true, kwargs...)
