@@ -472,9 +472,12 @@ function _spatial_dep_theta0(Y, D, A, Cdiag, G, α, κ)
     S = Hermitian(cov(Matrix(resid')))
     Q = spde_precision(Cdiag, G, κ, 1.0; α = α)
     c = _spatial_dep_mean_spatial_variance(A, Q)
-    nugget = max.(0.25 .* diag(S), 1e-3)
+    # Floors are relative to the response variance, so the start has no unit.
+    m = mean(diag(S))
+    (isfinite(m) && m > 0) || (m = 1.0)
+    nugget = max.(0.25 .* diag(S), 1e-3 * m)
     Σ0 = Matrix((S - Diagonal(nugget)) ./ c)
-    Σ0 = _spatial_dep_pd(Σ0)
+    Σ0 = _spatial_dep_pd(Σ0, 1e-3 * m / c)
     θ = vcat(vec(β), _pack_chol_cov(Σ0, p), log(float(κ)), log.(nugget))
     return θ
 end
@@ -514,10 +517,10 @@ function _spatial_dep_mean_spatial_variance(A, Q)
     return c
 end
 
-function _spatial_dep_pd(Σ::AbstractMatrix)
+function _spatial_dep_pd(Σ::AbstractMatrix, floor::Real)
     S = Symmetric((Matrix(Σ) .+ transpose(Σ)) ./ 2)
     F = eigen(S)
-    evals = max.(F.values, 1e-3)
+    evals = max.(F.values, floor)
     out = F.vectors * Diagonal(evals) * F.vectors'
     return (out .+ transpose(out)) ./ 2
 end

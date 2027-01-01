@@ -193,11 +193,13 @@ end
     end
 
     @testset "the fit does not depend on the units" begin
-        Random.seed!(11)
-        nodes, tris = spde_mesh_grid((0.0, 4.0), (0.0, 4.0); nx = 5, ny = 5)
+        # The recovery design below: the field is well identified there.
+        Random.seed!(3)
+        nodes, tris = spde_mesh_grid((0.0, 8.0), (0.0, 8.0); nx = 8, ny = 8)
         locs = nodes
         Y, = _simulate_spatial_dep(Random.default_rng(), locs, nodes, tris,
-                                   zeros(2, size(locs, 1)), [6.0 2.0; 2.0 5.0], 1.2, [0.5, 0.5])
+                                   zeros(2, size(locs, 1)), [12.0 7.2; 7.2 10.0], 1.0,
+                                   [0.5, 0.55])
         base = fit_spatial_dep_gllvm(Y, locs; mesh = (nodes, tris))
         # Coordinates in units 1000 times smaller: same likelihood, κ / 1000.
         far = fit_spatial_dep_gllvm(Y, 1000 .* locs; mesh = (1000 .* nodes, tris))
