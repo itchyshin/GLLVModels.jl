@@ -302,6 +302,13 @@ const _RS_TERM_INDEP = :(spatial_indep(0 + trait | coords))
             @test isnan(fit.relation.se)
             @test all(isfinite, fit.β)
         end
+        # A range end and a variance at zero together: both are named.
+        rng = StableRNG(1)
+        b = @test_logs (:warn,) match_mode = :any spatial_indep(
+            vcat((6 .* locs[:, 1] .+ 0.3 .* randn(rng, 60))',
+                (6 .* locs[:, 2] .+ 0.3 .* randn(rng, 60))', randn(rng, 60)'),
+            nodes, tris, locs; reml = true)
+        @test "range" in b.boundary && "ψ²[spatial] at trait3" in b.boundary
     end
 
     @testset "messages and readers" begin
