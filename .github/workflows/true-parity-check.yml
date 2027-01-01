@@ -29,6 +29,9 @@ on:
       - 'docs/dev-log/core070/true-parity-latest/**'
       - '.github/workflows/true-parity-check.yml'
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   negative-controls:
     # Drafts that match the paths above skip this job (the check reports
