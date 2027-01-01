@@ -68,6 +68,10 @@ Retains fixed effects, trait covariance per selected term, a shared residual SD,
 optimizer/curvature diagnostics, and response/design/incidence provenance for
 [`grouped_gaussian_intervals`](@ref). Point convergence and valid uncertainty
 are separate: inspect `converged` and `hessian_positive_definite` independently.
+`hessian_positive_definite` is true when the smallest eigenvalue of the observed
+curvature exceeds `1e-8` times the largest (a relative tolerance), not merely when it is
+positive; each parameter is first put in its own unit, so the flag does not depend on the
+units of `Y` or `X`.
 """
 struct GroupedGaussianFit
     beta::Vector{Float64}
@@ -114,6 +118,32 @@ function _grouped_warn_identification(terms, p::Integer)
         _warn_covariance_redundancy(note.source, note.parameter_count, note.covariance_dimension)
     end
     return nothing
+end
+
+# Binomial with one trial per cell: the unique (trait-specific) variance next to
+# a latent term is not identified from binary data. R gllvmTMB drops it with a
+# message; do the same here (the latent term is kept, `unique` is cleared).
+# Where R does it: always at `:unit`, and at the other levels only when every column has
+# its own label (R's `per_row_diag_W`). With repeated columns per label the 0/1 rows do
+# identify the variance, and there the caller's `unique = true` is kept. `labels` holds
+# one label vector per term; `nothing` means one column per label.
+function _grouped_drop_binary_unique(terms, trials::AbstractMatrix, kind::Symbol, labels = nothing)
+    kind === :binomial && all(==(1.0), trials) || return terms
+    any(term -> term.mode === :latent && term.unique, terms) || return terms
+    out = GroupingTerm[]
+    for (i, term) in enumerate(terms)
+        per_column = labels === nothing || allunique(labels[i])
+        if term.mode === :latent && term.unique && (per_column || term.name === :unit)
+            if per_column
+                @info "Binomial with one trial per cell: dropping the unique variances (unique=true) next to the latent term; they are not identified from binary data. The fit is the latent-only model, as in R gllvmTMB." source=term.name
+            else
+                @info "Binomial with one trial per cell: dropping the unique variances (unique=true) next to the latent term at the unit level, as R gllvmTMB does for its default Psi. The fit is the latent-only model. The repeated columns per unit could identify these variances: to estimate them, sum the repeats to one column per unit and pass the counts as N." source=term.name
+            end
+            term = GroupingTerm(term.name, term.mode, term.rank, false, false)
+        end
+        push!(out, term)
+    end
+    return out
 end
 
 function _warn_covariance_redundancy(source, parameter_count, covariance_dimension)
@@ -276,22 +306,80 @@ function _grouped_fd_hessian_from_gradient(gradfn, theta::Vector{Float64}; step:
     return (H .+ H') ./ 2
 end
 
+# Observed-curvature check shared by the grouped fitters. A relative tolerance: the
+# smallest eigenvalue must exceed `1e-8` times the largest, because a flat direction
+# (a variance on its boundary) gives a smallest eigenvalue that is rounding noise of
+# either sign. The ratio is taken with each parameter measured in its own unit
+# (`units`, from `_grouped_parameter_units`), so that it does not depend on the units
+# of `Y` or of `X`. Returns `(min_eigenvalue, positive_definite)`: the first is the
+# smallest eigenvalue of `H` itself; both are NaN / false when `H` has a non-finite entry.
+function _grouped_hessian_pd(H::AbstractMatrix; rtol::Real = 1e-8,
+        units::Union{Nothing,AbstractVector} = nothing)
+    all(isfinite, H) || return (NaN, false)
+    ev = eigvals(Symmetric(H))
+    min_eigenvalue = first(ev)
+    units === nothing || (ev = eigvals(Symmetric(H .* units .* units')))
+    lo = first(ev)
+    return (min_eigenvalue, lo > 0 && lo > rtol * max(last(ev), 0.0))
+end
+
+# The unit of each packed parameter. A loading is in the unit of the response
+# (`response_scale`, one number because the traits share one residual SD); a
+# coefficient is in that unit divided by the size of its design column; log SDs and
+# other log parameters have no unit (1).
+function _grouped_parameter_units(D::AbstractMatrix, p::Integer,
+        terms::Vector{GroupingTerm}, response_scale::Real, nparameters::Integer)
+    units = ones(Float64, nparameters)
+    q = size(D, 2)
+    for j in 1:q
+        square = 0.0; count = 0
+        for r in axes(D, 1)
+            x = D[r, j]
+            iszero(x) && continue
+            square += abs2(x); count += 1
+        end
+        count > 0 && (units[j] = response_scale / sqrt(square / count))
+    end
+    # Unpacking the positions 1, 2, ... shows where the loadings are stored.
+    ncoordinates = sum(term -> _grouping_term_nparams(term, p), terms; init=0)
+    loads, = _grouped_term_unpack(Float64.(1:ncoordinates), p, terms)
+    for L in loads, position in L
+        iszero(position) || (units[q + Int(position)] = response_scale)
+    end
+    return units
+end
+
+# The scale of a Gaussian response about its least-squares mean, pooled over traits;
+# 1 when that is zero.
+function _grouped_response_scale(data::Matrix{Float64}, D::AbstractMatrix)
+    s = sqrt(mean(abs2, vec(data) - D * (D \ vec(data))))
+    return isfinite(s) && s > 0 ? s : 1.0
+end
+
 function _grouped_initial_parameters(data::Matrix{Float64}, D::Matrix{Float64},
         terms::Vector{GroupingTerm})
     p = size(data, 1)
     theta = collect(D \ vec(data))
+    # Scale-aware start (Q-F16B-2): group SDs and loadings start at a fraction of the
+    # residual SD of the mean-only fit (when that is above 1), not at the fixed 0.25 / O(1).
+    # On a response of size 1e4 or more the fixed start sits where the likelihood is flat in the group
+    # variance and LBFGS stops at once.
+    residual = vec(data) - D * view(theta, 1:size(D, 2))
+    residual_sd = std(residual)
+    # one-sided: a response below unit scale keeps the fixed start, which already works there
+    scale = isfinite(residual_sd) ? max(residual_sd, 1.0) : 1.0
+    group_log_sd = log(0.25 * scale)
     for term in terms
         if term.mode === :latent
-            append!(theta, init_theta_rr(p, term.rank))
-            term.unique && append!(theta, fill(log(0.25), term.common ? 1 : p))
+            append!(theta, scale .* init_theta_rr(p, term.rank))
+            term.unique && append!(theta, fill(group_log_sd, term.common ? 1 : p))
         elseif term.mode === :indep
-            append!(theta, fill(log(0.25), term.common ? 1 : p))
+            append!(theta, fill(group_log_sd, term.common ? 1 : p))
         else
-            append!(theta, init_theta_rr(p, p))
+            append!(theta, scale .* init_theta_rr(p, p))
         end
     end
-    residual = vec(data) - D * view(theta, 1:size(D, 2))
-    push!(theta, log(max(std(residual) / 2, 0.1)))
+    push!(theta, log(max(residual_sd / 2, 0.1)))
     return theta
 end
 
@@ -338,7 +426,8 @@ function _grouped_gaussian_objective(data::Matrix{Float64}, D::Matrix{Float64},
             answer = _grouped_gaussian_factor_nll(adjusted, zeros_mean, incidences,
                 loads, sigma_eps; uniques=uniques)
             return isfinite(answer) ? answer : _NLL_SENTINEL
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return _NLL_SENTINEL
         end
     end
@@ -361,9 +450,10 @@ function fit_grouped_gaussian(Y::AbstractMatrix{<:Real}; mask = nothing, terms,
         X=nothing, coefficient_names=nothing, start=nothing,
         g_tol::Real=1e-5, iterations::Integer=100)
     _refuse_mask_route("fit_grouped_gaussian", mask)
+    _refuse_na_response("fit_grouped_gaussian", Y; nan = true)
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("grouped fitting needs at least one trait and two observations"))
-    all(isfinite, Y) || throw(ArgumentError("grouped fitting requires finite complete responses"))
+    _refuse_na_response("fit_grouped_gaussian", Y; nan = true)
     isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("g_tol must be finite and positive"))
     iterations >= 0 || throw(ArgumentError("iterations must be non-negative"))
     all(term -> term isa GroupingTerm, terms) ||
@@ -375,7 +465,8 @@ function fit_grouped_gaussian(Y::AbstractMatrix{<:Real}; mask = nothing, terms,
     incidences = [_grouped_incidence(values, n) for values in label_vectors]
     data = try
         Matrix{Float64}(Y)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         throw(ArgumentError("responses must be representable as Float64"))
     end
     all(isfinite, data) || throw(ArgumentError("responses exceed Float64 range"))
@@ -404,8 +495,8 @@ function fit_grouped_gaussian(Y::AbstractMatrix{<:Real}; mask = nothing, terms,
     gradient = valid ? _grouped_fd_gradient(objective, estimate) : fill(Inf, length(estimate))
     gradient_norm = all(isfinite, gradient) ? maximum(abs, gradient) : Inf
     H = valid ? _grouped_fd_hessian(objective, estimate) : fill(NaN, length(estimate), length(estimate))
-    min_eigenvalue = all(isfinite, H) ? eigmin(Symmetric(H)) : NaN
-    pd_hessian = isfinite(min_eigenvalue) && min_eigenvalue > 0
+    units = _grouped_parameter_units(D, p, termvec, _grouped_response_scale(data, D), total)
+    min_eigenvalue, pd_hessian = _grouped_hessian_pd(H; units=units)
     converged = Optim.converged(result) && valid && gradient_norm <= g_tol
     reason = _grouped_stopping_reason(converged, valid, Optim.iterations(result),
         iterations, gradient_norm, g_tol)
@@ -473,7 +564,8 @@ function grouped_gaussian_intervals(Y::AbstractMatrix{<:Real}, fit::GroupedGauss
     size(Y) == (p, n) || throw(DimensionMismatch("Y shape must match the fitted response shape"))
     data = try
         Matrix{Float64}(Y)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         throw(ArgumentError("responses must be representable as Float64"))
     end
     all(isfinite, data) || throw(ArgumentError("responses must be finite"))

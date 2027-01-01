@@ -74,12 +74,41 @@ function rrr_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
     acc = 0.0
     @inbounds for s in 1:n
         for t in 1:p
-            μ = _clamp_mu(family, linkinv(link, _clamp_eta(η[t, s])))
+            μ = _clamp_mu(family, linkinv(link, _clamp_eta(link, η[t, s])))
             acc += _glm_logpdf(family, μ, N[t, s], Y[t, s])
         end
     end
     return acc
 end
+
+# Column-wise affine reparametrisation of a site (or trait) design for the optimiser:
+# `Xs[:, j] = (X[:, j] - centre[j]) / scale[j]`, with `centre[j]` the column mean (0 when
+# `centre = false`) and `scale[j]` the root mean square of the centred column. The
+# fitters below search on `Xs` and transform their coefficients back, which leaves the
+# model and its maximum unchanged; on the raw scale of a covariate recorded in large
+# units the L-BFGS search (finite-difference gradient) stopped below the maximum and
+# could still report `converged = true`. A constant column is left as it is (its computed
+# mean can miss the constant by a rounding unit, so the test is relative to the column's
+# size, not `sj > 0`), and non-finite entries (allowed where a mask hides them) are
+# ignored and never read.
+function _standardise_site_design(X::AbstractMatrix; centre::Bool = true)
+    q = size(X, 2)
+    Xs = Matrix{Float64}(X)
+    m = zeros(q)
+    s = ones(q)
+    for j in 1:q
+        col = filter(isfinite, @view X[:, j])
+        isempty(col) && continue
+        mj = centre ? sum(col) / length(col) : 0.0
+        sj = sqrt(sum(abs2, col .- mj) / length(col))
+        (isfinite(sj) && sj > 1e-12 * maximum(abs, col)) || continue
+        m[j] = mj
+        s[j] = sj
+        @views Xs[:, j] .= (X[:, j] .- mj) ./ sj
+    end
+    return Xs, m, s
+end
+
 
 """
     RRRFit
@@ -137,13 +166,15 @@ end
 `:link` = the linear predictor `η = β .+ Λ B' X'`; `:response` (= `:mean`) = the
 mean `μ = linkinv(link, η)`. `X` is the n×q site-covariate matrix. Because the
 latent axes are deterministic in the covariates, no original `Y` is required.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::RRRFit, X::AbstractMatrix{<:Real}; type::Symbol = :response)
     type in (:response, :mean, :link) ||
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
     η = _rrr_eta(fit.β, fit.Λ, fit.B, X)
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in
@@ -154,10 +185,12 @@ end
 # GllvmCovFit, no family-generic Dunn–Smyth residual is provided for this type.)
 _loglik(fit::RRRFit) = fit.loglik
 
-# Free parameters: β (p) + Λ (modulo K(K−1)/2 rotational df) + vec(B) (q·K) + dispersion?
+# Free parameters: β (p) + rank-r species×covariate block ΛB' (r(p+q−r) df) + dispersion?
+# r = min(K, p, q): the p×q product cannot have a larger rank, and the fitter allows K > q.
 function _nparams(fit::RRRFit)
     p, K = size(fit.Λ); q = size(fit.B, 1)
-    return p + (p * K - div(K * (K - 1), 2)) + q * K + (isnan(fit.dispersion) ? 0 : 1)
+    r = min(K, p, q)
+    return p + r * (p + q - r) + (isnan(fit.dispersion) ? 0 : 1)
 end
 
 """
@@ -200,6 +233,8 @@ function fit_rrr_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poiss
         g_tol::Real = 1e-5, iterations::Integer = 500)
     _refuse_mask_route("fit_rrr_gllvm", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_rrr_gllvm")
     size(X, 1) == n ||
         throw(DimensionMismatch("X must be (n, q) = ($n, q) with one row per site; got $(size(X))"))
     q = size(X, 2)
@@ -208,6 +243,7 @@ function fit_rrr_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poiss
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
+    _refuse_identity_link("fit_rrr_gllvm", family, link)
     _check_family_response_support(family, Y, nothing; caller = "fit_rrr_gllvm", N = N)
 
     # Warm start: link-scale row means for β, SVD loadings, zero RRR coefficients
@@ -222,6 +258,8 @@ function fit_rrr_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poiss
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
     B0 = zeros(q, K)
+    # Search on the centred and scaled design (see `_standardise_site_design`).
+    X_std, x_centre, x_scale = _standardise_site_design(X)
 
     θ0 = has_disp ? vcat(β0, pack_lambda(Λ0), vec(B0), log(_cov_disp_init(family))) :
                     vcat(β0, pack_lambda(Λ0), vec(B0))
@@ -234,8 +272,9 @@ function fit_rrr_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poiss
         v = try
             # Inside the `try`: exp(log-dispersion) can underflow to 0.0 (see fit_gllvm_cov).
             fam = _cov_family(family, disp)
-            -rrr_marginal_loglik(fam, Y, Nm, Λ, B, β, X, lk)
-        catch
+            -rrr_marginal_loglik(fam, Y, Nm, Λ, B, β, X_std, lk)
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -244,9 +283,11 @@ function fit_rrr_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poiss
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    B̂ = reshape(θ̂[(p + rr + 1):(p + rr + qK)], q, K)
+    # Back to the scale of `X` as supplied.
+    B̂ = reshape(θ̂[(p + rr + 1):(p + rr + qK)], q, K) ./ x_scale
+    β̂ = θ̂[1:p] .- Λ̂ * (B̂' * x_centre)
     disp̂ = has_disp ? exp(θ̂[p + rr + qK + 1]) : NaN
-    return RRRFit(family, β̂, Λ̂, B̂, disp̂, lk, _fit_verdict(res)...)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    return RRRFit(family, β̂, Λ̂, B̂, disp̂, lk, _fit_verdict(res, negll)...)
 end

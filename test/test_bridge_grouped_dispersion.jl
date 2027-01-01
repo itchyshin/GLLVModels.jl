@@ -35,7 +35,6 @@ using GLLVModels
             parameter = "alpha",
             engine = "mu^2 / alpha",
             public = "1 / sqrt(alpha)",
-            grouping = :shared,
         ),
     )
 
@@ -77,6 +76,21 @@ using GLLVModels
         end
     end
 
+    @testset "masked no-X Gamma bridge fits one shape per trait (Q-F16B-1)" begin
+        Y = [0.8 1.0 1.4 1.7 2.2 2.6 3.0 3.4 3.9 4.3
+             4.2 3.7 3.2 2.8 2.4 2.0 1.6 1.3 1.1 0.9
+             1.1 0.9 1.6 1.2 2.0 1.5 2.6 1.9 3.1 2.2]
+        p = size(Y, 1)
+        mask = trues(size(Y)); mask[1, 2] = false; mask[3, 7] = false
+        br = bridge_fit(; y = Y, family = "gamma", d = K, mask = mask)
+        @test br.dispersion_group_id == collect(1:p)
+        @test length(br.dispersion_group) == p
+        @test br.df == p + GLLVModels.rr_theta_len(p, K) + p
+        Yf = copy(Y); Yf[.!mask] .= 1.0
+        ref = fit_gamma_gllvm_grouped(Yf; K = K, group = collect(1:p), mask = mask)
+        @test br.loglik ≈ ref.loglik rtol = 1e-8
+    end
+
     @testset "betabinomial grouped Wald (no-X, N as data)" begin
         Y = Float64.([1 2 0 3 1 4 2 0 1 3 2 1
                       2 1 3 0 2 1 4 2 3 1 0 2])
@@ -86,8 +100,17 @@ using GLLVModels
         @test br.dispersion_parameter == "phi"
         @test br.dispersion_group_id == collect(1:p)
         @test !(:ci_method in keys(br))
+        # These counts are close to binomial, so both phi run off to the binomial limit (about
+        # 1e10): the fit is correctly not converged, and a Wald request is refused.
+        @test !br.converged
+        @test_throws "did not converge" bridge_fit(; y = Y, family = "betabinomial", d = K, N = N,
+                                                   options = Dict("ci_method" => "wald"))
+        # Overdispersed counts: both phi are finite and the Wald table is defined.
+        Y = Float64.([0 6 1 5 3 0 6 2 4 1 6 0
+                      2 6 0 1 5 4 6 0 3 1 0 6])
         br_ci = bridge_fit(; y = Y, family = "betabinomial", d = K, N = N,
                            options = Dict("ci_method" => "wald"))
+        @test br_ci.converged
         @test br_ci.ci_method == "wald"
         @test any(startswith(name, "phi[") for name in br_ci.ci_param_names)
         @test length(br_ci.ci_param_names) == length(br_ci.ci_estimate)

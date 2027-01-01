@@ -55,6 +55,19 @@ function _nb1_trigamma_rise(r, y::Integer)
            5 * pw(11) / 66 - 691 * pw(13) / 2730
 end
 
+# Σ_{k<y} 1/(r+k) = ψ(r+y) − ψ(r) for r ≥ 20, without subtracting nearly equal digammas:
+# the asymptotic series ψ(x) = log x − 1/(2x) − 1/(12x²) + 1/(120x⁴) − 1/(252x⁶) + 1/(240x⁸)
+# − 1/(132x¹⁰) + 691/(32760x¹²) − …, differenced term by term with u = 1/r, v = 1/(r+y)
+# and u^m − v^m = (u − v)·Σ u^j v^(m−1−j) (the same device as `_nb1_trigamma_rise`). The
+# leading terms log1p(y/r) + (u − v)/2 are positive and carry the sum; the first omitted
+# term is below 1/(12·20¹⁴) ≈ 5e-20.
+function _nb1_digamma_rise(r, y::Integer)
+    u = inv(r); v = inv(r + y); d = y * u * v    # u − v, formed without cancellation
+    pw(m) = (s = zero(u); for j in 0:(m - 1); s += u^j * v^(m - 1 - j); end; d * s)
+    return log1p(y * u) + d / 2 + pw(2) / 12 - pw(4) / 120 + pw(6) / 252 - pw(8) / 240 +
+           pw(10) / 132 - 691 * pw(12) / 32760
+end
+
 function _nb1_trigamma_rise_loop(r, y::Integer)
     S = zero(float(r))
     @inbounds for k in 0:(y - 1)
@@ -71,8 +84,12 @@ end
 function _nb1_fisher_mu_window(μ, r, q)
     σ = sqrt(μ * (1 + μ / r))           # = sqrt(μ (1 + φ)); Inf or NaN for a degenerate trial point
     span = 28σ + 40 * (1 + μ / r)
-    # Cost cap (about 2e5 terms): a degenerate or absurdly overdispersed point keeps the old path.
-    (isfinite(span) && span <= 2.0e5) || return nothing
+    isfinite(span) || return nothing
+    # Cost cap (about 2e5 terms). Past it a smooth pmf (r ≥ 100) is summed on a stride; a
+    # degenerate or absurdly overdispersed point keeps the old path.
+    if span > 2.0e5
+        return r >= 100 && μ < 1.0e15 ? _nb1_fisher_mu_stride(μ, r, q, σ) : nothing
+    end
     lo = max(0, floor(Int, μ - 14σ)); hi = ceil(Int, μ + 14σ + 40 * (1 + μ / r))   # + a heavy-tail margin
     P = 1.0                              # pmf relative to its value at `lo`; renormalised below
     S = _nb1_trigamma_rise(r, lo)
@@ -85,6 +102,41 @@ function _nb1_fisher_mu_window(μ, r, q)
     return E / tot
 end
 
+# The window expectation of `_nb1_fisher_mu_window` on every h-th count, h = σ/32, for a
+# window past the 2e5-term cap. There the caller used to fall through to a path whose
+# weight is too large by the factor (1 + φ)/φ (1.5 at μ = 1e8, φ = 2; 101 at μ = 1e9,
+# φ = 0.01); the Newton steps of the mode search were that much too short, the search ran
+# out of iterations, and the Laplace marginal was evaluated away from the mode
+# (−390510.6 where the value is −2442.4, with no error). For r ≥ 100 the pmf and
+# Σ_{k<y} 1/(r+k)² vary on the scale of σ, so the stride sum equals the full sum to
+# rounding (its aliasing error is below (1 + 2500/r)^(−r)), with about 1000 terms
+# whatever the mean. The pmf is taken relative to its value at the rounded mean m:
+#   log P(m + d) − log P(m) = d·log q + [lnΓ(m+r+d) − lnΓ(m+r)] − [lnΓ(m+1+d) − lnΓ(m+1)],
+# each bracket through the Stirling series with the −d terms cancelled by hand, so no
+# two large values are subtracted. Counts below 16 are left out (no mass there when
+# r ≥ 100 and the window is this long).
+function _nb1_fisher_mu_stride(μ, r, q, σ)
+    h = max(1, floor(Int, σ / 32))
+    m = round(Int, μ)
+    a1 = m + r; a2 = m + 1.0
+    klo = floor(Int, min(14σ, m - 16.0) / h)
+    khi = ceil(Int, (14σ + 40 * (1 + μ / r)) / h)
+    tot = zero(float(r)); E = zero(float(r))
+    for k in (-klo):khi
+        d = float(k * h)
+        b1 = a1 + d; b2 = a2 + d
+        logP = d * log(q * b1 / b2) + (a1 - 0.5) * log1p(d / a1) - (a2 - 0.5) * log1p(d / a2) +
+               _nb1_stirling_tail(b1) - _nb1_stirling_tail(a1) -
+               _nb1_stirling_tail(b2) + _nb1_stirling_tail(a2)
+        P = exp(logP)
+        tot += P; E += P * _nb1_trigamma_rise(r, m + k * h)
+    end
+    return E / tot
+end
+
+# Stirling series of lnΓ(x) after its leading terms: 1/(12x) − 1/(360x³) + 1/(1260x⁵).
+_nb1_stirling_tail(x) = (u = inv(x); u * (1 / 12 - u^2 * (1 / 360 - u^2 / 1260)))
+
 # Expected Fisher information of NB1 w.r.t. the mean μ:
 #   I_μ = (1/φ²)[ψ'(r) − E_y ψ'(y+r)],  r = μ/φ,  y ~ NB(r, p = 1/(1+φ)).
 # No closed form ⇒ summed over the NB pmf via the stable recursion
@@ -94,11 +146,18 @@ end
 # k = 0..y−1 (Σ 1/(r+k) and −Σ 1/(r+k)²). With r = μ/φ these must stay accurate
 # toward the Poisson limit φ → 0, where r is huge and differencing digamma or trigamma
 # cancels the result away: at φ = 1e-6 the old d logpdf / d log φ was 40 times too
-# large, and by φ = 1e-10 it had the wrong size entirely (#615 NB1 follow-up). Very
-# large y falls back to the closed forms, where the difference is no longer tiny.
+# large, and by φ = 1e-10 it had the wrong size entirely (#615 NB1 follow-up). Above
+# y = 10 000 the O(y) loop is replaced by closed forms. The plain differences are used
+# only for r < 20, where y/r > 500 and nothing cancels. For r ≥ 20 they are the
+# Stirling-series differences `_nb1_digamma_rise` / `_nb1_trigamma_rise`: with r = μ/φ
+# far above y, `digamma(y + r) - digamma(r)` is about y/r while each digamma is about
+# log r, so the plain difference kept only eps·log(r)·r/y relative accuracy. Measured
+# at y = 20 200, μ = 2e4: the NB1 score was 0.35% off at φ = 1e-10 and 10% off at
+# φ = 1e-12, and at y = μ = 3e4, φ = 1e-8 it was 2.6e-3 where the exact score is 5e-9.
 function _nb1_rise_diffs(r, y::Integer)
     if y > 10_000
-        return (digamma(y + r) - digamma(r), trigamma(y + r) - trigamma(r))
+        r < 20 && return (digamma(y + r) - digamma(r), trigamma(y + r) - trigamma(r))
+        return (_nb1_digamma_rise(r, y), -_nb1_trigamma_rise(r, y))
     end
     d1 = zero(float(r)); d2 = zero(float(r))
     @inbounds for k in 0:(y - 1)
@@ -247,7 +306,10 @@ function fit_nb1_gllvm(Y::AbstractMatrix; K::Integer,
         β_init = nothing, Λ_init = nothing, φ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_nb1_gllvm")
     _check_response_support(:count, Y, _resolve_obs_mask(mask, Y); caller = "fit_nb1_gllvm")
+    _check_count_laplace_links(link, "fit_nb1_gllvm", "NB1";
+        allow_identity = true, allow_inverse = true)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_nb1_gllvm")
@@ -284,6 +346,7 @@ function fit_nb1_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_nb1_gllvm")
     logφ0 = φ_init === nothing ? log(1.0) : log(float(φ_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0)
@@ -296,7 +359,8 @@ function fit_nb1_gllvm(Y::AbstractMatrix; K::Integer,
             -nb1_marginal_loglik_laplace(Yc, Λ, β, φ; link = link, mask = msk, offset = offset,
                                          hessian = hessian,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

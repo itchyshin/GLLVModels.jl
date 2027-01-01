@@ -91,3 +91,22 @@ using GLLVModels, Test, LinearAlgebra, Random, Statistics, ForwardDiff
         @test maximum(abs, g_ad .- g_fd) < 1e-6
     end
 end
+
+# K above the number of traits used to end in a raw `BoundsError` from the warm start.
+@testset "fit_gaussian_mi_phylo: K > p is an ArgumentError" begin
+    rng = MersenneTwister(5)
+    pk, nk = 4, 40
+    yk = randn(rng, pk, nk)
+    Bk = randn(rng, pk, pk)
+    Sk = Bk * Bk' + pk * I
+    Ak = Sk ./ sqrt.(diag(Sk) * diag(Sk)')
+    xk = Vector{Union{Missing,Float64}}(randn(rng, pk))
+    xk[2] = missing
+    for K in (pk + 1, pk + 2)
+        err = try fit_gaussian_mi_phylo(yk, xk, Ak; K = K); nothing catch e; e end
+        @test err isa ArgumentError
+        @test occursin("K must be at most the number of traits", err.msg)
+    end
+    fk = fit_gaussian_mi_phylo(yk, xk, Ak; K = pk)
+    @test isfinite(fk.logLik) && size(fk.Λ) == (pk, pk)
+end

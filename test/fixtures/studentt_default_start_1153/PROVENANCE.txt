@@ -1,0 +1,21 @@
+gllvmTMB log-likelihood behind the pin in
+test/auto/test_studentt_default_start_1153.jl (issue 1153).
+
+Data: Y.csv, 5 traits by 30 sites, no header, one row per trait. These are the
+150 numbers first committed inside the test. The issue calls them the "seed 2"
+draw; the script that simulated them is not in this repository, so only the
+fitted value can be regenerated, not the data.
+
+R fit, rerun 2026-12-22 on Linux x86_64 with R 4.6.1, TMB 1.9.25 and
+gllvmTMB 0.9.0 (git c6a2bced70daa1b8cdf2e1fa7679a5ec3fe4d4d9):
+  TMB::openmp(1) after library(gllvmTMB)
+  OPENBLAS_NUM_THREADS=1, OMP_NUM_THREADS=1
+  gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 2, unique = FALSE),
+           data = long, unit = "site", trait = "trait", family = student(),
+           control = gllvmTMBcontrol(n_init = k))
+
+loglik.csv: logLik (Laplace) and the optimiser code for k = 1 and k = 10 starts.
+Both round to the pin, -228.1877.
+
+Regenerate with
+  Rscript generate_studentt_default_start_1153.R <this directory>
