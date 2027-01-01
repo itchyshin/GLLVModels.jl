@@ -990,6 +990,8 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
         throw(ArgumentError("count_restarts requires the NB1 or zero-inflated NB2 response family"))
     nb1_restarts = nb1_restarts || (count_restarts && family isa NB1)
     zinb2_restarts = count_restarts && family isa ZiNbinom2
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "select_lv")
     if family isa COMPoisson
         return _select_compoisson_ranks(Y, sources; ranks, criterion, site_groups, folds, mask, tie_atol,
             X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,

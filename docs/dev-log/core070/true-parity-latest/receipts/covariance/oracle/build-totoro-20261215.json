@@ -1,0 +1,23 @@
+{
+  "archive_sha256": "73b665b22c1497d43dc0674eecd5657f2659a726fcad13004de899833e2d5423",
+  "command": [
+    "/usr/bin/R",
+    "CMD",
+    "INSTALL",
+    "--no-multiarch",
+    "--library=/home/snakagaw/u-oracle-1215/oracle-p1/build/library",
+    "/home/snakagaw/u-oracle-1215/oracle-p1/build/source"
+  ],
+  "elapsed_seconds": 125.25377973448485,
+  "exit_code": 0,
+  "gllvmTMB_version": "0.7.1",
+  "hostname": "totoro",
+  "installed_tree_sha256": "8913674ee1580698764aeb28e11aec1d339e5c7b8ed0b75f1cd7392673b4a0d9",
+  "log_sha256": "92aaf5c1304e0c2556e3b75635e1a31bf148b0483518e8afae401283e6f47a39",
+  "marker_sha256": "171f8d2571fa461e32238202efe6987836b815b6835b2d88a7fdd5ed542b45de",
+  "original_source_unchanged": true,
+  "r_version": "R version 4.6.1 (2026-06-24) -- \"Happy Hop\"",
+  "reference_commit": "9539352f66f2db2cc26b1c393e67212a359b60c9",
+  "source_tree_sha256": "86fa00f05ee2ccb8ffef65a82cd59c47b1b2a256a5bad86957a92461a6dbe1db",
+  "tool_sha256": "f5ec8c101190ab1a27a4237755acec86100a820e78a0e33174934a3050238119"
+}

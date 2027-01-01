@@ -1,6 +1,6 @@
 grouping P1 batch verifier: PASS
 PASS  R pinned at P1
-PASS  R gllvmTMB version 0.7.1 from the oracle library
+PASS  R gllvmTMB version 0.7.1 from the library of a tracked P1 oracle build
 PASS  unit: both engines read the manifest fixture
 PASS  unit: R accepted the keyword and converged (code 0)
 PASS  unit: Julia accepted the keyword, fitted term 'unit', converged

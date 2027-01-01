@@ -375,7 +375,8 @@ function fit_truncated_nbinom2_gllvm(Y::AbstractMatrix; K::Integer,
                                      link = link, mask = msk, offset = offset,
                                      hessian = hessian, eigmin_floor = eigmin_floor,
                                      maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -714,7 +715,8 @@ function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
             -truncated_nbinom2_pertrait_marginal_loglik_laplace(Yc, Λ, β, rvec;
                     link = link, mask = msk, offset = offset, hessian = hessian,
                     eigmin_floor = eigmin_floor, maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

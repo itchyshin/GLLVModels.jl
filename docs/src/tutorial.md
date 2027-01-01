@@ -96,7 +96,7 @@ prior_fit.prior_metadata.total_objective
 response-specific intercept. For wide matrices, pass `response_names` in row
 order; direct calls default to `trait_1`, …, `trait_p`. The long-format formula
 method uses its sorted species levels. This table route is currently limited to
-Binomial Laplace fits; `fit_gllvm_cov` accepts the same table and explicit
+Binomial Laplace fits and, experimentally, eligible loadings-only binomial AGHQ fits; `fit_gllvm_cov` accepts the same table and explicit
 `coefficient_names` and `response_names` vectors. Prior fits retain the
 unpenalized data `loglik` separately from the
 penalties. `confint` refuses these fits because their penalized curvature is
@@ -194,7 +194,8 @@ For **NB1, Beta, and the beta-binomial**, `fit_gllvm` defaults to
 **per-species** dispersion (matching gllvmTMB). Shared dispersion remains available
 via the named fitters `fit_nb1_gllvm` / `fit_beta_gllvm` /
 `fit_beta_binomial_gllvm`. **NB2** defaults to one shared `r` (`NBFit`); pass
-`disp_group = :species` for per-species `r`. Other dispersion families
+`disp_group = :species` for per-species `r`. The formula call `gllvm(@formula(y ~ 1), ...)`
+fits one dispersion per species for **NB2 and Gamma** too, as gllvmTMB does. Other dispersion families
 still default to one shared parameter; to vary by species (or by groups —
 gllvm's `disp.group`), use
 `disp_group = :species` on `fit_gllvm`, or the matching `_grouped` driver with a
@@ -336,7 +337,7 @@ summary is `ordination`, which returns site and species coordinates rotated
 together for biplots:
 
 ```julia
-o = ordination(fp, Y)        # Y must match the matrix passed to the fitter
+o = ordination(fp, Y)        # the matrix passed to the fitter
 o.sites                       # n×K site scores (principal rotation of scores)
 o.species                     # p×K species loadings rotated with the same R
 o.rotation                    # K×K rotation (SVD of centred site scores)
@@ -502,7 +503,8 @@ did not change by the expected `p − K`, because something else (for example a
 covariate effect) also changed. The call as a whole throws an `ArgumentError` for fewer
 than two fits, fits of different types or families, fits with different numbers of
 traits, two fits with the same parameter count, a `GaussianREMLFit` (REML
-likelihoods are not comparable across fixed effects), and an unknown `test`.
+likelihoods are not comparable across fixed effects), a variational fit (`fit_*_gllvm_va`,
+whose `loglik` is a lower bound), and an unknown `test`.
 
 !!! warning "What `gllvm_anova` does and does not check"
     - **Same data and nesting are assumed, not checked.** A fit does not store its
@@ -535,7 +537,7 @@ Tweedie, and covariate fits (useful for posterior-predictive checks):
 
 ```julia
 Ysim = simulate(fp, size(Y, 2))                 # p×n new draw
-Ysim = simulate(fb, size(Y, 2); N = N)          # Binomial needs N
+Ysim = simulate(fb, size(Y, 2))                 # Binomial reuses stored trials
 ```
 
 ## 4. Inference
@@ -705,7 +707,8 @@ so log-likelihoods need not match even when both runs converge.
 
 For Gaussian trait-specific variances, add `pervar=true`. This route preserves
 trait intercepts in `y ~ 1 + temp`, shared site slopes, and the zero-mean choice
-`y ~ 0`. An explicit `fixed_residual_sd` can separate known residual variation
+`y ~ 0`. `predict(fit, Y)` and `getLV(fit, Y)` then work on the training data; for
+other sites pass their design as `X`. An explicit `fixed_residual_sd` can separate known residual variation
 from estimated unique variance. See the executed
 [per-variance examples](response-families.md#Gaussian-with-per-species-variance-—-fit_gaussian_pervar_gllvm).
 For this decomposition, AGHQ requests retain exact Gaussian/Laplace and report
@@ -728,6 +731,10 @@ nodes, tris = spde_mesh_delaunay(locs)          # mesh from site coordinates
 fs = fit_spde_latent_gllvm(Y, nodes, tris, locs; family = Poisson(), K = 1)
 fs.κ, fs.τ                                       # fitted Matérn range / precision params
 ```
+
+The default start follows the size of the domain, so the coordinates can be in any unit.
+`κ` and `τ` are reported in that unit: with coordinates multiplied by `s`, the same fit has
+`κ / s` and `τ * s`.
 
 `spatial_latent` is the R `spatial_latent(0 + trait | coords, d = K)` name for that
 fit. It calls `fit_spde_latent_gllvm` with `K = d`. Pass the mesh as `nodes`
@@ -775,7 +782,18 @@ fph.σ²_phy                                            # estimated phylogenetic
 
 `family` accepts the usual markers (`Poisson()`, `NegativeBinomial()`,
 `Binomial()`, …); supply `N` for Binomial. As `σ²_phy → 0` the fit reduces to the
-independent-family marginal.
+independent-family marginal. When the variance ends at zero, the
+estimates are kept, but `fph.converged` is `false` and `fph.convergence.status`
+is `:boundary`. That is common in this model, because each species also has its
+own intercept.
+
+Each species also has its own free intercept, and the phylogenetic intercept is
+one value per species shared across sites, so the two add and the data cannot
+separate them: in this layout `σ²_phy` is not identified and is usually estimated
+at or near zero. gllvmTMB does the same when every species has a free intercept;
+its usual layout (intercepts per trait shared across species, with replicated
+species-by-trait cells) does identify the variance, and this route has no
+equivalent mode yet.
 
 #### R-convention precision (`PrecisionPhy`) and the `correlation` estimand
 
@@ -865,7 +883,9 @@ When a Laplace fit looks unstable (a degenerate Hessian, implausible dispersion)
 the variational (`fit_*_gllvm_va`) drivers optimise an ELBO instead — slower but
 steadier; see [Response families](response-families.md). A `missing` cell is
 handled as on the Laplace fitters: the observation mask is derived, the cell is
-dropped from the ELBO, and the fitter reports that once.
+dropped from the ELBO, and the fitter reports that once. The value these fits report is
+the ELBO, a lower bound on the log-likelihood: the display labels it, and `aic` and `bic`
+warn on it. Use Laplace fits to compare models.
 
 The variational drivers use a Gaussian posterior with a **diagonal** covariance for
 each site, `q(z_s) = N(m_s, diag(v_s))`. R `gllvm`'s default is a full covariance per
