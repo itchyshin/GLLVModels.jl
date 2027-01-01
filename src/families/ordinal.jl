@@ -880,7 +880,9 @@ with an unobserved category or coinciding cutpoints keeps the optimiser's verdic
 [`convergence_status`](@ref). With `X_lv`, the fitted latent-score
 mean is `X_lv * alpha_lv`, `alpha_lv_init` can seed that q×K coefficient matrix,
 and [`extract_lv_effects`](@ref) / [`confint_lv_effects`](@ref) target the
-rotation-stable `B_lv = Λ * alpha_lv'` product. Finite-difference gradient; warm
+rotation-stable `B_lv = Λ * alpha_lv'` product. The optimiser works on columns of `X_lv`
+divided by their root mean square, so `converged` does not depend on a covariate's units;
+`alpha_lv` and `theta_packed` are returned in the units of `X_lv`. Finite-difference gradient; warm
 start = empirical cumulative-proportion cutpoints + a normal-scores SVD loadings
 init. Unsupported links throw `ArgumentError` before response access. `Y` may also be a
 `Union{Missing, Float64}` matrix: the mask is derived from `missing`, and whole-valued floats
@@ -923,6 +925,14 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
         _check_finite_covariates(X_lv, "fit_ordinal_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
+        # Optimise and judge `converged` on columns of unit root mean square, so that the
+        # verdict does not depend on a covariate's units (#1290). The columns are not
+        # centred: with shared cutpoints the fit depends on the covariate's origin.
+        x_scale = map(eachcol(X_lv_fit)) do x
+            r = norm(x) / sqrt(n)
+            r > 0 ? r : 1.0
+        end
+        X_lv_fit ./= x_scale'
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
                 throw(ArgumentError(
@@ -963,7 +973,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         end
         X_lv_fit \ scores0
     else
-        Matrix{Float64}(alpha_lv_init)
+        Matrix{Float64}(alpha_lv_init) .* x_scale
     end
 
     # Cutpoint warm start: τ_c = logit(empirical P(y ≤ c)); to ψ increments.
@@ -1016,7 +1026,8 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
     θ̂ = Optim.minimizer(res)
     if X_lv_fit !== nothing
         cursor = 0
-        alpha_hat = reshape(collect(θ̂[(cursor + 1):(cursor + q_lv * K)]), q_lv, K)
+        # `alpha_lv` and `theta_packed` are returned in the units of `X_lv`.
+        alpha_hat = reshape(collect(θ̂[(cursor + 1):(cursor + q_lv * K)]), q_lv, K) ./ x_scale
         cursor += q_lv * K
         Λ̂ = unpack_lambda(@view(θ̂[(cursor + 1):(cursor + rr)]), p, K)
         cursor += rr
@@ -1024,7 +1035,8 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         _warn_runaway_loadings(Λ̂, "Ordinal")
         return OrdinalFit(Λ̂, τ̂, C, link,
                           _ordinal_shared_verdict(res, negll_lv, g_tol, Λ̂, τ̂, Y, C, mask)...,
-                          alpha_hat, collect(Float64, θ̂), _fit_gradient_norm(res))
+                          alpha_hat, vcat(vec(alpha_hat), θ̂[(q_lv * K + 1):end]),
+                          _fit_gradient_norm(res))
     else
         Λ̂ = unpack_lambda(θ̂[1:rr], p, K)
         τ̂ = _unpack_cutpoints(θ̂[(rr + 1):(rr + C - 1)])
@@ -1081,7 +1093,9 @@ function _ordinal_boundary_params(Λ::AbstractMatrix, τ, Y::AbstractMatrix, C, 
     end
     append!(params, _ordinal_cutpoint_boundary_params(τ))
     append!(params, _ordinal_unobserved_category_params(Y, C, mask))
-    if sigma2_phy !== nothing && !(isfinite(sigma2_phy) && sigma2_phy > sqrt(eps(Float64)))
+    # A variance that is small but not zero depends on the units of the tree's branch lengths;
+    # the phylo route judges it against tree height (`_phylo_variance_at_zero`).
+    if sigma2_phy !== nothing && !isfinite(sigma2_phy)
         push!(params, "sigma2_phy:boundary")
     end
     return params

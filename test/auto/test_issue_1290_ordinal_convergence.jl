@@ -435,3 +435,42 @@ const _I1290_PHY_FLAT_6x60 = _i1290_literal(join(split(
     @test fit.converged
     @test fit.status === :converged
 end
+
+@testset "issue 1290 shared-cutpoint X_lv verdict does not depend on covariate units" begin
+    Y = permutedims(_I1290_PHY_FLAT_6x60)
+    x = reshape(collect(range(-1.7, 1.7; length = 60)), 60, 1)
+    base = _I1290.fit_ordinal_gllvm(Y; K = 1, X_lv = x)
+    @test base.converged
+    for s in (1e-3, 1e3, 5e3)
+        fit = _I1290.fit_ordinal_gllvm(Y; K = 1, X_lv = x .* s)
+        @test fit.converged
+        @test fit.loglik ≈ base.loglik
+        @test fit.alpha_lv .* s ≈ base.alpha_lv rtol = 1e-4
+        # `theta_packed` is in the units of the covariate that was passed.
+        @test -_I1290.ordinal_lv_nll_packed(fit.theta_packed, Y, 6, 1, _I1290.LogitLink(), fit.C;
+                                            X_lv = x .* s, q_lv = 1) ≈ fit.loglik
+        # A start given in the covariate's units is accepted as such.
+        again = _I1290.fit_ordinal_gllvm(Y; K = 1, X_lv = x .* s, Λ_init = fit.Λ,
+                                         alpha_lv_init = fit.alpha_lv)
+        @test again.loglik ≈ base.loglik
+    end
+end
+
+@testset "issue 1290 phylo X_lv verdict does not depend on tree height units" begin
+    tree(h) = "(((A:$(0.3h),B:$(0.3h)):$(0.2h),(C:$(0.3h),D:$(0.3h)):$(0.2h)):$(0.2h)," *
+              "(E:$(0.4h),F:$(0.4h)):$(0.2h));"
+    Y = permutedims(_I1290_PHY_NOISY_6x32)
+    X_lv = reshape(collect(range(-1.0, 1.0; length = 32)), 32, 1)
+    fitat(h) = _I1290._fit_phylo_ordinal_xlv(Y, _I1290.augmented_phy(tree(h)); K = 1, X_lv = X_lv)
+    base = fitat(1.0)
+    @test base.converged
+    # At heights of 1e9 (a tree dated in years) `sigma2_phy` is about 2e-9.
+    for h in (1e-2, 1e4, 1e9)
+        fit = fitat(h)
+        @test fit.converged
+        @test fit.status === :converged
+        # Loose: the search stops within a small predicted gain of the same optimum.
+        @test fit.loglik ≈ base.loglik atol = 0.05
+        @test fit.sigma2_phy * h ≈ base.sigma2_phy rtol = 0.1
+    end
+end
