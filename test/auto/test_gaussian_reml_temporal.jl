@@ -396,6 +396,10 @@ _rt_fit(data, mode; process = :ar1, unique_ = false, replicate = nothing, kw...)
             merge(d, (; value)))
         @test f.status === :flat && !f.converged && f.boundary == ["sign of AR1"]
         @test f.relation.value > 0.3 && isnan(f.relation.se) && all(isnan, stderror(f))
+        # A variance at zero is named too.
+        u = fit_temporal_gllvm(merge(d, (; value)); formula = _RT_F, reml = true,
+            temporal = temporal_latent(_RT_BAR, :occ; d = 1, unique = true))
+        @test u.status === :flat && last(u.boundary) == "sign of AR1" && length(u.boundary) > 1
         # With complete data the sign is known.
         @test !("sign of AR1" in fit(d).boundary)
         # Occasions without data do not count: every gap is then even, and φ ≥ 0.

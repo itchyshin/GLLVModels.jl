@@ -50,6 +50,7 @@ function _reml_relation_fit(caller::AbstractString, model::Symbol, y::Vector{Flo
     se = r.converged ? _reml_profile_se(r, P) : nothing
     V = se === nothing ? fill(NaN, length(β), length(β)) : A * se.cov_β * A'
     status = r.status === :edge ? :boundary : r.status
+    sign_only = status === :flat && "sign of $(relation.name)" in r.edges
     ranges = _reml_ranges(engine)
     Λ, ψ², Σ, se_Σ = Matrix{Float64}[], Vector{Float64}[], Matrix{Float64}[], Matrix{Float64}[]
     boundary = String[]
@@ -67,15 +68,15 @@ function _reml_relation_fit(caller::AbstractString, model::Symbol, y::Vector{Flo
         push!(se_Σ, r.converged ? _reml_profile_total_se(r, P, ks) : fill(NaN, m, m))
         push!(ψ², v)
         push!(Λ, t.unstructured ? zeros(m, 0) : L)
-        status === :boundary && append!(boundary, _reml_term_boundary(t, L, v))
+        (status === :boundary || sign_only) && append!(boundary, _reml_term_boundary(t, L, v))
     end
     if status === :boundary
         "residual" in r.edges && push!(boundary, "σ_eps")
         relation.name in r.edges && push!(boundary, relation.name)
         isempty(boundary) && append!(boundary, r.edges)
     end
-    sign_only = status === :flat && "sign of $(relation.name)" in r.edges
-    sign_only && append!(boundary, r.edges)
+    sign_only && "residual" in r.edges && push!(boundary, "σ_eps")
+    sign_only && push!(boundary, "sign of $(relation.name)")
     if sign_only
         @warn "$caller: the data determine the size of the $(relation.name) correlation but not " *
             "its sign: φ and -φ, with the signs of some covariances between traits changed, fit " *
@@ -260,7 +261,7 @@ function _fit_temporal_reml(long_data; formula, temporal::TemporalTerm, trait::S
     extra = function (ρ, se, Σ, se_Σ)
         value = ar1 ? tanh(ρ) : exp(ρ)
         return (parameter = ar1 ? :phi : :ou_rate, value = value,
-            se = (ar1 ? 1 - value^2 : value) * se)
+            se = (ar1 ? sech(ρ)^2 : value) * se)
     end
     # Several terms, or loadings and variances per trait, can have several maxima.
     several = length(terms) > 1 || spec.unique && spec.mode === :latent

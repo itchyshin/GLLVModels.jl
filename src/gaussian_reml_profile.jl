@@ -418,7 +418,7 @@ function _reml_profile_verdict(P::_REMLProfile, best, slopes, pts, full; same::B
     level = [all(f <= near for (ρ, f) in lowest if
              min(e.ρ, best.ρ) <= ρ <= max(e.ρ, best.ρ)) for e in ends]
     all(level) && return done(best, :flat, best.a.edges)
-    same && return done(best, :flat, ["sign of $(R.name)"])
+    same && return done(best, :flat, vcat(best.a.edges, "sign of $(R.name)"))
     if any(level)
         pt = full(ends[findfirst(level)])
         return done(pt, :edge, vcat(pt.a.edges, R.name))

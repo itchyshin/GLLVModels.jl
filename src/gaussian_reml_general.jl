@@ -282,7 +282,8 @@ function _reml_design(t::_REMLTerm)
     if t.C !== nothing
         A = Matrix(F)
         A = A * A'
-        maximum(abs, A - t.C; init = 0.0) <= 1e-13 * maximum(abs, t.C; init = 0.0) ||
+        d = sqrt.(max.(diag(t.C), 0))                  # by entry: C can have blocks of very different size
+        all(abs(A[i, j] - t.C[i, j]) <= 1e-13 * d[i] * d[j] for j in axes(A, 2) for i in axes(A, 1)) ||
             (t = _REMLTerm(t.name, t.level, t.W, A, nothing, t.K, t.shape))
     end
     Ft = sparse(F')

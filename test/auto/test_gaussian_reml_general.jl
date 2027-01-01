@@ -653,6 +653,10 @@ _rg_error(f) =
             end
             @test g ≈ by_difference rtol = 1e-5
             @test _RGP._reml_ai(M).status === :interior
+            # The same C as a block far smaller than another one.
+            small = _RGP._REMLTerm("k", 1:2n, ones(1, 2n); C = [1e-6 .* C zeros(n, n); zeros(n, n) I])
+            used = _RGP._reml_design(small)[3].C[1:n, 1:n]
+            @test δ == 0 || minimum(eigvals(Symmetric(used))) > -1e-15
         end
     end
 
