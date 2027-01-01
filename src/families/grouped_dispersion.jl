@@ -401,8 +401,9 @@ function _postfit_counts(Y::AbstractMatrix, mask, caller::AbstractString)
     Y, mask = _postfit_observed(Y, mask, 0)
     eltype(Y) <: Integer && return Y, mask
     Yobs = _sanitize_unobserved(Y, mask, 0)
-    all(isinteger, Yobs) ||
-        throw(ArgumentError("$caller: the counts in `Y` must be whole numbers"))
+    bad = findfirst(!isinteger, Yobs)
+    bad === nothing || throw(ArgumentError("$caller: Y[$(join(Tuple(bad), ", "))] = $(Yobs[bad]); " *
+        "the counts in `Y` must be whole numbers"))
     return Integer.(Yobs), mask
 end
 
