@@ -1981,6 +1981,11 @@ singularity, so there is no interior maximum to report (gllvmTMB's `zi_poisson()
 also fails there; #1006). `hessian = :fisher` gives a converged Fisher-weight Laplace
 fit, whose `loglik` is on that different surface.
 
+With `hessian = :observed` and `K ≥ 1` the fit is also run from the warm start of the
+`zi_poisson()` route, and that optimum is kept when it is more than 1e-4 higher in
+log-likelihood and clear of the breakdown guard (#739). The extra run makes the fit,
+and each bootstrap refit, slower.
+
 A species with no non-zero count has no finite intercept estimate: the fit keeps its
 numbers, warns, and is reported `converged = false` (#1464).
 
@@ -2034,6 +2039,25 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         res2 = Optim.optimize(negll, θf, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                               autodiff = :finite)
         Optim.minimum(res2) < Optim.minimum(res) && (res = res2)
+    end
+    # #739: `_zi_warmstart` can also lead to a lower interior optimum, reported converged.
+    # Start once more from the warm start of the `zi_poisson()` route (same likelihood) and
+    # keep it only if it ends higher and off the breakdown guard. That warm start takes no
+    # offset, so each trait's mean offset is taken out of its count intercept: a zero or
+    # constant offset is then the same start, and the same model, as no offset.
+    if hessian === :observed && K >= 1
+        βw, lzw, Λw, _ = _zi_twin_warmstart(ZiPoisson(), Matrix{Float64}(Y), ones(Int, p, n), K)
+        offset === nothing || (βw .-= vec(sum(offset; dims = 2)) ./ n)
+        res3 = Optim.optimize(negll, vcat(lzw, βw, pack_lambda(Λw)), ls,
+                              Optim.Options(g_tol = g_tol, iterations = iterations);
+                              autodiff = :finite)
+        θ3 = Optim.minimizer(res3)
+        if Optim.minimum(res3) < Optim.minimum(res) - 1e-4 && !_nll_failed(Optim.minimum(res3)) &&
+           _zip_min_site_eigen(Y, unpack_lambda(θ3[(2p + 1):(2p + rr)], p, K), θ3[1:p],
+                               θ3[(p + 1):(2p)], offset, newton_maxiter,
+                               newton_tol) >= 1.1 * ZI_LAPLACE_EIGMIN_FLOOR
+            res = res3
+        end
     end
     # #573: never end below the nested Poisson fit (see `_zi_nested_guard`).
     pf = try fit_poisson_gllvm(Y; K = K, offset = offset, _warn_zero_columns = false,
