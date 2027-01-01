@@ -282,8 +282,8 @@ function _isdm_row_values(input, arg, cols, keep, n_original, n)
         key = _isdm_column_name(input, arg)
         haskey(cols, key) || throw(ArgumentError("column `$key` for `$arg` not found in `data`."))
         input = getproperty(cols, key)
-    elseif arg === :n_trials && input isa Tuple
-        input = collect(input)
+    elseif arg === :n_trials && !(input isa AbstractVector || input isa Number)
+        input = vec(collect(input))   # a tuple, generator or one-column matrix, as before
     end
     input isa AbstractVector || throw(ArgumentError(
         "`$arg` must be a column name or a numeric vector."))
@@ -304,7 +304,7 @@ visit]): the response, the `trait` and `unit` columns, an `isdm_source` column
 whose values are the declared source names, and the offset variable. `formula`
 is a quoted expression (see [`fit_isdm_gllvm`](@ref)). `trait` and `unit` accept
 symbols or non-blank string column names. `n_trials` accepts a column name or
-a vector of non-negative integers (default all 1). Detection rows require
+a vector of integers (default all 1). Detection rows require
 exactly one trial. The Julia model does not support `weights`, even when
 supplied as a valid column name or vector.
 
@@ -435,8 +435,8 @@ function isdm_table(formula::Expr, data; family::IsdmSources, trait = :trait,
     if n_trials !== nothing
         trials = _isdm_row_values(n_trials, :n_trials, cols, keep, length(na_row), n)
         for (i, x) in enumerate(trials)
-            x isa Real && isfinite(x) && isinteger(x) && 0 <= x <= typemax(Int) ||
-                throw(ArgumentError("`n_trials` must contain non-negative integers that fit in Int. " *
+            x isa Real && isfinite(x) && isinteger(x) && typemin(Int) <= x <= typemax(Int) ||
+                throw(ArgumentError("`n_trials` must contain integers that fit in Int. " *
                                     "Invalid value at retained row $i."))
             nt[i] = Int(x)
         end

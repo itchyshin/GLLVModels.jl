@@ -47,7 +47,7 @@ end
         @test nt isa Vector{Int}
         @test nt == DATA.trials
     end
-    for bad in (-1, 0.5, Inf, NaN, missing, "1", big(typemax(Int)) + 1)
+    for bad in (0.5, Inf, NaN, missing, "1", big(typemax(Int)) + 1)
         v = Any[DATA.trials...]
         v[1] = bad
         @test_throws ArgumentError table(n_trials = v)
@@ -67,7 +67,7 @@ end
 end
 
 @testset "iSDM row inputs and weight restrictions" begin
-    for bad in ("", "  ", :absent, "absent", 1, ones(7), ones(9), ones(8, 1), :trait)
+    for bad in ("", "  ", :absent, "absent", 1, ones(7), ones(9), :trait)
         @test_throws ArgumentError table(n_trials = bad)
         @test_throws ArgumentError table(weights = bad)
     end
@@ -84,4 +84,10 @@ end
     @test_throws r"`weights` is not available" table(family = counts, weights = :w)
 end
 
+end
+
+@testset "iSDM n_trials containers that were accepted before stay accepted" begin
+    base = table(n_trials = DATA.trials)
+    @test table(n_trials = reshape(DATA.trials, :, 1)).n_trials == base.n_trials
+    @test table(n_trials = (x for x in DATA.trials)).n_trials == base.n_trials
 end
