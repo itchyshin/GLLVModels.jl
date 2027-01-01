@@ -22,8 +22,8 @@ Supply traits in rows and sites in columns. The Gaussian matrix fitter
 accepts `Normal()`, `:gaussian` or `"gaussian"`. The identity link and
 observed Hessian also accept symbol or string names. Gaussian options
 such as `mask`, `offset` and `iterations` pass through to [`fit_gaussian_gllvm`](@ref).
-If supplied, `λ_init` must be a finite `p × p` matrix and `σ_eps_init`
-must be finite and positive.
+If supplied, `λ_init` must be a `p × p` matrix with a finite lower triangle and
+`σ_eps_init` must be finite and positive.
 
 `@formula` `dep()` syntax is not
 currently available (v1 rejects `FunctionTerm` and random-effect terms `(… | g)`).
@@ -93,8 +93,9 @@ function fit_dep_gllvm(Y::AbstractMatrix; family = Normal(),
     Λ = get(kwargs, :λ_init, nothing)
     if Λ !== nothing
         (Λ isa AbstractMatrix && size(Λ) == (p, p) &&
-            all(x -> x isa Real && isfinite(x), Λ)) || throw(ArgumentError(
-            "fit_dep_gllvm: λ_init must be a finite real $p × $p matrix."))
+            # only the lower triangle is read
+            all(Λ[i, k] isa Real && isfinite(Λ[i, k]) for k in 1:p for i in k:p)) || throw(ArgumentError(
+            "fit_dep_gllvm: λ_init must be a $p × $p matrix with a finite real lower triangle."))
     end
     σ = get(kwargs, :σ_eps_init, 1.0)
     (σ isa Real && isfinite(σ) && σ > 0) || throw(ArgumentError(
