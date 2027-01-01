@@ -21,7 +21,7 @@ permissions:
 # tag pushes) get one group per commit: a burst of merges otherwise cancelled
 # a queued main build before it started. PR runs keep one group per ref.
 concurrency:
-  group: documenter-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  group: documenter-${{ github.event.pull_request.number || github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
