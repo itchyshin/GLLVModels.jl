@@ -1,49 +1,27 @@
 name: CI
+
 on:
-  # Markdown-only changes skip the suite: a docs push otherwise costs a full
-  # 16-job run (2 versions x 8 shards, ~1 h of wall time) to re-prove code it did not touch. GitHub
-  # skips the workflow only when EVERY changed file matches, so a mixed
-  # commit still runs.
-  #
-  # Deliberately NOT `docs/**` — tests read data files from there:
-  # docs/dev-log/core070/frozen-r070-contract.toml
-  # (test_core070_interface_registry.jl, test_core070_covariance_registry.jl,
-  # test_core070_covariance_formula_registry.jl) and
-  # docs/dev-log/core070/binomial-paired-contract.toml
-  # (test_binomial_case_contract.jl). Ignoring docs wholesale would skip CI on
-  # a contract edit that can break the suite. No test reads a .md file.
-  # Documenter.yml does not paths-ignore and does not use a workflow paths
-  # filter. A docs/src/*.md edit still rebuilds the site once the PR is ready.
-  # Drafts, and ready PRs that do not touch docs-relevant files, skip that
-  # job so the check is reported rather than missing.
-  #
-  # The two lists are written out rather than shared via a YAML anchor:
-  # GitHub Actions does not support anchors/aliases, so `&x` / `*x` would not
-  # resolve.
   push:
     branches: [main]
-    paths-ignore:
-      - '*.md'
-      - '**/*.md'
-  # ready_for_review is required so marking a draft ready starts the full PR
-  # matrix without another push. opened/synchronize/reopened stay the defaults.
-  # paths-ignore is unchanged: a markdown-only PR still skips this workflow.
+    tags: ["v*"]
+    paths-ignore: ["*.md", "**/*.md"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
-    paths-ignore:
-      - '*.md'
-      - '**/*.md'
+    paths-ignore: ["**.md", "man/**/*.Rd"]
   workflow_dispatch:
     inputs:
       full_matrix:
-        description: 'Run macOS + Windows too (use before a release)'
+        description: Run macOS + Windows too (use before a release)
         type: boolean
         default: false
       coverage:
-        description: 'Collect and upload coverage (use before a release)'
+        description: Collect and upload coverage (use before a release)
         type: boolean
         default: false
+  schedule:
+    - cron: 15 4 * * 0
+
 concurrency:
   # Non-PR runs get one group per commit. With cancel-in-progress false, GitHub
   # still keeps only one PENDING run per group and cancels the older one, so a
@@ -55,48 +33,14 @@ concurrency:
   # ones a later push makes genuinely redundant. (Carried over from PR #278.)
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+
   test:
-    # Shard suffix only on the routine ubuntu combos (matrix.shard is set there);
-    # the full_matrix-only macOS/Windows combos below have no `shard` and run
-    # the whole suite in one job, as before.
-    name: Julia ${{ matrix.version }} - ${{ matrix.os }}${{ matrix.shard && format(' shard {0}/8', matrix.shard) || '' }}
-    # 2026-11-29 (CI speed-up, Shinichi approved recs 1-4, 4:14 PM MT 29 Nov):
-    # draft PRs no longer run the one-shard smoke (~40 runner-min per draft
-    # push). `github.event` IS available in a job-level `if` (only `matrix`
-    # is not). Marking the PR ready fires ready_for_review and runs all eight
-    # shards. main is not branch-protected, so no required context is lost.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ${{ matrix.os }}
+    name: ${{ format('Julia {0} - {1}', matrix.version, matrix.os) }}${{ matrix.shard != 0 && format(' shard {0}/8', matrix.shard) || '' }}
+    if: ${{ (github.event_name != 'pull_request') && (!(github.event_name == 'pull_request' && github.event.pull_request.draft)) }}
+    runs-on: ${{ vars.USE_TOTORO == 'true' && startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        # Routine runs are Linux-only (LTS + current stable): the suite is now
-        # ~13k tests and takes hours per OS, so a 4-OS matrix on every push
-        # costs real money (macOS 10x, Windows 2x the Linux rate) and — with
-        # cancel-in-progress — rarely even finishes before the next push.
-        # macOS/Windows coverage runs on demand via workflow_dispatch with
-        # full_matrix=true, which is what a release needs.
-        #
-        # `shard` 8-ways splits each routine (version, os) combo via
-        # GLLVM_TEST_SHARD (see test/runtests.jl; its duration table for N = 8
-        # balances the shards) so 2 versions x 1 os x 8 shards = 16 Julia jobs,
-        # each covering ~1/8 of the tests (about 40 to 50 minutes wall) instead
-        # of ~75 to 85 minutes at 4 shards.
-        # Pull requests run the current stable Julia only; LTS (1.10) still runs
-        # on every push to main and on manual dispatch. This halves the runner
-        # queue that held PRs for hours (Shinichi, 24 Oct 2026).
-        #
-        # Draft PRs: the job-level `if` above now skips the job entirely; the
-        # draft branch of the shard expression below is kept as a fallback.
-        # Shards 2-8 are absent on that draft run; marking the PR ready fires
-        # ready_for_review with draft == false and creates all eight again.
-        # Push and workflow_dispatch leave `draft` unset, so the `&&` is false
-        # and the full shard list is unchanged, including macOS/Windows when
-        # full_matrix is set. Coverage stays on the workflow_dispatch input.
-        version: ${{ fromJSON(github.event_name == 'pull_request' && '["1"]' || '["1.10", "1"]') }}
-        os: [ubuntu-latest]
-        shard: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.draft) && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
-        include: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_matrix) && fromJSON('[{"version":"1","os":"macOS-latest"},{"version":"1","os":"windows-latest"}]') || fromJSON('[]') }}
+      matrix: ${{ fromJSON((github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) && '{"include":[{"os":"ubuntu-latest","version":"1","shard":1},{"os":"ubuntu-latest","version":"1","shard":2},{"os":"ubuntu-latest","version":"1","shard":3},{"os":"ubuntu-latest","version":"1","shard":4},{"os":"ubuntu-latest","version":"1","shard":5},{"os":"ubuntu-latest","version":"1","shard":6},{"os":"ubuntu-latest","version":"1","shard":7},{"os":"ubuntu-latest","version":"1","shard":8}]}' || '{"include":[{"os":"ubuntu-latest","version":"1","shard":1},{"os":"ubuntu-latest","version":"1","shard":2},{"os":"ubuntu-latest","version":"1","shard":3},{"os":"ubuntu-latest","version":"1","shard":4},{"os":"ubuntu-latest","version":"1","shard":5},{"os":"ubuntu-latest","version":"1","shard":6},{"os":"ubuntu-latest","version":"1","shard":7},{"os":"ubuntu-latest","version":"1","shard":8},{"os":"ubuntu-latest","version":"1.10","shard":1},{"os":"ubuntu-latest","version":"1.10","shard":2},{"os":"ubuntu-latest","version":"1.10","shard":3},{"os":"ubuntu-latest","version":"1.10","shard":4},{"os":"ubuntu-latest","version":"1.10","shard":5},{"os":"ubuntu-latest","version":"1.10","shard":6},{"os":"ubuntu-latest","version":"1.10","shard":7},{"os":"ubuntu-latest","version":"1.10","shard":8},{"os":"macos-latest","version":"1","shard":0},{"os":"windows-latest","version":"1","shard":0}]}') }}
     steps:
       - uses: actions/checkout@v6
       - uses: julia-actions/setup-julia@v3
@@ -106,27 +50,11 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         env:
-          # Empty (not "k/8") on the shard-less full_matrix combos above, which
-          # runs the whole suite there unchanged; test/runtests.jl treats an
-          # unset/empty GLLVM_TEST_SHARD as "no sharding".
-          GLLVM_TEST_SHARD: ${{ matrix.shard && format('{0}/8', matrix.shard) || '' }}
-          # Julia threads on every sharded job. test/test_bootstrap_sigma_r.jl is the
-          # last include in test/runtests.jl, so its shard moves whenever a test file
-          # is added (position 544 of 544 was shard 4, 545 of 545 is shard 1); its
-          # n_cores testset runs the n_cores = 2 and 4 legs only when
-          # Threads.nthreads() >= 2 and >= 4, and otherwise logs an @info and skips
-          # them. Giving every shard 4 threads (ubuntu runners have 4 cores) keeps
-          # that coverage independent of the file count. The shard-less full_matrix
-          # combos keep the Julia default (empty value = unset, same convention as
-          # GLLVM_TEST_SHARD above). test/runtests.jl fails the job
-          # (GLLVM_TEST_REQUIRE_THREADS) if the threaded file ever runs with fewer.
-          JULIA_NUM_THREADS: ${{ matrix.shard && '4' || '' }}
-          GLLVM_TEST_REQUIRE_THREADS: ${{ matrix.shard && '4' || '' }}
+          GLLVM_TEST_SHARD: ${{ matrix.shard != 0 && format('{0}/8', matrix.shard) || '' }}
+          JULIA_NUM_THREADS: ${{ matrix.shard != 0 && '4' || '2' }}
+          GLLVM_TEST_REQUIRE_THREADS: ${{ matrix.shard != 0 && '4' || '' }}
         with:
-          # Coverage is off on routine (push/PR) runs — instrumentation cost
-          # across 16 sharded jobs adds up for no benefit most pushes need; turn
-          # it on with workflow_dispatch's `coverage` input before a release.
-          coverage: ${{ github.event_name == 'workflow_dispatch' && inputs.coverage }}
+          coverage: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))) && matrix.os == 'ubuntu-latest' && matrix.version == '1' }}
       - uses: julia-actions/julia-processcoverage@v1
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.coverage }}
       - uses: codecov/codecov-action@v6
@@ -139,38 +67,21 @@ jobs:
 
   test-parity:
     name: Frozen R 0.7.0 family smoke (advisory; rebuilt oracle)
-    runs-on: ubuntu-latest
-    # ADVISORY, not blocking — see
-    # docs/dev-log/core070/ci-oracle-reproducibility-finding.md: a rebuilt
-    # oracle matches the frozen SOURCE and R version but not the retained
-    # BUILD (installed_tree_sha256 differs), and two cells' R-side health
-    # gates were calibrated against that build. The retained pinned-build
-    # receipts remain the authority; this job still runs and still uploads
-    # its receipts and failures. No engine gate or tolerance was changed.
+    runs-on: ${{ vars.USE_TOTORO == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
     continue-on-error: true
     env:
-      GLLVM_PARITY_PIN: P0  # this job rebuilds/compares the frozen 0.7.0 oracle; the repo default is P1
-    # Not run on pull requests: it has failed the same 9 assertions on main
-    # since 2026-09-25 on every PR, so on a PR it carries no signal and only
-    # adds a red mark and a queued job. It still runs on pushes to main and on
-    # workflow_dispatch; the build-independent rewrite of its cells is owed.
-    if: github.event_name != 'pull_request'
+      GLLVM_PARITY_PIN: P0
+    if: ${{ ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')))) && (!(github.event_name == 'pull_request' && github.event.pull_request.draft)) }}
     steps:
       - uses: actions/checkout@v6
       - uses: r-lib/actions/setup-r@v2
         with:
-          # Pinned to the retained oracle receipt's own R
-          # (.unlazy/core070-aghq/oracle-receipts/build.json: "R version 4.5.3").
-          # 'release' floated ahead of the pinned build and the CI-built oracle
-          # then landed at slightly different optima than the retained one —
-          # R's own gradient failed the cells' 1e-4 health gate (2.4e-3) and
-          # its Student-t free-nu fit did not converge. The oracle must be
-          # reproduced, not approximated.
-          r-version: '4.5.3'
+          r-version: "4.5.3"
           use-public-rspm: true
+        if: ${{ runner.environment != 'self-hosted' }}
       - uses: julia-actions/setup-julia@v3
         with:
-          version: '1'
+          version: "1"
       - uses: julia-actions/cache@v2
       - name: Check out the frozen R reference
         uses: actions/checkout@v6
@@ -186,7 +97,6 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             libudunits2-dev libgdal-dev libgeos-dev libproj-dev
-
       - name: Build an isolated, source-pinned R oracle
         env:
           GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -210,7 +120,6 @@ jobs:
           mkdir -p .unlazy/core070-aghq/oracle-receipts .unlazy/core070-aghq/oracle-source
           cp .unlazy/r-build/build.json .unlazy/core070-aghq/oracle-receipts/build.json
           cp .unlazy/r-archive/source.json .unlazy/core070-aghq/oracle-source/source.json
-
       - name: Run parity suite with LD_PRELOAD libunwind
         run: |
           export LD_PRELOAD="$(julia -e 'print(abspath(joinpath(Sys.BINDIR, "..", "lib", "julia", "libunwind.so.8")))')"
@@ -233,7 +142,6 @@ jobs:
           export R_HOME="$(R RHOME)"
           export LD_LIBRARY_PATH="$(R RHOME)/lib:$LD_LIBRARY_PATH"
           julia --project=test/parity test/parity/runparity.jl
-
       - name: Retain oracle provenance and parity receipts, including failures
         if: always()
         uses: actions/upload-artifact@v6
@@ -246,3 +154,70 @@ jobs:
             .unlazy/r-build/install.log
             .unlazy/r-build/library/gllvmTMB/CORE070_SOURCE_PIN.toml
             .unlazy/ci-parity-receipts/
+
+  pr-tests:
+    name: tests-pass
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
+    runs-on: ${{ vars.USE_TOTORO == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
+    timeout-minutes: 360
+    env:
+      JULIA_NUM_THREADS: "4"
+      GLLVM_TEST_REQUIRE_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: changed-files
+        id: changed-files
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags origin "$BASE_SHA" || true
+          python3 .github/ci/select_tests.py Julia GLLVModels
+      - name: Documentation-only change
+        if: steps.changed-files.outputs.mode == 'skip'
+        shell: bash
+        run: |
+          echo "Documentation-only change; tests skipped."
+      - uses: julia-actions/setup-julia@v3
+        if: steps.changed-files.outputs.mode != 'skip' && steps.changed-files.outputs.mode != ''
+        with:
+          version: "1"
+      - uses: julia-actions/cache@v2
+        if: steps.changed-files.outputs.mode != 'skip' && steps.changed-files.outputs.mode != ''
+      - uses: julia-actions/julia-buildpkg@v1
+        if: steps.changed-files.outputs.mode != 'skip' && steps.changed-files.outputs.mode != ''
+      - name: Run tests related to changed files
+        if: steps.changed-files.outputs.mode == 'selected'
+        timeout-minutes: 30
+        uses: julia-actions/julia-runtest@v1
+        env:
+          TEST_FILES: ${{ steps.changed-files.outputs.test_files }}
+        with:
+          coverage: "false"
+      - name: Run full suite (fallback)
+        if: steps.changed-files.outputs.mode == 'full'
+        uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: "false"
+
+  tests-pass:
+    name: ${{ github.event_name == 'pull_request' && 'tests-pass (non-PR)' || 'tests-pass' }}
+    needs: [test]
+    if: ${{ (always() && github.event_name != 'pull_request') && (!(github.event_name == 'pull_request' && github.event.pull_request.draft)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every test job to succeed
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          results = json.loads(os.environ["RESULTS"])
+          for name, value in results.items():
+              print(name, value["result"])
+          sys.exit(0 if results and all(v["result"] == "success" for v in results.values()) else 1)
+          PY

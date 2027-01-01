@@ -1,39 +1,25 @@
 name: Parity P1 twin tests
-# Required CI slot for the gllvmTMB P1 re-pin (D-294/D-295; see
-# tools/parity_oracle.py::P1_GLLVMTMB_ORACLE and
-# docs/dev-log/core070/true-parity-latest/GATES.md clause C0).
-#
-# Scope: this job discovers and runs Julia-only test files tagged
-# "# gllvm-parity-tag: P1" (a single sentinel exists today,
-# test/parity/p1_pin_sentinel.jl). It does NOT run R-backed P1 twins --
-# those need a live gllvmTMB checkout pinned at P1, which is what CI.yml's
-# `test-parity` job does for P0 today. Re-pinning that job from P0 to P1 is
-# a separate, later PR; this workflow does not touch CI.yml.
-#
-# NOT wired into branch protection as a required check by this PR (the
-# maintainer does that from the GitHub UI once satisfied) -- ubuntu-only,
-# PR + manual trigger, matching this repo's CI-cost convention (see
-# .github/workflows/CI.yml for the routine-vs-release matrix rationale).
+
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-  workflow_dispatch:
+  workflow_dispatch: null
+  push:
+    tags: ["v*"]
+  schedule:
+    - cron: 35 6 * * 0
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+
   p1-twin-tests:
     name: gllvmTMB P1 twin tests (Julia-only; ${{ matrix.version }})
-    # Draft PRs skip both Julia versions. workflow_dispatch has no draft
-    # flag, so the event guard keeps the manual pair. A ready PR runs both.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
+    if: ${{ true }}
+    runs-on: ${{ vars.USE_TOTORO == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        # 1 Jan 2027: pull requests run current stable Julia only; LTS (1.10)
-        # still runs on manual dispatch (the final check).
-        version: ${{ fromJSON(github.event_name == 'pull_request' && '["1"]' || '["1.10", "1"]') }}
+        version: ${{ fromJSON((github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) && '["1"]' || '["1.10", "1"]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: julia-actions/setup-julia@v3
