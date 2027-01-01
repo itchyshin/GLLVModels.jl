@@ -741,7 +741,8 @@ function _aghq_psi_profile_impl(fit, Y_arg, trait, variance;
     meta = _aghq_psi_validate_fit(fit, Y_arg, trait_names)
     p = meta.p
     t_idx, t_label = _aghq_psi_resolve_trait(trait, p, meta.tnames)
-    fitted_var = meta.psi_hat[t_idx]
+    # A unique SD at or below 1e-6 is a zero variance, as in gllvmTMB.
+    fitted_var = meta.psi_hat[t_idx] <= 1e-12 ? 0.0 : meta.psi_hat[t_idx]
     grid = _aghq_psi_validate_grid(variance, fitted_var)
     c = aghq_control === nothing ? meta.controls : _aghq_controls(merge(meta.controls, aghq_control))
     outer_kw = _aghq_outer_controls(c)
