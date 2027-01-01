@@ -113,6 +113,8 @@ ORACLE_BUILDS = {ORACLE_BUILD: "local Mac (M1 Ultra), OPENBLAS/OMP threads 1, JU
                  ORACLE_BUILD_TOTORO: "Totoro (Linux x86_64, R {r}, TMB {tmb}, Matrix {matrix}, Julia {julia}), "
                                       "OPENBLAS/OMP threads {blas}, JULIA_NUM_THREADS={jthreads}"}
 ORACLE_BUILDS[ORACLE_BUILD_TOTORO_20261104] = ORACLE_BUILDS[ORACLE_BUILD_TOTORO]
+ORACLE_BUILD_TOTORO_20261215 = f"{OUT_REL}/receipts/covariance/oracle/build-totoro-20261215.json"
+ORACLE_BUILDS[ORACLE_BUILD_TOTORO_20261215] = ORACLE_BUILDS[ORACLE_BUILD_TOTORO]
 ORACLE_SOURCE = f"{OUT_REL}/receipts/covariance/oracle/source.json"
 MANIFEST = f"{OUT_REL}/frozen-r070-contract-p1.toml"
 FL_CONTRACT = f"{OUT_REL}/family-links-batch-contract-p1.json"
@@ -309,7 +311,7 @@ def host_string(build):
     """The receipts' host text for oracle build receipt `build`. For the Totoro build the
     versions and thread counts are read from what the runs record (every runparity run.toml
     [source] and bridge-p1/results.json) and must agree across them."""
-    if build not in (ORACLE_BUILD_TOTORO, ORACLE_BUILD_TOTORO_20261104):
+    if build not in (ORACLE_BUILD_TOTORO, ORACLE_BUILD_TOTORO_20261104, ORACLE_BUILD_TOTORO_20261215):
         return ORACLE_BUILDS[build]
     seen = set()
     for b in RUNPARITY_RUNS:

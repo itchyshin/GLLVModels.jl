@@ -611,7 +611,9 @@ end
         f0 = gllvm(@formula(y ~ 1), d[:zip], site; family = fam, K = 1)
         fs = gllvm(@formula(y ~ 1), d[:zip], site; family = fam, K = 1, offset = c)
         fm = gllvm(@formula(y ~ 1), d[:zip], site; family = fam, K = 1, offset = fill(c, p, n))
-        @test fs.converged && isfinite(fs.loglik)
+        # these are zero-inflated Poisson counts: the NB2 size of the ZINB fit is at the Poisson
+        # limit, which is reported as not converged (refs #2046)
+        @test fs.converged == !(fam isa G.ZINegBin) && isfinite(fs.loglik)
         @test isapprox(fs.loglik, fm.loglik; atol = 1e-8, rtol = 0)
         @test isapprox(fs.loglik, f0.loglik; atol = 1e-6, rtol = 0)
         @test_throws ArgumentError gllvm(@formula(y ~ 1), d[:zip], site; family = fam, K = 1, offset = fill(c, n))

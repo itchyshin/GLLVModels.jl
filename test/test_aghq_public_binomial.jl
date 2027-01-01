@@ -33,8 +33,16 @@ using GLLVModels,Test,Random,LinearAlgebra,Distributions
             @test ad.nll(ad.θ) ≈ -fit.loglik atol=1e-10
             @test_throws ArgumentError GLLVModels._family_ci(fit,Y;N=N.+1)
             @test_throws ArgumentError confint(fit,Y;objective=:laplace)
-            ci=confint(fit,Y;parm="beta[1]")
+            # At k=3 on this 2x8 fixture the frozen gradient never reaches its tolerance, for any
+            # adaptation budget, so Wald is refused. The same data converge at k=9.
+            @test !fit.converged
+            @test_throws "did not converge" confint(fit,Y;parm="beta[1]")
+            wald_fit=fit_binomial_gllvm(Y;K=1,N=N,link=link,offset=fill(.2,size(Y)),mask=copy(mask),aghq=9,
+                iterations=12,aghq_control=(multistart=false,))
+            @test wald_fit.converged && wald_fit.integration.actual===:aghq && wald_fit.integration.k==9
+            ci=confint(wald_fit,Y;parm="beta[1]")
             @test ci.objective===:aghq && ci.gradient_kind===:frozen_surrogate
+            @test ci.pd_hessian && ci.lower[1]<wald_fit.β[1]<ci.upper[1]
             if link isa LogitLink
                 H=GLLVModels.ForwardDiff.hessian(ad.nll,ad.θ)
                 @test maximum(abs.(H-GLLVModels._fd_hessian(ad.nll,ad.θ)))<1e-3

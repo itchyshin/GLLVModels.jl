@@ -205,6 +205,19 @@ end
 # Public API
 # ---------------------------------------------------------------------------
 
+# `parms` as String / Vector{String} (or nothing); Symbols become Strings. Anything
+# else is an ArgumentError naming `parms`.
+function _bootstrap_parms_names(parms)
+    parms === nothing && return nothing
+    parms isa Symbol && return String(parms)
+    parms isa AbstractString && return String(parms)
+    if parms isa AbstractVector && all(p -> p isa Union{AbstractString, Symbol}, parms)
+        return String[String(p) for p in parms]
+    end
+    throw(ArgumentError(
+        "parms must be a String, a Symbol, or a vector of them; got $(repr(parms)) ($(typeof(parms)))"))
+end
+
 """
     bootstrap_ci(fit::GllvmFit;
                  n_boot = 100,
@@ -258,16 +271,20 @@ function infers `n_sites` from `size(y, 2)` or `size(X, 2)`.
 Otherwise the bootstrap model spec would not match the fitted spec.
 
 `parms` selects a subset of returned terms (default `nothing` = all).
-Accepts a `String` (single term name) or `Vector{String}`.
+Accepts a `String` or `Symbol` (single term name) or a vector of them (a mixed
+vector of `String` and `Symbol` is fine), as `confint` does; `profile_ci` takes
+one name (`String` or `Symbol`) at a time, not a vector. A `Symbol` selects the
+same terms as the equal `String`. Anything else throws an `ArgumentError` naming
+`parms`.
 
 `n_boot` defaults to 100; publication-grade is 500–2000.
 
 # Algorithm
 
-1. Reconstruct Σ̂_y at the fitted parameters (`Λ̂ Λ̂' + diag(d_total)`,
+1. Reconstruct `Σ̂_y` at the fitted parameters (`Λ̂ Λ̂' + diag(d_total)`,
    plus the phy block when present).
 2. For b = 1..n_boot:
-   - Simulate y_b ~ N(μ̂, Σ̂_y) using a Cholesky factor of Σ̂_y_site
+   - Simulate `y_b` ~ N(μ̂, `Σ̂_y`) using a Cholesky factor of `Σ̂_y_site`
      (independent across sites for J1 / J2; J3 adds species-shared
      phylogenetic contributions).
    - Refit via `fit_gaussian_gllvm(y_b; K, K_W, has_diag, K_phy,
@@ -300,12 +317,13 @@ function bootstrap_ci(fit::GllvmFit;
                       n_sites::Union{Nothing, Integer} = nothing,
                       X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                       Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                      parms::Union{Nothing, AbstractString, AbstractVector} = nothing,
+                      parms = nothing,
                       verbose::Bool = false,
                       # Internal test seam, not API: the function that refits each
                       # replicate (lets tests inject a non-converged refit, #140).
-                      _refit::Function = fit_gaussian_gllvm)
+                      _refit::Function = _gaussian_bootstrap_refit)
 
+    parms = _bootstrap_parms_names(parms)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     n_boot ≥ 1   || throw(ArgumentError("n_boot must be ≥ 1; got $n_boot"))
     _check_unpinned_refit(fit, "bootstrap_ci")
@@ -509,6 +527,7 @@ function bootstrap_ci(fit::GllvmFit;
     n_used = count(usable)
     n_dropped = n_boot - n_used
     _bootstrap_warn_dropped("bootstrap_ci", n_dropped, n_boot)
+    _align_bootstrap_lambda_blocks!(replicates, _gllvmfit_lambda_bootstrap_blocks(fit, terms))
     α = (1 - level) / 2
     lower = fill(NaN, n_params)
     upper = fill(NaN, n_params)
