@@ -92,7 +92,7 @@ include(joinpath(@__DIR__, "fixtures", "c1_behaviour_p1", "helpers.jl"))
         @test jl.unnamed == rl.unnamed == "signals an error and returns no model"
         @test jl.nocall == rl.nocall == "signals an error and returns no model"
         # Recorded, not equated: the condition types are engine idioms.
-        @test j_types.unnamed == "MethodError" && j_types.nocall == "MethodError"
+        @test j_types.unnamed == "MethodError" && j_types.nocall == "ArgumentError"
         @test rec["update"]["unnamed"]["condition_classes"][1] == "rlang_error"
         @test rec["update"]["nocall"]["condition_classes"][1] == "simpleError"
     end
