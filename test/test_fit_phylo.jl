@@ -150,9 +150,9 @@ end
         @test isapprox(_dense_phylo_negll(Σ, y, f.μ / c) + p * log(c), f.negll; atol = 1e-6)
     end
 
-    @testset "a constant y is still reported not converged" begin
-        f = fit_phylo_gaussian(phy, fill(2.0, p))
-        @test !f.converged
-        @test f.negll == Inf
+    # Q-F13-5: a constant y is refused at entry; it used to come back not converged.
+    @testset "a constant y is refused with an ArgumentError" begin
+        @test_throws ArgumentError fit_phylo_gaussian(phy, fill(2.0, p))
+        @test_throws "fit_phylo_gaussian: y is constant" fit_phylo_gaussian(phy, fill(2.0, p))
     end
 end

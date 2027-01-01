@@ -23,7 +23,17 @@
 rlib <- Sys.getenv("GLLVM_P1_RLIB", "")
 if (nzchar(rlib)) .libPaths(c(rlib, .libPaths()))
 suppressPackageStartupMessages(library(gllvmTMB))
-stopifnot(as.character(packageVersion("gllvmTMB")) == "0.7.1")
+source(local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (length(f)) {
+    file.path(dirname(f[1L]), "..", "p1_gllvmtmb_guard.R")
+  } else if (file.exists(file.path("..", "p1_gllvmtmb_guard.R"))) {
+    file.path("..", "p1_gllvmtmb_guard.R")
+  } else {
+    file.path("test", "fixtures", "p1_gllvmtmb_guard.R")
+  }
+}))
+p1_commit <- p1_assert_gllvmtmb()
 ## The P1 library must be the one in use (a user-library gllvmTMB of the same version
 ## number would otherwise be picked up silently).
 stopifnot(nzchar(rlib), startsWith(normalizePath(find.package("gllvmTMB")), normalizePath(rlib)))
@@ -178,7 +188,7 @@ con <- file("aghq_p1.toml", "w"); w <- function(...) writeLines(sprintf(...), co
 w("# Twin fixture for the aghq policy rows (gllvmTMB 0.7.1 at P1). Generated once by")
 w("# gen_aghq_p1.R from the CSVs in this directory (sha256 guarded). Do not hand-edit")
 w("# the [case.*.r] blocks; regenerate them from the script.")
-w("gllvmtmb_commit = \"9539352f66f2db2cc26b1c393e67212a359b60c9\"")
+w("gllvmtmb_commit = \"%s\"", p1_commit)
 w("gllvmtmb_version = \"%s\"", as.character(packageVersion("gllvmTMB")))
 w("r_version = \"%s\"", R.version.string)
 for (nm in names(datasets)) {
