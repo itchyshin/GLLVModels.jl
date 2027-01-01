@@ -118,6 +118,26 @@ end
     _i935_check_adapter(adx)
 end
 
+@testset "refs #935 BetaBinomial gradient keeps negative observed weights (#1209)" begin
+    # Counts far from their fitted mean: the log-likelihood curves upwards in some cells,
+    # so a floored weight would differentiate a different function from the objective.
+    p, n = 3, 12
+    N = fill(20, p, n)
+    Y = [isodd(t * s + s ÷ 3) ? 20 : 0 for t in 1:p, s in 1:n]
+    Λ = reshape([0.9, 0.7, -0.5], p, 1); β = [0.1, -0.2, 0.3]; φ = [6.0, 9.0, 4.0]
+    @test first(_I935._bb_negative_weight_cells(Y, N, Λ, β, φ)) > 0
+    θ = vcat(β, _I935.pack_lambda(Λ), log.(φ))
+    nll(θv) = -_I935.betabinomial_grouped_marginal_loglik_laplace(Y, N,
+        _I935.unpack_lambda(θv[4:6], p, 1), θv[1:3], exp.(θv[7:9]); link = LogitLink())
+    g = _I935._bb_grouped_cov_negll_grad(Y, N, zeros(p, n, 0), θ, p, 0, 1, 3, 3, collect(1:p),
+                                         LogitLink(), nothing, 100, 1e-9)
+    @test g !== nothing
+    h = 1e-5
+    fd = [(nll(θ .+ h .* (1:9 .== i)) - nll(θ .- h .* (1:9 .== i))) / 2h for i in 1:9]
+    # `g` is the gradient of the negative log-likelihood, as `nll` is.
+    @test isapprox(g, fd; rtol = 1e-5)
+end
+
 @testset "refs #935 Tweedie grouped Wald Hessian from exact gradient" begin
     rng = MersenneTwister(9355)
     p, n, K = 4, 48, 1

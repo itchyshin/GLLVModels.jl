@@ -153,7 +153,7 @@ function _bb_shift_d2(x, n)
     return v + (v + u * vp) + Spp(x + n) - Spp(x)
 end
 
-# Analytic score/weight for Dual η or φ. Matches `_bb_score_weight` on the
+# Analytic score/weight for Dual η or φ. Matches `_bb_observed_score_weight` on the
 # Float64 nested-ForwardDiff path to ~1e-13 (logit). Other links keep nested AD
 # only on the Float64 path; the grouped Wald gradient is logit-only.
 function _bb_score_weight_logit_ad(y, η, N, φ)
@@ -169,7 +169,8 @@ function _bb_score_weight_logit_ad(y, η, N, φ)
     d2ldμ2 = -y / μ^2 - (N - y) / (one(μ) - μ)^2 +
              φ^2 * _bb_shift_d2(a, y) + φ^2 * _bb_shift_d2(b, N - y)
     dme = bound ? zero(μ) : me * (one(μ) - 2μ)
-    W = max(-(d2ldμ2 * me^2 + dldμ * dme), oftype(μ, 1e-8))
+    # Raw weight, as on the Float64 path: the log-determinant must not be floored (#1209).
+    W = -(d2ldμ2 * me^2 + dldμ * dme)
     return s, W
 end
 
@@ -506,7 +507,8 @@ function betabinomial_grouped_marginal_loglik_laplace(Y::AbstractMatrix, N::Abst
 end
 
 # Differentiable per-site BB Laplace at the implicit-step point. Matches
-# `_beta_binomial_loglik_site`: no η clamp, observed W from `_bb_score_weight`.
+# `_beta_binomial_loglik_site`: no η clamp, raw observed W (`_bb_observed_score_weight`,
+# no floor) in both the implicit step and the log-determinant.
 function _bb_grouped_site_diffable(y::AbstractVector, N::AbstractVector, Λ::AbstractMatrix,
         η0::AbstractVector, link::Link, ẑ::AbstractVector, φvec::AbstractVector;
         mask = nothing)
@@ -518,7 +520,7 @@ function _bb_grouped_site_diffable(y::AbstractVector, N::AbstractVector, Λ::Abs
     Wo = zeros(T, p)
     @inbounds for t in 1:p
         obs(t) || continue
-        st, Wt = _bb_score_weight(y[t], η[t], N[t], φvec[t]; link = link)
+        st, Wt = _bb_observed_score_weight(y[t], η[t], N[t], φvec[t]; link = link)
         s[t] = st
         Wo[t] = Wt
     end
@@ -531,7 +533,7 @@ function _bb_grouped_site_diffable(y::AbstractVector, N::AbstractVector, Λ::Abs
     @inbounds for t in 1:p
         obs(t) || continue
         ℓ += betabinomial_logp(y[t], ηz[t], N[t], φvec[t]; link = link)
-        _, Wt = _bb_score_weight(y[t], ηz[t], N[t], φvec[t]; link = link)
+        _, Wt = _bb_observed_score_weight(y[t], ηz[t], N[t], φvec[t]; link = link)
         W[t] = Wt
     end
     A = Matrix(Λ' * (W .* Λ) + I)
