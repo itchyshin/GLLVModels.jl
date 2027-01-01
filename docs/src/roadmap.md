@@ -12,9 +12,11 @@ current release scope.
 Current sequencing is R-first. Native `gllvmTMB` functionality and the R user
 workflow define the reference behavior; `GLLVModels.jl` adds a Julia route only
 after its point estimates, log-likelihood, confidence intervals (or their
-availability status), documentation, and tests agree at the stated scope. REML
-is Gaussian-only; AI-REML is future work for exact Gaussian cells, not
-non-Gaussian Laplace.
+availability status), documentation, and tests agree at the stated scope.
+For complete non-phylogenetic Gaussian data, [`fit_gaussian_reml`](@ref) offers
+opt-in AI-REML with one shared residual standard deviation. The fit has an
+exact solution when each trait has its own coefficients on the same site
+design, or when there are no fixed effects.
 
 ## Phase → release map
 

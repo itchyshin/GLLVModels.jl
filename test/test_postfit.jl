@@ -470,4 +470,31 @@ end
         @test isempty(f0.pars.β)
         @test size(predict(f0, Y .- mean(Y; dims = 2))) == (p, n)
     end
+
+    @testset "Gaussian residuals: conditional SD on has_diag / K_W fits (Q-F4-1)" begin
+        Random.seed!(7)
+        p, n = 6, 400
+        L0 = [0.9, 0.7, 0.5, 0.6, 0.8, 0.4]
+        sd0 = [0.5, 0.6, 0.5, 0.7, 0.4, 0.6]
+        Y = L0 * randn(1, n) .+ sd0 .* randn(p, n)
+        Y .-= sum(Y; dims = 2) ./ n
+        cond_sd(f) = sqrt.(diag(sigma_y_site(f) .- f.pars.Λ * f.pars.Λ'))
+        rsd(f) = vec(std(residuals(f, Y); dims = 2))
+
+        # plain fit: the conditional SD is sigma_eps, residuals unchanged
+        f0 = fit_gaussian_gllvm(Y; K = 1)
+        @test cond_sd(f0) ≈ fill(f0.pars.σ_eps, p) rtol = 1e-12
+        @test residuals(f0, Y) ≈ (Y .- predict(f0, Y)) ./ f0.pars.σ_eps rtol = 1e-12
+
+        # has_diag and K_W fits: divide by sqrt(diag(Σ_y_site - ΛΛ'))
+        for kw in (NamedTuple(), (K_W = 1,))
+            f = fit_gaussian_gllvm(Y; K = 1, has_diag = true, kw...)
+            s = cond_sd(f)
+            @test all(s .> f.pars.σ_eps)
+            @test residuals(f, Y) ≈ (Y .- predict(f, Y)) ./ s rtol = 1e-12
+            # standardised residuals are no wider than N(0, 1) (shrinkage of the scores
+            # pulls them below 1); the sigma_eps scale gave 1.4 to 1.7 here
+            @test maximum(rsd(f)) < 1.1
+        end
+    end
 end
