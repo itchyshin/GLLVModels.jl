@@ -50,7 +50,7 @@ using GLLVModels
         for L in (zeros(2), zeros(1, 2), zeros(3, 1), zeros(2, 2))
             @test_throws DimensionMismatch fit_isdm_gllvm(unique_tab; Λ_init = L)
         end
-        @test_throws DimensionMismatch fit_isdm_gllvm(tab; Lambda_init = zeros(2, 1))
+        @test_throws DimensionMismatch fit_isdm_gllvm(unique_tab; Lambda_init = zeros(1, 2))
         for d in (zeros(1), zeros(3), zeros(1, 2))
             @test_throws DimensionMismatch fit_isdm_gllvm(unique_tab; log_diag_init = d)
         end
