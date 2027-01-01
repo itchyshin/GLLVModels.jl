@@ -10,7 +10,9 @@
   fit stay the same to about 7 digits or better.
 - **`fit_gaussian_column_coef`: a table with almost no residual variation no longer stops with
   an `AssertionError`.** A search that fails from one starting value is dropped and the others
-  are used. If all of them fail, the error says what to check in the data. For such tables,
+  are used. If all of them fail, they are tried once more with a backtracking line search, and a
+  result is used only if it is a stationary point. Otherwise the error says what to check in the
+  data. For such tables,
   look at `converged` before you use the fit. Even with `converged = true`, a coefficient
   variance of zero can be a poorer answer on small or badly scaled tables; scale predictors to
   a standard deviation near 1 and compare.

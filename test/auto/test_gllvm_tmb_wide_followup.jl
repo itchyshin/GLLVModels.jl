@@ -24,6 +24,7 @@
 # the Gaussian standard errors of the loadings.
 using Test
 using GLLVModels
+using GLLVModels: gllvm_tmb_wide   # internal, not exported
 using Distributions: Binomial, Poisson
 using LinearAlgebra
 using TOML

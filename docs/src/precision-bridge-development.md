@@ -138,6 +138,10 @@ joint = fit_gllvm(Y; phylo=precision, phylo_rank=1, species_id=species_id,
     grouping=[GroupingTerm(:cluster; mode=:indep, common=false)],
     cluster=cluster)
 joint_intervals = joint_phylo_grouped_intervals(joint)
+# The same joint model with one observation residual variance for all traits.
+joint_shared = fit_gllvm(Y; phylo=precision, phylo_rank=1, species_id=species_id,
+    grouping=[GroupingTerm(:cluster; mode=:indep, common=false)],
+    cluster=cluster, residual_mode=:shared)
 population_mean = predict(joint)
 phylogenetic_covariance = extract_Sigma(joint; level=:phylo).Sigma
 group_covariance = extract_Sigma(joint; level=:cluster).Sigma
@@ -148,7 +152,8 @@ fixed_effect_summary = summary(joint, Y)
 The joint fit uses **one** marginal likelihood for shared phylogenetic and
 ordinary effects. This initial joint route requires independent, non-common
 trait variances for every ordinary term. Observation residual variances are
-trait-specific by default. Covariance extraction keeps the phylogenetic, ordinary
+trait-specific by default, or one common variance with `residual_mode=:shared`.
+Covariance extraction keeps the phylogenetic, ordinary
 and observation sources separate; the phylogenetic trait covariance is the
 multiplier of the supplied group covariance, not a rescaled tip covariance.
 `predict` returns the Gaussian population mean (also its marginal mean), not
@@ -157,13 +162,13 @@ conditional random-effect predictions or predictive intervals. `vcov` and
 when that information is unavailable. Inspect interval and summary statuses;
 a stopped or converged point fit alone does not validate its uncertainty.
 
-Precision-only fitting defaults to `residual_mode=:trait`; `:shared` instead
-uses one log-SD coordinate for all traits. Its per-trait reported residual
+Precision-only and joint fitting both default to `residual_mode=:trait`;
+`:shared` instead uses one log-SD coordinate for all traits. Its per-trait reported residual
 variances and interval targets then refer to the same estimated quantity,
 not separate variance components. This residual layout matches the simplest
 frozen-R phylogenetic model; paired-R qualification remains outstanding.
-The joint grouping route accepts the same keyword with the same default; its
-agreement with R under `:shared` has not been measured either.
+For the joint route, the likelihood with `:shared` was compared with gllvmTMB
+0.7.1 on one simulated data set only.
 
 Every fitting route validates the supplied precision matrix itself for
 symmetry, positive definiteness and its determinant checksum, then retains

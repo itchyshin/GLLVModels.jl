@@ -228,7 +228,7 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
     z = _laplace_mode(family, y, n, Λ, β, link;
                       mask = mask, offset = offset, maxiter = maxiter, tol = tol)
     Λz = Λ * z
-    η = _clamp_eta.(β .+ off .+ Λz)
+    η = _clamp_eta.(Ref(link), β .+ off .+ Λz)
     μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     # Role separation (2026-08-25 contract, extended here): (a) the mode search
@@ -268,7 +268,7 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
     @inbounds for j in 1:ngrid
         zj = z + (R \ view(grid.nodes, j, :))
         Λzj = Λ * zj
-        ηj = _clamp_eta.(β .+ off .+ Λzj)
+        ηj = _clamp_eta.(Ref(link), β .+ off .+ Λzj)
         μj = _clamp_mu.(Ref(family), linkinv.(Ref(link), ηj))
         ℓj = 0.0
         for t in 1:p
