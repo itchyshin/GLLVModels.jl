@@ -27,7 +27,10 @@ function _validate_ridge_tau(tau::AbstractVector{<:Real})
     isempty(tau) && throw(ArgumentError(
         "tau must be one or more positive numbers (Inf is allowed)"))
     any(isnan, tau) && throw(ArgumentError("tau must not contain NaN"))
-    all(t -> t > 0 || isinf(t), tau) || throw(ArgumentError(
+    # `Inf > 0` is true, so `t > 0` already admits +Inf. The old `|| isinf(t)`
+    # clause also admitted `-Inf` (`isinf(-Inf)`), which gllvmTMB rejects
+    # (`any(tau <= 0)`). `-Inf` then took the plain-ML branch (`isinf`).
+    all(t -> t > 0, tau) || throw(ArgumentError(
         "tau must be positive (use Inf for plain ML without ridge)"))
     return sort(collect(Float64, tau))
 end
@@ -60,7 +63,7 @@ warm-start from the previous grid point), matching `gllvmTMB::ridge_path()`.
 unpenalised marginal log-likelihood at the penalised (MAP) point.
 
 Only the closed-form Gaussian J1 route (`fit_gaussian_gllvm` with default
-`aghq=false`, no mask/offset/lambda_constraint, no `X`, no `X_lv`, no
+`aghq=false`, no `mask`, `offset`, `lambda_constraint`, `X` or `X_lv`, no
 phylogenetic block, `K_W = 0`, `has_diag = false`) is supported. A finite
 `tau` on any other route throws `ArgumentError`: the profiled-σ penalty is
 not gllvmTMB's MAP.
@@ -83,7 +86,10 @@ function ridge_path(y::AbstractMatrix; K::Integer,
     for τ_i in τ_sorted
         ridge = isinf(τ_i) ? Inf : τ_i
         try
-            fit = fit_gaussian_gllvm(y; K = K, loading_ridge = ridge, fit_kw...)
+            # `convergence` is the optimiser's code, as in R, so a Heywood case is not flagged here;
+            # the `communality` column shows it.
+            fit = fit_gaussian_gllvm(y; K = K, loading_ridge = ridge, _flag_limits = false,
+                                     fit_kw...)
             Λ = fit.pars.Λ
             mload = _max_loading_by_trait(Λ)
             comm = try

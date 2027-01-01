@@ -257,6 +257,32 @@ end
         @test !p0.success
     end
 
+    @testset "the 2026-12-15 Totoro rebuild is registered and carries the pinned version (#945)" begin
+        rel_expected = "docs/dev-log/core070/true-parity-latest/receipts/covariance/oracle/build-totoro-20261215.json"
+        r = run_pin_script("""
+            include(raw"$PIN_FILE")
+            rel = _core070_oracle_receipts_rel()
+            text = read(joinpath(raw"$ROOT", rel.build), String)
+            _core070_check_oracle_receipt(text, rel.build, :build)
+            _core070_check_oracle_receipt(read(joinpath(raw"$ROOT", rel.source), String), rel.source, :source)
+            println(rel.build); println(_core070_json_top_string(text, "gllvmTMB_version"))
+            lines = split(text, "\\n")
+            kept = filter(line -> !occursin("gllvmTMB_version", line), lines)
+            length(kept) == length(lines) - 1 || error("version line was not removed")
+            try
+                _core070_check_oracle_receipt(join(kept, "\\n"), rel.build, :build)
+                error("receipt without a version was accepted")
+            catch e
+                occursin("rebuild the pinned oracle", sprint(showerror, e)) || rethrow()
+            end
+            """; pin = "P1", oracle_build = "totoro-20261215")
+        @test r.success
+        @test split(strip(r.stdout), "\n") == [rel_expected, P1_VERSION]
+        p0 = run_pin_script("""include(raw"$PIN_FILE"); _core070_oracle_receipts_rel()""";
+                            pin = "P0", oracle_build = "totoro-20261215")
+        @test !p0.success
+    end
+
     @testset "a P1 oracle receipt used under P0 fails loud" begin
         build = joinpath(ROOT, "docs/dev-log/core070/true-parity-latest/receipts/covariance/oracle/build.json")
         r = run_pin_script("""

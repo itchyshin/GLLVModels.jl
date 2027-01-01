@@ -55,17 +55,16 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
         @test fg.loglik == -Inf
         @test !isfinite(GLLVModels.aic(fg))
 
-        # (2) NB grouped_cov with a non-LogLink. This failed 100% of calls under the
-        # DOCUMENTED DEFAULT `hessian = :observed`, and the package's own informative
-        # ArgumentError ("supported only for NB2 with LogLink()") was being swallowed by a
-        # catch to manufacture the fake success.
+        # (2) NB grouped_cov with a non-LogLink. Before #1161 upfront refusal this failed
+        # under the default `hessian = :observed`: an informative ArgumentError was
+        # swallowed by a catch that manufactured fake `converged=true` / `loglik=-1e12`
+        # success. The grouped Laplace fitters now refuse non-LogLink links up front
+        # (after response support), same loud failure as #730 on bad data support.
         Random.seed!(104)
         X = randn(4, 80, 1)
         Yi = rand(Distributions.NegativeBinomial(3.0, 0.4), 4, 80)
-        fb = GLLVModels.fit_nb_gllvm_grouped_cov(Yi; X = X, K = 1, group = collect(1:4),
-                                            link = GLLVModels.IdentityLink())
-        @test !fb.converged                 # was true
-        @test fb.loglik == -Inf             # was -1.0e12
+        @test_throws ArgumentError GLLVModels.fit_nb_gllvm_grouped_cov(Yi; X = X, K = 1,
+            group = collect(1:4), link = GLLVModels.IdentityLink())
 
         # A healthy fit on the same route is untouched — the screen must not fire on
         # real answers.
@@ -182,15 +181,13 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
         # the flat `_PHYLO_PENALTY = 1e12` plateau, the finite-difference gradient over a
         # constant is exactly 0, and Optim declares `g_converged` at iteration 0.
         phy = GLLVModels.augmented_phy("(((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1):0.1,(E:0.2,F:0.2):0.1);")
-        f = GLLVModels.fit_phylo_gaussian(phy, fill(3.0, 6))
 
         # FIXED 2026-08-26 by `_phylo_verdict` (src/fit_phylo.jl:92), which mirrors
         # `_tweedie_verdict`: a run that ends on the penalty plateau did not converge, and
         # the sentinel is never reported as a log-likelihood.
-        @test !f.converged               # was `true` — the defect
-        @test f.negll == Inf             # was 1.0e12, a finite value that flowed into aic/bic
-        @test !isfinite(f.negll)         # so `select_lv`'s finite-check can now see it
-        @test f.iterations == 0          # unchanged: it genuinely never moved
+        # Q-F13-5 (decided 2026-12-15): a constant response is now refused at entry, as
+        # `fit_branch_re` does, so the not-converged result is no longer returned.
+        @test_throws ArgumentError GLLVModels.fit_phylo_gaussian(phy, fill(3.0, 6))
     end
 
     @testset "Wald SE collapses when _fd_hessian differences the sentinel" begin

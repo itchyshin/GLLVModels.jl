@@ -180,7 +180,7 @@ using GLLVModels
         "mixed-family vector",
     ]
     @test caps.family[caps.postfit_residuals] == scalar_mean_postfit
-    # `simulate` is NARROWER than `residuals`: no simulate method exists for any of
+    # `simulate` is NARROWER than `residuals`: the bridge routes no simulate for any of
     # the three zero-inflated fit types (ZIPFit / ZINBFit / ZIBFit), so those rows
     # report false rather than inheriting the residuals column.
     @test caps.family[caps.postfit_simulate] == [
@@ -322,7 +322,7 @@ using GLLVModels
     @test caps.postfit_ordination[zib_idx]
 
     # The postfit_simulate narrowing covers all three zero-inflated rows at once,
-    # not just the new one — none of them has a simulate method.
+    # not just the new one — none of them has a bridge simulate route.
     for fam in ("zip", "zinb", "zib")
         idx = findfirst(==(fam), caps.family)
         @test caps.postfit_residuals[idx]

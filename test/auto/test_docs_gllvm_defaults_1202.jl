@@ -7,9 +7,16 @@ using Test
     page = read(joinpath(@__DIR__, "..", "..", "docs", "src", "gllvmtmb-parity.md"), String)
     i = findfirst("**convention differences**", page)
     @test i !== nothing
-    tail = page[first(i):end]
-    for needle in ("`link = \"probit\"`", "`scale.X = TRUE`", "`fit\$TR`", "`Power = 1.1`", "cannot yet handle ordinal")
-        @test occursin(needle, tail)
+    if i !== nothing
+        # Only the convention table counts: the page repeats several of these defaults
+        # further down ("Reproducing a CRAN `gllvm` fit"), so stop at the next heading.
+        j = findnext("\n#", page, last(i))
+        section = j === nothing ? page[first(i):end] : page[first(i):prevind(page, first(j))]
+        rows = join(filter(startswith("|"), split(section, '\n')), '\n')
+        @test !isempty(rows)
+        for needle in ("`link = \"probit\"`", "`scale.X = TRUE`", "`fit\$TR`", "`Power = 1.1`", "cannot yet handle ordinal")
+            @test occursin(needle, rows)
+        end
+        @test occursin("`LogitLink()`", rows)
     end
-    @test occursin("`LogitLink()`", tail)
 end

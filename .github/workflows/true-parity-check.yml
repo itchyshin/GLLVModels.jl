@@ -5,6 +5,8 @@ name: True-parity check negative controls
 # behaviour-equivalence table or the C6 decisions without regenerating scoreboard.md, case-map-assembled.json
 # and reverse-gap.json fails here instead of merging a stale ledger. It also runs every cheap receipt-tool
 # --check (pure Python + git), so a case map whose rows or counts drift from its receipts fails here too.
+# The last step loads GLLVModels in Julia and checks the C6 decisions (Julia-only exports) against the current
+# exports, so a PR that adds or removes an export in src/GLLVModels.jl without refreshing them fails here.
 # PR-only + workflow_dispatch, ubuntu-only: routine checks default to local-equivalent, cheap
 # CI per AGENTS.md / the maintainer's GitHub Actions cost discipline.
 on:
@@ -20,6 +22,10 @@ on:
       - 'tools/core070_*_receipts.py'
       - 'tools/true_parity_*_receipt*.py'
       - 'tools/true_parity/campaign/**'
+      - 'tools/true_parity_c6_classify.jl'
+      - 'tools/true_parity_c6_ledger_classes.py'
+      - 'tools/parity_ledger.py'
+      - 'src/GLLVModels.jl'
       - 'docs/dev-log/core070/true-parity-latest/**'
       - '.github/workflows/true-parity-check.yml'
   workflow_dispatch:
@@ -80,3 +86,11 @@ jobs:
             echo "::endgroup::"
           done
           exit $fail
+      # C6 decisions against names(GLLVModels) (refs #837). Last, because it is the only step that installs the package.
+      # When it fails, follow the refresh order in the header of tools/true_parity_c6_classify.jl. An edit that changes
+      # only docstrings or docs/src pages can also change a decision; such a PR does not start this workflow.
+      - uses: julia-actions/cache@v2
+      - name: C6 decisions match the exported names
+        run: |
+          julia --project=. -e 'using Pkg; Pkg.instantiate()'
+          julia --project=. tools/true_parity_c6_classify.jl --check

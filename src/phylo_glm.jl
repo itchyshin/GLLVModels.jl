@@ -56,10 +56,30 @@ function _phylo_glm_mode(family, Y, N, β, link, Q, leaf_pos, n_block;
                          maxiter::Integer = 50, tol::Real = 1e-9)
     p, n = size(Y)
     u = zeros(n_block)
+    # Log-posterior of u up to a constant, with the clamps the caller applies.
+    function logpost(v)
+        ηv = _clamp_eta.(Ref(link), β .+ view(v, leaf_pos))
+        μv = _clamp_mu.(Ref(family), linkinv.(Ref(link), ηv))
+        acc = 0.0
+        for t in 1:p, s in 1:n
+            acc += _glm_logpdf(family, μv[t], N[t, s], Y[t, s])
+        end
+        return acc - 0.5 * dot(v, Q * v)
+    end
+    f = logpost(u)
+    # A full Fisher step from `β` far below the data overshoots into the η clamp,
+    # where the clamped score pulls `u` back by about one unit per iteration: the
+    # loop then ends at `maxiter` thousands of units from the mode and the caller
+    # returned that point's value (about -5e14) as the Laplace marginal. Halve the
+    # step until the log-posterior does not decrease. Full steps are still taken
+    # wherever they take the search uphill. A search that already converged gives the
+    # same result, but not always by the same steps: a step that went downhill on the
+    # way to the mode is now halved.
+    damp = isfinite(f)
     local cholH
     for _ in 1:maxiter
         a = u[leaf_pos]                              # length p species effects
-        η = _clamp_eta.(β .+ a)
+        η = _clamp_eta.(Ref(link), β .+ a)
         μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         s_tot = zeros(p); W_tot = zeros(p)
@@ -72,13 +92,27 @@ function _phylo_glm_mode(family, Y, N, β, link, Q, leaf_pos, n_block;
         H = Q + sparse(leaf_pos, leaf_pos, W_tot, n_block, n_block)
         try
             cholH = cholesky(Symmetric(H))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return nothing, nothing
         end
         Δ = cholH \ grad
         all(isfinite, Δ) || return nothing, nothing
-        u .+= Δ
-        maximum(abs, Δ) < tol && break
+        step = 1.0
+        if damp
+            slack = 1e-10 * (1 + abs(f))
+            f_new = logpost(u .+ Δ)
+            halvings = 0
+            while !(isfinite(f_new) && f_new >= f - slack) && halvings < 60
+                step /= 2
+                halvings += 1
+                f_new = logpost(u .+ step .* Δ)
+            end
+            (isfinite(f_new) && f_new >= f - slack) || break
+            f = f_new
+        end
+        u .+= step .* Δ
+        step * maximum(abs, Δ) < tol && break
     end
     return u, cholH
 end
@@ -111,6 +145,12 @@ function phylo_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
         "hessian must be :fisher or :observed; got :$hessian"))
     p, n = size(Y)
     p == phy.n_leaves || throw(ArgumentError("size(Y,1)=$p must equal phy.n_leaves=$(phy.n_leaves)"))
+    # The mode search and the log-likelihood loop read N[t, s] and β[t] under
+    # @inbounds, so a short N or β was an out-of-bounds read, not an error.
+    size(N) == size(Y) || throw(ArgumentError(
+        "N must have the same size as Y $(size(Y)); got $(size(N))"))
+    length(β) == p || throw(ArgumentError(
+        "length(β)=$(length(β)) must equal the number of species p=$p"))
     σ²_phy > 0 || return -Inf
     Q_cond, leaf_pos = _phylo_qcond(phy)
     n_block = size(Q_cond, 1)
@@ -118,7 +158,8 @@ function phylo_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
     local cholQ
     try
         cholQ = cholesky(Symmetric(Q))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return -Inf
     end
     û, cholH = _phylo_glm_mode(family, Y, N, β, link, Q, leaf_pos, n_block;
@@ -126,7 +167,7 @@ function phylo_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
     û === nothing && return -Inf
 
     a = û[leaf_pos]
-    η = _clamp_eta.(β .+ a)
+    η = _clamp_eta.(Ref(link), β .+ a)
     μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     ℓ = 0.0
     @inbounds for t in 1:p, s in 1:n
@@ -156,7 +197,8 @@ function phylo_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
         # construction: fail to -Inf rather than return a meaningless log-det.
         cholL = try
             cholesky(Symmetric(Hobs))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return -Inf
         end
     end
@@ -173,7 +215,10 @@ end
 Result of [`fit_phylo_glm`](@ref): per-species intercepts `β` (length p), the
 phylogenetic variance `σ²_phy`, the estimated `dispersion` (σ² / r for the
 dispersion families, `NaN` otherwise), the `link` and `family`, the maximised
-Laplace `loglik`, the optimiser `converged` flag and `iterations`.
+Laplace `loglik`, the `converged` flag, the `iterations`, and a `convergence`
+record. When `σ²_phy` ended at zero, `converged` is `false`,
+`convergence.status` is `:boundary` and `convergence.boundary_params` is
+`["σ²_phy"]`; the estimates are kept.
 """
 struct PhyloGLMFit
     β::Vector{Float64}
@@ -184,6 +229,15 @@ struct PhyloGLMFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    convergence::FitConvergence
+end
+
+# Without a `convergence` record: the flag is kept and the record says it is not available.
+function PhyloGLMFit(β::AbstractVector, σ²_phy::Real, dispersion::Real,
+        link::Link, family, loglik::Real, converged::Bool, iterations::Integer)
+    return PhyloGLMFit(Vector{Float64}(β), Float64(σ²_phy), Float64(dispersion),
+        link, family, Float64(loglik), converged, Int(iterations),
+        _fit_unavailable_convergence(loglik))
 end
 
 function Base.show(io::IO, f::PhyloGLMFit)
@@ -191,7 +245,9 @@ function Base.show(io::IO, f::PhyloGLMFit)
           ", σ²_phy=", round(f.σ²_phy; sigdigits = 4),
           isnan(f.dispersion) ? "" : ", dispersion=$(round(f.dispersion; sigdigits = 4))",
           ", loglik=", round(f.loglik; sigdigits = 7),
-          f.converged ? "" : ", NOT CONVERGED", ")")
+          f.converged ? "" :
+              (f.convergence.status === :boundary ? ", NOT CONVERGED (boundary σ²_phy)" :
+                                                    ", NOT CONVERGED"), ")")
 end
 
 """
@@ -205,6 +261,13 @@ augmented-state Laplace marginal ([`phylo_glm_marginal_loglik`](@ref)). `Y` is p
 `σ²_phy` (on the log scale), and a dispersion parameter for the dispersion families.
 Finite-difference outer gradient (the sparse-Cholesky marginal is not AD-friendly);
 warm start from per-species link-scale means.
+
+When the phylogenetic variance ends at zero (a species effect with a standard
+deviation below 0.001 at the tips), the estimates are kept, a warning says so, and
+`converged` is `false` with `convergence.status = :boundary`. Expect this
+in most fits of this model: each species has its own intercept, which can take up the whole
+species effect. In 90 simulated Poisson data sets (10 species, 40 sites, with and without a
+phylogenetic effect) it happened every time.
 """
 function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         family = Poisson(), link::Link = default_link(family),
@@ -213,8 +276,19 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_phylo_glm", mask, Y)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_phylo_glm")
     p == phy.n_leaves || throw(ArgumentError("size(Y,1)=$p must equal phy.n_leaves=$(phy.n_leaves)"))
+    n >= 1 || throw(ArgumentError("fit_phylo_glm: Y has no site columns"))
+    if N !== nothing
+        (N isa AbstractMatrix && size(N) == size(Y)) || throw(ArgumentError(
+            "fit_phylo_glm: N must be a matrix of the same size as Y $(size(Y)); got " *
+            (N isa AbstractArray ? "size $(size(N))" : "a $(typeof(N))")))
+    end
+    (isfinite(σ²_phy_init) && σ²_phy_init > 0) || throw(ArgumentError(
+        "fit_phylo_glm: σ²_phy_init must be finite and positive; got $(σ²_phy_init)"))
     Ntr = N === nothing ? ones(eltype(Y), p, n) : N
+    _refuse_identity_link("fit_phylo_glm", family, link)
     _check_family_response_support(family, Y, nothing; caller = "fit_phylo_glm", N = Ntr)
     nd = _spde_disp_len(family)
 
@@ -228,7 +302,8 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         v = try
             -phylo_glm_marginal_loglik(fam, Y, Ntr, β, σ²_phy, phy;
                                        link = link, maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -242,6 +317,10 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
     β̂ = θ̂[1:p]
     σ²_phŷ = exp(θ̂[p + 1])
     disp = _spde_disp_value(family, θ̂[(pbase + 1):(pbase + nd)])
-    return PhyloGLMFit(β̂, σ²_phŷ, disp, link, family, _fit_verdict(res)...)
+    loglik, conv0, iters = _fit_verdict(res)
+    gate = _phylo_zero_variance_verdict("fit_phylo_glm", σ²_phŷ, phy, loglik, conv0,
+        Optim.g_residual(res); reference = family isa Normal ? disp : 1.0)
+    return PhyloGLMFit(β̂, σ²_phŷ, disp, link, family, loglik, gate.converged,
+        iters, gate.convergence)
 end
 
