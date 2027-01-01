@@ -159,7 +159,9 @@ Result of [`fit_censored_poisson_gllvm`](@ref). Packing is Poisson-identical:
 
 `Yc` and `Nc` are the Laplace-slot encoding used for the fit (see
 [`censored_poisson_marginal_loglik_laplace`](@ref)); [`confint`](@ref) rebuilds the
-objective from these slots so callers need not resupply the censor design.
+objective from these slots so callers need not resupply the censor design. [`getLV`](@ref),
+[`predict`](@ref) and [`residuals`](@ref) read the censoring limits from `Nc` too.
+`offset` is the p×n training offset, or `nothing` for a fit made without one.
 """
 struct CensoredPoissonFit
     β::Vector{Float64}
@@ -171,7 +173,11 @@ struct CensoredPoissonFit
     theta_packed::Vector{Float64}
     Yc::Matrix{Int}
     Nc::Matrix{Int}
+    offset::Union{Nothing,Matrix{Float64}}
 end
+# Pre-offset compat tier (9 positional args): no stored training offset.
+CensoredPoissonFit(β, Λ, link, loglik, converged, iterations, theta_packed, Yc, Nc) =
+    CensoredPoissonFit(β, Λ, link, loglik, converged, iterations, theta_packed, Yc, Nc, nothing)
 
 function Base.show(io::IO, f::CensoredPoissonFit)
     p, K = size(f.Λ)
@@ -293,7 +299,8 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
             -marginal_loglik_laplace(CensoredPoisson(), Yc, Nc, Λ, β, link;
                                      mask = msk, offset = offset,
                                      maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -307,5 +314,6 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk,
                             caller = "fit_censored_poisson_gllvm")   # #869
-    return CensoredPoissonFit(β̂, Λ̂, link, ll, conv, iters, collect(Float64, θ̂), Yc, Nc)
+    return CensoredPoissonFit(β̂, Λ̂, link, ll, conv, iters, collect(Float64, θ̂), Yc, Nc,
+                              offset === nothing ? nothing : Matrix{Float64}(offset))
 end
