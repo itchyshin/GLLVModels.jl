@@ -503,7 +503,8 @@ did not change by the expected `p − K`, because something else (for example a
 covariate effect) also changed. The call as a whole throws an `ArgumentError` for fewer
 than two fits, fits of different types or families, fits with different numbers of
 traits, two fits with the same parameter count, a `GaussianREMLFit` (REML
-likelihoods are not comparable across fixed effects), and an unknown `test`.
+likelihoods are not comparable across fixed effects), a variational fit (`fit_*_gllvm_va`,
+whose `loglik` is a lower bound), and an unknown `test`.
 
 !!! warning "What `gllvm_anova` does and does not check"
     - **Same data and nesting are assumed, not checked.** A fit does not store its

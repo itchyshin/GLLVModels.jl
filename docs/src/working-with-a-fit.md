@@ -217,7 +217,8 @@ comparison.
 A fit from a variational fitter (`fit_poisson_gllvm_va` and the other `fit_*_gllvm_va`)
 reports the maximised ELBO, a lower bound on the log-likelihood. The display labels it, and
 `aic` and `bic` warn, because the distance to the log-likelihood differs between models and
-data sets. Use Laplace fits to compare models.
+data sets. Use Laplace fits to compare models: `gllvm_anova` and
+`compare_fits_dep_vs_two_psi` stop with an error on a variational fit.
 
 A Poisson fit with observation `weights` has no log-likelihood, so `aic` and `bic` stop with
 an error. Weights that are all 0 or 1 are the exception: they only choose the cells that

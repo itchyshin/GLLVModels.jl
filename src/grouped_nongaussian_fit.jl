@@ -503,7 +503,8 @@ function _grouped_nongaussian_objective(data::Matrix{Float64}, trials::Matrix{Fl
             end
             return result.status === :ok && result.converged && isfinite(result.loglik) ?
                 -result.loglik : _NLL_SENTINEL
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return _NLL_SENTINEL
         end
     end
@@ -565,7 +566,8 @@ function _grouped_analytic_loglik_gradient(theta::AbstractVector{<:Real},
             link=link, maxiter=Int(inner_maxiter), tol=Float64(inner_tol), b_init=nothing,
             diag_precision=diag_precision_kernel,
             reuse_identical_hf_ho=diag_precision_kernel)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return nothing
     end
     (result.status === :ok && result.converged) || return nothing
@@ -591,7 +593,8 @@ function _grouped_analytic_loglik_gradient(theta::AbstractVector{<:Real},
 
     Sigma = try
         takahashi_selinv(Fo)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return nothing
     end
     Wt = SparseMatrixCSC(transpose(W))
@@ -675,7 +678,8 @@ function _grouped_nongaussian_trials(Y::AbstractMatrix, N, kind::Symbol)
         size(N) == size(Y) || throw(DimensionMismatch("N must have the same shape as Y"))
         trials = try
             Matrix{Float64}(N)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             throw(ArgumentError("N must be representable as Float64"))
         end
         all(isfinite, trials) || throw(ArgumentError("N must be finite"))
@@ -776,7 +780,8 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
     incidences = [_grouped_incidence(values, n) for values in labels]
     data = try
         Matrix{Float64}(Y)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         throw(ArgumentError("responses must be representable as Float64"))
     end
     all(isfinite, data) || throw(ArgumentError("responses exceed Float64 range"))
@@ -935,7 +940,8 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
         refined = try
             Optim.optimize(objective_refine, gradient!, candidate, Optim.BFGS(),
                 Optim.Options(g_tol=Float64(g_tol), iterations=Int(iterations)))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             nothing
         end
         if refined !== nothing
@@ -1107,7 +1113,8 @@ function grouped_nongaussian_intervals(Y::AbstractMatrix{<:Real}, fit::GroupedNo
     size(Y) == (p, n) || throw(DimensionMismatch("Y shape must match the fitted response shape"))
     data = try
         Matrix{Float64}(Y)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         throw(ArgumentError("responses must be representable as Float64"))
     end
     all(isfinite, data) || throw(ArgumentError("responses must be finite"))

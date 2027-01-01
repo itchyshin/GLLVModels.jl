@@ -130,8 +130,25 @@ _spde_ended_at_start(res, θ0) = Optim.iterations(res) == 0 || Optim.minimizer(r
 # left its start has not shown that the start is a stationary point of the likelihood.
 function _spde_fit_verdict(res, θ0)
     ll, conv, it = _fit_verdict(res)
-    return (ll, conv && !_spde_ended_at_start(res, θ0), it)
+    conv = conv && !_spde_ended_at_start(res, θ0)
+    if conv && _spde_stopped_at_cliff(res)
+        conv = false
+        @warn "SPDE fit: the optimiser stopped with a large gradient, far from a stationary " *
+              "point, so it is reported as not converged. For a continuous response, " *
+              "rescale it to a standard deviation near 1; check that any explicit " *
+              "`κ_init` / `τ_init` suit the coordinate units; then refit."
+    end
+    return (ll, conv, it)
 end
+
+# #1220: Optim also reports success when only the step or the objective stopped changing.
+# Beside the region where the objective is the failure value (1e12) that happens far from a
+# stationary point: the finite-difference gradient was 1.3e5 or 8e16 in the two cases
+# measured. Flag a stop that did not meet the gradient test and whose gradient is larger
+# than the negative log-likelihood itself (and than 1), so ordinary step stops are kept.
+_spde_stopped_at_cliff(res) =
+    !Optim.g_converged(res) &&
+    !(Optim.g_residual(res) <= max(1.0, abs(Optim.minimum(res))))
 
 # The start values of the Matérn scales go on the log line. A start of 0, Inf or NaN
 # put a non-finite coordinate in the start vector: the objective was infeasible there,
