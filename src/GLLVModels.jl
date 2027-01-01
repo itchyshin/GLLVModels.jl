@@ -41,7 +41,9 @@ include("fit.jl")
 include("gaussian_fit_verdict.jl")       # Gaussian fits at a limit: verdict and accessors (#1163, #1284)
 include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
-include("aireml.jl")          # AI-REML search used by fit_gaussian_reml(algorithm = :ai_reml)
+include("aireml.jl")          # AI-REML search, the default of fit_gaussian_reml
+include("gaussian_reml_general.jl") # general Gaussian REML: value, gradient, identifiability
+include("gaussian_reml_engine.jl")  # AI-REML search for the general Gaussian REML model
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
 include("per_trait_random_slope.jl")      # per-trait diagonal Gaussian random slopes (diag_B_slope)

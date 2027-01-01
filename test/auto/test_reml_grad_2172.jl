@@ -113,7 +113,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics, ForwardDiff, Optim
                 Y[:, s] = μ .+ Λt * randn(rng, K) .+ σt .* randn(rng, p)
             end
 
-            rfit = fit_gaussian_reml(Y, X; K = K)
+            rfit = fit_gaussian_reml(Y, X; K = K, algorithm = :lbfgs)
             @test rfit.converged
             @test isapprox(rfit.reml_loglik,
                            GLLVModels.gaussian_reml_loglik(Y, X, rfit.Λ, rfit.σ_eps);
