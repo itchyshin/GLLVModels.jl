@@ -115,5 +115,7 @@ end
     # Still accepted: two sites, and K = 1.
     @test fit_gaussian_pervar_gllvm(Y[:, 1:2]; K = 1) isa GaussianPerVarFit
     fit = fit_gaussian_pervar_gllvm(Y; K = 1)
-    @test fit.converged && isfinite(fit.loglik)
+    # pure noise: a unique variance can end at zero, which is not reported as converged
+    @test fit.converged || !isempty(GLLVModels._pervar_zero_variance_traits(fit))
+    @test isfinite(fit.loglik)
 end
