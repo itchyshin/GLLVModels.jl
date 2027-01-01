@@ -1,16 +1,16 @@
 {
-  "glvmodels_commit": "db5b9ed2e2467e296b153e24671874a017496907",
+  "glvmodels_commit": "27600cf82b4fc26402264186aea0b764f3a8ee63",
   "dirty": [],
-  "host": "w-kw3k3y6229.psych.ualberta.ca",
-  "oracle_build_dir": "/Users/z3437171/local-scratch/a3cov-oracle/build",
-  "oracle_build_json_sha256": "0a648dc0ee299416b3796fefaa23419c1736f9c7b257aa77a5d8d108e3ba01af",
+  "host": "totoro",
+  "oracle_build_dir": "/home/snakagaw/u-oracle-1215/oracle-p1/build",
+  "oracle_build_json_sha256": "6330800b1cf694608e67619822deba0ec1379e277e6dc7876b24431ef5a34538",
   "threads": {
     "OPENBLAS_NUM_THREADS": 1,
     "JULIA_NUM_THREADS": 4
   },
   "wall_seconds": {
     "r": 1.5,
-    "julia_including_compile": 6.5
+    "julia_including_compile": 10.0
   },
-  "finished_utc": "2026-09-28T10:25:42Z"
+  "finished_utc": "2026-12-25T19:18:39Z"
 }

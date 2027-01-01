@@ -33,7 +33,7 @@ where:
 
 - `Λ_B` (p × K) are the unit-tier loadings estimated freely,
 - `η_s ~ N(0, I_K)` are independent site-level latent variables,
-- `Λ_phy` (p × K_phy) and/or per-trait signed scales `σ_phy` (length p) capture structured dependence,
+- `Λ_phy` (p × `K_phy`) and/or per-trait signed scales `σ_phy` (length p) capture structured dependence,
 - `u ~ MVN(0, B)` is drawn once and shared across all columns,
 - `ε[t, s] ~ N(0, σ²_eps)` is the residual.
 
@@ -178,6 +178,19 @@ positive-definiteness when two locations are identical or very close.
 
 See [`spatial_cov`](@ref), [`relatedness_cov`](@ref), [`pedigree_to_A`](@ref),
 and [`pedigree_to_Ainv_sparse`](@ref) for the full signatures.
+
+## Known sampling covariance (experimental)
+
+[`block_V`](@ref) builds the same block-diagonal sampling matrix as
+gllvmTMB's `block_V`: within a study the block is compound symmetric in
+the sampling standard deviations, and different studies are independent.
+[`meta_V`](@ref) is the marker for that matrix (`meta_known_V` is the
+deprecated alias). gllvmTMB passes the matrix as `known_V` and adds it to
+the Gaussian marginal (`equalto`). This package builds `V` and the marker.
+Unexported ML fits cover the Gaussian marginal, the Poisson log-link
+Laplace model (`V` on the linear predictor), and the paired-kernel
+Gaussian marginal with the observation SD fixed at 0. There is no
+`@formula` route.
 
 ---
 
@@ -378,6 +391,30 @@ prediction or confidence intervals. For a
 new analysis, first decide whether the covariance belongs to rows or source
 groups, then start with a small fixed, complete Gaussian example and inspect
 the convergence and gradient diagnostics before extending the model.
+
+### Post-fit (`fit_phylo_dep_gllvm` pilot)
+
+[`fit_phylo_dep_gllvm`](@ref) returns a [`GllvmFit`](@ref) with a row-phylogeny
+block. For tips × sites Gaussian data, `predict`, `fitted`, `residuals`, `getLV`,
+`loglikelihood`, `aic`, and `coef` follow the ordinary `GllvmFit` call patterns.
+Public [`simulate`](@ref) refuses fits with an active phylogenetic loading block.
+
+`predict`, `fitted`, `residuals`, and `getLV` use only the fixed effects and the
+unit-tier factor. They leave out the phylogenetic row effect, which all sites share,
+so the residuals of a tip need not be centred at zero, even when the model is right.
+`coef` returns the fixed effects, and is empty for a fit made without `X`.
+
+The fit does not store `Σ_phy`, so pass it again to `confint`, `vcov`, and
+`stderror`. Without it, each of them raises an `ArgumentError`. If you did not
+supply `Σ_phy` to the fit, rebuild the default from the tree:
+
+```julia
+Σ_phy = sigma_phy_dense(phy; σ²_phy = 1.0)   # the fitter's default
+confint(fit, Y; Σ_phy = Σ_phy)
+```
+
+The results can still be `NaN` when the Hessian is not positive definite; check
+`pd_hessian` in the `confint` result.
 
 ```@docs
 SourceCovariance

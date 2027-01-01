@@ -205,6 +205,19 @@ end
 # Public API
 # ---------------------------------------------------------------------------
 
+# `parms` as String / Vector{String} (or nothing); Symbols become Strings. Anything
+# else is an ArgumentError naming `parms`.
+function _bootstrap_parms_names(parms)
+    parms === nothing && return nothing
+    parms isa Symbol && return String(parms)
+    parms isa AbstractString && return String(parms)
+    if parms isa AbstractVector && all(p -> p isa Union{AbstractString, Symbol}, parms)
+        return String[String(p) for p in parms]
+    end
+    throw(ArgumentError(
+        "parms must be a String, a Symbol, or a vector of them; got $(repr(parms)) ($(typeof(parms)))"))
+end
+
 """
     bootstrap_ci(fit::GllvmFit;
                  n_boot = 100,
@@ -258,16 +271,20 @@ function infers `n_sites` from `size(y, 2)` or `size(X, 2)`.
 Otherwise the bootstrap model spec would not match the fitted spec.
 
 `parms` selects a subset of returned terms (default `nothing` = all).
-Accepts a `String` (single term name) or `Vector{String}`.
+Accepts a `String` or `Symbol` (single term name) or a vector of them (a mixed
+vector of `String` and `Symbol` is fine), as `confint` does; `profile_ci` takes
+one name (`String` or `Symbol`) at a time, not a vector. A `Symbol` selects the
+same terms as the equal `String`. Anything else throws an `ArgumentError` naming
+`parms`.
 
 `n_boot` defaults to 100; publication-grade is 500–2000.
 
 # Algorithm
 
-1. Reconstruct Σ̂_y at the fitted parameters (`Λ̂ Λ̂' + diag(d_total)`,
+1. Reconstruct `Σ̂_y` at the fitted parameters (`Λ̂ Λ̂' + diag(d_total)`,
    plus the phy block when present).
 2. For b = 1..n_boot:
-   - Simulate y_b ~ N(μ̂, Σ̂_y) using a Cholesky factor of Σ̂_y_site
+   - Simulate `y_b` ~ N(μ̂, `Σ̂_y`) using a Cholesky factor of `Σ̂_y_site`
      (independent across sites for J1 / J2; J3 adds species-shared
      phylogenetic contributions).
    - Refit via `fit_gaussian_gllvm(y_b; K, K_W, has_diag, K_phy,
@@ -300,12 +317,13 @@ function bootstrap_ci(fit::GllvmFit;
                       n_sites::Union{Nothing, Integer} = nothing,
                       X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                       Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                      parms::Union{Nothing, AbstractString, AbstractVector} = nothing,
+                      parms = nothing,
                       verbose::Bool = false,
                       # Internal test seam, not API: the function that refits each
                       # replicate (lets tests inject a non-converged refit, #140).
-                      _refit::Function = fit_gaussian_gllvm)
+                      _refit::Function = _gaussian_bootstrap_refit)
 
+    parms = _bootstrap_parms_names(parms)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     n_boot ≥ 1   || throw(ArgumentError("n_boot must be ≥ 1; got $n_boot"))
     _check_unpinned_refit(fit, "bootstrap_ci")
@@ -375,6 +393,11 @@ function bootstrap_ci(fit::GllvmFit;
             "X second dim ($(size(X, 2))) must equal n_sites ($n)"))
         size(X, 3) == q || throw(ArgumentError(
             "X third dim ($(size(X, 3))) must equal fitted q ($q)"))
+        # A non-finite X makes every simulated data set non-finite: all refits fail and the
+        # call returned all-NaN bounds after running them.
+        all(isfinite, X) || throw(ArgumentError(
+            "bootstrap_ci: X holds a non-finite value, so the bootstrap cannot simulate from it, " *
+            "even if the fitter accepted it"))
     end
     if has_phy_block && Σ_phy === nothing
         throw(ArgumentError(
@@ -384,6 +407,8 @@ function bootstrap_ci(fit::GllvmFit;
     if Σ_phy !== nothing
         size(Σ_phy, 1) == p && size(Σ_phy, 2) == p || throw(ArgumentError(
             "Σ_phy must be p × p; got $(size(Σ_phy)) for p = $p"))
+        has_phy_block && !all(isfinite, Σ_phy) && throw(ArgumentError(
+            "bootstrap_ci: Σ_phy holds a non-finite value; pass the matrix given to the fitter"))
     end
 
     θ̂ = fit.pars.θ_packed
@@ -403,7 +428,13 @@ function bootstrap_ci(fit::GllvmFit;
     Λ_phy_aug = nothing
     if has_phy_block
         Σ_phy_sym = Symmetric((Σ_phy + Σ_phy') ./ 2)
-        L_phy = cholesky(Σ_phy_sym).L
+        # The phylogenetic effect is simulated through this factor. A Σ_phy that is not
+        # positive definite raised a bare PosDefException here.
+        chol_phy = cholesky(Σ_phy_sym; check = false)
+        issuccess(chol_phy) || throw(ArgumentError(
+            "bootstrap_ci: Σ_phy is singular or not positive definite, so the bootstrap cannot " *
+            "simulate from it, even if the fitter accepted it"))
+        L_phy = chol_phy.L
         # Λ_phy_aug = hcat(Λ_phy, σ_phy) (each present only if its flag is on)
         pieces = AbstractMatrix{Float64}[]
         if K_phy > 0 && fit.pars.Λ_phy !== nothing
@@ -413,6 +444,36 @@ function bootstrap_ci(fit::GllvmFit;
             push!(pieces, reshape(collect(Float64, fit.pars.σ_phy), p, 1))
         end
         Λ_phy_aug = isempty(pieces) ? nothing : reduce(hcat, pieces)
+    end
+
+    # ----- Term names, and the subset `parms` selects. Resolved before any refit:
+    # a name that matches no term is an error. It used to be found only after all
+    # `n_boot` refits, and a vector holding one known and one unknown name returned
+    # the known term alone, with no message.
+    terms = _bootstrap_term_names(fit)
+    length(terms) == n_params || error(
+        "Internal: term-name vector length ($(length(terms))) does not match " *
+        "θ_packed length ($n_params). This is a packing layout bug.")
+    sel = if parms === nothing
+        1:n_params
+    elseif parms isa AbstractString
+        idx = findall(==(String(parms)), terms)
+        isempty(idx) ? throw(ArgumentError("parms selector \"$parms\" matched no terms")) : idx
+    else
+        idxs = Int[]
+        unmatched = String[]
+        for p_ in parms
+            p_ isa Union{AbstractString, Symbol} || throw(ArgumentError(
+                "parms entries must be term names (String or Symbol); got $(repr(p_)) " *
+                "($(typeof(p_)))"))
+            idx = findall(==(String(p_)), terms)
+            isempty(idx) ? push!(unmatched, String(p_)) : append!(idxs, idx)
+        end
+        isempty(unmatched) || throw(ArgumentError(
+            "parms selector matched no terms for: " * join(repr.(unmatched), ", ") *
+            ". Use the names returned by bootstrap_ci(fit; ...).term."))
+        isempty(idxs) && throw(ArgumentError("parms selector $(parms) matched no terms"))
+        idxs
     end
 
     rng = MersenneTwister(seed)
@@ -445,16 +506,13 @@ function bootstrap_ci(fit::GllvmFit;
                 verbose && @info "Bootstrap rep $b: θ_packed length mismatch ($(length(θ_b)) vs $n_params)"
             end
         catch e
+            e isa InterruptException && rethrow()   # Ctrl-C stops the bootstrap
             verbose && @info "Bootstrap rep $b failed: $e"
             # replicates[b, :] stays NaN
         end
     end
 
-    # ----- Build canonical term names and parameter kinds
-    terms = _bootstrap_term_names(fit)
-    length(terms) == n_params || error(
-        "Internal: term-name vector length ($(length(terms))) does not match " *
-        "θ_packed length ($n_params). This is a packing layout bug.")
+    # ----- Parameter kinds (term names and `sel` were resolved before the refits)
     # `:log_sd` entries (sigma_eps, sigma_B, sigma_W) are log(σ) in θ_packed; the
     # kinds come from the same layout `confint` and `profile_ci` use (#156).
     terms_ci, kinds = _confint_all_term_names(fit)
@@ -469,6 +527,7 @@ function bootstrap_ci(fit::GllvmFit;
     n_used = count(usable)
     n_dropped = n_boot - n_used
     _bootstrap_warn_dropped("bootstrap_ci", n_dropped, n_boot)
+    _align_bootstrap_lambda_blocks!(replicates, _gllvmfit_lambda_bootstrap_blocks(fit, terms))
     α = (1 - level) / 2
     lower = fill(NaN, n_params)
     upper = fill(NaN, n_params)
@@ -480,21 +539,6 @@ function bootstrap_ci(fit::GllvmFit;
         end
     end
     estimate = [to_raw(j, θ̂[j]) for j in 1:n_params]
-
-    # ----- Optionally subset by `parms`
-    sel = if parms === nothing
-        1:n_params
-    elseif parms isa AbstractString
-        idx = findall(==(String(parms)), terms)
-        isempty(idx) ? throw(ArgumentError("parms selector \"$parms\" matched no terms")) : idx
-    else
-        idxs = Int[]
-        for p_ in parms
-            append!(idxs, findall(==(String(p_)), terms))
-        end
-        isempty(idxs) && throw(ArgumentError("parms selector $(parms) matched no terms"))
-        idxs
-    end
 
     return (term       = terms[sel],
             estimate   = estimate[sel],

@@ -1,0 +1,2 @@
+- **Binomial and ordinal fits store `gradient_norm` (refs #1050).** `fit.gradient_norm` is the largest absolute gradient of the optimiser's objective at the estimate, so you can check how close to an optimum a fit stopped: near 0 at an optimum, `Inf` when the search failed, `NaN` when it is not recorded (fits by adaptive quadrature).
+  The types are `BinomialFit`, `OrdinalFit`, `OrdinalPerTraitFit`, `OrdinalPerTraitCovFit` and `OrdinalPerTraitAGHQFit`. Estimates and `converged` are unchanged, and older calls of the constructors still work.

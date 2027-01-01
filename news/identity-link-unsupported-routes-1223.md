@@ -1,0 +1,2 @@
+- **`link = IdentityLink()` now stops with an error where such fits are still wrong (refs #1881, refs #1905).** This holds for Exponential responses in every fitter and for `fit_row_random_gllvm`. These fits could be badly wrong for means above 30 and still report convergence.
+- **`predict` and bootstrap draws no longer cap identity-link means at 30 (refs #1881, refs #1905).** The phylogenetic, coevolution and spatial latent (`fit_spde_latent_gllvm`) fitters, the AGHQ site value and `latent_score_sd` no longer cap them either.

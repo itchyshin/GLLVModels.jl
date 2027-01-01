@@ -1,5 +1,7 @@
-# StudentTFit fixed-ν Wald / profile wiring (second-order holdout clearance).
-# Free / estimated ν stays OUT (contract §6). Bridge untouched.
+# StudentTFit Wald / profile wiring.
+# Fixed ν: Wald and profile, ν not a parameter.
+# Estimated ν: Wald standard errors for β, Λ and σ; ν excluded.
+# Profile and bootstrap stay refused when ν was estimated. Bridge untouched.
 
 using Test
 using Random
@@ -79,7 +81,7 @@ end
     @test isfinite(ci.se[s1]) && ci.se[s1] > 0
 end
 
-@testset "StudentTFit free-ν Wald remains held out" begin
+@testset "StudentTFit estimated-ν Wald reports identified parameters" begin
     Random.seed!(803)
     p, K, n = 4, 1, 80
     ν = 4.0
@@ -95,7 +97,17 @@ end
     end
     fit = fit_studentt_gllvm(Y; K = K, nu = nothing, iterations = 80)
     @test fit.estimated_nu === true
-    @test_throws ArgumentError confint(fit, Y; method = :wald)
+    ci = @test_logs (:warn, r"estimated ν is excluded") match_mode=:any confint(fit, Y; method = :wald)
+    @test ci.method === :wald
+    @test "beta[1]" in ci.term
+    @test "sigma" in ci.term
+    @test !any(startswith.(ci.term, "nu"))
+    b1 = findfirst(==("beta[1]"), ci.term)
+    s1 = findfirst(==("sigma"), ci.term)
+    @test b1 !== nothing && isfinite(ci.se[b1]) && ci.se[b1] > 0
+    @test s1 !== nothing && isfinite(ci.se[s1]) && ci.se[s1] > 0
+    @test_throws ArgumentError confint(fit, Y; method = :profile)
+    @test_throws ArgumentError confint(fit, Y; method = :bootstrap)
 end
 
 @testset "R paired studentt_fixed_nu cell (live Δ, beta[] block)" begin
