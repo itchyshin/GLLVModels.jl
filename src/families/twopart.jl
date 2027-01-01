@@ -29,16 +29,48 @@
 @inline _tp_observed_Wc_at(family, t, y, ηc, Wc) = _tp_observed_Wc(family, y, ηc, Wc)
 @inline _tp_observed_Wc_at(fams::AbstractVector, t, y, ηc, Wc) = _tp_observed_Wc(fams[t], y, ηc, Wc)
 
+# Clamp on the positive-part predictor η^c. The ±30 cap suits log/logit links; the
+# DeltaLogNormal η^c is an identity-scale meanlog (log y reaches -690 at y = 1e-300), so a
+# cap there makes the clamped score unable to vanish at the exact mode and the search
+# reports failure (#1243). Families other than DeltaLogNormal keep ±30. The family is
+# resolved PER ELEMENT by value (`_tp_fam_at`), never by container type, so a
+# `Vector{Any}` / `Vector{<:Abstract...}` of families gets the same cap as a concrete one.
+# `m = β^c + offset^c` and `Λz` are the site's fixed inputs (see `_tp_etac_cap`).
+_tp_fam_at(fam, t) = fam
+_tp_fam_at(fams::AbstractVector, t) = fams[t]
+_tp_has_deltaln(fam) = fam isa DeltaLogNormal
+_tp_has_deltaln(fams::AbstractVector) = any(f -> f isa DeltaLogNormal, fams)
+
+function _tp_clamp_ηc_vec(family, η, y, m, Λz)
+    _tp_has_deltaln(family) || return _clamp_eta.(η)
+    c = _tp_etac_cap(family, y, m, Λz)
+    return [_tp_fam_at(family, t) isa DeltaLogNormal ? clamp(η[t], -c, c) : _clamp_eta(η[t])
+            for t in eachindex(η)]
+end
+
 # Site log-posterior q(z) = Σ_t logf_t − ½z'z: the objective the mode search climbs.
 function _twopart_logpost(family, y::AbstractVector, Λz::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector, offz, offc, z::AbstractVector)
     ηz = _clamp_eta.(βz .+ offz .+ Λz * z)
-    ηc = _clamp_eta.(βc .+ offc .+ Λc * z)
+    ηc = _tp_clamp_ηc_vec(family, βc .+ offc .+ Λc * z, y, βc .+ offc, Λz)
     ℓ = 0.0
     @inbounds for t in eachindex(y)
         ℓ += _tp_pieces_at(family, t, y[t], ηz[t], ηc[t])[5]
     end
     return ℓ - 0.5 * dot(z, z)
+end
+
+# Score of the site log-posterior, g(z) = sum of the Lz, Lc score pieces minus z (as in the mode stage).
+function _twopart_grad(family, y::AbstractVector, Λz::AbstractMatrix, Λc::AbstractMatrix,
+        βz::AbstractVector, βc::AbstractVector, offz, offc, z::AbstractVector)
+    ηz = _clamp_eta.(βz .+ offz .+ Λz * z)
+    ηc = _clamp_eta.(βc .+ offc .+ Λc * z)
+    sz = similar(ηz); sc = similar(ηc)
+    @inbounds for t in eachindex(y)
+        pc = _tp_pieces_at(family, t, y[t], ηz[t], ηc[t])
+        sz[t] = pc[1]; sc[t] = pc[2]
+    end
+    return Λz' * sz .+ Λc' * sc .- z
 end
 
 # Observed positive-part curvature −∂s^c/∂η^c, used ONLY to set the step of the Newton
@@ -95,7 +127,7 @@ function _twopart_mode_stage(family, y::AbstractVector,
         mul!(Λzz, Λz, z)
         mul!(Λcz, Λc, z)
         ηz .= _clamp_eta.(βz .+ offz .+ Λzz)
-        ηc .= _clamp_eta.(βc .+ offc .+ Λcz)
+        ηc .= _tp_clamp_ηc_vec(family, βc .+ offc .+ Λcz, y, βc .+ offc, Λz)
         ℓ0 = 0.0
         @inbounds for t in 1:p
             s_z, s_c, W_z, W_c, logf = _tp_pieces_at(family, t, y[t], ηz[t], ηc[t])
@@ -166,6 +198,19 @@ function _twopart_mode_stage(family, y::AbstractVector,
                     # false failures; checking the relaxed exit first, as here, removed
                     # that regression (0 introduced) while still fixing the 35 genuine
                     # R1 sites below (see docstring note on the relaxed tolerance, S1).
+                    # At this point the full step changes q by a few ulps, so `q1 < q0`
+                    # can be rounding alone. Keeping z then leaves the mode ~1e-8 off on
+                    # one side of the rounding and not the other, and the Laplace value
+                    # (first order in that error through the log-det) turns jagged at
+                    # ~1e-9, enough to bias central-difference Hessians. Take the step
+                    # when q fell by no more than its rounding error.
+                    # The allowance scales with |q0|, but the family densities (Gamma:
+                    # lgamma, alpha*log, (alpha-1)*log y) sum terms far larger than q, so
+                    # their rounding error can exceed it. The score has no such
+                    # cancellation: a step that also shrinks max|g| is no descent failure.
+                    isfinite(q1) && (q1 >= q0 - _tp_q_roundoff(q0, length(y)) ||
+                        maximum(abs, _twopart_grad(family, y, Λz, Λc, βz, βc, offz, offc, ztrial)) <
+                        maximum(abs, g)) && return ztrial, true
                     return z, true
                 else
                     # max|g| >= sqrt(tol): the gradient is NOT already close to
@@ -214,6 +259,25 @@ function _twopart_mode_stage(family, y::AbstractVector,
     return z, false
 end
 
+# Rounding error of the site log-posterior q, a sum of p + 1 terms: the slack within which
+# a change in q is not evidence of a descent (used only at the relaxed exit above).
+_tp_q_roundoff(q0, p) = 4 * (p + 1) * eps(max(abs(q0), 1.0))
+# Row check for one site. The site kernels read `y[t]` (and `fams[t]` for a per-species
+# family vector) for t in 1:size(Λc, 1) under `@inbounds`, and `_twopart_logpost` walks
+# `eachindex(y)` into predictors of length size(Λc, 1). A response with a different number
+# of rows was therefore read out of bounds: a `Y` one row short returned a finite value
+# built from the next column's first entry, and a `Y` one row long read past the predictor.
+# Every site evaluation enters through `_twopart_mode_search`, so the check lives there.
+function _check_twopart_site_rows(family, y::AbstractVector, Λc::AbstractMatrix)
+    p = size(Λc, 1)
+    length(y) == p || throw(DimensionMismatch(
+        "two-part Laplace: the response has $(length(y)) rows (traits) but the loadings " *
+        "have $p; Y must be p×n with p = size(Λc, 1)."))
+    family isa AbstractVector && length(family) != p && throw(DimensionMismatch(
+        "two-part Laplace: $(length(family)) per-species family markers for p = $p traits."))
+    return nothing
+end
+
 # Per-site mode search (#484). Returns `(z, converged)`.
 # Fisher scoring runs first, so a site where the old search converged without
 # overshooting keeps its exact path and value. Fisher scoring converges only linearly
@@ -230,6 +294,7 @@ function _twopart_mode_search(family, y::AbstractVector,
         βz::AbstractVector, βc::AbstractVector;
         offsetz = nothing, offsetc = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
+    _check_twopart_site_rows(family, y, Λc)
     z, ok = _twopart_mode_stage(family, y, Λz, Λc, βz, βc, :fisher;
                                 offsetz = offsetz, offsetc = offsetc, maxiter = maxiter, tol = tol)
     ok && return z, true
@@ -285,6 +350,54 @@ _tp_observed_Wc_z(family, y, ηz, ηc, Wc) = _tp_observed_Wc(family, y, ηc, Wc)
 _tp_eigmin_floor(::Any) = 0.0
 _tp_eigmin_floor(fams::AbstractVector) = isempty(fams) ? 0.0 : maximum(_tp_eigmin_floor, fams)
 
+# A shared NB2 size `r` can stop in the flat region of the likelihood below the Poisson limit
+# (r = 212 to 802 on zero-inflated Poisson counts) with `converged = true`: the value rule
+# (`r > 1e6`) does not see it, but the Wald standard error of `log r` there is 5 to 18, i.e. the
+# 95% interval for r spans many orders of magnitude. This flags the size by its curvature,
+# whatever its value; above 1e6 (the Poisson limit) the value alone decides, as in the covariate
+# fitters (`_cov_disp_upper_verdict`). The fit keeps its numbers; only `converged` and one
+# warning change. `confint` applies the same rule and gives `r` no standard error.
+#
+# Two functions, because the fitters' `negll` closures ASSIGN `βz`, `βc`, `Λc` and `r`, which the
+# fitters also assign after the closure is defined, so they are one captured variable: calling
+# `negll` after those lines overwrites the fit's own `βz`, `βc`, `Λc` and `r` with the last point
+# evaluated. `_nb2_size_logse` must therefore run BEFORE the fitter unpacks `θ̂`; the verdict
+# itself evaluates nothing.
+#
+# The fitters' internal keyword `_flag_flat_size = false` turns the check off. The bootstrap refits
+# use it: a refit with a flat size is still a valid draw for every other parameter, so the interval
+# code tests the size itself and leaves out `r` only (`upper_boundary`, `confint_family.jl`).
+const NB2_SIZE_LOGSE_FLAT = 5.0
+
+# Wald standard error of `log r` (the LAST entry of the packed `θ̂`) from a finite-difference
+# Hessian of the fit's objective `negll`. `Inf` above `r = 1e6`, where the size is at the Poisson
+# limit whatever the Hessian says (it is rounding error there). `NaN` when the Hessian cannot be
+# computed (non-finite or not positive definite): that is no evidence either way.
+function _nb2_size_logse(negll, θ̂::AbstractVector)
+    θ = collect(Float64, θ̂)
+    exp(θ[end]) > 1e6 && return Inf
+    H = _fd_hessian(negll, θ)
+    all(isfinite, H) || return NaN
+    F = cholesky(Symmetric((H .+ H') ./ 2); check = false)
+    issuccess(F) || return NaN
+    e = zeros(length(θ)); e[end] = 1.0
+    v = (F \ e)[end]
+    return (isfinite(v) && v > 0) ? sqrt(v) : NaN
+end
+
+function _nb2_size_flat_verdict(conv::Bool, se_logr::Real, r::Real; caller::AbstractString)
+    conv || return conv
+    se_logr > NB2_SIZE_LOGSE_FLAT || return conv          # `NaN` compares false
+    why = isfinite(se_logr) ?
+        "Wald standard error of log r = $(round(se_logr; sigdigits = 3)), above $(NB2_SIZE_LOGSE_FLAT)" :
+        "above 1e6, the Poisson limit"
+    @warn "$caller: the NB2 size r = $(round(r; sigdigits = 4)) is not identified ($why); " *
+          "the likelihood is flat in r there. Reported as not converged; the estimates are " *
+          "kept, and `confint` gives no standard error for r."
+    _note_fit_at_limit()       # a finished fit at a limit: `select_lv` can still choose it
+    return false
+end
+
 """
     twopart_loglik_site(family, y, Λz, Λc, βz, βc; offsetz=nothing, offsetc=nothing,
                         maxiter=100, tol=1e-9) -> Float64
@@ -326,7 +439,7 @@ function twopart_loglik_site(family, y::AbstractVector,
     # the fitters' objective return its 1e12 sentinel instead of a garbage surface.
     ok || return -Inf
     ηz = _clamp_eta.(βz .+ offz .+ Λz * ẑ)
-    ηc = _clamp_eta.(βc .+ offc .+ Λc * ẑ)
+    ηc = _tp_clamp_ηc_vec(family, βc .+ offc .+ Λc * ẑ, y, βc .+ offc, Λz)
     Wz = Vector{Float64}(undef, p); Wc = Vector{Float64}(undef, p)
     ℓ = 0.0
     @inbounds for t in 1:p
@@ -366,6 +479,10 @@ function twopart_marginal_loglik_laplace(family, Y::AbstractMatrix,
         Λz::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector;
         offsetz = nothing, offsetc = nothing, kwargs...)
+    # Refused here as well as per site, so a Y with no columns is also checked.
+    size(Y, 1) == size(Λc, 1) || throw(DimensionMismatch(
+        "two-part Laplace: Y has $(size(Y, 1)) rows (traits) but the loadings have " *
+        "$(size(Λc, 1)); Y must be p×n with p = size(Λc, 1)."))
     acc = 0.0
     @inbounds for s in axes(Y, 2)
         ozs = offsetz === nothing ? nothing : view(offsetz, :, s)
@@ -411,6 +528,39 @@ end
 
 DeltaLogNormal() = DeltaLogNormal(1.0)
 
+# Cap on |η^c| for the DeltaLogNormal traits of a site, chosen so that it contains the exact
+# conditional mode. Let P = the DeltaLogNormal traits with y_t > 0 (η^c enters the
+# likelihood only there), D = diag(1/σ_t²) on P, m = β^c + offset^c, u = log y − m on P,
+# Λ = Λc[P, :], and σ* = max_P σ_t. q(z) is concave, so the mode solves the score equation
+#   (I + Λ'DΛ) z = Λ'D u + Λz' s^z,
+# where |s^z_t| ≤ 1 for every trait (s^z = 1 − π or −π). Hence
+#   η_t − m_t = Λ_t (I + Λ'DΛ)^{-1} [Λ'D u + Λz' s^z].
+# (i) D^{1/2}Λ(I + Λ'DΛ)^{-1}Λ'D^{1/2} is symmetric with eigenvalues in [0, 1), so
+#     ‖D^{1/2}(η − m)_P‖₂ ≤ ‖D^{1/2}u‖₂ and |η_t − m_t| ≤ σ* ‖u/σ‖₂ for the first part;
+# (ii) ‖Λ_t (I + Λ'DΛ)^{-1}‖₂ ≤ σ*/2 (singular values s/(1 + s²/σ*²) ≤ σ*/2) and
+#     ‖Λz' s^z‖₂ ≤ Σ_s ‖Λz[s, :]‖₂ bound the occurrence-loading part.
+# So |η_t| ≤ |m_t| + σ*‖u/σ‖₂ + (σ*/2) Σ_s‖Λz[s, :]‖₂ at the mode, for every t in P. The
+# cap adds the usual 30 on top, so the exact mode is strictly inside it and the clamped
+# score equals the exact score there. With no positive cell the cap is just ±30. (The bound
+# is for a site whose non-Delta traits, if any, add no η^c score; mixed vectors keep their
+# other traits at ±30.)
+function _tp_etac_cap(family, y, m, Λz)
+    c0 = float(_ETA_CLAMP)
+    mmax = 0.0; ss = 0.0; σs = 0.0
+    @inbounds for t in eachindex(y)
+        f = _tp_fam_at(family, t)
+        (f isa DeltaLogNormal && y[t] > 0) || continue
+        mmax = max(mmax, abs(m[t])); σs = max(σs, f.σ)
+        ss += ((log(y[t]) - m[t]) / f.σ)^2
+    end
+    σs == 0.0 && return c0
+    Λzn = 0.0
+    @inbounds for s in axes(Λz, 1)
+        Λzn += sqrt(sum(abs2, view(Λz, s, :)))
+    end
+    return c0 + mmax + σs * sqrt(ss) + 0.5 * σs * Λzn
+end
+
 function _tp_pieces(f::DeltaLogNormal, y, ηz, ηc)
     π = inv(one(ηz) + exp(-ηz))                 # occurrence prob = logistic(η^z)
     Wz = π * (one(π) - π)
@@ -438,6 +588,7 @@ function delta_lognormal_marginal_loglik_laplace(Y::AbstractMatrix, Λc::Abstrac
         βz::AbstractVector, βc::AbstractVector, σ::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "delta_lognormal_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(DeltaLogNormal(float(σ)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -456,6 +607,7 @@ function delta_lognormal_marginal_loglik_laplace(Y::AbstractMatrix, Λc::Abstrac
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
     length(σ) == p || throw(ArgumentError("length(σ)=$(length(σ)) must equal p=$p"))
+    _check_twopart_marginal_support(Y, "delta_lognormal_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     fams = DeltaLogNormal.(float.(σ))
     return twopart_marginal_loglik_laplace(fams, Y, Λz_, Λc, βz, βc; kwargs...)
@@ -519,9 +671,11 @@ end
 # `y > 0`, so an observed NaN or negative value would take the zero branch and be
 # scored as an observed zero (and Beta-hurdle clamps values >= 1 into (0,1)). NaN is
 # not a missing-value marker in this package, so such a value is refused here.
-# `ok` is deliberately loose for counts: a non-integer or huge value (0.5, 1e300,
-# ZIB's N + 1) already ends on the fitter's failure verdict, and the #504 bootstrap
-# verdict tests rely on that soft failure, so only NaN and negatives are refused.
+# `_tp_count_ok` only refuses NaN and negative values. The count fitters also call
+# `_check_twopart_counts`, which refuses a value that is not a whole number (0.5, Inf):
+# such a fit used to end on the failure verdict (`loglik = -Inf`, `converged = false`).
+# A whole number the family cannot evaluate (1e300, ZIB's N + 1) still ends on that
+# verdict, and the #504 bootstrap verdict tests rely on it.
 _tp_count_ok(y) = y >= 0                        # false for NaN
 _tp_positive_ok(y) = y == 0 || (y > 0 && isfinite(y))
 _tp_unit_ok(y) = y == 0 || 0 < y < 1
@@ -566,6 +720,152 @@ function _tp_stall_verdict(conv::Bool, res; caller::AbstractString)
     return false
 end
 
+# Support check of the count fitters: non-negative, then whole numbers. The second message
+# gives no advice on missing cells or `mask`, which these fitters refuse.
+function _check_twopart_counts(fname::AbstractString, Y::AbstractMatrix,
+                               support::AbstractString)
+    _check_twopart_support(fname, Y, _tp_count_ok, support)
+    for I in CartesianIndices(Y)
+        y = Y[I]
+        isinteger(y) || throw(ArgumentError(
+            "$fname: Y[$(I[1]), $(I[2])] = $y; counts must be whole numbers."))
+    end
+    return nothing
+end
+
+# Log sdlog for the occurrence-anchored point of the `:shared` fitter: with the one shared
+# predictor held at `β` (the occurrence logits), the sdlog that maximises the lognormal part
+# is the root mean square of `log y - β - offset` over the positive cells (per species, or
+# pooled under `disp_group = :shared`), floored at 0.1 as the ordinary start is. A species
+# with no positive cell keeps its ordinary start.
+function _dln_shared_occ_logσ(Y::AbstractMatrix, β::AbstractVector, offset, logσ0, disp_group::Symbol)
+    p, n = size(Y)
+    ss = zeros(p); np = zeros(Int, p)
+    @inbounds for t in 1:p, j in 1:n
+        Y[t, j] > 0 || continue
+        ss[t] += (log(Y[t, j]) - β[t] - (offset === nothing ? 0.0 : offset[t, j]))^2
+        np[t] += 1
+    end
+    if disp_group === :shared
+        return sum(np) > 0 ? [log(max(sqrt(sum(ss) / sum(np)), 0.1))] : logσ0
+    end
+    return [np[t] > 0 ? log(max(sqrt(ss[t] / np[t]), 0.1)) : logσ0[t] for t in 1:p]
+end
+
+# Data for which the delta-lognormal likelihood has no finite maximum. The maths is in
+# docs/dev-log/decisions/2026-12-22-delta-lognormal-unbounded-likelihood.md.
+#
+# Species whose positive values are all equal on the scale the model sees, `log y - offset`
+# (one positive value counts). Equal means equal up to rounding, a spread of at most 1e-13: one
+# rate times unequal effort, with the log effort as the offset, gives values that differ in
+# their last digits (by up to 1.4e-14 in simulations). Returns those species, the number of
+# positive values of each, the first value of each, and the number of species whose positive
+# values are not all equal.
+function _dln_equal_positive_species(Y::AbstractMatrix, offset)
+    p, n = size(Y)
+    sp = Int[]; np = Int[]; cv = Float64[]; nvar = 0
+    @inbounds for t in 1:p
+        c = NaN; k = 0; lo = Inf; hi = -Inf
+        for j in 1:n
+            Y[t, j] > 0 || continue
+            u = log(Y[t, j]) - (offset === nothing ? 0.0 : offset[t, j])
+            k += 1
+            k == 1 && (c = u)
+            lo = min(lo, u); hi = max(hi, u)
+        end
+        k == 0 && continue
+        hi - lo <= 1e-13 ? (push!(sp, t); push!(np, k); push!(cv, c)) : (nvar += 1)
+    end
+    return sp, np, cv, nvar
+end
+
+# Slope of the `:shared` objective `negll` at `θ̂` along the path that multiplies
+# `β[t] - cv[i]`, row `t` of `Λ` and the sdlog by `exp(τ)` for the species `t = sp[i]`
+# (central difference in `τ`). `it` is the species whose own sdlog moves, or 0 for the one
+# common sdlog. Along this path the lognormal part of the log-likelihood changes by exactly
+# minus the number of positive values per unit of `τ`. NaN if the objective fails beside `θ̂`.
+# `Inf` if the sdlog is at the end of the number range: below `sqrt(floatmin)` its square is
+# not a normal floating-point number (one factor of 2 further down the reciprocal overflows),
+# and near 1e-321 a step of `h` no longer changes the sdlog, so the slope cannot be read.
+# Only a search that kept rising along the path gets that far.
+function _dln_path_slope(negll, θ̂::AbstractVector, p::Integer, K::Integer, sp, cv,
+                         it::Integer; h::Real = 1e-3)
+    rr = rr_theta_len(p, K)
+    iσ = p + rr + (it == 0 ? 1 : it)
+    exp(θ̂[iσ]) < sqrt(floatmin(Float64)) && return Inf
+    Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
+    at = τ -> begin
+        a = exp(τ); θ = copy(θ̂); Λ = copy(Λ̂)
+        for (i, t) in enumerate(sp)
+            θ[t] = cv[i] + a * (θ̂[t] - cv[i])
+            Λ[t, :] .*= a
+        end
+        θ[(p + 1):(p + rr)] = pack_lambda(Λ)
+        θ[iσ] += τ
+        negll(θ)
+    end
+    fp = at(h); fm = at(-h)
+    return (_nll_failed(fp) || _nll_failed(fm)) ? NaN : (fp - fm) / (2h)
+end
+
+# Is the fit to be reported as having no finite maximum? Warns and returns `true` if so. A
+# species with its own sdlog and equal positive values (or one common sdlog when every
+# species with positive values has them equal) lets that sdlog go to 0 with the
+# log-likelihood rising without limit.
+# - `predictor = :separate`: multiplying `βc[t] - c`, row `t` of `Λc` and `σ[t]` by `α`
+#   changes the log-likelihood by exactly `-n_t log α` at every parameter point, so no point
+#   is stationary and the fit is not at a maximum whatever the search reported.
+# - `predictor = :shared`: the same path rises in the limit, but the occurrence part also
+#   depends on `β[t]` and a proper local maximum can exist beside the path. The fit is
+#   reported only if the objective still rises along the path at the estimate, by at least
+#   half of the `n_t` per unit of `log α` that the path gains in the limit (0 at a maximum),
+#   or if the sdlog has run out of the number range, where that slope cannot be read.
+# Pairs and larger groups of species can give the same defect (see the note); they are not
+# tested here because the condition holds for most sparse tables.
+# `found`: a vector that receives the species instead of the warning. The bootstrap passes one
+# per refit and prints one warning for the whole call (`_warn_bootstrap_no_maximum`).
+function _dln_unbounded(Y::AbstractMatrix, offset, predictor::Symbol, disp_group::Symbol,
+                        negll, θ̂::AbstractVector, K::Integer;
+                        found::Union{Nothing, Vector{Int}} = nothing)
+    sp, np, cv, nvar = _dln_equal_positive_species(Y, offset)
+    (isempty(sp) || (disp_group === :shared && nvar > 0)) && return false
+    if predictor === :shared
+        p = size(Y, 1)
+        if disp_group === :shared
+            _dln_path_slope(negll, θ̂, p, K, sp, cv, 0) >= 0.5 * sum(np) || return false
+        else
+            rising = [_dln_path_slope(negll, θ̂, p, K, sp[i:i], cv[i:i], sp[i]) >= 0.5 * np[i]
+                      for i in eachindex(sp)]
+            any(rising) || return false
+            sp, np = sp[rising], np[rising]
+        end
+    end
+    found === nothing || (append!(found, sp); return true)
+    which = join(("$(sp[i]) ($(np[i]))" for i in 1:min(length(sp), 10)), ", ") *
+            (length(sp) > 10 ? " and $(length(sp) - 10) more" : "")
+    same = offset === nothing ? "equal" : "equal on the scale `log y - offset`"
+    how = disp_group === :shared ?
+        "Every species with positive values has all of them $same, so the one common sdlog " *
+        "(disp_group = :shared) can go to 0" :
+        "A species whose positive values are all $same (one positive value counts) lets its " *
+        "own sdlog (disp_group = :species) go to 0"
+    cure = disp_group === :shared ?
+        "No species varies in its positive values, so no sdlog can be estimated." :
+        "Leave these species out, or use one common sdlog (disp_group = :shared)."
+    @warn "fit_delta_lognormal_gllvm: the likelihood has no finite maximum for these data, " *
+          "so `converged` is false. $how, and the log-likelihood then rises without limit. " *
+          "Species (row of Y, with its number of positive values in brackets): $which. The " *
+          "estimates and `loglik` are where the search stopped, not a maximum. $cure"
+    return true
+end
+# Entry check for the public two-part marginals (Q-F7-1). Every `_tp_pieces` branches on
+# `y > 0`, so a NaN or negative entry took the zero branch and was scored as an observed
+# zero, giving a finite number. The rule is the loose one the fitters apply to counts
+# (`_tp_count_ok`: refuses NaN and negative values, nothing else), so the out-of-support
+# draws the #504 bootstrap-verdict tests rely on (0.5, 1e300, N + 1) still fail softly.
+_check_twopart_marginal_support(Y::AbstractMatrix, caller::AbstractString) =
+    _check_twopart_support(caller, Y, _tp_count_ok, "a non-negative value")
+
 """
     fit_delta_lognormal_gllvm(Y; K, …) -> DeltaLogNormalFit
 
@@ -586,7 +886,9 @@ log-responses + `σ₀ = sd(log y_{>0})`.
   parameterisation (occurrence log-odds and log-abundance move together by
   construction), not a general-purpose recommendation over `:separate`. A
   supplied `offset` is threaded into BOTH `offsetz` and `offsetc` under
-  `:shared` so the tie `ηz ≡ ηc` is preserved.
+  `:shared` so the tie `ηz ≡ ηc` is preserved. A search that ends below a simple
+  reference point is run once more from that point; `iterations` then counts the
+  second search only.
 
 `disp_group` selects the dispersion parameterisation (`:species` default, or
 `:shared`) for grouped or species-specific dispersion:
@@ -603,12 +905,22 @@ log-responses + `σ₀ = sd(log y_{>0})`.
   explicit opt-in): one scalar sdlog `σ` for every species.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. NOTE (2026-08-28): for this
-family the observed count-part weight is not yet specialised, so both selectors
-currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
-DeltaGamma is the only two-part family whose observed weight is implemented).
-Exposing the kwarg is the measurement prerequisite for closing that gap. This
+`:fisher`); the mode search does not depend on it. For this family the two
+curvatures are the same, so both selectors give the identical objective. This
 holds under both `predictor` modes.
+
+Data with no finite maximum. If a species has its own sdlog (`disp_group = :species`)
+and its positive values are all equal, up to rounding, on the scale the model sees
+(`log y - offset`; one positive value counts), the log-likelihood rises without limit
+as that sdlog goes to 0. The same holds for one common sdlog when every species with
+positive values has them equal. Under `predictor = :separate` such a fit is returned with
+`converged = false` and one warning that names the species. Under
+`predictor = :shared` a proper local maximum can exist as well, so the fit is reported
+that way only if the search was still on the rising path when it stopped, or had run
+that sdlog out of the number range (below 1.5e-154). The estimates and `loglik` are
+returned as they are. Other data can have the same defect
+(for `K >= 1`, two species that are both positive at one site only); those are not
+tested.
 """
 function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -616,7 +928,8 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
         predictor::Symbol = :separate,
         disp_group::Symbol = :species,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _unbounded_species::Union{Nothing, Vector{Int}} = nothing)
     _refuse_mask_route("fit_delta_lognormal_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -678,7 +991,8 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
             v = try
                 -delta_lognormal_marginal_loglik_laplace(Y, Λc, βz, βc, σ; offsetc = offset, hessian = hessian,
                                                          maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 1e12
             end
             isfinite(v) ? v : 1e12
@@ -695,7 +1009,8 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
                 -delta_lognormal_marginal_loglik_laplace(Y, Λ, β, β, σ; Λz = Λ,
                         offsetz = offset, offsetc = offset, hessian = hessian,
                         maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 1e12
             end
             isfinite(v) ? v : 1e12
@@ -704,7 +1019,31 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
+    if predictor === :shared
+        # The shared start `β0` is the midpoint of the occurrence logit and the mean log
+        # response. When the two are far apart (responses near 1e-6: logit about 1, mean log
+        # about -14) the midpoint fits neither part, the first steps are very long, and the
+        # search can stop where the line search cannot move: a point far below the optimum
+        # that Optim still reports as converged (no change in x, gradient not small). The
+        # optimum for such data has η near the occurrence logit and an sdlog wide enough to
+        # reach log y, and that point is known in closed form. A fit that ends below it is
+        # not at the maximum, so the search is run again from there. In simulations the second
+        # search never ended below that point. A fit at or above it is returned as it was. That
+        # does not prove it is at the maximum: the check is one-sided. The reference keeps the
+        # loadings start and ignores the offset in the logit, so it is a valid point of the
+        # model but not the best one of its kind. A first run
+        # that ended on the failure sentinel is left as the failure it is.
+        θocc = vcat(βz0, pack_lambda(Λc0), _dln_shared_occ_logσ(Y, βz0, offset, logσ0, disp_group))
+        if !_nll_failed(Optim.minimum(res)) && Optim.minimum(res) > negll(θocc)
+            res = Optim.optimize(negll, θocc, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
+                                 autodiff = :finite)
+        end
+    end
     θ̂ = Optim.minimizer(res)
+    # Read here, before the estimates are unpacked: `negll` assigns to the same local names
+    # (`β`, `Λc`, `σ`, ...), so a call made after that point would change what is returned.
+    unbounded = _dln_unbounded(Y, offset, predictor, disp_group, negll, θ̂, K;
+                               found = _unbounded_species)
     if predictor === :separate
         βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
         Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
@@ -718,7 +1057,7 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_delta_lognormal_gllvm")
     conv = _tp_stall_verdict(conv, res; caller = "fit_delta_lognormal_gllvm")
-    return DeltaLogNormalFit(βz, βc, Λc, σ, ll, conv, iters, predictor, disp_group,
+    return DeltaLogNormalFit(βz, βc, Λc, σ, ll, conv && !unbounded, iters, predictor, disp_group,
                              _stored_offset(offset))
 end
 
@@ -742,10 +1081,13 @@ function _tp_pieces(::HurdlePoisson, y, ηz, ηc)
     Wz = π * (one(π) - π)
     if y > 0
         μ = exp(ηc)
-        p0 = exp(-μ)
-        μtr = μ / (1 - p0)                       # zero-truncated mean
+        # 1 − e^{−μ} by `expm1`: `1 - exp(-μ)` loses its leading digits for small μ
+        # (relative error about eps/μ: 1e-3 at η^c = −30), which gave the score the
+        # wrong sign, a negative weight and a log-density error of up to 1.7e-4 per cell.
+        nz = -expm1(-μ)
+        μtr = μ / nz                             # zero-truncated mean
         Wc = μtr * (1 + μ - μtr)                 # zero-truncated variance ≥ 0
-        logf = log(π) + logpdf(Poisson(μ), Int(y)) - log1p(-p0)
+        logf = log(π) + logpdf(Poisson(μ), Int(y)) - log(nz)
         return (one(π) - π, y - μtr, Wz, Wc, logf)
     else
         return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
@@ -764,6 +1106,7 @@ function hurdle_poisson_marginal_loglik_laplace(Y::AbstractMatrix, Λc::Abstract
         βz::AbstractVector, βc::AbstractVector;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "hurdle_poisson_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(HurdlePoisson(), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -804,24 +1147,29 @@ Fit a Hurdle-Poisson two-part GLLVM by L-BFGS over `[βz; βc; vec(Λc)]` (Λz=0
 `logit(empirical P(y>0))` + `log` mean positive count + SVD loadings.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. NOTE (2026-08-28): for this
-family the observed count-part weight is not yet specialised, so both selectors
-currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
-DeltaGamma is the only two-part family whose observed weight is implemented).
-Exposing the kwarg is the measurement prerequisite for closing that gap.
+`:fisher`); the mode search does not depend on it. For this family the two
+curvatures are the same, so both selectors give the identical objective.
+
+A species with no non-zero count has no finite presence intercept: the fit keeps its
+numbers, warns, and is reported `converged = false` (#1466).
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_zero_columns::Bool = true)
+    Y = _ordinary_response(Y; caller = "fit_hurdle_poisson_gllvm")
     _refuse_mask_route("fit_hurdle_poisson_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
                                caller = "fit_hurdle_poisson_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_hurdle_poisson_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_hurdle_poisson_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_hurdle_poisson_gllvm", Y, "non-negative integer counts")
+    _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_hurdle_poisson_gllvm")
     rr = rr_theta_len(p, K)
     βz0 = Vector{Float64}(undef, p); βc0 = Vector{Float64}(undef, p)
     @inbounds for t in 1:p
@@ -852,7 +1200,8 @@ function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::
         v = try
             -hurdle_poisson_marginal_loglik_laplace(Y, Λc, βz, βc; offsetc = offset, hessian = hessian,
                                                     maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -865,6 +1214,7 @@ function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_hurdle_poisson_gllvm")
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
     return HurdlePoissonFit(βz, βc, Λc, ll, conv, iters, _stored_offset(offset))
 end
 
@@ -906,16 +1256,20 @@ function _tp_pieces(f::HurdleNB, y, ηz, ηc)
     Wz = π * (one(π) - π)
     if y > 0
         μ = exp(ηc); r = f.r
-        p0 = (r / (r + μ))^r
-        μtr = μ / (1 - p0)
-        V = μ + μ^2 / r
+        # Zero-truncated NB2 mean, variance and log-pmf from the `TruncatedNegBin2` kernel
+        # (truncated_nbinom2.jl), which forms 1 − p0 as −expm1(−r·log1p(μ/r)) and the pmf
+        # from μ/r. The earlier `1 - (r/(r+μ))^r` here lost its leading digits for small μ
+        # (score error 1.4e-3 at η^c = −30 against a true value below 1e-13), and
+        # `logpdf(NegativeBinomial(r, r/(r+μ)), y)` forms log(1 − p) from a rounded p (an
+        # error of about y·eps/μ that the old `log1p(-p0)` happened to cancel).
+        μtr, var_tr = _truncnb2_mean_var(μ, r)
         # NB2 chain-rule factor a = r/(r+μ): ∂logf/∂η^c = a·(y − μtr), with expected
         # information a²·Var_tr (as `TruncatedNegBin2`, truncated_nbinom2.jl). Before #484
         # the factor was missing, so the score was not the derivative of `logf` and the
         # mode search converged to a point that is not the posterior mode.
         a = r / (r + μ)
-        Wc = a^2 * ((V + μ^2) / (1 - p0) - μtr^2)
-        logf = log(π) + logpdf(NegativeBinomial(r, r / (r + μ)), Int(y)) - log1p(-p0)
+        Wc = a^2 * var_tr
+        logf = log(π) + _glm_logpdf(TruncatedNegBin2(r), μ, 1, y)
         return (one(π) - π, a * (y - μtr), Wz, Wc, logf)
     else
         return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
@@ -932,6 +1286,7 @@ function hurdle_nb_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMatri
         βz::AbstractVector, βc::AbstractVector, r::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "hurdle_nb_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(HurdleNB(float(r)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -953,10 +1308,13 @@ struct HurdleNBFit
     converged::Bool
     iterations::Int
     offset::Union{Nothing,Matrix{Float64}}   # training count offset (p×n); `nothing` = none
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#2020, #2046)
 end
 # Pre-offset compat tier: no stored training offset.
 HurdleNBFit(βz, βc, Λc, r, loglik, converged, iterations) =
     HurdleNBFit(βz, βc, Λc, r, loglik, converged, iterations, nothing)
+HurdleNBFit(βz, βc, Λc, r, loglik, converged, iterations, offset) =
+    HurdleNBFit(βz, βc, Λc, r, loglik, converged, iterations, offset, false)
 
 function Base.show(io::IO, f::HurdleNBFit)
     p, K = size(f.Λc)
@@ -971,24 +1329,32 @@ end
 Fit a Hurdle-NB two-part GLLVM by L-BFGS over `[βz; βc; vec(Λc); log r]` (Λz=0).
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. NOTE (2026-08-28): for this
-family the observed count-part weight is not yet specialised, so both selectors
-currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
-DeltaGamma is the only two-part family whose observed weight is implemented).
-Exposing the kwarg is the measurement prerequisite for closing that gap.
+`:fisher`); the mode search does not depend on it. For this family no observed
+count-part weight is implemented yet, so both selectors give the identical
+Fisher-weight objective, which differs from TMB's.
+
+The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the Wald standard error of
+`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
+overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
+`converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
+standard error and Wald limits of `r` only.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_flat_size::Bool = true)
+    Y = _ordinary_response(Y; caller = "fit_hurdle_nb_gllvm")
     _refuse_mask_route("fit_hurdle_nb_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
                                caller = "fit_hurdle_nb_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_hurdle_nb_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_hurdle_nb_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_hurdle_nb_gllvm", Y, "non-negative integer counts")
     rr = rr_theta_len(p, K)
     βz0 = Vector{Float64}(undef, p); βc0 = Vector{Float64}(undef, p)
     @inbounds for t in 1:p
@@ -1019,7 +1385,8 @@ function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integ
         v = try
             -hurdle_nb_marginal_loglik_laplace(Y, Λc, βz, βc, r; offsetc = offset, hessian = hessian,
                                                maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -1027,13 +1394,17 @@ function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integ
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
+    se_logr = _flag_flat_size && Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
     θ̂ = Optim.minimizer(res)
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
     r = exp(θ̂[2p + rr + 1])
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_hurdle_nb_gllvm")
-    return HurdleNBFit(βz, βc, Λc, r, ll, conv, iters, _stored_offset(offset))
+    converged_before_size = conv
+    conv = _nb2_size_flat_verdict(conv, se_logr, r; caller = "fit_hurdle_nb_gllvm")
+    return HurdleNBFit(βz, βc, Λc, r, ll, conv, iters, _stored_offset(offset),
+                       converged_before_size && !conv)
 end
 
 # ---------------------------------------------------------------------------
@@ -1111,6 +1482,7 @@ function delta_gamma_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMat
         βz::AbstractVector, βc::AbstractVector, α::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "delta_gamma_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(DeltaGamma(float(α)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -1129,6 +1501,7 @@ function delta_gamma_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMat
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
     length(α) == p || throw(ArgumentError("length(α)=$(length(α)) must equal p=$p"))
+    _check_twopart_marginal_support(Y, "delta_gamma_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     fams = DeltaGamma.(float.(α))
     return twopart_marginal_loglik_laplace(fams, Y, Λz_, Λc, βz, βc; kwargs...)
@@ -1155,6 +1528,8 @@ independent estimate.)
 the fit had none); [`predict`](@ref), [`getLV`](@ref) and `residuals` use it by default.
 `hessian` is the Laplace log-det curvature the fit was made with (`:observed` or `:fisher`);
 `confint` rebuilds the same objective from it.
+`variational` is `true` for a fit from [`fit_delta_gamma_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct DeltaGammaFit
     βz::Vector{Float64}
@@ -1168,7 +1543,11 @@ struct DeltaGammaFit
     disp_group::Symbol
     offset::Union{Nothing,Matrix{Float64}}   # training count offset (p×n); `nothing` = none
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+# Before the `variational` field (11 positional args): not a variational fit.
+DeltaGammaFit(βz, βc, Λc, α, loglik, converged, iterations, predictor, disp_group, offset, hessian) =
+    DeltaGammaFit(βz, βc, Λc, α, loglik, converged, iterations, predictor, disp_group, offset, hessian, false)
 
 # Positional-compat constructors (hessian::Symbol precedent, e.g. binomial.jl):
 # old 7-/8-arg call sites default the newly-appended trailing field(s).
@@ -1187,7 +1566,7 @@ function Base.show(io::IO, f::DeltaGammaFit)
     p, K = size(f.Λc)
     αstr = f.α isa Real ? string(round(f.α; sigdigits = 4)) : "per-trait"
     print(io, "DeltaGammaFit(p=", p, ", K=", K, ", α=", αstr,
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
@@ -1230,9 +1609,8 @@ standardised positives.
   explicit opt-in): one scalar shape `α` for every species.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. DeltaGamma is the one
-two-part family whose observed count-part weight is implemented, so the two
-selectors genuinely differ here. This holds under both `predictor` modes.
+`:fisher`); the mode search does not depend on it. The Gamma part has its own
+observed weight, so the two selectors genuinely differ here. This holds under both `predictor` modes.
 """
 function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing, hessian::Symbol = :observed,
@@ -1310,7 +1688,8 @@ function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
                 -delta_gamma_marginal_loglik_laplace(Y, Λc, βz, βc, α; offsetc = offset,
                                                      hessian = hessian,
                                                      maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 1e12
             end
             isfinite(v) ? v : 1e12
@@ -1327,7 +1706,8 @@ function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
                 -delta_gamma_marginal_loglik_laplace(Y, Λ, β, β, α; Λz = Λ,
                         offsetz = offset, offsetc = offset, hessian = hessian,
                         maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 1e12
             end
             isfinite(v) ? v : 1e12
@@ -1385,9 +1765,56 @@ function _zi_Icc_pois(π, μ)
     return max(Icc, 1e-12)
 end
 
+# A fitted size can run to 1e300 on counts with no overdispersion. The NB2 law is the
+# Poisson law to every digit long before that, while r^2 and r * μ overflow (NaN curvature,
+# every SE lost), so the kernel reads a larger size as this one.
+const _ZINB_R_CAP = 1e100
+# The other end: a size of exactly 0 (exp of a log size below about -745) made log P(0) = -r log1p(μ/r)
+# a 0 * Inf = NaN, and below about 1e-150 the square of μ/r overflows in the second derivative.
+# At 1e-100 log P(0) is already 0 to every digit, so the kernel reads a smaller size as this one.
+const _ZINB_R_FLOOR = 1e-100
+_zinb_kernel_size(r) = clamp(r, _ZINB_R_FLOOR, _ZINB_R_CAP)
+
+# Mean-size NB2 log P(Y = 0) = -r log1p(μ/r). Writing that as -μ log1p(x)/x
+# with x = μ/r tends to -μ as r → ∞ (the Poisson atom). Forming r/(r+μ) rounds
+# to 1 once μ is below an ulp of r, and (r/(r+μ))^r is then 1: a point mass at
+# zero, with log P0 = 0 instead of -μ. The series for a small x also keeps nested
+# forward-mode AD finite (the `zi_nbinom2()` curvature): the derivatives of log1p(x)/x
+# divide by x^2 and x^3, which underflow. x = Inf is a size that μ/r overflows.
+function _nb2_mean_log_p0(μ, r)
+    x = μ / r
+    x < 1e-8 && return -μ * (1 - x * (1 / 2 - x / 3))
+    isinf(x) && return -r * (log(μ) - log(r))
+    return -r * log1p(x)
+end
+
+# NB2(mean μ, size r) as a sampler. `NegativeBinomial(r, r / (r + μ))` keeps only the rounded
+# p, and its mean r (1 − p) / p is then off by about r / μ ulps: measured worst case 1.5e-8 of
+# max(μ, 1) for r just below 1e8 max(μ, 1), 1.5e-6 below 1e10, 1.5e-4 below 1e12, and every
+# draw is 0 once r is about 1e16 μ. The Poisson law differs from NB2 by about μ / r, which is
+# 1e-8 at r = 1e8 max(μ, 1), so that is where the two errors meet and the Poisson takes over;
+# below it the draws are the same as before.
+_nb2_sampler(μ, r) = r >= 1e8 * max(μ, 1.0) ? Poisson(μ) : NegativeBinomial(r, r / (r + μ))
+
+# log NB2(y; mean μ, size r). The y > 0 terms match `_nb2_logpdf_mean`, with this
+# log P0 so the zero atom and the positive masses share one r → ∞ limit.
+function _nb2_mean_log_pmf(μ, r, y::Int)
+    logp0 = _nb2_mean_log_p0(μ, r)
+    y < 0 && return oftype(logp0, -Inf)
+    y == 0 && return logp0
+    x = μ / r
+    q = isinf(x) ? log(μ) - log(r) : log1p(x)
+    rise, admissible = _truncnb2_logrise_series(r, y)
+    if admissible
+        return rise + y * log(μ) - loggamma(float(y) + 1) + logp0 - y * q
+    end
+    return logp0 + y * (log(μ) - log(r) - q) -
+           log(r + y) - logbeta(r, float(y) + 1)
+end
+
 # Count-part expected information for the zero-inflated NB2 (dispersion r).
 function _zi_Icc_nb(π, μ, r)
-    p0 = (r / (r + μ))^r
+    p0 = exp(_nb2_mean_log_p0(μ, r))
     P0 = π + (one(π) - π) * p0
     Inb = μ * r / (r + μ)                    # = μ / (1 + μ/r), the NB2 info
     c = (r * μ / (r + μ))^2
@@ -1445,6 +1872,7 @@ function zip_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "zip_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(ZIPoisson(), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -1583,6 +2011,16 @@ On such data the observed surface keeps rising as the site precision approaches
 singularity, so there is no interior maximum to report (gllvmTMB's `zi_poisson()`
 also fails there; #1006). `hessian = :fisher` gives a converged Fisher-weight Laplace
 fit, whose `loglik` is on that different surface.
+
+With `hessian = :observed` and `K ≥ 1` the fit is also run from the warm start of the
+`zi_poisson()` route, and that optimum is kept when it is more than 1e-4 higher in
+log-likelihood and clear of the breakdown guard (#739). The extra run makes the fit,
+and each bootstrap refit, slower.
+
+A species with no non-zero count has no finite intercept estimate: the fit keeps its
+numbers, warns, and is reported `converged = false` (#1464).
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -1590,13 +2028,14 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
         _warn_zero_columns::Bool = true)
+    Y = _ordinary_response(Y; caller = "fit_zip_gllvm")
     _refuse_mask_route("fit_zip_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
                                caller = "fit_zip_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zip_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_zip_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_zip_gllvm", Y, "non-negative integer counts")
     _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zip_gllvm")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K; offset = offset)
@@ -1608,7 +2047,8 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         v = try
             -zip_marginal_loglik_laplace(Y, Λc, βz, βc; offsetc = offset, hessian = hessian,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -1631,8 +2071,28 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
                               autodiff = :finite)
         Optim.minimum(res2) < Optim.minimum(res) && (res = res2)
     end
+    # #739: `_zi_warmstart` can also lead to a lower interior optimum, reported converged.
+    # Start once more from the warm start of the `zi_poisson()` route (same likelihood) and
+    # keep it only if it ends higher and off the breakdown guard. That warm start takes no
+    # offset, so each trait's mean offset is taken out of its count intercept: a zero or
+    # constant offset is then the same start, and the same model, as no offset.
+    if hessian === :observed && K >= 1
+        βw, lzw, Λw, _ = _zi_twin_warmstart(ZiPoisson(), Matrix{Float64}(Y), ones(Int, p, n), K)
+        offset === nothing || (βw .-= vec(sum(offset; dims = 2)) ./ n)
+        res3 = Optim.optimize(negll, vcat(lzw, βw, pack_lambda(Λw)), ls,
+                              Optim.Options(g_tol = g_tol, iterations = iterations);
+                              autodiff = :finite)
+        θ3 = Optim.minimizer(res3)
+        if Optim.minimum(res3) < Optim.minimum(res) - 1e-4 && !_nll_failed(Optim.minimum(res3)) &&
+           _zip_min_site_eigen(Y, unpack_lambda(θ3[(2p + 1):(2p + rr)], p, K), θ3[1:p],
+                               θ3[(p + 1):(2p)], offset, newton_maxiter,
+                               newton_tol) >= 1.1 * ZI_LAPLACE_EIGMIN_FLOOR
+            res = res3
+        end
+    end
     # #573: never end below the nested Poisson fit (see `_zi_nested_guard`).
-    pf = try fit_poisson_gllvm(Y; K = K, offset = offset, _warn_zero_columns = false) catch; nothing end
+    pf = try fit_poisson_gllvm(Y; K = K, offset = offset, _warn_zero_columns = false,
+                               _laplace_audit = false) catch e; e isa InterruptException && rethrow(); nothing end
     if pf !== nothing
         θn = vcat(fill(_ZI_NESTED_BETAZ, p), pf.β, pack_lambda(pf.Λ))
         res = _zi_nested_guard(negll, res, pf.loglik, θn, g_tol, iterations)
@@ -1656,29 +2116,65 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
                   "`hessian = :fisher` fits the Fisher-weight Laplace, which has no such wall."
         end
     end
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
     return ZIPFit(βz, βc, Λc, ll, conv, iters, _stored_offset(offset))
 end
 
 # Smallest per-site Laplace precision eigenvalue I + Λc'(W_obs .* Λc) at given parameters
 # (-Inf if a site's mode search fails). `fam` is `ZIPoisson()` or `ZINB(r)`.
-function _zi_min_site_eigen(fam, Y, Λc, βz, βc, offset, maxiter, tol)
+# `offsetz` (p×n or `nothing`) is the known term on the structural-zero predictor, which the
+# covariate fitters carry (`η^z = β^z + Xγ^z`); the observed weight at a zero count depends on it.
+function _zi_min_site_eigen(fam, Y, Λc, βz, βc, offset, maxiter, tol; offsetz = nothing)
     p, n = size(Y); Λz = zeros(p, size(Λc, 2))
     m = Inf
     size(Λc, 2) == 0 && return m               # K = 0: no latent precision to guard (eigmin throws on 0x0)
     for s in 1:n
         oc = offset === nothing ? nothing : view(offset, :, s)
+        oz = offsetz === nothing ? nothing : view(offsetz, :, s)
         y = view(Y, :, s)
         ẑ, ok = _twopart_mode_search(fam, y, Λz, Λc, βz, βc;
-                                     offsetc = oc, maxiter = maxiter, tol = tol)
+                                     offsetz = oz, offsetc = oc, maxiter = maxiter, tol = tol)
         ok || return -Inf
         ηc = _clamp_eta.(βc .+ (oc === nothing ? 0.0 : oc) .+ Λc * ẑ)
-        W = [_tp_observed_Wc_z(fam, y[t], βz[t], ηc[t], NaN) for t in 1:p]
+        ηz = oz === nothing ? βz : _clamp_eta.(βz .+ oz)   # as `twopart_loglik_site` (Λz = 0)
+        W = [_tp_observed_Wc_z(fam, y[t], ηz[t], ηc[t], NaN) for t in 1:p]
         m = min(m, eigmin(Symmetric(Λc' * (W .* Λc) + I)))
     end
     return m
 end
 _zip_min_site_eigen(Y, Λc, βz, βc, offset, maxiter, tol) =
     _zi_min_site_eigen(ZIPoisson(), Y, Λc, βz, βc, offset, maxiter, tol)
+
+# The restart `fit_zip_gllvm` has (#739), for the covariate fitters: when the observed-curvature
+# run did not end both converged and clear of the breakdown guard, run again from the
+# Fisher-weight optimum (`fisher_start()`) and keep whichever end has the higher observed
+# log-likelihood.
+function _zi_cov_fisher_restart(negll, res, clear_of_guard, fisher_start, ls, opts)
+    _nll_failed(Optim.minimum(res)) && return res
+    Optim.converged(res) && clear_of_guard(Optim.minimizer(res)) && return res
+    res2 = Optim.optimize(negll, fisher_start(), ls, opts; autodiff = :finite)
+    return Optim.minimum(res2) < Optim.minimum(res) ? res2 : res
+end
+
+# Verdict of the covariate fitters at the Laplace breakdown guard. As in `fit_zip_gllvm`
+# (#739) and `fit_zinb_gllvm` (#932): an optimum whose smallest site precision eigenvalue is
+# within 10% of `ZI_LAPLACE_EIGMIN_FLOOR` is stalled against the guard (a line search into
+# the 1e12 sentinel is a zero step, which Optim reports as converged), and its Laplace value
+# is not a usable log-likelihood. `fit_zip_gllvm_cov` and `fit_zinb_gllvm_cov` did not make
+# this check and reported such a fit as `converged = true`.
+function _zi_cov_guard_verdict(conv::Bool, fam, Y, Λc, βz, βc, Oz, Oc, hessian::Symbol,
+        maxiter, tol; caller::AbstractString)
+    (conv && hessian === :observed) || return conv
+    me = _zi_min_site_eigen(fam, Y, Λc, βz, βc, Oc, maxiter, tol; offsetz = Oz)
+    me < 1.1 * ZI_LAPLACE_EIGMIN_FLOOR || return conv
+    @warn "$caller: the optimum sits at the Laplace breakdown guard (smallest site " *
+          "precision eigenvalue $(round(me; sigdigits = 3)), floor " *
+          "$(ZI_LAPLACE_EIGMIN_FLOOR)), also after a restart from the Fisher-weight fit; " *
+          "reported as not converged. The estimates stop at the edge of the region where " *
+          "the observed-curvature Laplace likelihood is used, so they are not a maximum " *
+          "of it. `hessian = :fisher` fits the Fisher-weight Laplace, which has no such wall."
+    return false
+end
 
 """
     ZIPCovFit
@@ -1699,7 +2195,12 @@ struct ZIPCovFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+ZIPCovFit(βz, γz, βc, γc, γ_fixed, Λc, loglik, converged, iterations) =
+    ZIPCovFit(βz, γz, βc, γc, γ_fixed, Λc, loglik, converged, iterations, String[], String[])
 
 function Base.show(io::IO, f::ZIPCovFit)
     p, K = size(f.Λc); q = length(f.γc)
@@ -1729,14 +2230,20 @@ is out of scope (twin ZIP cut).
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
 `:fisher`); the mode search does not depend on it. As for the no-covariate
-fitter, the observed count-part weight is not yet specialised for this family,
-so both selectors currently produce the identical objective (the
-`TWOPART_KNOWN_OPEN` census gap).
+fitter, `:observed` is the exact ZIP curvature with the eigenvalue floor (#739). A run
+that does not end converged and clear of the floor is restarted from the `:fisher`
+optimum, and an optimum still within 10% of the floor is reported `converged = false`
+with a warning.
+`:fisher` is unguarded.
+
+A species with no non-zero count has no finite intercept estimate: the fit keeps its
+numbers, warns, and is reported `converged = false` (#1464).
 """
 function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, γ_fixed = nothing, hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_zero_columns::Bool = true)
     _refuse_mask_route("fit_zip_gllvm_cov", mask)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zip_gllvm_cov: hessian must be :observed or :fisher; got :$hessian"))
@@ -1748,7 +2255,8 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
-    _check_twopart_support("fit_zip_gllvm_cov", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_zip_gllvm_cov", Y, "non-negative integer counts")
+    _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zip_gllvm_cov")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K)
     θ0 = vcat(βz0, zeros(q), βc0, zeros(q), pack_lambda(Λc0))
@@ -1765,14 +2273,30 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
             -zip_marginal_loglik_laplace(Y, Λc, βz, βc;
                                          offsetz = Oz, offsetc = Oc, hessian = hessian,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
     end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
+    opts = Optim.Options(g_tol = g_tol, iterations = iterations)
+    res = Optim.optimize(negll, θ0, ls, opts; autodiff = :finite)
+    if hessian === :observed
+        clear = θ -> _zi_min_site_eigen(ZIPoisson(), Y,
+            unpack_lambda(θ[(2p + 2q + 1):(2p + 2q + rr)], p, K), θ[1:p],
+            θ[(p + q + 1):(2p + q)], _build_offset(X_fit, θ[(2p + q + 1):(2p + 2q)]),
+            newton_maxiter, newton_tol;
+            offsetz = _build_offset(X_fit, θ[(p + 1):(p + q)])) >= 1.1 * ZI_LAPLACE_EIGMIN_FLOOR
+        fisher_start = () -> begin
+            ff = fit_zip_gllvm_cov(Y; X = X, K = K, γ_fixed = γ_fixed, hessian = :fisher,
+                g_tol = g_tol, iterations = iterations,
+                newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                _warn_zero_columns = false)
+            vcat(ff.βz, ff.γz[.!γ_fixed_mask], ff.βc, ff.γc[.!γ_fixed_mask], pack_lambda(ff.Λc))
+        end
+        res = _zi_cov_fisher_restart(negll, res, clear, fisher_start, ls, opts)
+    end
     θ̂ = Optim.minimizer(res)
     βẑ = θ̂[1:p]
     γz_free = θ̂[(p + 1):(p + q)]
@@ -1784,6 +2308,13 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βĉ, _build_offset(X_fit, γc_free);
                             caller = "fit_zip_gllvm_cov")
+    conv = _zi_cov_guard_verdict(conv, ZIPoisson(), Y, Λĉ, βẑ, βĉ,
+                                 _build_offset(X_fit, γz_free), _build_offset(X_fit, γc_free),
+                                 hessian, newton_maxiter, newton_tol; caller = "fit_zip_gllvm_cov")
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
+    # A stop on "no change" is tested for a real optimum (refs #505). This comes last: a fit
+    # stalled at the guard fails this test too, and must keep the warning that says why.
+    conv = conv && _fit_verdict(res, negll)[2]
     return ZIPCovFit(βẑ, γẑ, βĉ, γĉ, collect(Bool, γ_fixed_mask), Λĉ,
                      ll, conv, iters)
 end
@@ -1804,15 +2335,15 @@ end
 
 function _tp_pieces(f::ZINB, y, ηz, ηc)
     π = inv(one(ηz) + exp(-ηz))
-    μ = exp(ηc); r = f.r
+    μ = exp(ηc); r = _zinb_kernel_size(f.r)
     Wz = π * (one(π) - π)
     Wcc = _zi_Icc_nb(π, μ, r)
     if y > 0
         sc = r * (y - μ) / (r + μ)
-        logf = log1p(-π) + logpdf(NegativeBinomial(r, r / (r + μ)), Int(y))
+        logf = log1p(-π) + _nb2_mean_log_pmf(μ, r, Int(y))
         return (-π, sc, Wz, Wcc, logf)
     else
-        p0 = (r / (r + μ))^r
+        p0 = exp(_nb2_mean_log_p0(μ, r))
         P0 = π + (one(π) - π) * p0
         g = (one(π) - π) * p0 / P0
         sz = π * (one(π) - π) * (one(π) - p0) / P0
@@ -1826,10 +2357,10 @@ end
 # share of count-process zeros, ∂g/∂η^c = -g(1-g)u, so the curvature is g(u' - (1-g)u²): negative
 # for moderate μ, hence the eigenvalue floor. As r → ∞ it is the ZIP weight gμ(1 - μ(1-g)).
 function _tp_observed_Wc_z(f::ZINB, y, ηz, ηc, Wc)
-    μ = exp(ηc); r = f.r
+    μ = exp(ηc); r = _zinb_kernel_size(f.r)
     y > 0 && return r * μ * (r + y) / (r + μ)^2
     π = inv(one(ηz) + exp(-ηz))
-    p0 = (r / (r + μ))^r
+    p0 = exp(_nb2_mean_log_p0(μ, r))
     g = (one(π) - π) * p0 / (π + (one(π) - π) * p0)
     u = r * μ / (r + μ)
     du = r^2 * μ / (r + μ)^2
@@ -1847,6 +2378,7 @@ function zinb_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector, r::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "zinb_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(ZINB(float(r)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -1868,10 +2400,13 @@ struct ZINBFit
     converged::Bool
     iterations::Int
     offset::Union{Nothing,Matrix{Float64}}   # training count offset (p×n); `nothing` = none
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#2020, #2046)
 end
 # Pre-offset compat tier: no stored training offset.
 ZINBFit(βz, βc, Λc, r, loglik, converged, iterations) =
     ZINBFit(βz, βc, Λc, r, loglik, converged, iterations, nothing)
+ZINBFit(βz, βc, Λc, r, loglik, converged, iterations, offset) =
+    ZINBFit(βz, βc, Λc, r, loglik, converged, iterations, offset, false)
 
 function Base.show(io::IO, f::ZINBFit)
     p, K = size(f.Λc)
@@ -1894,19 +2429,34 @@ observed curvature goes negative the site precision can approach singularity, so
 smallest eigenvalue is below `ZI_LAPLACE_EIGMIN_FLOOR` is a failed evaluation (as on the
 `zi_nbinom2()` route), and an optimum within 10% of the floor is reported
 `converged = false`. `:fisher` is unchanged and unguarded.
+
+A species with no non-zero count has no finite intercept estimate: the fit keeps its
+numbers, warns, and is reported `converged = false` (#1464).
+
+The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the Wald standard error of
+`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
+overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
+`converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
+standard error and Wald limits of `r` only. `confint` always uses the `:observed` objective; after a
+`hessian = :fisher` fit its standard error of `log r` can therefore fall on the other side of 5.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_zero_columns::Bool = true, _flag_flat_size::Bool = true)
+    Y = _ordinary_response(Y; caller = "fit_zinb_gllvm")
     _refuse_mask_route("fit_zinb_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
                                caller = "fit_zinb_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zinb_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_zinb_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_zinb_gllvm", Y, "non-negative integer counts")
+    _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zinb_gllvm")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K; offset = offset)
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0), log(10.0))
@@ -1918,7 +2468,8 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         v = try
             -zinb_marginal_loglik_laplace(Y, Λc, βz, βc, r; offsetc = offset, hessian = hessian,
                                           maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -1927,15 +2478,16 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     # #573: never end below the nested shared-r NB2 fit (see `_zi_nested_guard`).
-    nb = try fit_nb_gllvm(Y; K = K, offset = offset) catch; nothing end
+    nb = try fit_nb_gllvm(Y; K = K, offset = offset) catch e; e isa InterruptException && rethrow(); nothing end
     if nb !== nothing
         θn = vcat(fill(_ZI_NESTED_BETAZ, p), nb.β, pack_lambda(nb.Λ), log(nb.r))
         res = _zi_nested_guard(negll, res, nb.loglik, θn, g_tol, iterations)
     end
+    se_logr = _flag_flat_size && Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
     θ̂ = Optim.minimizer(res)
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
-    r = exp(θ̂[2p + rr + 1])
+    r = min(exp(θ̂[2p + rr + 1]), _ZINB_R_CAP)   # past the cap log r is flat and can reach Inf
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_zinb_gllvm")
     # #932: as for ZIP (#739), an optimum at the Laplace breakdown guard is not a usable
@@ -1953,7 +2505,11 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
                   "Laplace, which has no such wall."
         end
     end
-    return ZINBFit(βz, βc, Λc, r, ll, conv, iters, _stored_offset(offset))
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
+    converged_before_size = conv
+    conv = _nb2_size_flat_verdict(conv, se_logr, r; caller = "fit_zinb_gllvm")
+    return ZINBFit(βz, βc, Λc, r, ll, conv, iters, _stored_offset(offset),
+                   converged_before_size && !conv)
 end
 
 """
@@ -1984,7 +2540,18 @@ struct ZINBCovFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#2020, #2046)
 end
+# Compat tier without the formula names (#1189).
+ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations) =
+    ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations, String[],
+               String[])
+ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations, coefficient_names,
+           species_names) =
+    ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations, coefficient_names,
+               species_names, false)
 
 function Base.show(io::IO, f::ZINBCovFit)
     p, K = size(f.Λc); q = length(f.γc)
@@ -2024,13 +2591,27 @@ runs and no gradient is tested.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
 `:fisher`); the mode search does not depend on it. As for the no-covariate
-fitter, `:observed` is the exact ZINB curvature with the eigenvalue floor (#932); unlike
-`fit_zinb_gllvm`, this fitter does not flag an optimum at the floor as not converged.
+fitter, `:observed` is the exact ZINB curvature with the eigenvalue floor (#932). A run
+that does not end converged and clear of the floor is restarted from the `:fisher`
+optimum, and an optimum still within 10% of the floor is reported `converged = false`
+with a warning.
+`:fisher` is unguarded.
+
+A species with no non-zero count has no finite intercept estimate: the fit keeps its
+numbers, warns, and is reported `converged = false` (#1464).
+
+The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the Wald standard error of
+`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
+overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
+`converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
+standard error and Wald limits of `r` only. `confint` always uses the `:observed` objective; after a
+`hessian = :fisher` fit its standard error of `log r` can therefore fall on the other side of 5.
 """
 function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, γ_fixed = nothing, θ_init = nothing, hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_zero_columns::Bool = true, _flag_flat_size::Bool = true)
     _refuse_mask_route("fit_zinb_gllvm_cov", mask)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zinb_gllvm_cov: hessian must be :observed or :fisher; got :$hessian"))
@@ -2042,7 +2623,8 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
-    _check_twopart_support("fit_zinb_gllvm_cov", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_zinb_gllvm_cov", Y, "non-negative integer counts")
+    _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zinb_gllvm_cov")
     rr = rr_theta_len(p, K)
     nθ = 2p + 2q + rr + 1
     θ0 = if θ_init === nothing
@@ -2070,7 +2652,8 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
             -zinb_marginal_loglik_laplace(Y, Λc, βz, βc, r; hessian = hessian,
                                          offsetz = Oz, offsetc = Oc,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -2086,7 +2669,7 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
         βĉ = θ̂[(p + q + 1):(2p + q)]
         γc_free = θ̂[(2p + q + 1):(2p + 2q)]
         Λĉ = unpack_lambda(θ̂[(2p + 2q + 1):(2p + 2q + rr)], p, K)
-        r̂ = exp(θ̂[2p + 2q + rr + 1])
+        r̂ = min(exp(θ̂[2p + 2q + rr + 1]), _ZINB_R_CAP)
         γẑ = collect(Float64, _expand_fixed_zero(γz_free, γ_fixed_mask))
         γĉ = collect(Float64, _expand_fixed_zero(γc_free, γ_fixed_mask))
         ll, conv, iters = _fit_verdict(nll0, false, 0)
@@ -2096,22 +2679,45 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
                           ll, conv, iters)
     end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
+    opts = Optim.Options(g_tol = g_tol, iterations = iterations)
+    res = Optim.optimize(negll, θ0, ls, opts; autodiff = :finite)
+    if hessian === :observed
+        clear = θ -> _zi_min_site_eigen(ZINB(exp(θ[2p + 2q + rr + 1])), Y,
+            unpack_lambda(θ[(2p + 2q + 1):(2p + 2q + rr)], p, K), θ[1:p],
+            θ[(p + q + 1):(2p + q)], _build_offset(X_fit, θ[(2p + q + 1):(2p + 2q)]),
+            newton_maxiter, newton_tol;
+            offsetz = _build_offset(X_fit, θ[(p + 1):(p + q)])) >= 1.1 * ZI_LAPLACE_EIGMIN_FLOOR
+        fisher_start = () -> begin
+            ff = fit_zinb_gllvm_cov(Y; X = X, K = K, γ_fixed = γ_fixed, θ_init = θ_init,
+                hessian = :fisher, g_tol = g_tol, iterations = iterations,
+                newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                _warn_zero_columns = false, _flag_flat_size = false)
+            vcat(ff.βz, ff.γz[.!γ_fixed_mask], ff.βc, ff.γc[.!γ_fixed_mask],
+                 pack_lambda(ff.Λc), log(ff.r))
+        end
+        res = _zi_cov_fisher_restart(negll, res, clear, fisher_start, ls, opts)
+    end
+    se_logr = _flag_flat_size && Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
     θ̂ = Optim.minimizer(res)
     βẑ = θ̂[1:p]
     γz_free = θ̂[(p + 1):(p + q)]
     βĉ = θ̂[(p + q + 1):(2p + q)]
     γc_free = θ̂[(2p + q + 1):(2p + 2q)]
     Λĉ = unpack_lambda(θ̂[(2p + 2q + 1):(2p + 2q + rr)], p, K)
-    r̂ = exp(θ̂[2p + 2q + rr + 1])
+    r̂ = min(exp(θ̂[2p + 2q + rr + 1]), _ZINB_R_CAP)
     γẑ = collect(Float64, _expand_fixed_zero(γz_free, γ_fixed_mask))
     γĉ = collect(Float64, _expand_fixed_zero(γc_free, γ_fixed_mask))
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βĉ, _build_offset(X_fit, γc_free);
                             caller = "fit_zinb_gllvm_cov")
+    conv = _zi_cov_guard_verdict(conv, ZINB(r̂), Y, Λĉ, βẑ, βĉ,
+                                 _build_offset(X_fit, γz_free), _build_offset(X_fit, γc_free),
+                                 hessian, newton_maxiter, newton_tol; caller = "fit_zinb_gllvm_cov")
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
+    converged_before_size = conv
+    conv = _nb2_size_flat_verdict(conv, se_logr, r̂; caller = "fit_zinb_gllvm_cov")
     return ZINBCovFit(βẑ, γẑ, βĉ, γĉ, collect(Bool, γ_fixed_mask), Λĉ, r̂,
-                      ll, conv, iters)
+                      ll, conv, iters, String[], String[], converged_before_size && !conv)
 end
 
 # ---------------------------------------------------------------------------
@@ -2175,6 +2781,7 @@ function zib_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector, N::Integer;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "zib_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(ZIB(Int(N)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -2248,24 +2855,23 @@ gradient; warm start from the excess-zero share + positive-part success logits +
 SVD loadings.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. NOTE (2026-08-28): for this
-family the observed count-part weight is not yet specialised, so both selectors
-currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
-DeltaGamma is the only two-part family whose observed weight is implemented).
-Exposing the kwarg is the measurement prerequisite for closing that gap.
+`:fisher`); the mode search does not depend on it. For this family no observed
+count-part weight is implemented yet, so both selectors give the identical
+Fisher-weight objective, which differs from TMB's.
 """
 function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_zib_gllvm")
     _refuse_mask_route("fit_zib_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
                                caller = "fit_zib_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zib_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_zib_gllvm", Y, _tp_count_ok, "integer counts 0..N")
+    _check_twopart_counts("fit_zib_gllvm", Y, "integer counts 0..N")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zib_warmstart(Y, N, K; offset = offset)
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0))
@@ -2275,7 +2881,8 @@ function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N:
         v = try
             -zib_marginal_loglik_laplace(Y, Λc, βz, βc, N; offsetc = offset, hessian = hessian,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -2340,9 +2947,8 @@ RCall Δ is out of scope (twin ZIP/ZINB cut; no live twin ZIB).
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
 `:fisher`); the mode search does not depend on it. As for the no-covariate
-fitter, the observed count-part weight is not yet specialised for this family,
-so both selectors currently produce the identical objective (the
-`TWOPART_KNOWN_OPEN` census gap).
+fitter, no observed count-part weight is implemented yet, so both selectors
+give the identical Fisher-weight objective.
 """
 function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, N::Integer, γ_fixed = nothing, hessian::Symbol = :observed,
@@ -2359,9 +2965,12 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
-    _check_twopart_support("fit_zib_gllvm_cov", Y, _tp_count_ok, "integer counts 0..N")
+    _check_twopart_counts("fit_zib_gllvm_cov", Y, "integer counts 0..N")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zib_warmstart(Y, N, K)
+    # Search on a centred and scaled copy of the design (an exact reparametrisation of
+    # both linear predictors, see `_standardise_cov_design`).
+    X_std, x_centre, x_scale = _standardise_cov_design(X_fit)
     θ0 = vcat(βz0, zeros(q), βc0, zeros(q), pack_lambda(Λc0))
     function negll(θ)
         βz = θ[1:p]
@@ -2369,13 +2978,14 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
         βc = θ[(p + q + 1):(2p + q)]
         γc = θ[(2p + q + 1):(2p + 2q)]
         Λc = unpack_lambda(θ[(2p + 2q + 1):(2p + 2q + rr)], p, K)
-        Oz = _build_offset(X_fit, γz)
-        Oc = _build_offset(X_fit, γc)
+        Oz = _build_offset(X_std, γz)
+        Oc = _build_offset(X_std, γc)
         v = try
             -zib_marginal_loglik_laplace(Y, Λc, βz, βc, N; hessian = hessian,
                                          offsetz = Oz, offsetc = Oc,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -2384,10 +2994,11 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    βẑ = θ̂[1:p]
-    γz_free = θ̂[(p + 1):(p + q)]
-    βĉ = θ̂[(p + q + 1):(2p + q)]
-    γc_free = θ̂[(2p + q + 1):(2p + 2q)]
+    # Back to the scale of `X` as supplied.
+    γz_free = θ̂[(p + 1):(p + q)] ./ x_scale
+    βẑ = θ̂[1:p] .- x_centre * γz_free
+    γc_free = θ̂[(2p + q + 1):(2p + 2q)] ./ x_scale
+    βĉ = θ̂[(p + q + 1):(2p + q)] .- x_centre * γc_free
     Λĉ = unpack_lambda(θ̂[(2p + 2q + 1):(2p + 2q + rr)], p, K)
     γẑ = collect(Float64, _expand_fixed_zero(γz_free, γ_fixed_mask))
     γĉ = collect(Float64, _expand_fixed_zero(γc_free, γ_fixed_mask))

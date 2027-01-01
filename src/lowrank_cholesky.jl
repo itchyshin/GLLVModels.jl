@@ -21,6 +21,11 @@
 using LinearAlgebra
 import LinearAlgebra: logdet, mul!, ldiv!
 
+# Solve `C \\ B` via the upper-triangular factor. On Julia ≥ 1.12 with
+# ForwardDiff 0.10.x, `Cholesky \\ b` can halve the derivative through an
+# exactly diagonal factor at the evaluation point; the explicit `U` solves do not.
+_chol_solve(C::Cholesky, B::AbstractVecOrMat) = C.U \ (C.U' \ B)
+
 """
     LowRankPlusDiagChol{T}
 
@@ -57,17 +62,28 @@ function low_rank_chol(Λ::AbstractMatrix, d::AbstractVector)
     all(>(0), d) ||
         throw(ArgumentError("low_rank_chol requires strictly positive diagonal d; " *
                             "got min = $(minimum(d))"))
-    T = promote_type(eltype(Λ), eltype(d))
+    # `float`: integer Λ and d promote to an integer T, but the capacitance
+    # Cholesky is floating point, and the constructor then failed with a TypeError.
+    T = float(promote_type(eltype(Λ), eltype(d)))
     dT = collect(T, d)                      # Vector{T}, owns its storage
     ΛT = Matrix{T}(Λ)                       # p × K, owns its storage
+    all(x -> isfinite(x) && x > zero(x), dT) ||
+        throw(ArgumentError("low_rank_chol requires a finite positive diagonal after promotion"))
+    all(isfinite, ΛT) || throw(ArgumentError("low_rank_chol requires finite loadings"))
     # Scale rows of Λ by 1/d (broadcasting handles AD element types).
     DinvΛ = ΛT ./ dT
+    all(isfinite, DinvΛ) ||
+        throw(ArgumentError("low_rank_chol produced nonfinite diagonal-scaled loadings"))
     # K × K capacitance matrix: I_K + Λ' D⁻¹ Λ.
     A_K = ΛT' * DinvΛ
     @inbounds for k in 1:K
         A_K[k, k] += one(T)
     end
-    cholK = cholesky(Symmetric((A_K + A_K') ./ 2))
+    all(isfinite, A_K) ||
+        throw(ArgumentError("low_rank_chol produced a nonfinite capacitance matrix"))
+    # Halve before adding to avoid overflowing a finite large diagonal.
+    half_A = A_K ./ 2
+    cholK = cholesky(Symmetric(half_A + half_A'))
     return LowRankPlusDiagChol{T, typeof(cholK.factors)}(dT, ΛT, cholK)
 end
 
@@ -123,7 +139,7 @@ function ldiv!(out::AbstractVector, F::LowRankPlusDiagChol,
     mul!(buf_K, F.Λ', out)
     # Step 3: in-place K × K Cholesky solve. After this `buf_K` holds
     # (I + Λ' D⁻¹ Λ)⁻¹ Λ' D⁻¹ b.
-    ldiv!(F.cholK, buf_K)
+    copyto!(buf_K, _chol_solve(F.cholK, buf_K))
     # Step 4: out = Dinv_b - D⁻¹ Λ buf_K. `out` already holds Dinv_b;
     # subtract D⁻¹ (Λ buf_K) via an explicit inner loop (BLAS gemv
     # would need a temporary p-vector and would not buy anything at
