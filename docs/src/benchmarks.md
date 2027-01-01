@@ -33,12 +33,12 @@ Six cells × three replicates × two engines = 36 fits. All 36 converged.
 
 | cell_id        | n_sites | n_species | d | median t\_R (s) | median t\_Julia (s) | median R / Julia |
 |----------------|--------:|----------:|--:|----------------:|--------------------:|-----------------:|
-| c01_small_noX  |      20 |         5 | 1 |          0.0230 |              0.0001 |          194.9   |
-| c02_small_X    |      20 |         5 | 1 |          0.0250 |              0.0001 |          185.3   |
-| c03_med_noX    |      80 |        10 | 2 |          0.1020 |              0.0002 |          698.1   |
-| c04_med_X      |      80 |        10 | 2 |          0.1120 |              0.0003 |          335.3   |
-| c05_large_noX  |     200 |        20 | 2 |          0.5140 |              0.0013 |          398.8   |
-| c06_large_X    |     200 |        20 | 2 |          0.6180 |              0.0037 |          161.2   |
+| `c01_small_noX`  |      20 |         5 | 1 |          0.0230 |              0.0001 |          194.9   |
+| `c02_small_X`    |      20 |         5 | 1 |          0.0250 |              0.0001 |          185.3   |
+| `c03_med_noX`    |      80 |        10 | 2 |          0.1020 |              0.0002 |          698.1   |
+| `c04_med_X`      |      80 |        10 | 2 |          0.1120 |              0.0003 |          335.3   |
+| `c05_large_noX`  |     200 |        20 | 2 |          0.5140 |              0.0013 |          398.8   |
+| `c06_large_X`    |     200 |        20 | 2 |          0.6180 |              0.0037 |          161.2   |
 
 Julia is the faster engine in every cell after a per-signature warm-up.
 The relative speedup is largest in the smallest cells (where the
@@ -50,12 +50,12 @@ metric that matters for a multi-thousand-fit simulation study.
 
 | cell_id        | max \|Δ logLik\| | max Σ\_y rel-Frobenius |
 |----------------|-----------------:|-----------------------:|
-| c01_small_noX  |       4.965e-10  |             5.769e-06  |
-| c02_small_X    |       4.443e-10  |             5.519e-06  |
-| c03_med_noX    |       3.683e-08  |             1.804e-05  |
-| c04_med_X      |       3.839e-08  |             2.810e-05  |
-| c05_large_noX  |       1.923e-07  |             3.742e-05  |
-| c06_large_X    |       2.343e-07  |             4.424e-05  |
+| `c01_small_noX`  |       4.965e-10  |             5.769e-06  |
+| `c02_small_X`    |       4.443e-10  |             5.519e-06  |
+| `c03_med_noX`    |       3.683e-08  |             1.804e-05  |
+| `c04_med_X`      |       3.839e-08  |             2.810e-05  |
+| `c05_large_noX`  |       1.923e-07  |             3.742e-05  |
+| `c06_large_X`    |       2.343e-07  |             4.424e-05  |
 
 Worst-case `|Δ logLik|` over the full grid is **2.343e-07**, below the
 pre-specified limit of `1e-4`. Worst-case relative Frobenius on `Σ_y` is

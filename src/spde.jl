@@ -33,6 +33,21 @@ using LinearAlgebra
 using SparseArrays
 using SpecialFunctions: besselk, gamma
 
+# The projector loops below index `nodes` with the entries of `tris` under `@inbounds`.
+# A vertex index outside `1:N` (a 0-based mesh, or `tris` of another mesh) was read
+# without a check. Refuse it before any loop runs. `spde_fem` has its own check.
+function _spde_check_tris(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer},
+                          caller::AbstractString)
+    size(nodes, 2) == 2 || throw(ArgumentError("nodes must be N × 2; got $(size(nodes))"))
+    size(tris, 2) == 3 || throw(ArgumentError("tris must be T × 3; got $(size(tris))"))
+    N = size(nodes, 1)
+    bad = findfirst(t -> !(1 ≤ t ≤ N), tris)
+    bad === nothing || throw(ArgumentError(
+        "$caller: tris[$(bad[1]), $(bad[2])] = $(tris[bad]) is not a node index in 1:$N; " *
+        "the entries of tris are 1-based row numbers of nodes"))
+    return nothing
+end
+
 """
     spde_fem(nodes, tris) -> (Cdiag::Vector, G::SparseMatrixCSC)
 
@@ -172,6 +187,8 @@ end
 # Maximum edge length on a triangular mesh (for outside snap tolerance).
 # Comment only; a docstring would trip missing_docs.
 function _spde_max_edge_length(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer})
+    # Runs as the default of `outside_tol`, before the body of `spde_projector`.
+    _spde_check_tris(nodes, tris, "spde_projector")
     maxlen = 0.0
     @inbounds for k in 1:size(tris, 1)
         g1 = tris[k, 1]; g2 = tris[k, 2]; g3 = tris[k, 3]
@@ -214,6 +231,7 @@ function spde_projector(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer},
     M = size(locs, 1)
     size(locs, 2) == 2 || throw(ArgumentError("locs must be M × 2; got $(size(locs))"))
     outside_tol ≥ 0 || throw(ArgumentError("outside_tol must be non-negative; got $outside_tol"))
+    _spde_check_tris(nodes, tris, "spde_projector")
 
     tol = 1e-9
     snap_count = 0
@@ -298,6 +316,8 @@ Matérn correlation it approximates.
 function matern_correlation(r::Real, κ::Real; ν::Real = 1.0)
     κ > 0 || throw(ArgumentError("κ must be positive; got $κ"))
     ν > 0 || throw(ArgumentError("ν must be positive; got $ν"))
+    isfinite(r) && r >= 0 ||
+        throw(ArgumentError("r must be a finite, non-negative separation; got $r"))
     r == 0 && return 1.0
     x = κ * r
     return (x^ν) * besselk(ν, x) / (2.0^(ν - 1) * gamma(ν))
@@ -310,18 +330,43 @@ function _spde_domain_extent(pts::AbstractMatrix{<:Real})
     return maximum(mx .- mn)
 end
 
-# Issue #1220: κ_init and τ_init are absolute; (κ, τ) and (κ/s, τ·s) are equivalent under
-# joint scaling of mesh nodes and site locations. Defaults assume an O(1) domain extent.
+# Issue #1220: default start values of the Matérn scales. Multiplying every coordinate by s
+# leaves the likelihood unchanged when κ becomes κ/s and τ becomes τ·s^(α-1) (α = 2: τ·s;
+# α = 1: τ), so a start of κ = τ = 1 was a different start in metres and in kilometres, and
+# far from the optimum on a tiny or huge domain. A scale the caller does not give now starts
+# at κ = 1/extent and τ = extent^(α-1): the same start in every unit, and κ = τ = 1 on a
+# domain of extent 1. A value the caller gives is used as it is.
+function _spde_default_start(nodes::AbstractMatrix, locs::AbstractMatrix, α::Integer,
+        κ_init::Union{Nothing,Real}, τ_init::Union{Nothing,Real})
+    ext = max(_spde_domain_extent(nodes), _spde_domain_extent(locs))
+    (isfinite(ext) && ext > 0) || (ext = 1.0)      # the mesh builders report such a domain
+    κ0 = κ_init === nothing ? 1 / ext : float(κ_init)
+    τ0 = τ_init === nothing ? ext^(Int(α) - 1) : float(τ_init)
+    return κ0, τ0
+end
+
+# Issue #1220: a start of κ = τ = 1 given by the caller is taken as it is; say so when the
+# domain extent makes it a poor one.
 function _spde_warn_absolute_kappa_tau(nodes::AbstractMatrix, locs::AbstractMatrix,
-        κ_init::Real, τ_init::Real, caller::AbstractString)
-    κ_init == 1.0 && τ_init == 1.0 || return
+        κ_init, τ_init, caller::AbstractString)
+    (κ_init == 1.0 && τ_init == 1.0) || return
     ext = max(_spde_domain_extent(nodes), _spde_domain_extent(locs))
     (ext < 0.05 || ext > 50.0) || return
     @info (
-        "$caller: defaults κ_init=1 and τ_init=1 are absolute Matérn scales; for domain " *
-        "extent ≈ $(round(ext; sigdigits=3)) (max of nodes and locations) the implied range " *
-        "may be poorly scaled. Under joint rescaling of coordinates, (κ, τ) and (κ/s, τ·s) " *
-        "give the same likelihood; consider scaling κ_init and τ_init with the coordinate units."
+        "$caller: κ_init = 1 and τ_init = 1 are poor start values for coordinates with a " *
+        "domain extent ≈ $(round(ext; sigdigits=3)) (max of nodes and locations). Leave both " *
+        "out to start from the domain extent, or scale them with the coordinate units."
     ) maxlog = 1
     return nothing
+end
+
+# Default start of τ (Q-F15-3): the τ whose field variance is half of `v`, the variance of
+# the response, the way the nugget starts at `0.5 v`. For α = 2 in two dimensions the field
+# variance is 1/(4π κ² τ²), so τ₀ = 1/(κ₀ sqrt(2π v)). The same value is used for α = 1 as a
+# data-scaled start. An explicit `τ_init` is kept as an absolute value; a response with no
+# variance falls back to 1.
+function _spde_tau_start(τ_init::Union{Nothing,Real}, κ_init::Real, v::Real)
+    τ_init === nothing || return float(τ_init)
+    (isfinite(v) && v > 0) || return 1.0
+    return 1 / (float(κ_init) * sqrt(2π * v))
 end
