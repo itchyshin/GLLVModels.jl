@@ -630,6 +630,32 @@ _rg_error(f) =
         @test !accepted(_rg_model(case.D); probes = 1)
     end
 
+    @testset "a slightly indefinite C: value and gradient use one matrix" begin
+        # Eigenvalues down to -1e-8 pass as rounding. Missing cells, so the dense route is used.
+        for seed in 1:3, δ in (0.0, 5e-9)
+            rng = StableRNG(seed)
+            n = 30
+            A = randn(rng, n, 22)
+            A ./= sqrt.(sum(abs2, A; dims = 2))
+            Z = nullspace(A * A'; atol = 1e-8)
+            C = A * A' - δ .* Z * Z'
+            C = (C + C') ./ 2maximum(C)
+            keep = setdiff(1:2n, [3, 10, 31, 44, 57])
+            y = vec((A * randn(rng, 22, 2))' .+ 1e-3 .* randn(rng, 2, n))[keep]
+            trait = repeat(1:2, n)[keep]
+            W = [trait .== 1 trait .== 2]' .* 1.0
+            M = _RGP._REMLModel(y, Matrix(W'), [_RGP._REMLTerm("k", repeat(1:n; inner = 2)[keep], W; C)])
+            θ, g = [1.0, 1.0, 0.2, log(1e-3)], zeros(4)
+            _RGP._reml_value_grad!(g, θ, M)
+            by_difference = map(1:4) do i
+                e = [1e-6 * (k == i) for k in 1:4]
+                (_RGP._reml_value(θ .+ e, M) - _RGP._reml_value(θ .- e, M)) / 2e-6
+            end
+            @test g ≈ by_difference rtol = 1e-5
+            @test _RGP._reml_ai(M).status === :interior
+        end
+    end
+
     @testset "constructor errors" begin
         rng = StableRNG(15)
         trait, site = _RGD.layout(2, 4)

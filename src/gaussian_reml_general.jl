@@ -266,7 +266,9 @@ function _reml_known(V::AbstractMatrix{<:Real}, N::Int)
 end
 _reml_known(v::AbstractVector{<:Real}, N::Int) = Vector{Float64}(v), spzeros(N, 0)
 
-# Z (F ⊗ I_m): row i is kron(F[g(i), :], w(i)).
+# Z (F ⊗ I_m): row i is kron(F[g(i), :], w(i)). Also the diagonal of C by row, and the term, with
+# F Fᵀ for a dense C that F does not reproduce (C slightly indefinite, or its rank cut): the
+# value uses F and the gradient C.
 function _reml_design(t::_REMLTerm)
     m, N = size(t.W)
     F = if t.factor !== nothing
@@ -276,6 +278,12 @@ function _reml_design(t::_REMLTerm)
         sparse(1.0I, n, n)
     else
         _reml_factor(t.C, "term \"$(t.name)\"")
+    end
+    if t.C !== nothing
+        A = Matrix(F)
+        A = A * A'
+        maximum(abs, A - t.C; init = 0.0) <= 1e-13 * maximum(abs, t.C; init = 0.0) ||
+            (t = _REMLTerm(t.name, t.level, t.W, A, nothing, t.K, t.shape))
     end
     Ft = sparse(F')
     I_, J_, V_ = Int[], Int[], Float64[]
@@ -290,7 +298,7 @@ function _reml_design(t::_REMLTerm)
             push!(V_, f * t.W[j, i])
         end
     end
-    return sparse(I_, J_, V_, N, size(F, 2) * m), cdiag
+    return sparse(I_, J_, V_, N, size(F, 2) * m), cdiag, t
 end
 
 # L as a sparse matrix whose stored pattern does not depend on θ.
@@ -385,7 +393,7 @@ function _REMLModel(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Real},
     end
     designs = [_reml_design(t) for t in terms]
     Zt = SparseMatrixCSC{Float64, Int}[d[1] for d in designs]
-    ts = Vector{_REMLTerm}(terms)
+    ts = _REMLTerm[d[3] for d in designs]
     return _REMLModel(Vector{Float64}(y), Xm, ts, Vector{Int}(resid), known, fixed,
         maximum(resid), Zt, Vector{Float64}[d[2] for d in designs], _reml_use_dense(ts, Zt, fixed)...)
 end
