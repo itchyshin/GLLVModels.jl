@@ -1233,6 +1233,14 @@ function StatsAPI.bic(fit::AnyGllvmFit)
     return StatsAPI.bic(fit, n)
 end
 
+# `bic(fit)` of a fit with 0/1 weights counts the weight-1 cells, as `bic(fit, Y)` does.
+function StatsAPI.bic(fit::PoissonFit)
+    (fit.weights === nothing || fit.n_sites === nothing) &&
+        return invoke(StatsAPI.bic, Tuple{AnyGllvmFit}, fit)
+    _loglik(fit)                       # weights other than 0 and 1: same refusal as aic(fit)
+    return StatsAPI.bic(fit, count(==(1), fit.weights))
+end
+
 StatsAPI.bic(fit::GllvmCovFit) = throw(ArgumentError(
     "bic for GllvmCovFit needs the number of observations: use bic(fit, Y), or bic(fit, n) " *
     "for another observation count."))

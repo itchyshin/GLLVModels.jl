@@ -155,6 +155,15 @@ end
                         rtol = 1e-10)
     end
 
+    @testset "0/1 weights: bic(fit) counts the weight-1 cells, as bic(fit, Y)" begin
+        W = ones(Int, p, n)
+        W[1, 1] = 0
+        W[2, 2] = 0
+        fit_w = fit_poisson_gllvm(Y_pois; K = K, weights = W, iterations = 80)
+        @test bic(fit_w) ≈ bic(fit_w, Y_pois)
+        @test bic(fit_w) ≈ bic(fit_w, p * n - 2)
+    end
+
     @testset "missing response does not overcount nobs/bic" begin
         Y_miss = Matrix{Union{Missing, Int}}(Y_pois)
         Y_miss[1, 1] = missing
