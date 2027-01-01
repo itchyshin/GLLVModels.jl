@@ -167,7 +167,7 @@ fitc(d; kw...) = fit_temporal_gllvm(d; formula=@formula(value ~ 0 + trait), temp
             formula=@formula(value ~ 0 + trait), temporal=TR, unit=:series, unit_obs=:obs,
             structure=[:(indep(0 + trait | obs))]))
         @test !("log_sigma_eps" in frow.parameter_names)
-        @test frow.sigma_eps == max(1e-3 * std(d.value), 1e-6)
+        @test frow.sigma_eps == max(1e-3 * minimum(std(d.value[d.trait .== t]) for t in unique(d.trait)), 1e-6)
         fcell = fit_temporal_gllvm(d; formula=@formula(value ~ 0 + trait), temporal=TR,
             unit=:series, unit_obs=:cell, structure=[:(indep(0 + trait | cell))])
         @test "log_sigma_eps" in fcell.parameter_names

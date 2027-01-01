@@ -131,7 +131,7 @@ term requires `series` and `unit` to have the same partition. The marginal
 covariance then gains `J_unit ∘ Sigma_B + J_unit_obs ∘ Sigma_W +
 sigma_re^2 J_g`. As in gllvmTMB, when a unit or `unit_obs` diagonal term is at
 the per-row level in a replicated workflow, `sigma_eps` is fixed at
-`max(1e-3 sd(y), 1e-6)` and leaves the parameter vector (so `dof` drops by
+`max(1e-3 s, 1e-6)`, `s` the smallest within-trait SD of `y`, and leaves the parameter vector (so `dof` drops by
 one); an unreplicated fit keeps it free.
 
 The parameter vector follows gllvmTMB's `opt\$par` order and names

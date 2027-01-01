@@ -13,7 +13,7 @@
 #
 # σ² rule (gllvmTMB R/fit-multi.R, "auto-suppress sigma_eps"): when
 # unique = true and every (unit, trait) cell holds one row, ψ and σ² are not
-# separately identified. gllvmTMB then fixes σ = max(1e-3 sd(y), 1e-6) and
+# separately identified. gllvmTMB then fixes σ = max(1e-3 s, 1e-6), s the smallest within-trait SD, and
 # lets ψ absorb the row-level residual. This fit applies the same rule.
 # Otherwise σ is estimated. Not exported.
 
@@ -32,7 +32,7 @@ and `V` the `n × n` known covariance. The marginal covariance is
 `(ΛΛ' + Ψ)[trait, trait] ∘ 1{unit = unit} + V + 1e-8 I + σ² I`. `Λ` is
 `T × d` lower triangular; `Ψ = diag(ψ)` is present only when `unique = true`.
 When `unique = true` and no `(unit, trait)` cell is replicated, `σ` is
-fixed at `max(1e-3 sd(y), 1e-6)` as gllvmTMB does, and `ψ` absorbs the
+fixed at `max(1e-3 s, 1e-6)`, `s` the smallest within-trait SD, as gllvmTMB does, and `ψ` absorbs the
 residual. `β` is profiled by generalised least squares; standard errors
 come from the inverse observed Hessian of the joint negative
 log-likelihood.
@@ -78,7 +78,7 @@ function _fit_gaussian_known_v_latent(y::AbstractVector{<:Real}, X::AbstractMatr
     un = collect(Int, unit)
     single_cells = allunique(zip(un, tr))
     sigma_estimated = !(unique && single_cells)
-    sigma_fixed = max(1e-3 * std(y64), 1e-6)
+    sigma_fixed = _sigma_eps_pin(y64, trait)
     spec = (n=n, T=T, d=Int(d), unique=unique, sigma_estimated=sigma_estimated,
         sigma_fixed=sigma_fixed, trait=tr, same=[un[i] == un[j] for i in 1:n, j in 1:n])
 

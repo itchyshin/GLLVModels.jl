@@ -89,7 +89,7 @@ end
     Y = loads * scores' .+ 0.2 .* [cos(0.15 * t * s) for t in 1:p, s in 1:n]
     wide = permutedims(Y)
     @test size(wide) == (n, p)
-    c = max(1e-3 * std(vec(wide)), 1e-6)
+    c = max(1e-3 * minimum(std(col) for col in eachcol(wide)), 1e-6)
     direct = fit_gaussian_pervar_gllvm(Y; K = 1, fixed_residual_sd = c)
     wrapped = gllvm_tmb_wide(wide; d = 1)
     @test wrapped isa GaussianPerVarFit

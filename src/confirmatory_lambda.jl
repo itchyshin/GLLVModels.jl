@@ -1014,7 +1014,7 @@ function _slc_twolevel_nll(θ, yf, ind_idx, p, K_B, K_W)
     return -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W; profile_mean = true)
 end
 
-# gllvmTMB fixes sigma_eps at max(sd(y)/1000, 1e-6) when the within-unit
+# gllvmTMB fixes sigma_eps at max(s/1000, 1e-6), s the smallest within-trait SD, when the within-unit
 # diagonal already absorbs the observation residual. pdHess is TMB's
 # central-difference Hessian of the gradient (ndeps = 0.001) on the free
 # log-SD parameters, followed by a Cholesky check. Julia stores log-variance,
@@ -1022,7 +1022,8 @@ end
 const _SLC_PDHESS_NDEPS = 0.001
 
 function _slc_twolevel_sigma_eps(y::AbstractMatrix)
-    return max(1e-3 * std(vec(Float64.(y))), 1e-6)
+    # traits × observations
+    return _sigma_eps_pin(vec(Float64.(y)), repeat(1:size(y, 1); outer = size(y, 2)))
 end
 
 function _slc_logvar_to_logsd(θ::AbstractVector, p::Int, K_B::Int, K_W::Int)

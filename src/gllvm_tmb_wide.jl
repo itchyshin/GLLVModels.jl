@@ -10,7 +10,7 @@
 # diagonal is not separable from the Gaussian residual, so gllvmTMB's Q7
 # rule (R/fit-multi.R) fixes
 #
-#     sigma_eps = max(1e-3 * sd(y), 1e-6)
+#     sigma_eps = max(1e-3 * min over traits of sd(y within the trait), 1e-6)
 #
 # and estimates ΛΛᵀ + diag(sd_B²). `fit_gaussian_pervar_gllvm` is that
 # covariance, with the same fixed residual. This file is that slice only.
@@ -41,7 +41,8 @@ value ~ 0 + trait + latent(0 + trait | site, d = d)
 
 `latent()`'s default `unique = TRUE` is kept. For `family = Normal()` the
 residual SD is not estimated: it is fixed by gllvmTMB's Q7 rule,
-`max(1e-3 * sd(Y), 1e-6)` over every cell (`sd` divides by `n - 1`), and
+`max(1e-3 * s, 1e-6)`, with `s` the smallest within-trait (column) SD (`sd`
+divides by `n - 1`), and
 the fit is [`fit_gaussian_pervar_gllvm`](@ref) with that
 `fixed_residual_sd`. The return value is a [`GaussianPerVarFit`](@ref):
 
@@ -69,7 +70,7 @@ fit.loglik
 length `nrow(Y)` is one weight per unit, copied across traits. A matrix must
 have `size(Y)`. Each cell's Gaussian log-density, at the Q7 residual SD, is
 multiplied by its weight; the latent-factor and unique-effect priors are not.
-Weights are not rescaled. The Q7 residual still uses the unweighted `sd(Y)`.
+Weights are not rescaled. The Q7 residual still uses the unweighted SDs.
 `nothing` and weights that are all exactly 1 return the unweighted fit.
 `fit.loglik` is the weighted marginal. R reports the same number as the negative
 of the optimised objective (`logLik()` is undefined for non-unit weights). A zero
@@ -98,11 +99,26 @@ function gllvm_tmb_wide(Y::AbstractMatrix; d = 2, family = Normal(),
         "gllvm_tmb_wide: need at least 2 units (rows); got $n."))
     p >= 1 || throw(ArgumentError(
         "gllvm_tmb_wide: need at least 1 trait (column); got $p."))
-    # Q7, R/fit-multi.R: stats::sd over the stacked responses, divisor n_obs - 1.
-    # Unweighted, including when weights are supplied: sd(y) does not use them.
-    c = max(1e-3 * std(vec(Yf)), 1e-6)
+    # Q7, R/fit-multi.R. Unweighted, including when weights are supplied.
+    c = _sigma_eps_pin(vec(Yf), repeat(1:p; inner = n))
     return fit_gaussian_pervar_gllvm(permutedims(Yf); K = K, fixed_residual_sd = c,
         weights = _gllvm_tmb_wide_weights(weights, n, p))
+end
+
+# gllvmTMB's Q7 fixed residual SD (R/fit-multi.R, `.sigma_eps_within_trait_sd`):
+# 1/1000 of the smallest within-trait SD, so that differences between trait means
+# and units do not enter it (refs gllvmTMB #2323, #2324). Traits that are constant
+# (up to rounding) or have a single value carry no scale and are skipped. The
+# lower limit 1e-6 is this package's and is also the value when no trait is usable.
+function _sigma_eps_pin(y::AbstractVector{<:Real}, trait::AbstractVector)
+    smallest = Inf
+    for t in Base.unique(trait)
+        v = y[trait .== t]
+        length(v) > 1 || continue
+        s = std(v)
+        isfinite(s) && s > sqrt(eps()) * maximum(abs, v) && (smallest = min(smallest, s))
+    end
+    return isfinite(smallest) ? max(1e-3 * smallest, 1e-6) : 1e-6
 end
 
 # Wide layout (units × traits) to the fitter's traits × units layout.

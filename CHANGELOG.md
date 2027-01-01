@@ -4,6 +4,7 @@ All notable changes to GLLVModels.jl are documented here.
 
 ## GLLVModels.jl v0.3.0
 
+- **The fixed residual SD now comes from the smallest within-trait SD (refs gllvmTMB #2323, #2324).** Where `sigma_eps` is not estimated (`gllvm_tmb_wide`, the temporal composed route with a per-row diagonal term, the known-V latent fit and the two-level Wald and profile helpers), it was 1/1000 of `sd(y)` pooled over traits, so trait means and units set it. It is now 1/1000 of the smallest within-trait SD; the lower limit 1e-6 is unchanged. Behaviour change: estimates and log-likelihoods of these fits change, by a lot when traits differ in mean or units. <!-- slop-ok: GLLVModels NEWS fragments require a bold first-line label -->
 - **`simulate(::BinomialFit, n; N)` and `simulate(::GllvmCovFit, X; N)` refuse a trials matrix `N` that is not `p x n` (refs #1198).** The sampling loop reads `N[t, s]` under `@inbounds` and nothing checked the size, so a too-small `N` was read past the array: garbage binomial counts in a default build (or a `DomainError` from a negative garbage trial count), and a `BoundsError` under `--check-bounds=yes`. Both methods now throw `DimensionMismatch("N must be p×n")`, the wording of the fitters. A correctly sized `N` gives identical draws. An `N` larger than `p x n`, which was accepted and silently truncated, now throws as well, as it does in the fitters and the AGHQ route.
 - **Gaussian source-model priors:** the prior table accepts Gamma priors for
   named source-specific unique SDs (`Psi`). The density is on the natural SD
