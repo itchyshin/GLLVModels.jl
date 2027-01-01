@@ -176,19 +176,13 @@ function _profile_free_X(fit::GllvmFit, X::Union{Nothing, AbstractArray{<:Real, 
     return Array{Float64,3}(X[:, :, β_free])
 end
 
-# The data a profile (or a Wald interval) is taken on must be the data the fit
-# was made on. Every deviance is 2(fit.logLik − ℓ_p(c)), with ℓ_p evaluated on the
-# supplied `y`, `X` and `Σ_phy`, and the refits swallow their errors, so data of
-# the wrong shape or a missing `Σ_phy` gave (NaN, NaN, :failed) with no message,
-# and a different `y` of the right shape gave a wrong interval labelled `:profile`.
-# `_profile_check_data` checks the shapes, then `_check_data_loglik` evaluates the
-# objective once at θ̂, outside any `try`, and refuses in EITHER direction: if the
-# log-likelihood of the supplied data at θ̂ differs from `fit.logLik` by more than
-# `_PROFILE_DATA_RTOL * max(1, |logLik|)`, they are not the fit's data. Data that
-# score below the fit shift every deviance above zero; data that score above it
-# (a subset of the sites, say) used to reach only the negative-deviance warning
-# (#1185) and still returned a wrong interval. A fit whose `logLik` is not finite
-# is left to the walk, which reports `:failed`.
+# A profile (or a Wald interval) is about the data the fit was made on. Shapes
+# that cannot be the fit's data, and a missing `Σ_phy` on a phylogenetic fit, are
+# refused: they gave (NaN, NaN, :failed) with no message. A `y`, `X` or `Σ_phy` of
+# the right shape that does not reproduce `fit.logLik` at θ̂ only warns, because a
+# copy of the fit's data that was rounded after the fit differs a little too and
+# its intervals are fine (the same rule as `_ci_check_missing_cells` for
+# continuous responses). A fit whose `logLik` is not finite is left alone.
 const _PROFILE_DATA_RTOL = 1e-6
 function _check_data_loglik(fit::GllvmFit, y::AbstractMatrix,
                             X::Union{Nothing, AbstractArray{<:Real, 3}},
@@ -196,13 +190,12 @@ function _check_data_loglik(fit::GllvmFit, y::AbstractMatrix,
                             caller::AbstractString)
     ll = fit.logLik
     isfinite(ll) || return nothing
-    nll_hat = gaussian_nll_packed(fit.pars.θ_packed, y; spec = _profile_spec(fit),
-                                  X = _profile_free_X(fit, X), Σ_phy = Σ_phy)
+    nll_hat = _confint_reconstruct_nll(fit, y, X, Σ_phy)(fit.pars.θ_packed)
     if !(isfinite(nll_hat) && abs(-nll_hat - ll) ≤ _PROFILE_DATA_RTOL * max(1.0, abs(ll)))
-        throw(ArgumentError(
-            "$caller: the supplied `y`, `X` and `Σ_phy` give log-likelihood $(-nll_hat) at " *
-            "the fitted parameters where the fit reports $(ll). They are not the data " *
-            "the fit was made on. Pass the same `y` (and `X`, `Σ_phy`) as in the fit call."))
+        @warn "$caller: the supplied `y`, `X` and `Σ_phy` do not reproduce the fit's " *
+              "log-likelihood ($(-nll_hat) against $(ll)). A small difference is expected if " *
+              "the data were rounded after the fit. If they are other data, the intervals are " *
+              "wrong: pass the `y` (and `X`, `Σ_phy`) of the fit call."
     end
     return nothing
 end

@@ -1,10 +1,10 @@
 using GLLVModels, Test, Random, LinearAlgebra, Logging
 
-# profile_ci must be given the data the fit was made on. Before the check, data of
+# profile_ci should be given the data the fit was made on. Before the check, data of
 # the wrong shape or a missing Σ_phy returned (NaN, NaN, :failed) with no message,
 # and a different y of the right shape could return a wrong interval labelled
 # :profile with no warning.
-@testset "profile_ci refuses data that are not the fit's data" begin
+@testset "profile_ci checks the data against the fit" begin
     rng = MersenneTwister(1214)
     p, n = 5, 80
     Λ = reshape([1.0, 0.8, -0.6, 0.5, 0.3], p, 1)
@@ -21,22 +21,16 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
     @test occursin("rows", e.msg)
     @test_throws ArgumentError profile_ci(fit, 1; y = collect(transpose(y)))
 
-    # right shape, different data: a shifted y, a rescaled y, and a subset of the
-    # sites (which scores ABOVE the fit's own log-likelihood at the fitted
-    # parameters, and used to warn and return a wrong interval). The check is
-    # two-sided.
-    e = try profile_ci(fit, "sigma_eps"; y = y .+ 1.0) catch err; err end
-    @test e isa ArgumentError
-    @test occursin("not the data", e.msg)
-    @test occursin("where the fit reports", e.msg)
-    @test_throws ArgumentError profile_ci(fit, "Lambda_B[2,1]"; y = y .* 3.0)
-    @test_throws ArgumentError profile_ci(fit, 1; y = y[:, 1:40])
-    @test_throws ArgumentError tmbprofile_wrapper(fit, 1; y = y[:, 1:40])
-    @test_throws ArgumentError tmbprofile_wrapper(fit, "sigma_eps"; y = y .+ 1.0)
+    # right shape, different data: warns, in either direction, and still returns
+    warned = (:warn, r"do not reproduce")
+    for other in (y .+ 1.0, y .* 3.0, y[:, 1:40])
+        @test_logs warned match_mode = :any profile_ci(fit, "sigma_eps"; y = other)
+        @test_logs warned match_mode = :any tmbprofile_wrapper(fit, "sigma_eps"; y = other)
+    end
     @test tmbprofile_wrapper(fit, "sigma_eps"; y = y).method === :profile
 
     # the confint route reaches the same check
-    @test_throws ArgumentError confint(fit, y .+ 1.0; parm = "sigma_eps", method = :profile)
+    @test_logs warned match_mode = :any confint(fit, y .+ 1.0; parm = "sigma_eps", method = :profile)
 
     # phylogenetic fit: Σ_phy missing, or of the wrong size
     A = randn(rng, p, p)
@@ -53,14 +47,14 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
     @test okp.method === :profile
     @test okp.lower < fp.pars.σ_eps < okp.upper
 
-    # a covariate fit with its own X still profiles; another X is refused
+    # a covariate fit with its own X still profiles; another X warns
     X = randn(rng, p, n, 2)
     yx = y .+ 0.7 .* X[:, :, 1] .- 0.4 .* X[:, :, 2]
     fx = fit_gaussian_gllvm(yx; K = 1, X = X)
     okx = profile_ci(fx, "beta[1]"; y = yx, X = X)
     @test okx.method === :profile
     @test okx.lower < fx.pars.β[1] < okx.upper
-    @test_throws ArgumentError profile_ci(fx, "beta[1]"; y = yx, X = X .+ 0.5)
+    @test_logs warned match_mode = :any profile_ci(fx, "beta[1]"; y = yx, X = X .+ 0.5)
     @test_throws ArgumentError profile_ci(fx, "beta[1]"; y = yx, X = X[:, 1:40, :])
 
     # an intercept-design fit (no caller X) is unaffected
