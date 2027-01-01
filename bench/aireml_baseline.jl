@@ -1,7 +1,7 @@
 # Slice 1 of #2172: Gaussian ML and REML timings on the same data, one core.
 # Usage: julia --project=. bench/aireml_baseline.jl out.csv [max_p]
 # ml          fit_gaussian_gllvm (ML), usual package call
-# reml_pkg    fit_gaussian_reml with the analytic gradient of PR #2197, usual package call
+# reml_pkg    fit_gaussian_reml with the analytic gradient of PR #2197, algorithm = :lbfgs
 # reml_ad     the same criterion and search with a ForwardDiff gradient (seed 1, one repeat)
 # lbfgs       the package's L-BFGS settings from a given start
 # lbfgs_hz    L-BFGS with a HagerZhang line search from the same start
@@ -28,7 +28,7 @@ function reml_ad(th0, d)
             tries = Optim.f_calls(r), status = Optim.converged(r) ? :ok : :not_converged)
 end
 function pkg(d)
-    m = GM.fit_gaussian_reml(d.y, d.X; K = d.K)
+    m = GM.fit_gaussian_reml(d.y, d.X; K = d.K, algorithm = :lbfgs)
     return (; theta = vcat(GM.pack_lambda(m.Λ), log(m.σ_eps)), f = -m.reml_loglik,
             steps = m.iterations, tries = -1, status = m.converged ? :ok : :not_converged)
 end

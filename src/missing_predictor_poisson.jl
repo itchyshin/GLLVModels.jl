@@ -307,7 +307,8 @@ function _safe_solve_xs(M, b)
     (all(isfinite, M) && all(isfinite, b)) || return fill(eltype(b)(NaN), length(b))
     return try
         M \ b
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         fill(eltype(b)(NaN), length(b))
     end
 end
@@ -318,7 +319,8 @@ function _safe_logdet_xs(M)
     all(isfinite, M) || return eltype(M)(NaN)
     return try
         logdet(M)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         eltype(M)(NaN)
     end
 end
@@ -353,13 +355,15 @@ function _xs_logdet_require_pd(H)
     all(isfinite, H) || return oftype(proto, NaN)
     F = try
         cholesky(Symmetric(H); check = false)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return oftype(proto, -Inf)
     end
     issuccess(F) || return oftype(proto, -Inf)
     return try
         logdet(F)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         oftype(proto, NaN)
     end
 end
