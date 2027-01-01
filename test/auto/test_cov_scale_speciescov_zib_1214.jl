@@ -42,12 +42,16 @@ const _CSS_SCALES = ((300.0, 5.0), (1e4, 0.0), (1e6, 50.0))
 
     @testset "fit_gllvm_speciescov, $(nameof(typeof(family)))" for family in
             (_CSS.Poisson(), _CSS.NegativeBinomial())
+        # The counts are Poisson, so the NB2 size ends above 1e6 whatever the units of X, and
+        # the fit says so (refs #2020).
+        settled(fit) = family isa _CSS.Poisson ? fit.converged :
+                       (!fit.converged && fit.dispersion > 1e6)
         base = _CSS.fit_gllvm_speciescov(Yc; family = family, X = Xstd, K = 1)
-        @test base.converged
+        @test settled(base)
         @testset "X as $scale * (x + $shift)" for (scale, shift) in _CSS_SCALES
             Xraw = _css_design(p, scale .* (x .+ shift))
             fit = _CSS.fit_gllvm_speciescov(Yc; family = family, X = Xraw, K = 1)
-            @test fit.converged
+            @test settled(fit)
             @test isapprox(fit.loglik, base.loglik; atol = 1e-4)
             @test isapprox(fit.B .* scale, base.B; atol = 2e-3)
             # Same fixed part of the linear predictor, β_t + B[t, 1] X[t, i, 1].
