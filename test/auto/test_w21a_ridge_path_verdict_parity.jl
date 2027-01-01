@@ -76,7 +76,7 @@ using GLLVModels: _ridge_path_verdict, ridge_path_verdict
 
     @testset "grid, labels and fit failures" begin
         y = randn(Random.Xoshiro(1226), 3, 16)
-        for tau in (Float64[], [true], [-Inf], [NaN], [0], [-1], [big"1e500"], [big"1e-500"])
+        for tau in (Float64[], [false], [-Inf], [NaN], [0], [-1], [big"1e500"], [big"1e-500"])
             @test_throws ArgumentError ridge_path(y; K = 1, tau)
         end
         for trait_names in (["a"], ["a", "a", "b"], ["a", missing, "b"], "abc")

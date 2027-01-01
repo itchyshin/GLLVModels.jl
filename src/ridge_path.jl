@@ -26,7 +26,6 @@ end
 function _validate_ridge_tau(tau::AbstractVector{<:Real})
     isempty(tau) && throw(ArgumentError(
         "tau must be one or more positive numbers (Inf is allowed)"))
-    any(t -> t isa Bool, tau) && throw(ArgumentError("tau must be numeric"))
     any(isnan, tau) && throw(ArgumentError("tau must not contain NaN"))
     # `Inf > 0` is true, so `t > 0` already admits +Inf. The old `|| isinf(t)`
     # clause also admitted `-Inf` (`isinf(-Inf)`), which gllvmTMB rejects
