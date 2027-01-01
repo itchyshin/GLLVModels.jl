@@ -306,7 +306,7 @@
       "measured_result": {
         "verdict": "PASS",
         "max_abs_diff_by_case": {
-          "grouping-p1/unit/logLik": 1.9188917121937266e-10
+          "grouping-p1/unit/logLik": 3.5059599667874863e-10
         },
         "within_tolerance_by_case": {
           "grouping-p1/unit/logLik": true
@@ -362,7 +362,7 @@
       "measured_result": {
         "verdict": "PASS",
         "max_abs_diff_by_case": {
-          "grouping-p1/cluster/logLik": 2.4300561562995426e-12
+          "grouping-p1/cluster/logLik": 2.3518964553659316e-12
         },
         "within_tolerance_by_case": {
           "grouping-p1/cluster/logLik": true
@@ -390,7 +390,7 @@
       "measured_result": {
         "verdict": "PASS",
         "max_abs_diff_by_case": {
-          "grouping-p1/cluster2/logLik": 5.137223979545524e-12
+          "grouping-p1/cluster2/logLik": 9.251266419596504e-12
         },
         "within_tolerance_by_case": {
           "grouping-p1/cluster2/logLik": true
