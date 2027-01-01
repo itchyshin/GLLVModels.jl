@@ -576,15 +576,15 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test Matrix(extract_Sigma(fit; level = :unit, part = :shared).Sigma) +
               Diagonal(un.s) ≈ tot.Sigma atol = 1e-10
 
-        # Quantities that combine the two tiers keep the fitted split, so
-        # σ²_W + σ²_eps is not counted twice: the ICC is v_B / diag(Σ_y), and
-        # Omega at :total is Σ_y, the same as :auto.
+        # Omega at :total keeps the fitted split, so σ²_W + σ²_eps is not counted
+        # twice: it is Σ_y, the same as :auto. The ICC needs that split itself,
+        # which this fit does not identify, so no ICC is reported (refs #1990).
         vB = diag(LL) .+ fit.pars.σ²_B
-        @test extract_ICC_site(fit) ≈ vB ./ diag(Σ) atol = 1e-10
+        @test all(isnan, extract_ICC_site(fit))
         @test extract_Omega(fit; level = :total) ≈ Σ atol = 1e-10
         @test extract_Omega(fit; level = :total) ≈ extract_Omega(fit) atol = 1e-10
         s = summary(fit, Y)
-        @test s.ICC ≈ vB ./ diag(Σ) atol = 1e-10
+        @test all(isnan, s.ICC)
         @test s.Sigma_B .+ s.Sigma_W ≈ Σ atol = 1e-10
 
         # Only extract_Sigma moved to the identified total. The other tier readouts
@@ -608,9 +608,10 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         stdz = extract_rotated_loadings_table(fit, Y; loading_scale = :standardized)
         @test stdz.loading ≈ raw.loading ./ sqrt.(diag(Σ_B)[raw.trait]) atol = 1e-10
 
-        # The interval code reports the same ICC as the extractor.
+        # The packed form behind the interval code keeps the fitted split; `confint`
+        # refuses icc[t] on this fit before it gets there.
         @test GLLVModels._icc_packed(fit.pars.θ_packed, GLLVModels._derived_spec(fit), 3) ≈
-              extract_ICC_site(fit)[3] atol = 1e-10
+              (vB ./ diag(Σ))[3] atol = 1e-10
     end
 
     @testset "extract_communality(level = :unit_obs) needs a W-tier loading block" begin
