@@ -19,7 +19,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   p1-twin-tests:
@@ -31,7 +31,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['1.10', '1']     # same LTS + current-stable pair as CI.yml
+        # 1 Jan 2027: pull requests run current stable Julia only; LTS (1.10)
+        # still runs on manual dispatch (the final check).
+        version: ${{ fromJSON(github.event_name == 'pull_request' && '["1"]' || '["1.10", "1"]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: julia-actions/setup-julia@v3

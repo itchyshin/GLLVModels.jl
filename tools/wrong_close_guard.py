@@ -17,7 +17,8 @@ What counts as a possible closure (case-insensitive):
     `fix(scope): text (refs #149)` or `Does not fix #142`.
 Keywords are GitHub's documented list: close, closes, closed, fix, fixes,
 fixed, resolve, resolves, resolved. A keyword inside a longer word
-(`prefix`, `fixture`, `unresolved`) is ignored. Fenced code blocks (CommonMark fence rules) and HTML comments are skipped in
+(`prefix`, `fixture`, `unresolved`) or joined to one by an underscore
+(`fixed_effect_priors`, `x___fixed`) is ignored. Fenced code blocks (CommonMark fence rules) and HTML comments are skipped in
 PR bodies only; commit messages and titles are scanned raw. Routine text such
 as `fix(x): y (#12)` is flagged on purpose (loose form); reword it. The
 `intended-closes` comment is an accident guard, not a security control: any
@@ -39,7 +40,29 @@ import subprocess
 import sys
 
 KEYWORD = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
-KW_RE = re.compile(r"(?<![A-Za-z0-9])" + KEYWORD + r"(?![A-Za-z0-9])", re.I)
+# Word boundaries. A keyword preceded by a letter or digit, or by that plus any
+# run of underscores (`miss_fixed`, `x___fixed`), is part of an identifier, which
+# GitHub does not read as a keyword; so is one followed by underscores and then a
+# letter or digit (`fixed_effect_priors`). Markdown emphasis (`_fixes_`, `__fixes__`)
+# and a bare leading/trailing underscore still count. The run-of-underscores test
+# cannot be a regex lookbehind (variable width), so `_kw_start_ok` does it.
+_KW_START = r"(?<![A-Za-z0-9])"
+_KW_END = r"(?![A-Za-z0-9])(?!_+[A-Za-z0-9])"
+_KW_PAT = _KW_START + KEYWORD + _KW_END
+
+
+def _kw_start_ok(line, pos):
+    """False when the keyword at `pos` follows `[A-Za-z0-9]_*`, an identifier."""
+    i = pos
+    while i > 0 and line[i - 1] == "_":
+        i -= 1
+    return not (i < pos and i > 0 and line[i - 1].isascii() and line[i - 1].isalnum())
+
+
+def _kw_starts(line):
+    return [m.start() for m in re.finditer(_KW_PAT, line, re.I) if _kw_start_ok(line, m.start())]
+
+
 # A reference: owner/repo#N, a GitHub issue URL, or a bare #N.
 REF_RE = re.compile(
     r"(?:https?://github\.com/(?P<uo>[\w.-]+)/(?P<ur>[\w.-]+)/(?:issues|pull)/(?P<un>\d+))"
@@ -47,7 +70,7 @@ REF_RE = re.compile(
     r"|(?:(?<![\w/&])#(?P<bn>\d+))"
 )
 STRICT_RE = re.compile(
-    r"(?<![A-Za-z0-9])" + KEYWORD + r"(?![A-Za-z0-9])[\s*_`]*:?[\s*_`]*(?=" + REF_RE.pattern + ")", re.I
+    _KW_PAT + r"[\s*_`]*:?[\s*_`]*(?=" + REF_RE.pattern + ")", re.I
 )
 
 
@@ -87,11 +110,11 @@ def find_refs(text, strip=True, repo=None):
     """Yield (repo, number, line, form) for every possible closing reference."""
     seen = set()
     for line in _strip_hidden(text, strip):
-        kws = [m.start() for m in KW_RE.finditer(line)]
+        kws = _kw_starts(line)
         if not kws:
             continue
         first = kws[0]
-        strict_ends = {m.end() for m in STRICT_RE.finditer(line)}
+        strict_ends = {m.end() for m in STRICT_RE.finditer(line) if _kw_start_ok(line, m.start())}
         for m in REF_RE.finditer(line):
             if m.start() < first:
                 continue

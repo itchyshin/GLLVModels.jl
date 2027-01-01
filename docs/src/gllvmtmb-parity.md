@@ -94,6 +94,18 @@ diagonal-companion ratio, while the other three await an exact constraint solver
 Julia refusal matches R's outcome, not its mechanism. `:wald` and `:bootstrap`
 remain available for all four.
 
+**Tweedie intervals.** gllvmTMB's Tweedie standard errors include the uncertainty of
+the estimated power. Wald and profile intervals here hold the power at its estimate, and
+there is no interval for the power. gllvmTMB estimates one power per trait. Its model with
+trait intercepts and `latent(..., unique = FALSE)` is
+`fit_tweedie_gllvm_grouped(Y; K, power_group = :species)` here: the estimates and the
+log-likelihood agree, and the Wald intervals here are narrower for `beta`, `Lambda` and
+above all `phi`. `fit_tweedie_gllvm` and the default `fit_tweedie_gllvm_grouped` share one
+estimated power across traits. That is a different model, so neither its fit nor its
+intervals should be compared with such a gllvmTMB fit (see
+[Tweedie power contracts](tweedie-power.md)). For sizes and for the bootstrap alternative
+see [Confidence intervals](confidence-intervals.md).
+
 ### A separate frozen-reference check
 
 Apart from the comparisons above, a fixed set of harder example datasets is
@@ -210,13 +222,27 @@ not establish agreement for its uncertainty or for other family combinations.
 | Capability | GLLVModels.jl | Notes |
 |-----------|:---:|-------|
 | `getLV` / `getLoadings` / `rotation` | ✅ | all families |
-| `predict` / `fitted` | ✅ | all families (ordinal adds `:prob` / `:class`) |
+| `predict` / `fitted` | ✅ | all families (ordinal adds `:prob` / `:class`). Some `predict` methods (for example Exponential, Tweedie, the covariate fits) compute the response from `η` clamped to [-30, 30] (with the identity link the covariate, ordination, quadratic, fourth-corner, row-effect, Tweedie and Exponential methods do not clamp); gllvmTMB returns the unclamped inverse link, so the two differ only when `abs(η) > 30`. The docstring of each method that clamps says so |
 | `residuals` (Dunn–Smyth + Pearson) | ✅ | all families |
 | `simulate` (parametric draw from a fit) | ✅ selected non-Gaussian | `simulate(fit, n)` for scalar-mean GLM-style fits and Tweedie; `simulate(fit, X)` for covariate fits. Two-part bootstrap CIs use internal samplers, but public `simulate` methods are not universal. |
-| `aic` / `bic` / `show` | ✅ | all families |
+| `aic` / `bic` / `show` | ✅ | all families; direct [`fit_gaussian_gllvm`](@ref) without `X` and without a phylogenetic or animal block omits `p` trait intercepts from `dof` (ΔAIC = `2p` vs gllvmTMB at matched logLik — [#1434](https://github.com/itchyshin/GLLVModels.jl/issues/1434), the [`fit_gllvm`](@ref) route with `family = Normal()` counts them). Variational fits (`fit_*_gllvm_va`) show the ELBO, a lower bound on the logLik; `aic` / `bic` warn on them, where gllvmTMB stops with an error; `gllvm_anova` refuses them |
 | Σ_y / communality / correlation / phylo signal H² | ✅ Gaussian | report-ready extractors |
-| Confidence intervals (Wald / profile / bootstrap) | ✅ scalar/grouped dispersion · 🔨 per-trait ordinal | Gaussian, scalar-dispersion GLM families, grouped-dispersion NB2/NB1/Beta/Gamma, the two-part families, and shared-cutpoint ordinal via `confint(fit, Y; method=…)`; per-trait ordinal-cutpoint CI endpoints are follow-ups; bootstrap is thread-parallel |
+| Confidence intervals (Wald / profile / bootstrap) | ✅ scalar/grouped · ✅ per-trait ordinal (native only) | Gaussian, scalar-dispersion GLM families, grouped-dispersion NB2/NB1/Beta/Gamma/Tweedie (grouped Tweedie: Wald and profile hold the power at its fitted value; the bootstrap estimates it again if the fit did), the two-part families, shared-cutpoint ordinal, and per-trait ordinal (`OrdinalPerTraitFit`, `OrdinalPerTraitCovFit`) via native `confint(fit, Y; method=…)`; the R bridge still refuses per-trait ordinal CIs; bootstrap is thread-parallel |
 | Ordination biplot | ✅ | |
+
+!!! note "Structured dependence fits (pilot: `fit_phylo_dep_gllvm`)"
+    The rows above describe the standard trait × site GLLVM routes and scalar GLM
+    families. Fits that carry an explicit tree, kernel, or mesh use overlapping but
+    not identical post-fit surfaces. As a documented pilot, `fit_phylo_dep_gllvm`
+    (tips × sites Gaussian row-phylogeny) supports `predict`, `fitted`, `residuals`,
+    `getLV`, `loglikelihood`, `aic`, and `coef` on the same call patterns as
+    [`GllvmFit`](@ref). `predict`, `fitted`, `residuals`, and `getLV` leave out the
+    phylogenetic row effect, so the residuals of a tip need not be centred at zero.
+    `confint`, `vcov`, and `stderror` need the `Σ_phy` of the fit
+    again, as in `confint(fit, Y; Σ_phy = Σ_phy)`; without it they raise an
+    `ArgumentError`. Public `simulate` is refused while a phylogenetic loading
+    block is active. Kernel, SPDE, phylogenetic-GLM, and remaining tree fit types
+    are not yet catalogued here.
 
 ## Interface
 
@@ -271,8 +297,9 @@ not bugs on either side.
 | Beta precision | `φ`, `Var = μ(1-μ)/(1+φ)` | `φ` (same) | identity |
 | Tweedie | power `ν`, `Var = φ·μ^ν`; the default `Power = 1.1` is **fixed**, not estimated (`Power = NULL` estimates it) | power `p`, `Var = φ·μ^p`, estimated; start `p_init = 1.5` | pass `Power = NULL` to `gllvm` to compare like with like. `p_init` only moves Julia's start and does not reproduce gllvm's fixed power (see the defaults table below) |
 | Gaussian dispersion | per-species SD `φ_j` | single shared `σ` (profiled) | needs a per-species-variance Gaussian fit for exact parity |
-| Dispersion **structure** | per-species by default (`disp.formula = NULL`) | shared scalar by default; per-species via the grouped fitters | route Julia through `fit_*_gllvm_grouped(Y; K, group = 1:p)`, **or** set gllvm `disp.formula = ~1` |
+| Dispersion **structure** | per-species by default (`disp.formula = NULL`) | NB2, Gamma and Tweedie: shared scalar by default in `fit_gllvm`, per-species via `disp_group = :species` or the grouped fitters (`gllvm(@formula(...))` is per-species for NB2 and Gamma); NB1, Beta and beta-binomial: per-species | route Julia through `fit_*_gllvm_grouped(Y; K, group = 1:p)`, **or** set gllvm `disp.formula = ~1` |
 | Estimation method | default `method = "VA"` | default Laplace; VA available via `fit_*_gllvm_va` | pin matching methods; VA and LA differ in finite samples. The Julia VA posterior covariance is diagonal and gllvm's default is `Lambda.struc = "unstructured"`, so for `K ≥ 2` match it with `control.va = list(Lambda.struc = "diagonal")` |
+| `confint` default method | `method = "profile"`, except `"wald"` for `parm = "Lambda…"`, ICC, communality and proportion, and Fisher-z for `rho` | `method = :wald` for every `parm` | pass `method` explicitly on both sides; a call with no `method` gives profile intervals in R and Wald intervals in Julia |
 | `select_lv` default criterion | `criterion = "bic"`: penalty `log` of the number of observed cells (`p·n` with no missing values) | `criterion = :bic_sites`: penalty `log(n)`, `n` the number of sites | keep the default; pass `criterion = :bic` to reproduce R's choice. The two rules can pick different `K` on the same data |
 | Binomial and Beta link | `link = "probit"` (for `method = "LA"` and the Beta family) | default `LogitLink()` | pass `link = ProbitLink()` to compare with a default `gllvm` fit; otherwise the two fit different models |
 | Covariate scaling | `scale.X = TRUE` (covariates scaled when a fourth-corner model is fitted) | slopes are on the scale of the covariates you pass | standardise `X` yourself, or set `scale.X = FALSE` in `gllvm` |
@@ -333,11 +360,19 @@ available.
 
 ### Missing responses and predictions
 
-Missing responses are supported only for one-part non-Gaussian bridge fits
-without covariates, through an explicit `mask` (`true = observed`). Complete
+Missing responses are supported only for one-part bridge fits without
+covariates, through an explicit `mask` (`true = observed`). Complete
 R-to-Julia calls have been tested for Poisson, Bernoulli Binomial, NB2, NB1,
-Beta, Gamma, and Ordinal-probit. Gaussian response masks remain unsupported
-through the bridge.
+Beta, Gamma, and Ordinal-probit. Gaussian response masks are also accepted on
+the plain no-X route (#912; `bridge_capabilities()` reports
+`missing_response = true` for Gaussian): the trait means are estimated together with
+the loadings, as in gllvmTMB, and masked cells are excluded from the likelihood. A masked Gaussian
+bridge fit still refuses confidence intervals (`ci_method` other than
+`"none"`), `reml = true`, `X`, and `X_lv` with an `ArgumentError`.
+From R, `gllvmTMB(..., engine = "julia")` refuses a Gaussian fit with masked
+responses (gllvmTMB #1840 kept that refusal until alpha is estimated jointly,
+which this package now does; the refusal itself is in gllvmTMB). The default `engine = "tmb"` does fit Gaussian data with
+missing responses.
 
 Ordinal-probit comparisons check fitting, observation counts, masks, and links.
 Julia returns per-trait cutpoints and category counts, but the R implementation
@@ -374,9 +409,11 @@ remain unsupported.
 Gaussian traits differ from gllvmTMB here. `fit_mixed_gllvm` estimates
 one SD per Gaussian trait (as CRAN `gllvm` does), whereas gllvmTMB estimates a single
 `sigma_eps` shared by all Gaussian traits in a mixed-family fit. With two or more
-Gaussian traits Julia has (number of Gaussian traits minus 1) more parameters, its
-`logLik` is the higher, and `logLik` and `aic` are not comparable across the two.
-The likelihood function itself is the same (tying the Julia sigmas to one value
+Gaussian traits Julia has (number of Gaussian traits minus 1) more parameters, so the
+two packages' `logLik`, `df`, `aic` and `bic` are not expected to match. The Julia
+`logLik` is at least as high at the optimum, but the sign of the `aic` difference is
+not fixed: it is 2 times the extra parameters minus 2 times the `logLik` gain. The
+likelihood function itself is the same (tying the Julia sigmas to one value
 reproduces gllvmTMB's `logLik`). Mixes with no Gaussian trait are unaffected.
 
 REML is currently available only for Gaussian models. Non-Gaussian models use
@@ -399,9 +436,20 @@ Check these restrictions when translating an R analysis:
   OU on long data) is a different model; the temporal source alone and beside
   ordinary `unit` / `unit_obs` terms has a Julia counterpart, described on the
   [temporal page](temporal.md), and is not reached through this bridge.
-- **Per-trait nuisance-parameter intervals** — grouped NB2/NB1/Beta/Gamma CIs
-  are supported; grouped Tweedie and per-trait ordinal-cutpoint CI endpoints
-  remain unavailable.
+- **Poisson observation weights with latent factors** — on the Poisson Laplace
+  route, `weights` multiply each cell's conditional log-density (as in gllvmTMB).
+  With `K = 0`, integer weights act like stacked replicates on the marginal
+  objective; with `K ≥ 1` they are not frequency weights — scaling every weight
+  by a constant does not scale `loglik` by that constant. `loglikelihood`, `aic` and
+  `bic` refuse such a fit, except when every weight is exactly 0 or 1: the values are
+  then those of the weight-1 cells, and `bic(fit, Y)` counts those cells only, while
+  `nobs` counts every observed cell.
+- **Per-trait nuisance-parameter intervals** — grouped NB2/NB1/Beta/Gamma/Tweedie
+  CIs are supported on the native route (for grouped Tweedie, Wald and profile hold
+  the power at its fitted value, and the bootstrap estimates it again if the fit
+  did); per-trait ordinal Wald/bootstrap CIs are supported via `confint`
+  on `OrdinalPerTraitFit` and `OrdinalPerTraitCovFit`. Through the R bridge, the
+  grouped Tweedie and ordinal-cutpoint CI endpoints are not available.
 - **`σ_phy` from `fit_gaussian_gllvm` is not gllvmTMB's `phylo_unique` scale
   (#136).** In the Julia row model, `σ_phy` is a signed parameter that enters
   the likelihood only as the last column of the augmented phylogenetic
@@ -421,7 +469,7 @@ Check these restrictions when translating an R analysis:
   anchor. gllvmTMB's `phylo_unique` term (now spelled `phylo_indep()` on its
   own, or `phylo_latent(..., unique = TRUE)` when paired with a latent term)
   is a different model term: an independent phylogenetic field for each trait
-  with its own scale (`exp(log_sd_phy_diag[t])` in the phylo_diag block of
+  with its own scale (`exp(log_sd_phy_diag[t])` in the `phylo_diag` block of
   gllvmTMB's `src/gllvmTMB.cpp`, for the paired form). The two are not one
   parameter on two links: compare fitted models (log-likelihood, implied
   covariance), and do not expect the parameters to agree, even in absolute
@@ -488,15 +536,25 @@ curvature is free of `y`. For other families and links, the two can differ.
 
 The documented choices and comparisons are:
 
-- **Using observed curvature:** NB1 (grouped route), `truncated_nbinom2`,
-  `Exponential`, `DeltaGamma`, **`Gamma`** through
+- **Using observed curvature:** NB1, NB2, Beta with the logit link, Student-t,
+  `truncated_nbinom2`, `Exponential`, `DeltaGamma`, ZIP, ZINB, **`Gamma`** through
   `fit_gllvm(Y; family = Gamma())` — and, as of 2026-08-28, the
   shared **Tweedie** route (`fit_tweedie_gllvm`) and **`Binomial`/probit**.
   TMB obtains observed curvature by differentiating the joint negative
   log-likelihood for each family.
-- **Still using the Fisher weight:** only **GP-1**. A minority of tested examples
-  fail badly under observed curvature, so GP-1 retains Fisher curvature. A
-  log-likelihood from GP-1 will not match `gllvmTMB` to machine precision.
+- **Still using the Fisher weight.** The log-likelihood of these fits, and so their AIC,
+  BIC and likelihood-ratio values, will not match TMB's to machine precision:
+  - **GP-1**, by decision: a minority of tested examples fail badly under observed
+    curvature.
+  - **Beta with the probit or cloglog link** ([`fit_beta_gllvm`](@ref) with `link`). Only
+    the logit link has an observed weight there. In 8 simulated probit data sets the
+    Fisher value was 0.7 to 3.6 log-likelihood units above the one R `gllvm` reports at
+    the same estimates ([#1229](https://github.com/itchyshin/GLLVModels.jl/issues/1229)).
+    `gllvmTMB` itself has only the logit link for Beta.
+  - **Other one-part family and link pairs without an observed default of their own**, for
+    example Gamma or NB2 with a link other than log.
+  - **Three two-part families:** Hurdle-NB, Beta-hurdle and ZIB. Their fitters accept
+    `hessian = :observed`, but it gives the same value as `:fisher`.
 - `Binomial` at the **cloglog** link and the grouped **Tweedie** route both
   default to `:observed`. For cloglog, numerical quadrature agrees with R to
   7.4e-12; the prior `:fisher` default was a Julia-side error. Grouped

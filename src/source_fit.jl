@@ -1,3 +1,5 @@
+abstract type _RankSourceSpec end
+
 """
     SourceCovariance(C, projection; name=:source, mode=:latent, rank=nothing,
                      unique=false, common=false)
@@ -15,7 +17,7 @@ or the unique diagonal of a latent block; it never creates a shared scalar field
 Rank is specified only for `:latent`. Source names must be distinct within a fit.
 See [`fit_gaussian_sources`](@ref) for the current fitting domain and limitations.
 """
-struct SourceCovariance
+struct SourceCovariance <: _RankSourceSpec
     name::Symbol
     covariance::Matrix{Float64}
     projection::Matrix{Float64}
@@ -97,7 +99,8 @@ function _source_fixed_sigma(value)
         throw(ArgumentError("sigma_eps_fixed must be a finite positive real representable as Float64"))
     sigma=try
         Float64(value)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         throw(ArgumentError("sigma_eps_fixed must be a finite positive real representable as Float64"))
     end
     isfinite(sigma) && sigma>0 ||
@@ -160,7 +163,8 @@ function _source_mean_design(X,p::Integer,n::Integer)
         throw(ArgumentError("X must be finite and real"))
     D=try
         Matrix{Float64}(raw)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         throw(ArgumentError("X must be convertible to finite Float64 values"))
     end
     all(isfinite,D) || throw(ArgumentError("X exceeds the Float64 range"))
@@ -322,6 +326,7 @@ function fit_gaussian_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
         g_tol::Real=1e-6,iterations::Integer=500,optimizer=nothing,
         psi_sd_priors=nothing,priors=nothing,trait_names=nothing)
     selected_optimizer = _optimizer_method(optimizer, Optim.LBFGS(); route = "fit_gaussian_sources")
+    _refuse_na_response("fit_gaussian_sources", Y; nan = true)
     p,n=size(Y)
     p>0 && n>=2 || throw(ArgumentError("source fitting needs at least one trait and two units"))
     all(isfinite,Y) || throw(ArgumentError("source fitting requires finite complete responses"))

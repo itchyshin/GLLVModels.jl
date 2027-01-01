@@ -10,7 +10,7 @@
 # through to `confint`, so subsetting and covariate/Binomial designs work
 # unchanged.
 
-using Distributions: Normal, cdf
+using Distributions: Normal, cdf, ccdf
 using Printf: @sprintf
 
 """
@@ -21,7 +21,8 @@ Tidy coefficient table for a non-Gaussian family GLLVM fit, as produced by
 summary conventionally reports:
 
   - `term::Vector{String}`       — parameter name (`beta[t]`, `Lambda[i,k]`, a
-                                    dispersion `r`/`phi`/`alpha`, …)
+                                    dispersion `r`/`phi`/`alpha`, …; the formula's own
+                                    names for the fixed effects of a formula fit)
   - `estimate::Vector{Float64}`  — MLE on its natural (reported) scale
   - `std_error::Vector{Float64}` — Wald standard error (`NaN` if the
                                     observed-information Hessian was not
@@ -61,6 +62,12 @@ Any extra keyword arguments are forwarded verbatim to `confint`, so the usual
 selectors and designs apply, e.g. `parm = "beta"` to subset terms, `X = X` for a
 [`fit_gllvm_cov`](@ref) covariate fit, or `N = N` for Binomial trial counts.
 
+A Gaussian fit without extra structure, or a fit with covariates, that was made with
+`gllvm(@formula(...), ...)` keeps the names of its coefficients, and the fixed-effect rows
+use them: `trait_1` for the intercept of the first species (`trait_<label>` when the fit
+came from a long table with species labels) and the formula name, such as `x1` or `g3: b`,
+for a slope. `parm` still selects by the names `confint` uses (`"beta[1]"`, `"gamma"`).
+
 ```julia
 fit = fit_poisson_gllvm(Y; K = 2)
 coef_table(fit, Y)
@@ -68,7 +75,8 @@ coef_table(fit, Y; parm = "beta", level = 0.90)
 ```
 """
 function coef_table(fit, Y::AbstractMatrix; level::Real = 0.95, kwargs...)
-    return _coef_table_from_ci(confint(fit, Y; method = :wald, level = level, kwargs...))
+    ci = confint(fit, Y; method = :wald, level = level, kwargs...)
+    return _coef_table_from_ci(merge(ci, (term = _formula_terms(fit, ci.term),)))
 end
 
 """
@@ -76,7 +84,8 @@ end
 
 Tidy Wald inference table for the SPDE-latent model. It needs the observation `locs`
 (to rebuild the projector), so it routes through [`confint_spde_latent`](@ref); β and Λ
-are on the natural scale, κ/τ/dispersion on the positive scale.
+are on the natural scale, κ/τ/dispersion on the positive scale. Λ and τ are identified only
+as a ratio, so their rows have an estimate and `NaN` standard errors.
 """
 function coef_table(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix;
                     level::Real = 0.95, kwargs...)
@@ -95,7 +104,8 @@ function _coef_table_from_ci(ci)
         if isfinite(se[i]) && se[i] > 0
             zi = est[i] / se[i]
             z[i]  = zi
-            pv[i] = 2 * (1 - cdf(nd, abs(zi)))
+            # Upper tail directly: 1 - cdf(|z|) cancels to exactly 0 once |z| > 8.3.
+            pv[i] = 2 * ccdf(nd, abs(zi))
         else
             z[i]  = NaN
             pv[i] = NaN
@@ -105,8 +115,9 @@ function _coef_table_from_ci(ci)
                           collect(Float64, ci.lower), collect(Float64, ci.upper))
 end
 
-# Compact field formatter: fixed 4 significant digits, "NaN" passed through.
-_ct_num(x::Real) = isfinite(x) ? @sprintf("%.4g", x) : "NaN"
+# Compact field formatter: fixed 4 significant digits; NaN prints as "NaN" and an
+# infinite value (e.g. an unbounded interval end) as "Inf" / "-Inf", not "NaN".
+_ct_num(x::Real) = isfinite(x) ? @sprintf("%.4g", x) : isnan(x) ? "NaN" : (x > 0 ? "Inf" : "-Inf")
 # p-values get a small-value floor so they don't print as a bare "0".
 _ct_pval(x::Real) = !isfinite(x) ? "NaN" : (x < 1e-4 ? "<1e-4" : @sprintf("%.4f", x))
 

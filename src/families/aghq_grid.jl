@@ -146,6 +146,23 @@ function _aghq_kd_bound(d::Integer, k::Integer)
     return nothing
 end
 
+# Second certificate for a conditional mode, used by the checked-mode adapters when the absolute
+# test `max|∇ logjoint| <= mode_gradient_tol` fails. That test cannot be met in Float64 once the
+# site curvature is large: the gradient is a difference of terms of the size of the curvature, so
+# it stalls near eps * curvature with the mode correct to the last bit (Poisson counts near 1e7
+# under a log-exposure offset: 1.4e-7 against the 1e-7 default). A mode is located when the Newton
+# step it still implies, H \ ∇ with H the observed precision, is at most 1e-12 * max(1, |z|).
+function _aghq_mode_step_negligible(logjoint, z::AbstractVector)
+    all(isfinite, z) || return false
+    gradient = ForwardDiff.gradient(logjoint, z)
+    H = -ForwardDiff.hessian(logjoint, z)
+    all(isfinite, gradient) && all(isfinite, H) || return false
+    F = cholesky(Symmetric(H); check = false)
+    issuccess(F) || return false
+    step = F \ gradient
+    return all(isfinite, step) && maximum(abs, step) <= 1e-12 * max(1.0, maximum(abs, z))
+end
+
 @inline function _aghq_logsumexp(x::AbstractVector)
     m = maximum(x)
     isfinite(m) || return m
@@ -211,7 +228,7 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
     z = _laplace_mode(family, y, n, Λ, β, link;
                       mask = mask, offset = offset, maxiter = maxiter, tol = tol)
     Λz = Λ * z
-    η = _clamp_eta.(β .+ off .+ Λz)
+    η = _clamp_eta.(Ref(link), β .+ off .+ Λz)
     μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     # Role separation (2026-08-25 contract, extended here): (a) the mode search
@@ -251,7 +268,7 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
     @inbounds for j in 1:ngrid
         zj = z + (R \ view(grid.nodes, j, :))
         Λzj = Λ * zj
-        ηj = _clamp_eta.(β .+ off .+ Λzj)
+        ηj = _clamp_eta.(Ref(link), β .+ off .+ Λzj)
         μj = _clamp_mu.(Ref(family), linkinv.(Ref(link), ηj))
         ℓj = 0.0
         for t in 1:p
