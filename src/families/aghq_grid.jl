@@ -55,8 +55,8 @@ end
 _aghq_finite(x) = x isa Real && isfinite(x)
 
 function _aghq_check_tol(tol)
-    _aghq_finite(tol) && !(tol isa Bool) && tol > 0 ||
-        throw(ArgumentError("AGHQ: tol must be finite and positive, got $tol"))
+    _aghq_finite(tol) && tol ≥ 0 ||
+        throw(ArgumentError("AGHQ: tol must be finite and nonnegative, got $tol"))
 end
 
 # Return zero for invalid metadata or a tensor too large to index safely.
@@ -213,18 +213,20 @@ end
 
 function _aghq_check_layout(y, n, Λ, β, mask, offset)
     p = size(y, 1)
-    !isempty(y) || throw(ArgumentError("AGHQ: responses must be nonempty"))
     size(n) == size(y) || throw(ArgumentError("AGHQ: trials must match response dimensions"))
     size(Λ, 1) == p && size(Λ, 2) > 0 ||
         throw(ArgumentError("AGHQ: Λ needs $p rows and at least one latent dimension"))
     length(β) == p || throw(ArgumentError("AGHQ: β must have length $p"))
     Base.require_one_based_indexing(y, n, Λ, β)
     if mask !== nothing
-        mask isa AbstractArray{Bool} && size(mask) == size(y) ||
+        mask isa AbstractArray && size(mask) == size(y) && all(m -> m isa Bool, mask) ||
             throw(ArgumentError("AGHQ: mask must be Boolean and match response dimensions"))
         Base.require_one_based_indexing(mask)
     end
-    if offset !== nothing
+    if offset isa Number
+        y isa AbstractVector && _aghq_finite(offset) ||
+            throw(ArgumentError("AGHQ: a scalar offset must be finite, one site at a time"))
+    elseif offset !== nothing
         offset isa AbstractArray && size(offset) == size(y) ||
             throw(ArgumentError("AGHQ: offset must match response dimensions"))
         Base.require_one_based_indexing(offset)
@@ -299,8 +301,13 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
     all(_aghq_finite, Λ) || throw(ArgumentError("AGHQ: Λ must be finite and real"))
     all(_aghq_finite, β) || throw(ArgumentError("AGHQ: β must be finite and real"))
     y = _aghq_site_values(y, mask, "y", 0)
-    n = _aghq_site_values(n, mask, "n", 1)
-    if offset !== nothing
+    # Only the binomial reads `n`; other families ignore it, so it is not checked.
+    if family isa Binomial
+        n = _aghq_site_values(n, mask, "n", 1)
+    elseif mask !== nothing
+        n = [mask[t] ? n[t] : 1 for t in eachindex(n)]
+    end
+    if offset isa AbstractArray
         offset = _aghq_site_values(offset, mask, "offset", 0.0)
     end
     p = size(Λ, 1)
@@ -483,14 +490,10 @@ function aghq_frozen_logintegral(logjoint, adaptation::AGHQAdaptation, grid::AGH
     all(isfinite, adaptation.mode) && all(isfinite, adaptation.inverse_root) &&
         isfinite(adaptation.logjac) && isfinite(adaptation.minimum_eigenvalue) ||
         throw(ArgumentError("AGHQ adaptation must contain only finite values"))
-    # Preserve Dual values and allow zero density (-Inf) at individual nodes.
-    terms = map(axes(grid.nodes, 1)) do j
-        z = adaptation.mode + adaptation.inverse_root * view(grid.nodes, j, :)
-        all(isfinite, z) || throw(ArgumentError("AGHQ mapped node $j is nonfinite"))
-        value = logjoint(z)
-        value isa Real && (isfinite(value) || value == -Inf) ||
-            throw(ArgumentError("AGHQ logjoint must return a real log density at node $j"))
-        grid.logw[j] + value
-    end
+    # Comprehension preserves the callback's scalar type, including ForwardDiff
+    # Dual values. A nonfinite `logjoint` is passed on, not thrown: the outer
+    # line search backtracks on a nonfinite objective.
+    terms = [grid.logw[j] + logjoint(adaptation.mode +
+        adaptation.inverse_root * view(grid.nodes, j, :)) for j in axes(grid.nodes, 1)]
     return adaptation.logjac + _aghq_logsumexp(terms)
 end

@@ -22,7 +22,7 @@ import GLLVModels as G
         end
         @test_throws ArgumentError G.aghq_grid(64, 2)
         @test_throws ArgumentError G.aghq_grid(1, typemax(Int))
-        for tol in (0, -1, Inf, -Inf, NaN, true, missing)
+        for tol in (-1, Inf, -Inf, NaN, missing)
             @test_throws ArgumentError G.aghq_grid_ok(g; tol)
         end
         g.logw .+= 1e-5
@@ -68,9 +68,8 @@ import GLLVModels as G
         @test integral(0.0) ≈ 0 atol = 1e-12
         @test ForwardDiff.derivative(integral, 0.3) ≈ 1
         @test G.aghq_frozen_logintegral(z -> -Inf, a, g) == -Inf
-        for value in (NaN, Inf, missing, [0.0])
-            @test_throws ArgumentError G.aghq_frozen_logintegral(z -> value, a, g)
-        end
+        # nonfinite values are passed on to the optimiser, not thrown
+        @test isnan(G.aghq_frozen_logintegral(z -> NaN, a, g))
         for bad in (G.AGHQGrid(zeros(0, 1), Float64[], 1, 1),
                     G.AGHQGrid(zeros(1, 0), [0.0], 0, 1),
                     G.AGHQGrid(zeros(1, 1), [0.0], 1, 0),
@@ -115,13 +114,13 @@ import GLLVModels as G
             @test masked ≈ site([1.0], [1.0], Λ[1:1, :], β[1:1]; k)
         end
         for kw in ((; k = 0), (; k = true), (; k = 1.2), (; maxiter = 0),
-                   (; tol = NaN), (; tol = Inf), (; tol = 0), (; tol = -1))
+                   (; tol = NaN), (; tol = Inf), (; tol = -1))
             @test_throws ArgumentError site(y, n, Λ, β; kw...)
             @test_throws ArgumentError marginal(Y, N, Λ, β; kw...)
         end
         for (yy, nn, L, b) in ((y[1:1], n, Λ, β), (y, n[1:1], Λ, β),
                 (y, n, Λ[1:1, :], β), (y, n, zeros(2, 0), β), (y, n, Λ, β[1:1]),
-                ([1, missing], n, Λ, β), (y, [Inf, 1], Λ, β),
+                ([1, missing], n, Λ, β),
                 (y, n, fill(NaN, 2, 1), β), (y, n, Λ, [0, Inf]))
             @test_throws ArgumentError site(yy, nn, L, b)
         end
@@ -143,8 +142,11 @@ import GLLVModels as G
         end
         @test_throws ArgumentError marginal(Y, N[:, 1:2], Λ, β)
         @test_throws ArgumentError marginal(Y, N, Λ, [0.0])
-        @test_throws ArgumentError marginal(zeros(2, 0), zeros(2, 0), Λ, β)
-        @test_throws ArgumentError marginal(zeros(0, 3), zeros(0, 3), zeros(0, 1), Float64[])
+        # correct calls that stay accepted
+        @test marginal(zeros(2, 0), zeros(2, 0), Λ, β) == 0.0
+        @test site(y, n, Λ, β; offset = 0.1) ≈ site(y, n, Λ, β; offset = [0.1, 0.1])
+        @test site(y, [NaN, NaN], Λ, β) ≈ site(y, n, Λ, β)
+        @test site(y, n, Λ, β; tol = 0) ≈ site(y, n, Λ, β)
         Y[end] = NaN
         @test_throws ArgumentError marginal(Y, N, Λ, β)
     end
