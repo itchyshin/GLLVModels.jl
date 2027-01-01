@@ -60,7 +60,7 @@ fix. Fixed after these reviews:
 
 On one Mac, Julia 1.13.5, one thread, with `--check-bounds=yes`. The test counts are from the final run.
 
-- New or extended tests: `test_gaussian_reml_phylo.jl` 521, `test_gaussian_reml_tree1.jl` 155, `test_gaussian_reml_factor.jl`
+- New or extended tests: `test_gaussian_reml_phylo.jl` 521, `test_gaussian_reml_tree1.jl` 231, `test_gaussian_reml_factor.jl`
   178, `test_gaussian_reml_sources.jl` 409. All pass. All 27 deliberate faults that change a result make a test fail.
 - All 11 REML test files and 78 other test files that name the touched functions or source files pass. The 11 were run
   again after the last review fixes; the 78 were not.
@@ -74,7 +74,19 @@ On one Mac, Julia 1.13.5, one thread, with `--check-bounds=yes`. The test counts
 - `Test.detect_ambiguities` reports nothing.
 - The help pages build.
 
-The full suite, `test/parity` (needs R) and the GitHub checks have not been run.
+Full suite on Totoro at `5a30597820`, Julia 1.10 and 1.13. One failure came from this branch: the L-BFGS test in
+`test_gaussian_reml_tree1.jl`, on Julia 1.10. The others fail on `main` too: `test_news_fragments.jl:14` on both versions and
+seven checks on 1.13 (`test_spdekappa_1215.jl`, `test_bridge_gaussian_offset.jl:73`, `test_studentt_n_init_1153.jl:112-113`).
+
+The cause was in the optional L-BFGS search. It could stop with the residual SD just below its lower limit, where rounding
+hides the slope, and its restart began from that same point. The fit ended as `:failed`. The restart now begins at the limit
+or above it. For the data of that test, 286 of 400 units of `y` failed on 1.10 and 259 on 1.13 before the repair, and none
+after it. AI-REML was right in all 400. The test now tries 41 units. On 1,500 random small data sets, no L-BFGS or AI-REML fit
+that converged before the repair changed, and one more L-BFGS fit converges on 1.10 and two more on 1.13.
+
+After the repair all 11 REML test files were run on both versions and pass. `test_gaussian_reml_sources.jl` first failed when
+run alone, because the test used a name it did not load; that is corrected. The full suite was not run again after the repair.
+`test/parity` (needs R) and the GitHub checks have not been run.
 
 - 300 small simulated data sets, AI-REML against L-BFGS REML: the same log-likelihood within 1e-5 in 297. AI-REML was higher
   in two. In the third, L-BFGS reported `:no_maximum` and AI-REML reported `:boundary` at a maximum that is only local.

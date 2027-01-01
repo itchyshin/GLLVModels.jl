@@ -533,12 +533,15 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
     u = [log(clamp(sqrt(sum(abs2.(e[r]) .+ known[r]) / max(count(r), 1)) / s, 1e-8, Inf))
          for r in (M.resid .== g for g in 1:M.nresid)]
     Ms = _reml_rebase(M, Bs, s)
-    # L-BFGS can run a residual SD down to where nothing can be computed: then back to the floor.
+    # L-BFGS can run a residual SD down to where nothing can be computed, or where rounding hides
+    # the slope and it stops: then back to the floor.
+    function floored(θ)
+        o = length(θ) - Ms.nresid
+        return vcat(θ[1:o], max.(θ[(o + 1):end], u .+ _REML_FLOOR))
+    end
     function at(θ)
         pt = _reml_point(θ, Ms)
-        (pt === nothing && Ms.nresid > 0) || return pt
-        o = length(θ) - Ms.nresid
-        return _reml_point(vcat(θ[1:o], max.(θ[(o + 1):end], u .+ _REML_FLOOR)), Ms)
+        return pt === nothing && Ms.nresid > 0 ? _reml_point(floored(θ), Ms) : pt
     end
     function lbfgs(φ, most = iterations)
         r = _reml_lbfgs(Ms, φ; iterations = most)
@@ -547,7 +550,7 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
         got = _reml_verdict(pt, Ms, u)
         (got.status === :not_yet && r.iterations < most) || return got, r.iterations
         # On a flat likelihood the slope can pass the usual tolerance short of the maximum.
-        r2 = _reml_lbfgs(Ms, got.pt.θ; g_tol = 1e-8, iterations = most - r.iterations)
+        r2 = _reml_lbfgs(Ms, floored(got.pt.θ); g_tol = 1e-8, iterations = most - r.iterations)
         pt = at(r2.theta)
         return pt === nothing ? got : _reml_verdict(pt, Ms, u), r.iterations + r2.iterations
     end

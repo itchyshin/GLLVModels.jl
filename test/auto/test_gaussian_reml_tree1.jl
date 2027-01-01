@@ -256,7 +256,8 @@ end
     slopes(c, algorithm) = _t1_quiet(() -> fit_per_trait_random_slope_gaussian(
         reshape(c .* y, 1, 10), collect(1:10), reshape(z, 10, 1); reml = true, algorithm))
     best = slopes(1.0, :ai_reml).reml_loglik
-    for c in (1.0, 1e4, 1e-4)
+    # Many units: which ones stopped short depended on rounding and the Julia version.
+    for c in exp10.(range(-5, 5; length = 41))
         f = slopes(c, :lbfgs)
         @test f.status === :boundary
         @test f.reml_loglik + 9 * log(c) ≈ best atol = 1e-4

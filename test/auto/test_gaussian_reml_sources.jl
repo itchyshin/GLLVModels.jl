@@ -497,9 +497,9 @@ end
         kw = (; K = 1, K_phy = 1, Σ_phy = sigma_phy_dense(tree))
         @test_throws "one intercept for all cells" fit_gllvm(W; kw..., reml = true)
         # another family: the reason is the family, not the intercept
-        for refused in (() -> fit_gllvm(round.(Int, abs.(W)); family = Poisson(), kw..., reml = true),
+        for refused in (() -> fit_gllvm(round.(Int, abs.(W)); family = GLLVModels.Poisson(), kw..., reml = true),
                 () -> gllvm(GLLVModels.@formula(y ~ 1), round.(Int, abs.(W)), (; z = ones(12));
-                    family = Poisson(), kw..., reml = true))
+                    family = GLLVModels.Poisson(), kw..., reml = true))
             @test_throws "Call a Gaussian fitter" refused()
         end
         # the reasons: no mean in the first kind of fit, one intercept in the second
