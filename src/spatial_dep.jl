@@ -280,12 +280,16 @@ function _fit_spatial_dep_gaussian(Y::AbstractMatrix, coords, mesh; kwargs...)
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     opts = Optim.Options(g_tol = spec.g_tol, iterations = spec.iterations)
     for θ0 in starts
-        res = Optim.optimize(θ -> _spatial_dep_negll(θ, Yv, D, A, Cdiag, G, spec.α, ext),
-                             θ0, ls, opts; autodiff = :finite)
+        # Search in unit-free coordinates φ, θ = θ0 + w .* φ, so that the steps and
+        # the gradient test do not depend on the units of Y, X or the coordinates.
+        w = _spatial_dep_param_scale(θ0, D, p)
+        res = Optim.optimize(φ -> _spatial_dep_negll(θ0 .+ w .* φ, Yv, D, A, Cdiag, G,
+                                                     spec.α, ext),
+                             zero(θ0), ls, opts; autodiff = :finite)
         val = Optim.minimum(res)
         if isfinite(val) && val < best_val
             best_val = val
-            best_θ = collect(Float64, Optim.minimizer(res))
+            best_θ = θ0 .+ w .* Optim.minimizer(res)
             best_res = res
             best_θ0 = θ0
         end
@@ -298,7 +302,8 @@ function _fit_spatial_dep_gaussian(Y::AbstractMatrix, coords, mesh; kwargs...)
     Q = spde_precision(Cdiag, G, κ, 1.0; α = spec.α)
     μ = β * D'
     ll, fitted = _spatial_dep_gaussian_core(Yv, A, Q, Σ, σ2, μ)
-    _, conv, it = _spde_kappa_ridge_verdict(best_res, best_θ0, κ, nodes, tris,
+    # The optimiser's start is φ = 0.
+    _, conv, it = _spde_kappa_ridge_verdict(best_res, zero(best_θ0), κ, nodes, tris,
                                             "fit_spatial_dep_gllvm")
     ll = Float64(ll)
     # κ at a limit of the search interval is not an estimate.
@@ -472,6 +477,28 @@ function _spatial_dep_theta0(Y, D, A, Cdiag, G, α, κ)
     Σ0 = _spatial_dep_pd(Σ0)
     θ = vcat(vec(β), _pack_chol_cov(Σ0, p), log(float(κ)), log.(nugget))
     return θ
+end
+
+# Size of one unit of each entry of θ: a residual SD for β (per RMS of its design
+# column), the start SD of trait i for the off-diagonal log-Cholesky entries of
+# row i, and 1 for the entries that are already logarithms.
+function _spatial_dep_param_scale(θ0, D, p::Int)
+    nβ = size(D, 2)
+    β0, Σ0, _, _, σ2 = _spatial_dep_unpack(θ0, p, nβ)
+    w = ones(Float64, length(θ0))
+    sd = sqrt.(σ2)
+    for j in 1:nβ, t in 1:p
+        w[(j - 1) * p + t] = sd[t] / sqrt(mean(abs2, view(D, :, j)))
+    end
+    k = p * nβ
+    for j in 1:p
+        k += 1
+        for i in (j + 1):p
+            k += 1
+            w[k] = sqrt(Σ0[i, i])
+        end
+    end
+    return w
 end
 
 function _spatial_dep_beta_ols(Y, D)
