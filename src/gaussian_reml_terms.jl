@@ -23,8 +23,21 @@ EXPERIMENTAL. REML fit of a Gaussian model with named random terms, from
 [`fit_per_trait_random_slope_gaussian`](@ref), [`fit_gaussian_column_coef`](@ref) or
 [`fit_gaussian_sources`](@ref) and the functions that call it, or from a model with a tree, pedigree
 or precision between the columns of `Y` ([`fit_phylo_latent_gllvm`](@ref), `phylo =`,
-[`fit_phylo_gaussian`](@ref), [`fit_branch_re`](@ref)). `model`
-is `:grouped`, `:per_trait_slope`, `:column_coef`, `:sources` or `:phylo`.
+[`fit_phylo_gaussian`](@ref), [`fit_branch_re`](@ref)), a spatial field
+([`fit_spde_gaussian`](@ref), [`spatial_indep`](@ref), [`spatial_latent`](@ref) and the rest) or a
+time series ([`fit_temporal_gllvm`](@ref)). `model`
+is `:grouped`, `:per_trait_slope`, `:column_coef`, `:sources`, `:phylo`, `:spatial` or `:temporal`.
+
+A `:spatial` or `:temporal` fit also estimates the one number of the relatedness, in `relation`
+(empty for the other models). Spatial: `(parameter = :kappa, value, se, tau, se_tau, alpha)`.
+`Σ` of the term `:spatial` is for the field with `τ = 1` (gllvmTMB's convention: `Λ` carries the
+scale), so only `Λ / τ` is identified. With a variance per trait, `tau[t] = 1 / sqrt(Σ[t, t])`;
+with loadings `tau` is 1 and `se_tau` is `NaN`. For `alpha = 2` the marginal variance of the field,
+away from the mesh boundary, is `Σ / (4π κ²)`. Temporal: `(parameter, value, se)`, where
+`parameter` is `:phi`, the AR1 correlation `tanh(θ)` (maximum likelihood uses
+`(1 - 1e-6) tanh(θ)`), or `:ou_rate`. `value` is `NaN` where every term that uses it is zero, and
+`se` is `NaN` there and where `value` is at an end of the search, named in `boundary` as `range`,
+`AR1` or `OU rate`.
 
 It is a type of its own, so that functions which recompute the maximum likelihood (intervals,
 profiles, standard errors) stop with an error and do not mix the two.
@@ -53,6 +66,7 @@ only between fits with the same mean model and the same observed cells, and so c
 [`aic`](@ref) and [`bic`](@ref), which warn. `nobs` counts the observed cells.
 
 `status` is `:interior`, `:boundary` (a maximum with the variances named in `boundary` at zero),
+`:flat` (`:spatial` and `:temporal` only: the data do not determine the range or correlation),
 `:no_maximum` or `:failed`. `converged` is `true` only for `:interior`. At a `:boundary` the
 estimates are usable, and the standard errors hold the named variances at zero.
 
@@ -95,6 +109,7 @@ struct GaussianREMLTermsFit <: _GaussianREMLVarianceFit
     nobs::Int
     sigma_eps_trait::Vector{Float64}
     species_terms::Vector{Symbol}
+    relation::NamedTuple
 end
 
 # One random term of the model. `level` and the columns of `W` run over all p·n cells of Y.
@@ -246,7 +261,7 @@ function _reml_terms_fit(caller::AbstractString, model::Symbol, Y::Matrix{Float6
         something(fixed_sd, per_trait || M.nresid == 0 ? NaN : exp(a.theta[end])), fixed_sd !== nothing,
         -a.value, status, status === :interior, boundary, a.algorithm,
         a.fallback_used, a.iterations, length(β) + _reml_npar(M), length(cells),
-        per_trait ? exp.(a.theta[(end - p + 1):end]) : Float64[], species_terms)
+        per_trait ? exp.(a.theta[(end - p + 1):end]) : Float64[], species_terms, (;))
 end
 
 # The variances of one term that are at zero, by name.
@@ -418,6 +433,8 @@ function Base.show(io::IO, f::GaussianREMLTermsFit)
         ", σ_eps=", isempty(f.sigma_eps_trait) ? round(f.sigma_eps; sigdigits = 4) :
             "[" * join(round.(f.sigma_eps_trait; sigdigits = 4), ", ") * "] by trait",
         f.sigma_fixed ? " (fixed)" : "",
+        isempty(f.relation) ? "" : ", " * (f.relation.parameter === :kappa ? "κ" :
+            String(f.relation.parameter)) * "=" * string(round(f.relation.value; sigdigits = 4)),
         ", reml_loglik=", round(f.reml_loglik; sigdigits = 7), _reml_show_status(f), ")")
 end
 
@@ -427,7 +444,8 @@ Base.summary(f::GaussianREMLTermsFit) = sprint(show, f)
     extract_Sigma(fit::GaussianREMLTermsFit; level, part = :total) -> NamedTuple
 
 Covariance of the random term `level` of a REML fit, one of `fit.term_names`; `level = :residual`
-gives the residual covariance of a `:grouped`, `:sources` or `:phylo` fit, and `level = :phy`
+gives the residual covariance of a `:grouped`, `:sources`, `:phylo`, `:spatial` or `:temporal` fit,
+and `level = :phy`
 the tree term of a `:phylo` fit. `part` is `:total`, `:shared` (`Λ Λᵀ`) or
 `:unique` (the variances per trait). An unstructured covariance is all `:shared`.
 
@@ -440,7 +458,7 @@ function extract_Sigma(f::GaussianREMLTermsFit;
     f.model === :column_coef && return _reml_column_coef_Sigma(f, level, part)
     part in (:total, :shared, :unique) || throw(ArgumentError(
         "part must be one of :total, :shared, :unique; got :$part"))
-    has_residual = f.model in (:grouped, :sources, :phylo)
+    has_residual = f.model in (:grouped, :sources, :phylo, :spatial, :temporal)
     residual = level === :residual && has_residual
     k = findfirst(==(f.model === :phylo && level === :phy ? :phylo : level), f.term_names)
     k === nothing && !residual && throw(ArgumentError(

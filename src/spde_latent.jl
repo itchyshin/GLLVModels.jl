@@ -321,7 +321,8 @@ end
                           link=default_link(family), α=2, N=nothing,
                           κ_init=nothing, τ_init=nothing,
                           g_tol=1e-5, iterations=300,
-                          newton_maxiter=50, newton_tol=1e-9) -> SPDELatentFit
+                          newton_maxiter=50, newton_tol=1e-9,
+                          reml=false, algorithm=nothing) -> SPDELatentFit
 
 Fit a spatially-structured GLLVM whose `K` latent variables are SPDE/Matérn-GMRF
 fields, by L-BFGS on [`spde_latent_marginal_loglik`](@ref). `Y` is p×M (species ×
@@ -342,6 +343,13 @@ SVD loadings init;
 given, `κ` starts at `1 / extent` and `τ` at `extent^(α - 1)`, where `extent` is the
 largest side of the box around the mesh nodes and `locs`, so the fit does not depend on
 the unit of the coordinates.
+
+With `family = Normal()`, `reml = true` maximises the restricted likelihood instead and returns a
+[`GaussianREMLTermsFit`](@ref) (`model = :spatial`): `extract_Sigma(fit; level = :spatial)` is
+`ΛΛᵀ` for `τ = 1` (the scale is in `Λ`), `sigma_eps` the residual SD and `relation` holds `κ`.
+`Y` may then have `missing` cells, or a Boolean `mask`, and `K` is at most the number of traits.
+`algorithm` is `:ai_reml` (the default) or `:lbfgs`; `N`, `κ_init`, `τ_init`, `g_tol`,
+`newton_maxiter` and `newton_tol` are not used and must be left out.
 """
 function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; mask = nothing,
@@ -350,7 +358,22 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
         N = nothing, κ_init::Union{Nothing,Real} = nothing,
         τ_init::Union{Nothing,Real} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 300,
-        newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 50, newton_tol::Real = 1e-9, reml::Bool = false,
+        algorithm = nothing)
+    !reml || family isa Normal || throw(ArgumentError(
+        "fit_spde_latent_gllvm: reml = true needs family = Normal(); got " *
+        "$(nameof(typeof(family)))."))
+    search = _reml_controls("fit_spde_latent_gllvm", reml, algorithm,
+        (; N = (N, nothing), κ_init = (κ_init, nothing), τ_init = (τ_init, nothing),
+            g_tol = (g_tol, 1e-5), newton_maxiter = (newton_maxiter, 50),
+            newton_tol = (newton_tol, 1e-9)))
+    if reml
+        _refuse_identity_link_reml("fit_spde_latent_gllvm", link)
+        1 <= K <= size(Y, 1) || throw(ArgumentError(
+            "fit_spde_latent_gllvm: with reml = true K must lie in 1:$(size(Y, 1)); got $K"))
+        return _fit_spatial_reml("fit_spde_latent_gllvm", Y, nodes, tris, locs; mask, α,
+            K = Int(K), algorithm = search, iterations)
+    end
     _refuse_mask_route("fit_spde_latent_gllvm", mask, Y)
     p, M = size(Y)
     family isa Binomial &&

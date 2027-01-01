@@ -61,7 +61,8 @@ end
 
 """
     spatial_indep(Y, nodes, tris, locs; common=false, rho=1, family=Normal(),
-                  α=2, κ_init=nothing, τ_init=nothing, g_tol=1e-5, iterations=500) -> SPDEIndepFit
+                  α=2, κ_init=nothing, τ_init=nothing, g_tol=1e-5, iterations=500,
+                  reml=false, algorithm=nothing, mask=nothing) -> SPDEIndepFit
     spatial_indep(term::Expr, Y, nodes, tris, locs; kwargs...) -> SPDEIndepFit
 
 !!! warning "Experimental"
@@ -101,6 +102,12 @@ Check `fit.converged` before reading `κ` or `τ`. It is `false` when both staye
 their start and the fitted field did not change the log-likelihood. Rescale `Y` to a
 standard deviation near 1 and refit. If the rescaled fit still reports no field, the
 data may contain no detectable spatial field.
+
+`reml = true` maximises the restricted likelihood instead and returns a
+[`GaussianREMLTermsFit`](@ref) (`model = :spatial`): `extract_Sigma(fit; level = :spatial)` is the
+diagonal field covariance for `τ = 1`, and `relation` holds `κ` and `τ = 1 ./ sqrt.(diag(Σ))`.
+`Y` may then have `missing` cells, or a Boolean `mask`. `algorithm` is `:ai_reml` (the default) or
+`:lbfgs`; `κ_init`, `τ_init` and `g_tol` are not used and must be left out.
 """
 function spatial_indep end
 
@@ -109,14 +116,22 @@ function spatial_indep(Y::AbstractMatrix, nodes::AbstractMatrix,
         common::Bool = false, rho::Real = 1, family = Normal(),
         α::Integer = 2, κ_init::Union{Nothing,Real} = nothing,
         τ_init::Union{Nothing,Real} = nothing,
-        g_tol::Real = 1e-5, iterations::Integer = 500, kwargs...)
+        g_tol::Real = 1e-5, iterations::Integer = 500, reml::Bool = false, algorithm = nothing,
+        mask = nothing, kwargs...)
     _spatial_mode_reject_unknown(:spatial_indep, kwargs)
     rho == 1 || throw(ArgumentError(
         "spatial_indep rho = $(rho) is outside this slice; only rho = 1 is accepted."))
+    family isa Normal || !reml || throw(ArgumentError(
+        "spatial_indep: reml = true needs family = Normal(); got $(nameof(typeof(family)))."))
     family isa Normal || throw(ArgumentError(
         "spatial_indep is the Gaussian SPDE marginal (sum of spde_gaussian_marginal_loglik). " *
         "Got family $(nameof(typeof(family))). Poisson and other families are not implemented " *
         "for independent per-trait fields."))
+    search = _reml_controls("spatial_indep", reml, algorithm,
+        (; κ_init = (κ_init, nothing), τ_init = (τ_init, nothing), g_tol = (g_tol, 1e-5)))
+    reml && return _fit_spatial_reml("spatial_indep", Y, nodes, tris, locs; mask, α,
+        diag = common ? :common : :diag, algorithm = search, iterations)
+    _refuse_mask_route("spatial_indep", mask)
     return _fit_spatial_indep_gaussian(Y, nodes, tris, locs;
         common = common, α = α, κ_init = κ_init, τ_init = τ_init,
         g_tol = g_tol, iterations = iterations)
@@ -199,6 +214,9 @@ The underlying fitter's default `family` is `Poisson()`. Pass
 R fixes the shared field scale at 1 and stores it in `Λ`. This fitter still
 estimates one `τ` for all factors, so the identified loadings
 are `Λ / τ`, up to a sign on each column.
+
+`reml = true` needs `family = Normal()` and returns a [`GaussianREMLTermsFit`](@ref), as
+[`fit_spde_latent_gllvm`](@ref) does.
 
 `rho` other than 1, `unique`, and an augmented LHS are refused. This wrapper
 does not call [`fit_spatial_dep_gllvm`](@ref); that function remains the
