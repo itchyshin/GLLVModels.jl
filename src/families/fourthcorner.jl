@@ -108,6 +108,8 @@ end
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                  Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real};
@@ -118,7 +120,7 @@ function predict(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}}
     O = _build_offset_fourthcorner(Xenv, TR, fit.C)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in
@@ -162,6 +164,10 @@ costs only `q·r` interaction parameters, in contrast to the `p·q` free slopes 
 where present, is jointly estimated). `Y` is `p × n`; `N` supplies Binomial trial
 counts (default all-ones). Finite-difference gradient.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 # Poisson abundance, fourth-corner trait–environment interaction:
 fit = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = Xenv, TR = TR, K = 2)
@@ -179,6 +185,8 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "fit_fourthcorner_gllvm")
     size(Xenv, 1) == n ||
         throw(DimensionMismatch("Xenv must have n = $n rows (sites); got $(size(Xenv, 1))"))
     size(TR, 1) == p ||
@@ -194,6 +202,7 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(Xenv, "fit_fourthcorner_gllvm"; obs = msk, unit = :site, name = "Xenv")
     _check_finite_covariates(TR, "fit_fourthcorner_gllvm"; obs = msk, unit = :trait, name = "TR")
+    _refuse_identity_link("fit_fourthcorner_gllvm", family, link)
     _check_family_response_support(family, Y, msk; caller = "fit_fourthcorner_gllvm", N = N)
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
 
@@ -227,7 +236,8 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
             fam = _cov_family(family, disp)
             -_marginal_loglik_offset(fam, Yc, Nm, Λ, β, O, lk;
                                      mask = msk, maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -242,5 +252,8 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
     β̂ = θ̂[1:p] .- TR * (Ĉ' * x_centre)
     Λ̂ = unpack_lambda(θ̂[(p + q * r + 1):(p + q * r + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + q * r + rr + 1]) : NaN
-    return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, _fit_verdict(res)...)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    ll, conv, iters = _fit_verdict(res, negll)
+    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_fourthcorner_gllvm")
+    return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, ll, conv, iters)
 end

@@ -49,11 +49,13 @@ using GLLVModels, Test, LinearAlgebra, SparseArrays, ForwardDiff
         end
     end
 
-    # (g) a one-leaf tree is rejected
+    # (g) a one-leaf tree is rejected (by augmented_phy and by felsenstein_contrasts itself)
     @testset "1-leaf tree throws" begin
-        @test_throws ErrorException felsenstein_contrasts(augmented_phy("A:0.5;"))
+        @test_throws ArgumentError augmented_phy("A:0.5;")
+        one_leaf = (n_leaves = 1, n_total = 1)
+        @test_throws ErrorException felsenstein_contrasts(one_leaf)
         err = try
-            felsenstein_contrasts(augmented_phy("A:0.5;")); nothing
+            felsenstein_contrasts(one_leaf); nothing
         catch e
             e
         end
