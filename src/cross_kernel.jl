@@ -109,6 +109,10 @@ function make_cross_kernel(A_H::AbstractMatrix, A_P::AbstractMatrix,
 end
 
 function _cross_kernel_as_matrix(x, arg::AbstractString; square::Bool = true)
+    # Check before converting: `Matrix{Float64}` on a matrix holding `missing`
+    # throws a bare MethodError, which would bypass this guard.
+    all(v -> v isa Real && isfinite(v), x) ||
+        throw(ArgumentError("`$arg` must contain only finite, non-missing values."))
     m = Matrix{Float64}(x)
     all(isfinite, m) ||
         throw(ArgumentError("`$arg` must contain only finite, non-missing values."))
