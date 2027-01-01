@@ -1,0 +1,9 @@
+case,coefficient,mean,sd
+bink2,traitb,1,0.45
+binmulti,traita,0,0.5
+binmulti,traitb,1,0.3
+binmulti,traitc,-0.5,0.8
+gk2,traitb,1,0.35
+gmulti,traita,0,0.4
+gmulti,traitb,1,0.3
+gmulti,traitc,-0.5,0.7

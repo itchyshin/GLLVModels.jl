@@ -822,7 +822,8 @@ function _slc_profile_numbers(fit::GllvmFit, y::AbstractMatrix, retention_prob::
         if ordinary
             M_test = fill(NaN, n_traits, K)
             M_test[i, j] = 0.0
-            fit_test = fit_gaussian_gllvm(y; K = K, lambda_constraint = M_test)
+            # A test fit at a limit still has its log-likelihood, so it is not flagged.
+            fit_test = fit_gaussian_gllvm(y; K = K, lambda_constraint = M_test, _flag_limits = false)
             ok = fit_test.converged
             if ok
                 _, pd = _tw_sigma_from_hessian(fit_test, y, nothing, nothing)

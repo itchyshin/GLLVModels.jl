@@ -63,11 +63,7 @@ This is the matrix-first companion to the ordinary R
 `traits(...) + latent(...)` also implies
 `Sigma = Lambda * Lambda' + Psi`, with one diagonal residual variance per
 response. Julia stores responses in rows (`p x n`), whereas the R wide table
-stores units in rows. `gllvm_tmb_wide(Y; d = 2)` is an experimental entry
-for that R layout. It fits the Gaussian default of `gllvmTMB_wide`:
-per-trait intercepts, `latent(d)` with the default unique variances, and
-the residual SD fixed by gllvmTMB's Q7 rule. The `traits()` formula
-left-hand side is not this function. The simpler `fit_gaussian_gllvm` route uses one shared
+stores units in rows. The simpler `fit_gaussian_gllvm` route uses one shared
 residual SD, so it is a restricted model and is **not** identical to this
 per-response-residual teaching fit. The two packages have partial parity, not
 a drop-in equivalence; use R for the richer formula-first documentation and
@@ -100,6 +96,10 @@ GLLVModels.confint(fit_shared; y = y)                                 # Wald (de
 GLLVModels.profile_ci(fit_shared, "sigma_eps"; y = y)                 # profile likelihood
 GLLVModels.bootstrap_ci(fit_shared; y = y, n_boot = 20, seed = 42)    # parametric bootstrap; use 1000 or more for real work
 ```
+
+For complete Gaussian data with a known kernel and known observation variances,
+the experimental, opt-in `calibrated_confset` method builds confidence sets for
+covariance targets at supplied ranks. See the [confidence interval guide](docs/src/confidence-intervals.md#experimental-calibrated-confidence-sets).
 
 ## Prior-table adapter
 
@@ -369,8 +369,8 @@ route supports precision-only fits and a bounded joint independent-grouping
 model; source-specific covariance and full-marginal interval diagnostics remain
 separate from frozen-R admission and recovery evidence.
 GLLVModels.jl remains an experimental partial R-to-Julia bridge, not 0.7 parity.
-Precision-only fitting offers `residual_mode=:shared` alongside the unchanged
-trait-specific default; the joint grouping route remains trait-specific.
+Precision-only fitting and the joint grouping route offer `residual_mode=:shared`
+(one residual variance for all traits) alongside the unchanged trait-specific default.
 Eligible independent Gaussian grouping models also have an explicit
 `grouped_gaussian_variance_profile(Y, fit; term=:unit, trait=1)` route;
 inspect its status and limitations in the grouping guide before using endpoints.
