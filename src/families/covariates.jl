@@ -400,6 +400,8 @@ _cov_family(::Exponential, d)      = Exponential(1.0)
 # NB1 the Poisson limit is the lower end. The interval code uses the same test and gives such an
 # `r` no standard error.
 _cov_nb2_at_poisson_limit(family, disp::Real) = family isa NegativeBinomial && disp > 1e6
+# One residual SD per species (`Normal()`, `pervar = true`): not an NB2 size.
+_cov_nb2_at_poisson_limit(::Normal, ::AbstractVector) = false
 
 function _cov_disp_upper_verdict(conv::Bool, family, disp::Real;
                                  caller::AbstractString = "fit")
