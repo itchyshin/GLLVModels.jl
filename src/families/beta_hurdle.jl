@@ -102,6 +102,7 @@ function beta_hurdle_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMat
         βz::AbstractVector, βc::AbstractVector, φ::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "beta_hurdle_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(BetaHurdle(float(φ)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -149,6 +150,19 @@ function _nparams(fit::BetaHurdleFit)
     return 2p + (p * K - div(K * (K - 1), 2)) + 1   # βz + βc + Λc + φ
 end
 
+# Post-fit Y check (2026-12-14). `getLV`, `predict` and `residuals` re-find each site's
+# mode from `Y`, and the Beta-hurdle density branches on `y > 0` and clamps a positive
+# value into (0,1). Without this check a NaN or negative entry was scored as an observed
+# absence and a value >= 1 as 1 - 1e-6, and all three returned finite numbers for data
+# `fit_beta_hurdle_gllvm` itself refuses. Same support rule and message as the fitter.
+function _beta_hurdle_check_Y(fit::BetaHurdleFit, Y::AbstractMatrix, who::AbstractString)
+    size(Y, 1) == size(fit.Λc, 1) || throw(DimensionMismatch(
+        "$who: Y has $(size(Y, 1)) rows (traits) but the fit has $(size(fit.Λc, 1))."))
+    _check_twopart_support(who, Y, _tp_unit_ok,
+                           "0 (absence) or a value in the open interval (0,1)")
+    return nothing
+end
+
 """
     getLV(fit::BetaHurdleFit, Y; rotate=true) -> n×K matrix
 
@@ -158,6 +172,7 @@ p×n with `0` for absences and values in `(0,1)` for the positive part;
 `rotate=true` applies the canonical [`rotation`](@ref).
 """
 function getLV(fit::BetaHurdleFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
+    _beta_hurdle_check_Y(fit, Y, "getLV(::BetaHurdleFit)")
     p, n = size(Y); K = size(fit.Λc, 2)
     fam = BetaHurdle(fit.φ)
     Λz  = zeros(p, K)
@@ -181,6 +196,7 @@ function predict(fit::BetaHurdleFit, Y::AbstractMatrix{<:Real}; type::Symbol = :
     type in (:response, :occurrence, :positive, :link) ||
         throw(ArgumentError(
             "type must be :response, :occurrence, :positive, or :link; got :$type"))
+    _beta_hurdle_check_Y(fit, Y, "predict(::BetaHurdleFit)")
     p, n = size(Y)
     Z  = getLV(fit, Y; rotate = false)
     ηc = fit.βc .+ fit.Λc * Z'                    # p×n
@@ -203,6 +219,7 @@ randomization is only needed for the point mass at zero.
 """
 function residuals(fit::BetaHurdleFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng())
+    _beta_hurdle_check_Y(fit, Y, "residuals(::BetaHurdleFit)")
     p, n = size(Y); φ = fit.φ
     Z  = getLV(fit, Y; rotate = false)
     ηc = fit.βc .+ fit.Λc * Z'
@@ -252,11 +269,9 @@ logit-scale positive residuals as loadings + a method-of-moments `φ₀` from th
 positive-part empirical variance.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. NOTE (2026-08-28): for this
-family the observed count-part weight is not yet specialised, so both selectors
-currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
-DeltaGamma is the only two-part family whose observed weight is implemented).
-Exposing the kwarg is the measurement prerequisite for closing that gap.
+`:fisher`); the mode search does not depend on it. For this family no observed
+count-part weight is implemented yet, so both selectors give the identical
+Fisher-weight objective, which differs from TMB's.
 """
 function fit_beta_hurdle_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         hessian::Symbol = :observed,
@@ -329,7 +344,8 @@ function fit_beta_hurdle_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
             -beta_hurdle_marginal_loglik_laplace(Y, Λc, βz, βc, φ; hessian = hessian,
                                                  maxiter = newton_maxiter,
                                                  tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

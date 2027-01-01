@@ -1,4 +1,4 @@
-# Per-variable Gaussian fit near a Heywood boundary reports a converged fit (refs #736).
+# Per-variable Gaussian fit at a Heywood boundary: the search reaches it, and says so (refs #736).
 #
 # With `pervar = true` the default route is EM, which converges only linearly as a unique
 # variance tends to 0 and so exhausted its iteration cap with `converged = false`, short of the
@@ -8,7 +8,7 @@
 
 using GLLVModels, Test, Random, Distributions, LinearAlgebra, StableRNGs
 
-@testset "pervar Heywood boundary converges (#736)" begin
+@testset "pervar Heywood boundary is reached and reported (#736)" begin
     rng = StableRNG(736)
     p, n, K = 6, 77, 1
     λ = [0.9, 0.5, 1.0, 0.7, 0.6, 0.4]
@@ -17,7 +17,11 @@ using GLLVModels, Test, Random, Distributions, LinearAlgebra, StableRNGs
     Y = λ * η .+ sqrt.(ψtrue) .* randn(rng, p, n)
 
     fit = fit_gaussian_pervar_gllvm(Y; K = K)
-    @test fit.converged
+    # The search finished, at a unique variance of zero: the numbers are kept, and such a fit is
+    # not reported as converged (rule of 25 December 2026). A search that ran out of steps would
+    # also say `false`, but would leave no trait at zero.
+    @test !fit.converged
+    @test GLLVModels._pervar_zero_variance_traits(fit) == [3]
     @test isfinite(fit.loglik)
     @test all(>(0), fit.ψ²)
     @test minimum(fit.ψ²) < 1e-2          # the boundary trait is recovered

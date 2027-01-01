@@ -70,3 +70,39 @@ end
         @test isapprox(d, r; atol = 1e-9 * max(1.0, abs(r)))
     end
 end
+
+# Delta-Gamma AGHQ cell at large shape with a large or small log-mean: `exp(eta_c)` overflows (eta_c > 709.78),
+# underflows (eta_c < -708) or y/mu < 1e-16, and the density is still finite where it is representable.
+# Reference: the closed form in 512-bit BigFloat at the exact eta_c.
+function _gls_ref_eta(a, η, y)
+    setprecision(BigFloat, 512) do
+        A = BigFloat(a); E = BigFloat(η); Y = BigFloat(y)
+        Float64(-first(logabsgamma(A)) + A * log(A) - A * E + (A - 1) * log(Y) - A * Y * exp(-E))
+    end
+end
+
+@testset "delta-Gamma AGHQ cell: large shape, extreme eta_c" begin
+    ηz = 0.3; lπ = -log1p(exp(-ηz))
+    for a in (1e3, 1e6, 1e18), y in (1e-3, 1.0, 1e3), ηc in (-50.0, 0.0, 50.0, 700.0, 709.0, 710.0, 750.0, 1000.0)
+        got = GM._delta_gamma_logf(y, ηz, ηc, a)
+        ref = _gls_ref_eta(a, ηc, y) + lπ
+        @test isfinite(got)
+        @test isapprox(got, ref; rtol = 1e-12)
+        # derivatives in eta_c: d/deta = -a + a y exp(-eta), d2/deta2 = -a y exp(-eta)
+        f = e -> GM._delta_gamma_logf(y, ηz, e, a)
+        g = ForwardDiff.derivative(f, ηc); h = ForwardDiff.derivative(e -> ForwardDiff.derivative(f, e), ηc)
+        @test isapprox(g, -a + a * y * exp(-ηc); rtol = 1e-12)
+        @test isapprox(h, -a * y * exp(-ηc); rtol = 1e-12, atol = 1e-300)
+    end
+    # a density that is not representable is -Inf, never NaN (exp(-eta_c) overflows)
+    for a in (1e3, 1e18), y in (1e-3, 1.0, 1e3), ηc in (-750.0, -710.0)
+        @test GM._delta_gamma_logf(y, ηz, ηc, a) == -Inf
+    end
+end
+
+@testset "_gamma_logpdf_logmean is bit-identical to _gamma_logpdf(a, exp(eta), y) where that is accurate" begin
+    for a in (1e3, 1e6, 1e12, 1e18), y in (1e-3, 0.05, 1.0, 7.0, 1e3), ηc in range(-5.0, 12.0; length = 69)
+        1e-3 < y / exp(ηc) < 1e300 || continue
+        @test GM._gamma_logpdf_logmean(a, ηc, y) === GM._gamma_logpdf(a, exp(ηc), y)
+    end
+end
