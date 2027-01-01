@@ -69,9 +69,12 @@ const _SPIDER573 = Float64[
         zf = _G573.fit_zip_gllvm(Y; K = K)
         pf = _G573.fit_poisson_gllvm(Y; K = K)
         @test zf.loglik >= pf.loglik - 1e-6
-        # Bit-identical to the unguarded warm-start fit (the pre-#573 path).
-        @test zf.loglik == -Optim.minimum(res)
-        @test vcat(zf.βz, zf.βc) == Optim.minimizer(res)[1:(2p)]
+        # #739: the warm-start optimum (-623.42) is not the highest on these data: the
+        # second start reaches -622.56 on the same likelihood. So the bit-identity this
+        # control asserted against the first start no longer holds; never lower does.
+        @test zf.converged
+        @test zf.loglik >= -Optim.minimum(res) - 1e-8
+        @test zf.loglik ≈ _G573.zip_marginal_loglik_laplace(Y, zf.Λc, zf.βz, zf.βc)
         # The guard returns its input untouched when the fit is at/above the nested fit.
         @test _G573._zi_nested_guard(negll, res, -Optim.minimum(res) - 1.0, zeros(2p + rr),
                                      1e-5, 10) === res

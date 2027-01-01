@@ -391,15 +391,19 @@ end
     fit_swap = fit_gaussian_mi_fiml(ym, x; K = K, Z = Z[:, [2, 1]],
         missing = ctrl, impute = impute_model(@formula(x ~ w + z)))
     # The two fits may stop at different points (see `_mi_optimum`), so each is first
-    # shown to be next to its maximum, and the maxima are then compared.
+    # shown to be next to its maximum, and the maxima are then compared. The bounds of 1e-7
+    # are 4 to 9 times the largest values measured (Julia 1.10 and 1.13, OPENBLAS_CORETYPE
+    # Haswell, SkylakeX and Prescott): 2.2e-8 moved, 1.2e-8 between the two stopped fits.
     top = _mi_optimum(fit, ym, x, Z)
     top_swap = _mi_optimum(fit_swap, ym, x, Z[:, [2, 1]])
-    @test max(top.moved, top_swap.moved) < 1e-6
+    @test max(top.moved, top_swap.moved) < 1e-7
     @test max(top.gradient, top_swap.gradient) < 1e-9
     @test top_swap.γ ≈ reverse(top.γ) atol = 1e-8
+    @test fit_swap.γ ≈ reverse(fit.γ) atol = 1e-7
     @test fit_swap.logLik ≈ fit.logLik atol = 1e-10
     tab_swap = imputed(fit_swap, x; y = ym, Z = Z[:, [2, 1]])
     @test tab_swap.estimate ≈ fit_swap.eblup_x atol = 1e-8
+    @test tab_swap.estimate ≈ tab.estimate atol = 1e-7
     # For the same reason the imputed values are compared at one set of parameters: the
     # first fit, with its two coefficients in the swapped order.
     fit_re = (; fit..., γ = reverse(fit.γ))
