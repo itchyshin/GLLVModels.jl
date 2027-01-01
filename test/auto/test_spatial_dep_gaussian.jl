@@ -192,6 +192,24 @@ end
         @test_throws ArgumentError fit_spatial_dep_gllvm(Y, locs; mesh = (nodes[:, 1:1], tris))
     end
 
+    @testset "the fit does not depend on the units" begin
+        Random.seed!(11)
+        nodes, tris = spde_mesh_grid((0.0, 4.0), (0.0, 4.0); nx = 5, ny = 5)
+        locs = nodes
+        Y, = _simulate_spatial_dep(Random.default_rng(), locs, nodes, tris,
+                                   zeros(2, size(locs, 1)), [6.0 2.0; 2.0 5.0], 1.2, [0.5, 0.5])
+        base = fit_spatial_dep_gllvm(Y, locs; mesh = (nodes, tris))
+        # Coordinates in units 1000 times smaller: same likelihood, κ / 1000.
+        far = fit_spatial_dep_gllvm(Y, 1000 .* locs; mesh = (1000 .* nodes, tris))
+        @test far.loglik ≈ base.loglik atol = 1e-3
+        @test far.κ * 1000 ≈ base.κ rtol = 1e-2
+        # A response with a large variance is fitted, not refused.
+        s = 5000.0
+        big = fit_spatial_dep_gllvm(s .* Y, locs; mesh = (nodes, tris))
+        @test big.loglik ≈ base.loglik - length(Y) * log(s) atol = 1e-2
+        @test big.κ ≈ base.κ rtol = 1e-2
+    end
+
     @testset "exports and ambiguities" begin
         @test :SpatialDepGaussianFit in names(GLLVModels)
         @test :spatial_dep_gaussian_marginal_loglik in names(GLLVModels)

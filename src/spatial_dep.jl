@@ -177,7 +177,7 @@ end
 
 """
     fit_spatial_dep_gllvm(Y, mesh::GllvmTMBMesh; family=Normal(), X=nothing,
-                          α=2, κ_init=1, g_tol=1e-5, iterations=500, rho=1)
+                          α=2, κ_init=nothing, g_tol=1e-5, iterations=500, rho=1)
     fit_spatial_dep_gllvm(Y, coords; mesh, kwargs...)
     fit_spatial_dep_gllvm(Y; mesh, kwargs...)
 
@@ -200,6 +200,12 @@ be `Normal()`; the residual variances are estimated and are not read from
 such as `K` or `d` are refused. `τ` is fixed at 1.
 
 The marginal log-likelihood is [`spatial_dep_gaussian_marginal_loglik`](@ref).
+`κ_init` left out starts `κ` at `1 / extent` of the mesh and site coordinates, so
+the search does not depend on the coordinate unit; the search is confined to
+`1e-4 < κ * extent < 100`. The fit is reported `converged = false` when `κ` ends
+at a limit of that interval, or when `κ` never left its start and the field does
+not change the likelihood.
+
 `coef` returns `vec(β)`. `vcov`, `stderror`, and `confint` are Wald summaries
 of the unconstrained parameter vector.
 
@@ -223,10 +229,6 @@ function fit_spatial_dep_gllvm(Y::AbstractMatrix, coords::AbstractMatrix;
         mesh = nothing, kwargs...)
     if mesh === nothing
         p, n = size(Y)
-        size(coords, 1) == p ||
-            throw(ArgumentError(
-                "fit_spatial_dep_gllvm: coords must have one row per trait (p = $p); " *
-                "got $(size(coords))"))
         _spatial_dep_arc0_not_implemented(p, n, :coords)
     end
     return _fit_spatial_dep_gaussian(Y, coords, mesh; kwargs...)
@@ -265,10 +267,12 @@ function _fit_spatial_dep_gaussian(Y::AbstractMatrix, coords, mesh; kwargs...)
         "fit_spatial_dep_gllvm: needs at least one trait and two sites; got p = $p, n = $n"))
     nodes, tris, Cdiag, G, A, locs = _spatial_dep_resolve_mesh(mesh, coords, n)
     D, X = _spatial_dep_design(n, spec.X)
-    _spde_warn_absolute_kappa_tau(nodes, locs, spec.κ_init, 1.0, "fit_spatial_dep_gllvm")
+    ext = max(_spde_domain_extent(nodes), _spde_domain_extent(locs))
+    (isfinite(ext) && ext > 0) || (ext = 1.0)
+    κ_init = _spde_default_start(nodes, locs, spec.α, spec.κ_init, nothing)[1]
 
     nβ = size(D, 2)
-    starts = _spatial_dep_starts(Yv, D, A, Cdiag, G, spec.α, spec.κ_init)
+    starts = _spatial_dep_starts(Yv, D, A, Cdiag, G, spec.α, κ_init)
     best_θ = nothing
     best_val = Inf
     best_res = nothing
@@ -276,7 +280,7 @@ function _fit_spatial_dep_gaussian(Y::AbstractMatrix, coords, mesh; kwargs...)
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     opts = Optim.Options(g_tol = spec.g_tol, iterations = spec.iterations)
     for θ0 in starts
-        res = Optim.optimize(θ -> _spatial_dep_negll(θ, Yv, D, A, Cdiag, G, spec.α),
+        res = Optim.optimize(θ -> _spatial_dep_negll(θ, Yv, D, A, Cdiag, G, spec.α, ext),
                              θ0, ls, opts; autodiff = :finite)
         val = Optim.minimum(res)
         if isfinite(val) && val < best_val
@@ -294,10 +298,17 @@ function _fit_spatial_dep_gaussian(Y::AbstractMatrix, coords, mesh; kwargs...)
     Q = spde_precision(Cdiag, G, κ, 1.0; α = spec.α)
     μ = β * D'
     ll, fitted = _spatial_dep_gaussian_core(Yv, A, Q, Σ, σ2, μ)
-    _, conv, it = _spde_fit_verdict(best_res, best_θ0)
+    _, conv, it = _spde_kappa_ridge_verdict(best_res, best_θ0, κ, nodes, tris,
+                                            "fit_spatial_dep_gllvm")
     ll = Float64(ll)
+    # κ at a limit of the search interval is not an estimate.
+    (κ * ext <= 1.01e-4 || κ * ext >= 99.0) && (conv = false)
+    iκ = p * nβ + _chol_cov_npar(p) + 1
+    ll_iid = sum(t -> _spde_iid_loglik(view(Yv, t, :) .- view(μ, t, :),
+                                       mean(abs2, view(Yv, t, :) .- view(μ, t, :))), 1:p)
+    conv && _spde_no_field_at_start(best_θ, best_θ0, iκ:iκ, ll, ll_iid) && (conv = false)
     terms = _spatial_dep_terms(p, nβ)
-    V = _spatial_dep_information(θ -> _spatial_dep_negll_ad(θ, Yv, D, A, Cdiag, G, spec.α), best_θ)
+    V = _spatial_dep_information(θ -> _spatial_dep_negll_ad(θ, Yv, D, A, Cdiag, G, spec.α, ext), best_θ)
     return SpatialDepGaussianFit(
         Matrix{Float64}(β), Matrix{Float64}(Σ), Matrix{Float64}(L),
         Float64(κ), Vector{Float64}(σ2), ll, conv, it, spec.α,
@@ -307,7 +318,7 @@ function _fit_spatial_dep_gaussian(Y::AbstractMatrix, coords, mesh; kwargs...)
 end
 
 function _spatial_dep_keywords(; family = Normal(), X = nothing, α = 2,
-        κ_init = 1.0, g_tol = 1e-5, iterations = 500, rho = 1, kwargs...)
+        κ_init = nothing, g_tol = 1e-5, iterations = 500, rho = 1, kwargs...)
     isempty(kwargs) || throw(ArgumentError(
         "fit_spatial_dep_gllvm does not accept keyword(s) " *
         join(sort!(collect(String.(keys(kwargs)))), ", ")))
@@ -318,13 +329,14 @@ function _spatial_dep_keywords(; family = Normal(), X = nothing, α = 2,
         "fit_spatial_dep_gllvm: rho = $(rho) is outside this slice; only rho = 1 is accepted."))
     (α isa Integer && !(α isa Bool) && α in (1, 2)) || throw(ArgumentError(
         "fit_spatial_dep_gllvm: α must be 1 or 2; got $α"))
-    (κ_init isa Real && !(κ_init isa Bool) && isfinite(κ_init) && κ_init > 0) ||
+    (κ_init === nothing ||
+        (κ_init isa Real && !(κ_init isa Bool) && isfinite(κ_init) && κ_init > 0)) ||
         throw(ArgumentError("fit_spatial_dep_gllvm: κ_init must be positive and finite; got $κ_init"))
     (g_tol isa Real && !(g_tol isa Bool) && isfinite(g_tol) && g_tol > 0) ||
         throw(ArgumentError("fit_spatial_dep_gllvm: g_tol must be positive and finite; got $g_tol"))
     (iterations isa Integer && !(iterations isa Bool) && iterations >= 1) ||
         throw(ArgumentError("fit_spatial_dep_gllvm: iterations must be a positive integer; got $iterations"))
-    return (family = family, X = X, α = Int(α), κ_init = Float64(κ_init),
+    return (family = family, X = X, α = Int(α), κ_init = κ_init === nothing ? nothing : Float64(κ_init),
             g_tol = Float64(g_tol), iterations = Int(iterations))
 end
 
@@ -495,9 +507,9 @@ function _spatial_dep_unpack(θ, p::Int, nβ::Int)
     return β, Σ, L, κ, σ2
 end
 
-function _spatial_dep_negll(θ, Y, D, A, Cdiag, G, α)
+function _spatial_dep_negll(θ, Y, D, A, Cdiag, G, α, ext)
     try
-        v = _spatial_dep_negll_ad(θ, Y, D, A, Cdiag, G, α)
+        v = _spatial_dep_negll_ad(θ, Y, D, A, Cdiag, G, α, ext)
         return isfinite(v) ? float(v) : Inf
     catch err
         _spde_infeasible(err) || rethrow()
@@ -505,12 +517,14 @@ function _spatial_dep_negll(θ, Y, D, A, Cdiag, G, α)
     end
 end
 
-function _spatial_dep_negll_ad(θ, Y, D, A, Cdiag, G, α)
+function _spatial_dep_negll_ad(θ, Y, D, A, Cdiag, G, α, ext)
     p = size(Y, 1)
     nβ = size(D, 2)
     β, Σ, _, κ, σ2 = _spatial_dep_unpack(θ, p, nβ)
-    (isfinite(κ) && 1e-4 < κ < 100 && all(s -> isfinite(s) && 1e-8 < s < 1e6, σ2) &&
-        all(d -> isfinite(d) && 0 < d < 1e6, diag(Σ))) ||
+    # κ is bounded relative to the domain extent; the variances carry the units of the
+    # response (and, through κ, of the coordinates), so they get no absolute bound.
+    (isfinite(κ) && 1e-4 < κ * ext < 100 && all(s -> isfinite(s) && s > 0, σ2) &&
+        all(d -> isfinite(d) && d > 0, diag(Σ))) ||
         throw(DomainError(κ, "spatial_dep scale left the stable positive range"))
     Q = spde_precision(Cdiag, G, κ, one(κ); α = α)
     ll, _ = _spatial_dep_gaussian_core(Y, A, Q, Σ, σ2, β * D')
