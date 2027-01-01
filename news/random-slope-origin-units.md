@@ -1,0 +1,4 @@
+- **`fit_gaussian_random_slope` and `fit_poisson_random_slope`: the origin and the units of a covariate no longer change the fit.** With an intercept in `Z`, a covariate far from zero gave a wrong fit, almost always with `converged = true`. With a calendar year (mean 2000, SD 10) all 11 fits tried were wrong, by up to 113 log-likelihood units. Values near 1e-4 often failed too.
+  The columns of `Z` are now scaled for the search, and centred when `Z` has a constant column. `Σ_b` is returned for `Z` as given. Refit such a model if a covariate was not roughly standardised.
+  `σ_b_init` is now the starting SD of a coefficient of the scaled columns.
+- **`fit_per_trait_random_slope_gaussian`: a fixed covariate far from zero no longer stops the search early.** Such fits lost up to 1.4 log-likelihood units in our tests and reported `converged = false`.

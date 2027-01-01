@@ -472,20 +472,14 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
             Z[:, j] = P[:, name_to_col[bname]]
         end
     end
-    # Fit on basis columns of unit root mean square. The covariance starts below
-    # (0.25, 0.5 and 1 times the residual SD) are coefficient SDs, so their size
-    # relative to the data depends on the units of each predictor: with x in units
-    # of 1e-6 (or 1e5) every start sat on a flat part of the likelihood and the fit
-    # came back `converged` with Σ ≈ 0, 42.6 log-likelihood units short on the test
-    # design. Z b = (Z D⁻¹)(D b), so the model is unchanged and Σ is mapped back
-    # after the fit. An intercept column has scale exactly 1.
-    zscale = ones(Float64, q)
-    for j in 1:q
-        rms = sqrt(sum(abs2, view(Z, :, j)) / n)
-        (isfinite(rms) && rms > 0) && (zscale[j] = rms)
-    end
-    Z = Z ./ reshape(zscale, 1, q)
-    _column_coef_fixed_overlap(Xf, Z, p, term.basis)
+    # Fit on scaled basis columns. The covariance starts below (0.25, 0.5 and 1 times the
+    # residual SD) are coefficient SDs, so their size relative to the data depends on the units
+    # of each predictor: with x in units of 1e-6 (or 1e5) every start sat on a flat part of the
+    # likelihood and the fit came back `converged` with Σ ≈ 0, 42.6 log-likelihood units short on
+    # the test design. With `|` and an intercept the predictors are centred too: with a mean far
+    # from zero the fits stopped up to 84 units short. `back` maps the coefficients back.
+    _column_coef_fixed_overlap(Xf, _slope_basis(Z; centre=false)[1], p, term.basis)
+    Z, back = _slope_basis(Z; centre=term.correlated)
 
     k = size(Xf, 2)
     qchol = term.correlated ? _chol_cov_npar(q) : q
@@ -569,7 +563,8 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
     βhat = collect(Float64, best_θ[1:k])
     σhat = exp(best_θ[k + 1])
     Lhat = _column_coef_factor(best_θ[(k + 2):end], q, term.correlated)
-    Σ = Matrix{Float64}(Lhat * Lhat') ./ (zscale * zscale')   # back to the units of the predictors
+    factor = back * Lhat                                    # back to the predictors as given
+    Σ = Matrix{Float64}(factor * factor')
     ll = -nll(best_θ)
 
     se = fill(NaN, k)

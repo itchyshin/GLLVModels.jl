@@ -863,14 +863,16 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
         "slope_sd_ci: size(Z, 1) = $(size(Z, 1)) must equal size(y, 2) = $n"))
     size(Z, 2) == q || throw(ArgumentError(
         "slope_sd_ci: size(Z, 2) = $(size(Z, 2)) must equal fit.q = $q"))
-    yf = Matrix{Float64}(y); Zf = Matrix{Float64}(Z)
+    # The coordinates of the search: Σ_b = back * Σs * back'.
+    yf = Matrix{Float64}(y); Zf, back = _slope_basis(Matrix{Float64}(Z); centre = true)
+    Σs = Symmetric(back \ Matrix{Float64}(fit.Σ_b) / back')
     codes, _ = _code_grouping(grouping)
     L = maximum(codes)
     L == fit.nlevels || throw(ArgumentError(
         "slope_sd_ci: grouping has $L groups but fit.nlevels = $(fit.nlevels)"))
     # A singular / non-PD Σ_b (variance on its boundary) has no log-Cholesky
     # packing: return failed rows rather than throwing from the packing step.
-    if !isposdef(Symmetric(Matrix{Float64}(fit.Σ_b)))
+    if !isposdef(Σs)
         return NamedTuple[(; estimate = sqrt(max(Float64(fit.Σ_b[k, k]), 0.0)),
                            lower = NaN, upper = NaN, se_transformed = NaN,
                            transform = :log, pd_hessian = false,
@@ -880,7 +882,7 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
     rr = rr_theta_len(p, K)
     nc = _chol_cov_npar(q)
 
-    θ̂ = vcat(pack_lambda(fit.Λ), log(fit.σ_eps), _pack_chol_cov(fit.Σ_b, q))
+    θ̂ = vcat(pack_lambda(fit.Λ), log(fit.σ_eps), _pack_chol_cov(Σs, q))
 
     nll = θ -> begin
         Λ = unpack_lambda(θ[1:rr], p, K)
@@ -900,8 +902,8 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
     out = Vector{NamedTuple}(undef, q)
     for k in 1:q
         g = θ -> begin
-            Σ_b, _ = _unpack_chol_cov(θ[(rr + 2):(rr + 1 + nc)], q)
-            sqrt(Σ_b[k, k])
+            _, Lb = _unpack_chol_cov(θ[(rr + 2):(rr + 1 + nc)], q)
+            sqrt(sum(abs2, back[k, :]' * Lb))
         end
         out[k] = _transformed_wald_ci_with_sigma(θ̂, g, Σcov, pd;
                                                   transform = :log, level = level)
