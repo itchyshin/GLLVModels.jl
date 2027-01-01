@@ -75,7 +75,8 @@ function aghq_poisson_problem(Y::AbstractMatrix, K; k, mask=nothing, offset=noth
             logjoint=v->joint(v,beta,loading,s)
             gradient=ForwardDiff.gradient(logjoint,z)
             g=maximum(abs,gradient)
-            all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) && g<=mode_gradient_tol ||
+            all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) &&
+                (g<=mode_gradient_tol || _aghq_mode_step_negligible(logjoint,z)) ||
                 error("AGHQ Poisson conditional mode failed at site $s (gradient_max=$g, tolerance=$mode_gradient_tol)")
             H=-ForwardDiff.hessian(logjoint,z)
             all(isfinite,H) && isposdef(Symmetric(H)) ||

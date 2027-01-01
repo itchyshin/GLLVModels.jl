@@ -56,7 +56,7 @@ function _phylo_ordinal_xlv_logpost(Y, Lambda, alpha_lv, tau,
         for k in 1:K
             eta_ts += Lambda[t, k] * eps[s, k]
         end
-        q += log(max(_ord_prob(Int(Y[t, s]), _clamp_eta(eta_ts), tau, link), 1e-12))
+        q += _ord_logprob(Int(Y[t, s]), _clamp_eta(eta_ts), tau, link)
     end
     return q
 end
@@ -125,7 +125,8 @@ function _phylo_ordinal_xlv_mode(Y, Lambda, alpha_lv, tau,
             Y, Lambda, alpha_lv, tau, mean_eta, Q, leaf_pos, eps, u, link)
         cholH = try
             cholesky(Symmetric(H))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return nothing, nothing, nothing
         end
         delta = cholH \ grad
@@ -157,7 +158,19 @@ function _phylo_ordinal_xlv_mode(Y, Lambda, alpha_lv, tau,
             end
             step *= 0.5
         end
-        accepted || return nothing, nothing, nothing
+        if !accepted
+            # Refused at every length: decided by rounding of q, or a real failure
+            # (`_phylo_xlv_roundoff_step`, refs #1623).
+            rescued = _phylo_xlv_roundoff_step(
+                (z, v) -> _phylo_ordinal_xlv_logpost(
+                    Y, Lambda, alpha_lv, tau, mean_eta, Q, leaf_pos, z, v, link),
+                (z, v) -> first(_phylo_ordinal_xlv_grad_hessian(
+                    Y, Lambda, alpha_lv, tau, mean_eta, Q, leaf_pos, z, v, link)),
+                eps, u, delta, q0, grad)
+            rescued === nothing && return nothing, nothing, nothing
+            eps, u = rescued
+            step = 1.0
+        end
         if step * max_delta < tol
             mode_found = true
             break
@@ -171,7 +184,8 @@ function _phylo_ordinal_xlv_mode(Y, Lambda, alpha_lv, tau,
         Y, Lambda, alpha_lv, tau, mean_eta, Q, leaf_pos, eps, u, link)
     cholH = try
         cholesky(Symmetric(H))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return nothing, nothing, nothing
     end
     return eps, u, cholH
@@ -197,6 +211,7 @@ function _phylo_ordinal_xlv_marginal_loglik(Y::AbstractMatrix,
     Lambda_c = Matrix{Float64}(Lambda)
     alpha_c = Matrix{Float64}(alpha_lv)
     tau_c = Vector{Float64}(tau)
+    _check_finite_covariates(X_lv, "_phylo_ordinal_xlv_marginal_loglik"; unit = :site, name = "X_lv")
     X_c = Matrix{Float64}(X_lv)
     mean_eta = _lv_mean_eta(Lambda_c, X_c, alpha_c)
 
@@ -204,7 +219,8 @@ function _phylo_ordinal_xlv_marginal_loglik(Y::AbstractMatrix,
     Q = Matrix(Q_cond ./ float(sigma2_phy))
     cholQ = try
         cholesky(Symmetric(Q))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return -Inf
     end
 
@@ -337,6 +353,7 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     size(X_lv, 1) == n ||
         throw(ArgumentError("X_lv rows ($(size(X_lv, 1))) must equal size(Y,2)=$n"))
     q_lv = size(X_lv, 2)
+    _check_finite_covariates(X_lv, "_fit_phylo_ordinal_xlv"; unit = :site, name = "X_lv")
     theta0, C = _phylo_ordinal_xlv_theta0(Y, K, X_lv;
                                           Lambda_init = Lambda_init,
                                           alpha_lv_init = alpha_lv_init,
@@ -348,22 +365,26 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
                                           q_lv = q_lv,
                                           maxiter = newton_maxiter,
                                           tol = newton_tol)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
     end
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    theta_hat = Optim.minimizer(res)
+    fit = _phylo_xlv_search(nll, theta0, (1, q_lv * K, init_theta_rr(p, K));
+                            g_tol = g_tol, iterations = iterations)
+    theta_hat = fit.theta
     Lambda_hat, alpha_hat, tau_hat, sigma2_hat =
         _phylo_ordinal_xlv_unpack_packed(theta_hat, p, K, q_lv, C)
+    gate = _phylo_zero_variance_verdict("_fit_phylo_ordinal_xlv", sigma2_hat, phy,
+        fit.loglik, fit.converged, fit.g_residual)
+    reason = gate.convergence.status === :boundary ? :boundary : fit.reason
     return (Lambda = Matrix(Lambda_hat), alpha_lv = Matrix(alpha_hat),
             tau = Vector{Float64}(tau_hat), C = C, sigma2_phy = sigma2_hat,
-            loglik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
-            iterations = Optim.iterations(res), theta_packed = collect(theta_hat))
+            loglik = fit.loglik,
+            converged = gate.converged, iterations = fit.iterations,
+            theta_packed = theta_hat, stop_reason = reason, starts = fit.starts,
+            convergence = gate.convergence)
 end
 
 function _phylo_ordinal_xlv_profile_indices(indices, nb::Integer)
@@ -385,7 +406,7 @@ function _phylo_ordinal_xlv_constrained_refit(nll::Function,
     last_res = nothing
     for weight in penalty_weights
         obj = function (theta)
-            val = try nll(theta) catch; return 1e12 end
+            val = try nll(theta) catch caught_err; caught_err isa InterruptException && rethrow(); return 1e12 end
             isfinite(val) || return 1e12
             b = _phylo_ordinal_xlv_effects_from_packed(theta, p, K, q_lv, C)[entry]
             return val + 0.5 * weight * (b - target)^2
@@ -394,16 +415,18 @@ function _phylo_ordinal_xlv_constrained_refit(nll::Function,
             Optim.optimize(obj, theta_c, Optim.NelderMead(),
                            Optim.Options(iterations = profile_iterations,
                                          f_reltol = 1e-8, x_abstol = 1e-8))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             nothing
         end
         last_res === nothing && break
         theta_c = Optim.minimizer(last_res)
     end
-    val_c = try nll(theta_c) catch; NaN end
+    val_c = try nll(theta_c) catch caught_err; caught_err isa InterruptException && rethrow(); NaN end
     b_c = try
         _phylo_ordinal_xlv_effects_from_packed(theta_c, p, K, q_lv, C)[entry]
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         NaN
     end
     return (nll = val_c, theta = collect(theta_c), effect = b_c,

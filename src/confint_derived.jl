@@ -52,6 +52,29 @@ end
 # does not touch any existing file).
 # ---------------------------------------------------------------------------
 
+# Index validation shared by the per-entry derived-CI functions. Each public function calls
+# these first, before any structural-zero short-circuit, so an out-of-range trait/axis or an
+# invalid component is an ArgumentError rather than a pinned row or a raw BoundsError.
+function _derived_check_trait(fit::GllvmFit, t::Integer, fname::AbstractString)
+    p = fit.model.p
+    1 <= t <= p || throw(ArgumentError("$fname: trait index $t is out of range 1:$p"))
+    return nothing
+end
+
+function _derived_check_loading_entry(fit::GllvmFit, t::Integer, k::Integer,
+                                      component::Symbol, fname::AbstractString)
+    component === :B || component === :W ||
+        throw(ArgumentError("component must be :B or :W; got $(component)"))
+    Λ = component === :B ? fit.pars.Λ : fit.pars.Λ_W
+    Λ === nothing && throw(ArgumentError(
+        "fit has no Λ_$(component) block; $fname is undefined"))
+    _derived_check_trait(fit, t, fname)
+    K = size(Λ, 2)
+    1 <= k <= K || throw(ArgumentError(
+        "$fname: latent axis $k is out of range; Λ_$(component) has $K axes"))
+    return nothing
+end
+
 function _derived_spec(fit::GllvmFit)
     model = fit.model
     q_full = fit.pars.β === nothing ? 0 : length(fit.pars.β)
@@ -199,24 +222,40 @@ function sigma_y_site(fit::GllvmFit)
 end
 
 """
-    communality(fit::GllvmFit) -> Vector
+    communality(fit::GllvmFit; denominator::Symbol = :tier) -> Vector
 
-Per-trait communality `c²[t] = (Λ_B Λ_B')[t, t] / Σ_y_site[t, t]`. This
-is the fraction of the per-site trait variance explained by the unit-tier
-latent factors `Λ_B`. Values are in [0, 1]. The W-tier block `Λ_W Λ_W'` is
-also shared across traits (#135) but is not counted here.
+Per-trait communality of the unit tier, matching
+`gllvmTMB::extract_communality(level = "unit")` by default.
+
+`denominator = :tier` (default, R's convention, #131): `c²[t] = (Λ_B Λ_B')[t, t] /
+Σ_unit,total[t, t]`, where the denominator is the unit-tier total only
+(`Λ_B Λ_B' + diag(σ²_B)`). The Gaussian observation residual `σ²_eps` and the
+W tier are not in it. On a `has_diag = true`, `K_W == 0` fit the data identify
+only the sum of the diagonal terms, and R fits that whole sum as the unit-tier
+unique part, so the denominator is then `sigma_y_site(fit)` (#701).
+
+`denominator = :site`: the full per-site variance,
+`c²[t] = (Λ_B Λ_B')[t, t] / Σ_y_site[t, t]`, i.e. every non-phylo tier the fit
+carries plus `σ²_eps` (the pre-#131 behaviour). Values are in [0, 1].
 
 With `K_W > 0`, each column of `y` is one unit observed once, so the data
 identify only `Λ_B Λ_B' + Λ_W Λ_W'`, not how it splits between the tiers.
-This value then depends on the starting values and should not be
+Either value then depends on the starting values and should not be
 interpreted; see the Identifiability section of the Model page.
 """
-function communality(fit::GllvmFit)
-    spec = _derived_spec(fit)
-    Λ_B = fit.pars.Λ
-    ΛΛt = Λ_B * Λ_B'
-    Σ = sigma_y_site(fit)
-    return [ΛΛt[t, t] / Σ[t, t] for t in 1:spec.p]
+function communality(fit::GllvmFit; denominator::Symbol = :tier)
+    if denominator === :tier
+        return extract_communality(fit; level = :unit)
+    elseif denominator === :site
+        spec = _derived_spec(fit)
+        Λ_B = fit.pars.Λ
+        ΛΛt = Λ_B * Λ_B'
+        Σ = sigma_y_site(fit)
+        return [ΛΛt[t, t] / Σ[t, t] for t in 1:spec.p]
+    end
+    throw(ArgumentError(
+        "denominator must be :tier (R's tier-local) or :site (full per-site " *
+        "variance); got $(denominator)"))
 end
 
 """
@@ -236,7 +275,7 @@ shares within each sum depend on the starting values and should not be
 interpreted; see the Identifiability section of the Model page.
 
 `component` can be:
-  - `:shared`    — `(Λ_B Λ_B')[t,t] / Σ_y_site[t,t]`   (== communality)
+  - `:shared`    — `(Λ_B Λ_B')[t,t] / Σ_y_site[t,t]`   (== communality(fit; denominator = :site))
   - `:unique_W`  — `(Λ_W Λ_W')[t,t] / Σ_y_site[t,t]`
   - `:unique_B`  — `σ²_B[t] / Σ_y_site[t,t]`            (J2-A-WD path)
   - `:unique_Wd` — `σ²_W[t] / Σ_y_site[t,t]`            (J2-A-WD path)
@@ -289,7 +328,7 @@ Cross-trait correlation derived from `Σ_y_site`:
 `ρ[i, j] = Σ_y_site[i, j] / sqrt(Σ_y_site[i, i] · Σ_y_site[j, j])`.
 
 Diagonal entries are exactly 1.0. The off-diagonals are the *site-level*
-correlations driven by the loadings Λ_B and, when present, Λ_W. They depend
+correlations driven by the loadings `Λ_B` and, when present, `Λ_W`. They depend
 only on the identified total `Σ_y_site`, so they do not depend on how a
 `K_W > 0` fit splits the covariance between the two tiers.
 
@@ -319,6 +358,20 @@ function correlation(fit::GllvmFit)
     return R
 end
 
+# `Σ_phy` enters the phylogenetic-signal quantities through its diagonal, read by
+# trait index, so it must be the p × p matrix the fit was made with. A larger
+# matrix was read by its first p diagonal entries with no message, a smaller one
+# was a raw `BoundsError`, and the Wald route returned `:failed` with
+# `pd_hessian = false` although the Hessian was never the problem.
+function _derived_check_sigma_phy(Σ_phy::Union{Nothing, AbstractMatrix}, p::Integer,
+                                  caller::AbstractString)
+    Σ_phy === nothing && return nothing
+    size(Σ_phy) == (p, p) || throw(ArgumentError(
+        "$caller: `Σ_phy` must be $p × $p, the matrix the fit was made with (one row " *
+        "per trait); got $(size(Σ_phy, 1)) × $(size(Σ_phy, 2))"))
+    return nothing
+end
+
 """
     phylo_signal(fit::GllvmFit; Σ_phy = nothing) -> Vector
 
@@ -337,7 +390,8 @@ phylogenetic block (`K_phy == 0` and `has_phy_unique == false`).
 == 1 per trait), so the diagonal entries reduce to
 `H²[t] = (Λ_phy_aug Λ_phy_aug')[t, t] / ((Λ_phy_aug Λ_phy_aug')[t, t] +
 Σ_y_site[t, t])`. Supply the fitted phylogenetic VCV explicitly when the
-diagonal is not unit.
+diagonal is not unit. It must be `p × p`, the matrix the fit was made with; any
+other size is an `ArgumentError`.
 """
 function phylo_signal(fit::GllvmFit; Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
     spec = _derived_spec(fit)
@@ -346,6 +400,7 @@ function phylo_signal(fit::GllvmFit; Σ_phy::Union{Nothing, AbstractMatrix} = no
     if !has_phy
         return fill(NaN, p)
     end
+    _derived_check_sigma_phy(Σ_phy, p, "phylo_signal")
     Λ_phy_aug = if fit.pars.Λ_phy !== nothing && fit.pars.σ_phy !== nothing
         hcat(fit.pars.Λ_phy, reshape(collect(Float64, fit.pars.σ_phy), p, 1))
     elseif fit.pars.Λ_phy !== nothing
@@ -373,20 +428,34 @@ function _sigma_y_site_packed(θ::AbstractVector, spec::NamedTuple)
     return _sigma_y_site_from_unpacked(u, spec)
 end
 
-function _communality_packed(θ::AbstractVector, spec::NamedTuple, t::Integer)
+# `denominator = :site` (default): the full `Σ_y_site[t,t]`. Intervals and `proportions`
+# use this one, so the default here differs from that of `communality(fit)`.
+# `denominator = :tier` (R's `extract_communality(level = "unit")`, #131): unit-tier total
+# `(Λ_B Λ_B')[t,t] + σ²_B[t]`, except a `has_diag`, `K_W == 0` fit, whose identified total is `Σ_y_site[t,t]` (#701; see `_r_unit_folds_diag`).
+function _communality_packed(θ::AbstractVector, spec::NamedTuple, t::Integer;
+                             denominator::Symbol = :site)
     u = _derived_unpack(θ, spec)
     Λ_B = u.Λ_B
     ΛΛt_tt = zero(eltype(Λ_B))
     @inbounds for k in 1:size(Λ_B, 2)
         ΛΛt_tt += Λ_B[t, k]^2
     end
+    if denominator === :tier && !(spec.has_diag && spec.K_W == 0)
+        tot = ΛΛt_tt
+        if spec.has_diag && u.σ²_B !== nothing
+            tot += u.σ²_B[t]
+        end
+        return ΛΛt_tt / tot
+    end
     Σ = _sigma_y_site_from_unpacked(u, spec)
     return ΛΛt_tt / Σ[t, t]
 end
 
-# Wrapper that bundles spec for use as a generic derived_fn closure.
+# Wrapper that bundles spec for use as a generic derived_fn closure. Intervals stay
+# on the full per-site denominator: the tier-local value is identically 1 without a
+# diagonal term and its split is not identified with one (see DECISIONS-PENDING, #131).
 function _make_communality_closure(spec::NamedTuple, t::Integer)
-    return θ -> _communality_packed(θ, spec, t)
+    return θ -> _communality_packed(θ, spec, t; denominator = :site)
 end
 
 # σ_eps² closure (for the parameter ↔ derived sanity check).
@@ -492,7 +561,7 @@ end
 
 Parametric bootstrap percentile CI for a scalar-valued *derived
 quantity* of a fitted Gaussian GLLVM. Wraps the parametric bootstrap
-in src/confint_bootstrap.jl: simulate y_b ~ N(μ̂, Σ̂_y) for b = 1..n_boot,
+in `src/confint_bootstrap.jl`: simulate `y_b` ~ N(μ̂, `Σ̂_y`) for b = 1..`n_boot`,
 refit, evaluate `derived_fn` on each replicate, return percentile CIs.
 
 `derived_fn` is called as `derived_fn(fit_b)` first and, if that errors
@@ -537,7 +606,7 @@ function bootstrap_ci_derived(fit::GllvmFit, derived_fn::Function;
                               Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                               verbose::Bool = false,
                               # Internal test seam, not API (see `bootstrap_ci`, #140).
-                              _refit::Function = fit_gaussian_gllvm)
+                              _refit::Function = _gaussian_bootstrap_refit)
 
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     n_boot ≥ 1   || throw(ArgumentError("n_boot must be ≥ 1; got $n_boot"))
@@ -563,6 +632,9 @@ function bootstrap_ci_derived(fit::GllvmFit, derived_fn::Function;
     has_phy_unique = model.has_phy_unique
     has_phy_block = (K_phy > 0) || has_phy_unique
     q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    # Coefficients the fit held at zero stay fixed in every refit, as in `bootstrap_ci`.
+    β_fixed = _pars_fixed_mask(fit.pars, :β_fixed, q)
+    fixed_opts = any(β_fixed) ? (β_fixed = β_fixed,) : NamedTuple()
 
     # ----- Determine n_sites
     n = if n_sites !== nothing
@@ -640,13 +712,15 @@ function bootstrap_ci_derived(fit::GllvmFit, derived_fn::Function;
                            K_phy = K_phy,
                            has_phy_unique = has_phy_unique,
                            Σ_phy = Σ_phy,
-                           X = X)
+                           X = X,
+                           fixed_opts...)
             converged[b] = fit_b.converged
             v = call_derived(fit_b)
             if isfinite(v)
                 replicates[b] = v
             end
         catch e
+            e isa InterruptException && rethrow()   # Ctrl-C stops the bootstrap
             verbose && @info "bootstrap_ci_derived rep $b failed: $e"
         end
     end
@@ -734,15 +808,249 @@ function _derived_safe_nll(θ::AbstractVector, y::AbstractMatrix,
                            Σ_phy::Union{Nothing, AbstractMatrix})
     T = eltype(θ)
     v = try
-        gaussian_nll_packed(θ, y; spec = spec, X = X, Σ_phy = Σ_phy)
-    catch
+        if _derived_woodbury_unsafe(θ, spec)
+            _derived_dense_nll(θ, y, spec, X)
+        else
+            gaussian_nll_packed(θ, y; spec = spec, X = X, Σ_phy = Σ_phy)
+        end
+    catch e
+        e isa InterruptException && rethrow()
         return T(_DERIVED_NLL_BARRIER)
     end
     return isfinite(v) ? v : T(_DERIVED_NLL_BARRIER)
 end
 
+# ---------------------------------------------------------------------------
+# Where the Woodbury form of the Gaussian likelihood stops being a number.
+#
+# Without a phylogenetic block `gaussian_marginal_loglik` evaluates
+#   Σ⁻¹ r = D⁻¹ r − D⁻¹ Λ (I + Λ' D⁻¹ Λ)⁻¹ Λ' D⁻¹ r,   D = diag(d),
+# with d[t] = σ²_B[t] + σ²_W[t] + σ²_eps. For trait t both terms are of size
+# r[t] / d[t] while their difference is of size r[t] / Σ[t, t], so the
+# subtraction loses about log10(κ_t) digits, κ_t = ‖Λ[t, :]‖² / d[t]. Once κ_t
+# passes 1 / eps the result has no correct digit: it is finite, it can be far
+# BELOW the true value (a negative log-likelihood of -1.75e13 was measured at
+# κ = 1e32), and a line search accepts it as a large decrease. The likelihood
+# itself is harmless there: Σ = Λ Λ' + D stays positive definite as d[t] → 0
+# with Λ[t, :] ≠ 0, and its log-determinant and quadratic form have finite
+# limits. The log-scale parameters only reach d[t] = 0 at −∞, where
+# ∂ℓ/∂log σ = 2 σ² ∂ℓ/∂d[t] → 0, so that edge is approached smoothly.
+#
+# The constrained refit can be sent there: the first trial point of each
+# penalty stage is the full steepest-descent step, whose length is the
+# gradient norm (120 to 145 in the traced refits at weights 1e4 and 1e5),
+# which moves three log SDs of the profiled trait by −30 or more at once.
+#
+# Past `_DERIVED_WOODBURY_KAPPA` the same likelihood is therefore evaluated
+# from a Cholesky factor of Σ itself, which is accurate whenever Σ is well
+# conditioned. Below the threshold nothing changes, so a refit that never
+# leaves the ordinary region follows exactly the path it followed before.
+# At the threshold the two forms differ by rounding only (relative size
+# about κ · eps = 2e-10).
+# ---------------------------------------------------------------------------
+const _DERIVED_WOODBURY_KAPPA = 1e6
+
+function _derived_woodbury_unsafe(θ::AbstractVector, spec::NamedTuple)
+    K_phy          = hasproperty(spec, :K_phy)          ? spec.K_phy          : 0
+    has_phy_unique = hasproperty(spec, :has_phy_unique) ? spec.has_phy_unique : false
+    # The phylogenetic path already factorises Σ directly.
+    (K_phy > 0 || has_phy_unique) && return false
+    u = _derived_unpack(θ, spec)
+    σ² = u.σ_eps^2
+    @inbounds for t in 1:spec.p
+        d = σ²
+        u.σ²_B === nothing || (d += u.σ²_B[t])
+        u.σ²_W === nothing || (d += u.σ²_W[t])
+        s = sum(abs2, @view u.Λ_B[t, :])
+        u.Λ_W === nothing || (s += sum(abs2, @view u.Λ_W[t, :]))
+        # Written as `s <= κ d` so that a NaN on either side is unsafe too.
+        s <= _DERIVED_WOODBURY_KAPPA * d || return true
+    end
+    return false
+end
+
+# The non-phylogenetic Gaussian negative log-likelihood from a Cholesky factor
+# of Σ = Λ_B Λ_B' + Λ_W Λ_W' + diag(d). Same value as `gaussian_nll_packed`
+# wherever that is accurate; throws `PosDefException` when Σ is not positive
+# definite (the caller turns that into the barrier).
+function _derived_dense_nll(θ::AbstractVector, y::AbstractMatrix, spec::NamedTuple,
+                            X::Union{Nothing, AbstractArray{<:Real, 3}})
+    p, n = size(y)
+    u = _derived_unpack(θ, spec)
+    A = _sigma_y_site_from_unpacked(u, spec)
+    C = cholesky(Symmetric((A + A') ./ 2))
+    resid = if X === nothing || u.β === nothing
+        y
+    else
+        R = Matrix{promote_type(eltype(y), eltype(X), eltype(u.β))}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            μ = zero(eltype(R))
+            for k in eachindex(u.β)
+                μ += X[t, s, k] * u.β[k]
+            end
+            R[t, s] = y[t, s] - μ
+        end
+        R
+    end
+    quad = sum(abs2, C.L \ resid)
+    return (n * p * log(2π) + n * logdet(C) + quad) / 2
+end
+
+# ---------------------------------------------------------------------------
+# The floor of a unique variance.
+#
+# With `has_diag` the unique variance of trait t is the sum of three terms,
+#   d[t] = σ²_eps + σ²_B[t] + σ²_W[t],
+# each stored as a log SD, and σ²_eps is shared by all traits. The Gaussian
+# likelihood of one row per unit sees only d[t], so the split is not
+# identified and the optimiser may leave it anywhere. Two facts follow.
+#   1. d[t] ≥ σ²_eps: the trait with the smallest unique variance usually sits
+#      on this floor, σ²_B[t] = σ²_W[t] = 0.
+#   2. ∂f/∂log σ_B[t] = 2 σ²_B[t] ∂f/∂d[t], which is zero on the floor
+#      whatever the sign of ∂f/∂d[t]. A trait on the floor is stationary in the
+#      log coordinates even when the optimum has d[t] > σ²_eps.
+# One trait on the floor costs nothing: σ²_eps is free and plays the part of
+# that trait's unique variance. Two traits on the floor are tied to each
+# other, d[s] = d[t], which is one equation the model does not have. A
+# constrained refit reaches this state when the profiled trait's unique
+# variance is pushed down to the floor where another trait already sits; from
+# there LBFGS moves the tied pair apart only at a rate proportional to σ²_B,
+# and stops on its tolerances first (measured: 0.10 to 0.15 above the
+# constrained optimum, a bound 0.6% to 0.9% short).
+#
+# The repair uses the freedom of the split: set σ²_eps to half the smallest
+# d[t] and give the rest of each d[t] to σ²_B[t] and σ²_W[t] in equal parts.
+# Σ is unchanged, so the likelihood and every function of Σ are unchanged, and
+# no trait is on the floor. Returns `nothing` unless at least two traits are
+# on the floor (own variance at most `_DERIVED_FLOOR_RATIO` times σ²_eps), so
+# a refit that is not tied is left exactly as it was.
+# ---------------------------------------------------------------------------
+const _DERIVED_FLOOR_RATIO = 1e-3
+
+function _derived_rebalance_unique(θ::AbstractVector{<:Real}, spec::NamedTuple)
+    spec.has_diag || return nothing
+    K_phy          = hasproperty(spec, :K_phy)          ? spec.K_phy          : 0
+    has_phy_unique = hasproperty(spec, :has_phy_unique) ? spec.has_phy_unique : false
+    (K_phy > 0 || has_phy_unique) && return nothing
+    q, p = spec.q, spec.p
+    i_eps = q + 1
+    i_B = (q + 2):(q + 1 + p)
+    i_W = (q + 2 + p):(q + 1 + 2p)
+    σ² = exp(2 * θ[i_eps])
+    own = exp.(2 .* θ[i_B]) .+ exp.(2 .* θ[i_W])
+    count(≤(_DERIVED_FLOOR_RATIO * σ²), own) ≥ 2 || return nothing
+    d = σ² .+ own
+    shared = minimum(d) / 2
+    (all(isfinite, d) && shared > 0) || return nothing
+    θ_new = collect(Float64, θ)
+    θ_new[i_eps] = log(shared) / 2
+    half = log.((d .- shared) ./ 2) ./ 2
+    θ_new[i_B] .= half
+    θ_new[i_W] .= half
+    return θ_new
+end
+
 # Absolute tolerance on |g(θ_refit) − c| (R: `.fix_and_refit_constraint_tol`).
 const _DERIVED_CONSTRAINT_TOL = 0.05
+
+# Scale-free constraint enforcement.
+#
+# The penalty schedule above ends at a FIXED weight (`penalty_weight`, 1e6). At its
+# minimiser the constraint is missed by about `NLL'(c) / w`, which is an absolute
+# amount: relative to the distance |c − g(θ̂)| of the target from the estimate it is
+# about `D(c) / (w · (c − g(θ̂))²)`. That is negligible for an O(1) quantity with an
+# O(0.1) standard error, but not when the standard error is small in absolute terms
+# (data in small units, or many sites): the refit then stays near θ̂, its deviance is
+# booked against a target c it never reached, and the interval comes out far too wide.
+# With data in large units the fixed weight is instead far too stiff, LBFGS stops
+# short of the constrained optimum, and the interval comes out too narrow.
+#
+# Two measures make the refit independent of the units of g:
+#   - for a target more than 1 away from the estimate the schedule is divided by
+#     (c − g(θ̂))², so the penalty at the starting point never exceeds the value it has
+#     for a target 1 away (large units);
+#   - after the schedule, a miss larger than `_DERIVED_CONSTRAINT_RELTOL` of
+#     |c − g(θ̂)| is removed by the method of multipliers: NLL + λ(g − c) + (w/2)(g − c)²
+#     with λ ← λ + w(g − c) and w raised to at least `_DERIVED_ENFORCE_WEIGHT` /
+#     (c − g(θ̂))² (small units, small standard errors).
+# A refit that already meets the relative tolerance is returned untouched, so ordinary
+# O(1) refits are bit-identical. If the multipliers stall (the target is outside the
+# range of g, e.g. a probe past the edge of the support), the schedule's own minimiser
+# is returned and the caller's absolute gate applies as before.
+const _DERIVED_CONSTRAINT_RELTOL = 0.01
+const _DERIVED_ENFORCE_WEIGHT = 1e4
+const _DERIVED_ENFORCE_MAXITER = 12
+
+# Minimise `obj(θ)` in the whitened coordinates z, θ = center + L z, where L L' is the
+# covariance of θ̂ (inverse observed information). There the NLL has a Hessian close to
+# the identity whatever the units of the data, so LBFGS and its absolute tolerances see
+# the same problem for data in millimetres and in kilometres.
+function _derived_minimize_whitened(obj, θ_start::AbstractVector, method, opts,
+                                    center::AbstractVector, L::AbstractMatrix)
+    z0 = L \ (θ_start .- center)
+    z = Optim.minimizer(Optim.optimize(z -> obj(center .+ L * z), z0, method, opts;
+                                       autodiff = :forward))
+    return center .+ L * z
+end
+
+function _derived_enforce_constraint(target_nll, derived_fn_packed::Function,
+                                     θ_start::AbstractVector, c::Float64, offset::Float64,
+                                     w0::Float64, method, opts_std,
+                                     center::AbstractVector,
+                                     whiten::Union{Nothing, AbstractMatrix};
+                                     f_tol::Real, g_tol::Real, iterations::Integer)
+    tol = _DERIVED_CONSTRAINT_RELTOL * offset
+    resid = θ -> try
+        Float64(derived_fn_packed(θ)) - c
+    catch e
+        e isa InterruptException && rethrow()
+        NaN
+    end
+    r = resid(θ_start)
+    (isfinite(r) && abs(r) > tol) || return θ_start
+    # Whitened coordinates are in standard-error units, so the caller's tolerances apply.
+    # Without them there is no absolute step tolerance: in small units a
+    # converged-looking step of 1e-6 can be many standard errors.
+    opts = whiten !== nothing ? opts_std :
+        Optim.Options(x_abstol = 0.0, f_reltol = f_tol, g_tol = g_tol,
+                      iterations = iterations, show_trace = false)
+    θ = θ_start
+    λ = 0.0
+    w_prev = w0
+    w = max(10 * w0, _DERIVED_ENFORCE_WEIGHT / offset^2)
+    stalled = 0
+    for _ in 1:_DERIVED_ENFORCE_MAXITER
+        λ += w_prev * r
+        obj = let λ = λ, w = w
+            ϑ -> begin
+                d = derived_fn_packed(ϑ) - c
+                target_nll(ϑ) + λ * d + 0.5 * w * d^2
+            end
+        end
+        θ_new = try
+            whiten !== nothing ?
+                _derived_minimize_whitened(obj, θ, method, opts, center, whiten) :
+                Optim.minimizer(Optim.optimize(obj, θ, method, opts; autodiff = :forward))
+        catch e
+            e isa InterruptException && rethrow()
+            return θ_start
+        end
+        r_new = resid(θ_new)
+        isfinite(r_new) || return θ_start
+        abs(r_new) ≤ tol && return θ_new
+        if abs(r_new) > 0.9 * abs(r)
+            stalled += 1
+            stalled ≥ 2 && return θ_start
+        else
+            stalled = 0
+        end
+        θ = θ_new
+        r = r_new
+        w_prev = w
+        w *= 10
+    end
+    return θ
+end
 
 # Constrained refit returning (ll_profile, success, θ_warm_new, g_at_min).
 # Uses an increasing-w (augmented-Lagrangian-flavoured) schedule, a
@@ -760,15 +1068,31 @@ function _derived_refit_with_fixed(fit::GllvmFit,
                                    x_tol::Real = 1e-6,
                                    f_tol::Real = 1e-8,
                                    g_tol::Real = 1e-4,
-                                   iterations::Integer = 300)
+                                   iterations::Integer = 300,
+                                   # Internal: lower Cholesky factor of the covariance of θ̂
+                                   # (see `_derived_minimize_whitened`); `nothing` = unwhitened.
+                                   whiten::Union{Nothing, AbstractMatrix} = nothing)
     spec = _derived_spec(fit)
     target_nll=_has_gaussian_record(fit) ? _gaussian_record_ci(fit,y;X=X,Σ_phy=Σ_phy).nll :
         (theta->_derived_safe_nll(theta,y,spec,_profile_free_X(fit,X),Σ_phy))
     θ̂ = fit.pars.θ_packed
     θ0 = θ_warm === nothing ? collect(Float64, θ̂) : collect(Float64, θ_warm)
+    θ_center = collect(Float64, θ̂)
 
     c_float = float(c)
     w_final = float(penalty_weight)
+
+    # Distance of the target from the estimate: the natural length scale of this refit
+    # (see `_derived_enforce_constraint`). A caller-supplied schedule is run verbatim.
+    g_hat = try
+        Float64(derived_fn_packed(θ̂))
+    catch e
+        e isa InterruptException && rethrow()
+        NaN
+    end
+    offset = abs(c_float - g_hat)
+    scale_free = penalty_schedule === nothing && isfinite(offset) && offset > 0
+    κ = (scale_free && offset > 1) ? 1 / offset^2 : 1.0
 
     # Build the escalating-w schedule. We climb in roughly decade steps
     # from 1e2 up to w_final, capping at 6 stages so a single refit costs
@@ -783,10 +1107,10 @@ function _derived_refit_with_fixed(fit::GllvmFit,
         s = Float64[]
         w = 1e2
         while w < w_final
-            push!(s, w)
+            push!(s, w * κ)
             w *= 10.0
         end
-        push!(s, w_final)
+        push!(s, w_final * κ)
         s
     end
 
@@ -802,6 +1126,12 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     # halving the step (cf. HagerZhang's assertion-based termination).
     method = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking())
 
+    # A target more than 1 away (κ < 1) is the large-units regime: solve it whitened
+    # when the factor is available. Otherwise the original solve, untouched.
+    solve_stage = (obj, θ_start) -> (κ < 1 && whiten !== nothing) ?
+        _derived_minimize_whitened(obj, θ_start, method, opts, θ_center, whiten) :
+        Optim.minimizer(Optim.optimize(obj, θ_start, method, opts; autodiff = :forward))
+
     # Sweep penalty weight w through the schedule; warm-start each stage
     # from the previous minimiser.
     for w in schedule
@@ -810,12 +1140,64 @@ function _derived_refit_with_fixed(fit::GllvmFit,
             g = derived_fn_packed(θ)
             return nll + 0.5 * w * (g - c_float)^2
         end
-        res = try
-            Optim.optimize(nll_pen, θ0, method, opts; autodiff = :forward)
-        catch
+        θ0 = try
+            solve_stage(nll_pen, θ0)
+        catch e
+            e isa InterruptException && rethrow()
             return (NaN, false, θ0, NaN)
         end
-        θ0 = Optim.minimizer(res)
+    end
+
+    # Floor release (see `_derived_rebalance_unique`). When two or more traits
+    # end with their own unique variances at zero, their unique variances are
+    # tied to σ²_eps and to each other, and the log-scale gradient that would
+    # untie them is zero whether or not the tie is optimal. Move the split of
+    # the unique variances off the floor, which changes neither the likelihood
+    # nor the profiled quantity, and run the last stage again from there. The
+    # result is kept only when it is a lower value of the same objective.
+    # A fit that is itself tied is left alone: `fit.logLik` is then the maximum
+    # of the tied model, and a released refit measured against it gives a
+    # deviance that is too small and an interval that is too wide.
+    θ_free = _derived_rebalance_unique(θ̂, spec) === nothing ?
+        _derived_rebalance_unique(θ0, spec) : nothing
+    if θ_free !== nothing
+        w = schedule[end]
+        nll_pen = θ -> target_nll(θ) + 0.5 * w * (derived_fn_packed(θ) - c_float)^2
+        f_floor = try nll_pen(θ0) catch e; e isa InterruptException && rethrow(); NaN end
+        f_free  = try nll_pen(θ_free) catch e; e isa InterruptException && rethrow(); NaN end
+        if isfinite(f_floor) && isfinite(f_free) &&
+           abs(f_free - f_floor) ≤ 1e-8 * max(1.0, abs(f_floor))
+            θ_rel = try
+                solve_stage(nll_pen, θ_free)
+            catch e
+                e isa InterruptException && rethrow()
+                nothing
+            end
+            f_rel = θ_rel === nothing ? NaN : try
+                nll_pen(θ_rel)
+            catch e
+                e isa InterruptException && rethrow()
+                NaN
+            end
+            if f_rel < f_floor
+                θ0 = θ_rel
+            end
+        end
+    end
+
+    # After the floor release, which minimises the penalised objective and so may move
+    # the refit off its target again.
+    if scale_free && !isempty(schedule)
+        enforce = W -> _derived_enforce_constraint(target_nll, derived_fn_packed, θ0, c_float,
+                                                   offset, last(schedule), method, opts,
+                                                   θ_center, W; f_tol = f_tol, g_tol = g_tol,
+                                                   iterations = iterations)
+        θ_enf = enforce(whiten)
+        # The same vector back means "already on target" (the second call then returns at
+        # once) or "stalled". Near the edge of the support the whitened solve can stall
+        # where the unwhitened one succeeds, and a refit that stays near θ̂ would be
+        # booked as a deviance close to 0.
+        θ0 = (θ_enf === θ0 && whiten !== nothing) ? enforce(nothing) : θ_enf
     end
 
     θ_min = θ0
@@ -832,14 +1214,21 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     end
     g_at_min = try
         derived_fn_packed(θ_min)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return (NaN, false, θ_min, NaN)
     end
     # Constraint-satisfaction gate, mirroring R's `.fix_and_refit_nll()`
     # (R/profile-derived.R `.fix_and_refit_constraint_tol` = 0.05): a refit whose
     # achieved g(θ) misses the target c by more than the tolerance did not
     # enforce the constraint, so its deviance is not a profile deviance.
-    if !isfinite(g_at_min) || abs(g_at_min - c_float) > _DERIVED_CONSTRAINT_TOL
+    # The 0.05 is an absolute length, sized for a quantity of order 1. For a target more
+    # than 5 away from the estimate (a variance in large units) it would reject refits
+    # that meet the constraint to 1e-7 of its value, so the gate there is the relative
+    # tolerance of `_derived_enforce_constraint`.
+    gate = scale_free ? max(_DERIVED_CONSTRAINT_TOL, _DERIVED_CONSTRAINT_RELTOL * offset) :
+                        _DERIVED_CONSTRAINT_TOL
+    if !isfinite(g_at_min) || abs(g_at_min - c_float) > gate
         return (NaN, false, θ_min, g_at_min)
     end
     return (-nll_unpen, true, θ_min, g_at_min)
@@ -859,14 +1248,20 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
                               cutoff::Real;
                               max_expand::Integer = 20,
                               max_bisect::Integer = 30,
-                              tol_x::Real = 1e-4)
+                              tol_x::Real = 1e-4,
+                              bound::Real = NaN)
     sign_step = sign(step_init)
     sign_step == 0 && return NaN
     abs_step = abs(step_init)
+    has_bound = isfinite(bound)
 
     x_in = float(x0)
     D_in = 0.0
     x_out = x_in + sign_step * abs_step
+    hit_bound = has_bound && sign_step * (x_out - bound) ≥ 0
+    if hit_bound
+        x_out = float(bound)
+    end
     D_out = NaN
     found = false
     n_in_advances = 0   # how many times we successfully advanced x_in (i.e. real progress)
@@ -882,11 +1277,20 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
             found = true
             break
         end
+        # Reached the natural support boundary without crossing the cutoff:
+        # return NaN so _derived_bound_side clamps to the edge with boundary=true.
+        if hit_bound
+            return NaN
+        end
         x_in = x_out
         D_in = D_val
         n_in_advances += 1
         abs_step *= 2
         x_out = x_in + sign_step * abs_step
+        hit_bound = has_bound && sign_step * (x_out - bound) ≥ 0
+        if hit_bound
+            x_out = float(bound)
+        end
     end
     found || return NaN
     # If we found the bracket on the *very first* refit and it was a
@@ -913,10 +1317,26 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
             lo = mid
             D_lo = D_mid
         end
-        if abs(hi - lo) < tol_x
+        # `tol_x` is an absolute width. Relative to the distance of the bound from the
+        # estimate it is kept between 1e-5 and 2e-3, so a bound 1e-3 from the estimate
+        # is not accepted with a 1e-4 bracket, and one 1e5 away is not bisected to 1e-4.
+        # For a bound between 0.05 and 10 from the estimate this is `tol_x` itself.
+        off = abs(hi - float(x0))
+        if abs(hi - lo) < clamp(float(tol_x), 1e-5 * off, 2e-3 * off)
             break
         end
     end
+    # A bound is the crossing of the cutoff, so it needs a deviance at or above
+    # the cutoff on its outer side. When the outer end of the final bracket is
+    # a failed refit, all that is known is that refits stop working there: the
+    # deviance just inside is still below the cutoff and the crossing was not
+    # located. Returning the midpoint would report the edge of where the
+    # optimiser works as a confidence bound (measured: lower bounds 1.8% to 10%
+    # too high, with method = :profile). Return NaN, as for any side whose
+    # crossing was not found and as `_profile_root_falsepos` does for the
+    # parameter profile; a caller that knows the natural support then tests
+    # the edge of the support (`_derived_bound_side`).
+    isfinite(D_hi) || return NaN
     return (lo + hi) / 2
 end
 
@@ -1020,6 +1440,36 @@ function _derived_check_data(fit::GllvmFit, y::AbstractMatrix,
     return nothing
 end
 
+# Length scales of the profile search, from the observed information at θ̂: the
+# delta-method (Wald) standard error of g, used to size the first step, and the lower
+# Cholesky factor L of the covariance of θ̂ (Σ = L L'), used to whiten the constrained
+# refits. Returns `(se, L)`; `L` is `nothing` when the observed information is
+# unavailable or not positive definite, and `se` is NaN when it cannot be formed. The
+# search then runs as it does without them.
+function _derived_wald_scale(fit::GllvmFit, derived_fn::Function, y::AbstractMatrix,
+                             X::Union{Nothing, AbstractArray{<:Real, 3}},
+                             Σ_phy::Union{Nothing, AbstractMatrix})
+    L = try
+        Σ, pd = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+            _tw_sigma_from_hessian(fit, y, X, Σ_phy)
+        end
+        (Σ === nothing || !pd) ? nothing : cholesky(Symmetric(Σ)).L
+    catch e
+        e isa InterruptException && rethrow()
+        nothing
+    end
+    L === nothing && return (NaN, nothing)
+    se = try
+        grad = ForwardDiff.gradient(derived_fn, collect(Float64, fit.pars.θ_packed))
+        v = sum(abs2, L' * grad)
+        (isfinite(v) && v > 0) ? sqrt(v) : NaN
+    catch e
+        e isa InterruptException && rethrow()
+        NaN
+    end
+    return (se, L)
+end
+
 """
     profile_ci_derived(fit::GllvmFit, derived_fn::Function;
                        level = 0.95, y = nothing,
@@ -1046,7 +1496,7 @@ helpers:
 
 ```julia
 spec = GLLVModels._derived_spec(fit)
-f_c1 = θ -> GLLVModels._communality_packed(θ, spec, 1)
+f_c1 = θ -> GLLVModels._communality_packed(θ, spec, 1; denominator = :site)
 ci   = GLLVModels.profile_ci_derived(fit, f_c1; y = y, bounds = (0, 1))
 ```
 
@@ -1057,7 +1507,7 @@ f_ρ12 = GLLVModels._make_correlation_closure(spec, 1, 2)
 ci    = GLLVModels.profile_ci_derived(fit, f_ρ12; y = y, bounds = (-1, 1))
 ```
 
-Or, for σ²_eps (sanity check vs the parameter profile CI on σ_eps):
+Or, for `σ²_eps` (sanity check vs the parameter profile CI on `σ_eps`):
 
 ```julia
 f_s2 = θ -> exp(2 * θ[1])    # log_σ_eps is at index 1 when q = 0
@@ -1073,8 +1523,19 @@ CIs. The schedule lets the optimiser move smoothly to the {g ≈ c}
 manifold first, then tightens. The internal NLL is also wrapped to
 return a finite barrier on `PosDefException`.
 
-`initial_step` (default `nothing` → `max(0.05 · |g(θ̂)|, 0.01)`) seeds
-the bracket expansion. Smaller is better here — the geometric expansion
+The weights above are absolute, so on their own they suit a quantity of order 1
+with a standard error of order 0.1. Two measures keep the interval independent of
+the units of `g` (a variance or a raw loading of data in millimetres or in
+kilometres) and of the sample size: for a target more than 1 from `g(θ̂)` the
+schedule is divided by the squared distance, and a refit that misses its target by
+more than 1% of the distance from `g(θ̂)` is tightened by multiplier updates until
+it meets it. When the observed information at `θ̂` is positive definite those
+refits are solved in coordinates whitened by it. A refit that already meets the 1%
+tolerance is not changed.
+
+`initial_step` (default `nothing` → `max(0.05 · |g(θ̂)|, 0.01)`, or four Wald
+standard errors of `g` when that is smaller and the observed information is
+positive definite) seeds the bracket expansion. Smaller is better here — the geometric expansion
 inside the bisection grows the step rapidly, while a small first step
 keeps the very first constrained refit close to θ̂ (where the safe-NLL
 barrier is rarely triggered).
@@ -1082,7 +1543,9 @@ barrier is rarely triggered).
 `bounds` (default `nothing`) gives the natural support `(lo, hi)` of the
 quantity: `(0, 1)` for a communality, ICC or phylogenetic signal, `(-1, 1)`
 for a correlation, `(0, Inf)` for a variance. The search itself does not
-change; each side of its result is then checked against the support:
+change, except that a side whose search passed the edge without a bound inside
+the support is searched again between the estimate and the edge. Each side is
+then checked against the support:
   - a bound outside `[lo, hi]` (a constrained refit just past the edge can
     still meet the constraint tolerance) is set to the edge;
   - a `NaN` bound is checked at the edge: if the deviance at the edge is at
@@ -1094,10 +1557,34 @@ contain the estimate, so every finite result satisfies
 `lower ≤ estimate ≤ upper`. With `bounds = nothing` no check is made, and a
 bound may lie outside the support or be `NaN` on a flat profile.
 
+A bound is reported only when the search ends with a deviance below the cutoff
+on its inner side and a deviance at or above the cutoff on its outer side, both
+from refits that succeeded. If the refits start to fail before the deviance
+reaches the cutoff, that side is `NaN` and `method` is `:partial` or `:failed`:
+a failed refit is not counted as a deviance above the cutoff. With `bounds`
+given, such a side is then tested at the edge of the support as above.
+
+Accuracy of a reported bound: the search stops at a bracket `1e-4` wide (in the
+units of the quantity; the width is kept between 1e-5 and 2e-3 of the distance from
+the estimate), and each refit meets its target only to about
+`|dNLL/dc| / penalty_weight`, at most 1% of that distance, which widens the interval
+by that much on each side. The figures below were measured before these two relative
+limits were added and have not been measured again. On 1,780 simulated total-variance
+bounds from 153 fits at the likelihood maximum (3 to 8 traits, 50 to 1000 units, `K` = 1 and 2, unique variances down
+to 0.002) the median relative difference from the exact profile bound was 3e-5,
+99% were within 8e-4 and the largest was 2.3e-3 (a variance near 0.15 with 1000
+units, where the second term is largest). On 100 bounds between 0.013
+and 0.3 the median was 1.1e-2 and the largest 0.18.
+
+The interval is measured from the reported fit. If that fit is not the
+likelihood maximum, the interval can be wrong. The call warns when a refit
+reaches a higher likelihood than the fit, but a fit below the maximum does not
+always give that warning.
+
 Returns a NamedTuple with fields:
   - `estimate::Float64` — `g(θ̂)` at the original MLE
-  - `lower::Float64`    — lower CI bound (NaN if bracket failed)
-  - `upper::Float64`    — upper CI bound (NaN if bracket failed)
+  - `lower::Float64`    — lower CI bound (NaN if the crossing was not found)
+  - `upper::Float64`    — upper CI bound (NaN if the crossing was not found)
   - `method::Symbol`    — `:profile` (both bounds), `:partial`
                           (one side NaN), or `:failed` (both NaN)
   - `boundary::Bool`    — only when `bounds` is given: `true` when a bound
@@ -1119,10 +1606,19 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
                             max_bisect::Integer = 30,
                             bounds::Union{Nothing, Tuple{Real, Real}} = nothing)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    (initial_step === nothing || (isfinite(initial_step) && initial_step > 0)) ||
+        throw(ArgumentError(
+            "profile_ci_derived: initial_step must be finite and > 0; got $initial_step"))
+    (isfinite(penalty_weight) && penalty_weight > 0) || throw(ArgumentError(
+        "profile_ci_derived: penalty_weight must be finite and > 0; got $penalty_weight"))
+    max_expand >= 1 || throw(ArgumentError(
+        "profile_ci_derived: max_expand must be >= 1; got $max_expand"))
+    max_bisect >= 0 || throw(ArgumentError(
+        "profile_ci_derived: max_bisect must be >= 0; got $max_bisect"))
     _check_unpinned_refit(fit, "profile_ci_derived")
     y === nothing && throw(ArgumentError(
         "profile_ci_derived requires the data matrix `y`"))
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), "profile_ci_derived")
     _derived_check_data(fit, y, X, Σ_phy, "profile_ci_derived")
 
     θ̂ = fit.pars.θ_packed
@@ -1135,40 +1631,68 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
     ll_full = fit.logLik
     warned_better = Ref(false)
 
+    se_g, whiten = _derived_wald_scale(fit, derived_fn, y, X, Σ_phy)
     step_init = if initial_step === nothing
-        max(0.05 * abs(g_hat), 0.01)
+        # The 0.01 floor is an absolute length. When the Wald standard error of g is
+        # available and the default step is more than four of them, start at four
+        # standard errors instead, so the first constrained refit is not hundreds of
+        # standard errors from θ̂ for a quantity in small units.
+        s0 = max(0.05 * abs(g_hat), 0.01)
+        (isfinite(se_g) && 0 < 4 * se_g < s0) ? 4 * se_g : s0
     else
         float(initial_step)
     end
 
     θ_warm_lower = collect(Float64, θ̂)
     θ_warm_upper = collect(Float64, θ̂)
+    tried_lo, tried_hi = g_hat, g_hat          # the furthest targets tried on each side
 
+    # A refit whose target is beyond the edge of the support ends at extreme parameters.
+    # It is not used as the start of the next refit: from there a target inside the
+    # support can end at a deviance above its profile.
     deviance_lower = function(c)
+        tried_lo = min(tried_lo, c)
         ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
             fit, derived_fn, c, y, X, Σ_phy;
             θ_warm = θ_warm_lower,
-            penalty_weight = penalty_weight)
+            penalty_weight = penalty_weight, whiten = whiten)
+        if !ok
+            ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
+                fit, derived_fn, c, y, X, Σ_phy;
+                θ_warm = θ̂,
+                penalty_weight = penalty_weight, whiten = whiten)
+        end
         if ok
-            θ_warm_lower = θ_new
+            c ≥ lo_b && (θ_warm_lower = θ_new)
             return _profile_deviance(ll_full, ll_c, "profile_ci_derived", warned_better)
         else
             return NaN
         end
     end
     deviance_upper = function(c)
+        tried_hi = max(tried_hi, c)
         ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
             fit, derived_fn, c, y, X, Σ_phy;
             θ_warm = θ_warm_upper,
-            penalty_weight = penalty_weight)
+            penalty_weight = penalty_weight, whiten = whiten)
+        if !ok
+            ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
+                fit, derived_fn, c, y, X, Σ_phy;
+                θ_warm = θ̂,
+                penalty_weight = penalty_weight, whiten = whiten)
+        end
         if ok
-            θ_warm_upper = θ_new
+            c ≤ hi_b && (θ_warm_upper = θ_new)
             return _profile_deviance(ll_full, ll_c, "profile_ci_derived", warned_better)
         else
             return NaN
         end
     end
 
+    # The bracket search itself is not capped at the natural bounds: the bounds
+    # are applied afterwards by _derived_bound_side. Capping the expansion
+    # changes which points are refitted, and so the warm-start path, which can
+    # move an interior bound (refs #2067, test_derived_decisions.jl #142).
     lower = _derived_bisect_side(deviance_lower, g_hat, -step_init, cutoff;
                                  max_expand = max_expand,
                                  max_bisect = max_bisect)
@@ -1178,6 +1702,27 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
 
     boundary = false
     if bounds !== nothing
+        # When the expansion passes the edge of the support, no refit there can reach its
+        # target, so neither a bound beyond the edge nor "no crossing" says where the
+        # crossing is. If there is one it lies between the estimate and the edge: search
+        # there. Every refit starts from θ̂: the refit at the edge ends at extreme
+        # parameters, and a start there kept later refits at a deviance far above the
+        # profile. A deviance below the cutoff at the edge gives NaN here, and
+        # `_derived_bound_side` then returns the edge.
+        if isfinite(lo_b) && tried_lo < lo_b && !(lower ≥ lo_b)
+            from_fit = c -> (θ_warm_lower = θ̂; deviance_lower(c))
+            inner = _derived_bisect_side(from_fit, g_hat, lo_b - g_hat, cutoff;
+                                         max_expand = 1, max_bisect = max_bisect,
+                                         bound = lo_b)
+            isnan(inner) || (lower = inner)
+        end
+        if isfinite(hi_b) && tried_hi > hi_b && !(upper ≤ hi_b)
+            from_fit = c -> (θ_warm_upper = θ̂; deviance_upper(c))
+            inner = _derived_bisect_side(from_fit, g_hat, hi_b - g_hat, cutoff;
+                                         max_expand = 1, max_bisect = max_bisect,
+                                         bound = hi_b)
+            isnan(inner) || (upper = inner)
+        end
         lower, at_lo = _derived_bound_side(deviance_lower, lower, lo_b, cutoff, true)
         upper, at_hi = _derived_bound_side(deviance_upper, upper, hi_b, cutoff, false)
         boundary = at_lo || at_hi
@@ -1275,6 +1820,7 @@ function profile_ci_total_variance(fit::GllvmFit, t::Integer;
                                    X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                                    Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                                    kwargs...)
+    _derived_check_trait(fit, t, "profile_ci_total_variance")
     spec = _derived_spec(fit)
     f = _make_total_variance_closure(spec, t)
     return profile_ci_derived(fit, f; level = level, y = y, X = X, Σ_phy = Σ_phy,
@@ -1309,7 +1855,9 @@ function profile_ci_phylo_signal(fit::GllvmFit, t::Integer;
                                  X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                                  Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                                  kwargs...)
+    _derived_check_trait(fit, t, "profile_ci_phylo_signal")
     spec = _derived_spec(fit)
+    _derived_check_sigma_phy(Σ_phy, spec.p, "profile_ci_phylo_signal")
     diag_Σphy = Σ_phy === nothing ? nothing : diag(Σ_phy)
     f = _make_phylo_signal_closure(spec, t; diag_Σphy = diag_Σphy)
     return profile_ci_derived(fit, f; level = level, y = y, X = X, Σ_phy = Σ_phy,
@@ -1352,6 +1900,7 @@ function loading_profile_exploratory(fit::GllvmFit, t::Integer, k::Integer;
                                      Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                                      component::Symbol = :B,
                                      kwargs...)
+    _derived_check_loading_entry(fit, t, k, component, "loading_profile_exploratory")
     if k > t
         return (lower = 0.0, upper = 0.0, estimate = 0.0, method = :pinned)
     end
