@@ -8,10 +8,11 @@ using GLLVModels, Test, Random, Distributions
 
 # Per model: fit, Wald CI (forwarding kwargs), and the expected `estimate` column
 # in term order built from the fit's own fields.
-function _sce_models(Y, family, q, r; K, N = nothing)
+function _sce_models(Y, family, q, r; K, N = nothing, Xsite = nothing)
     p, n = size(Y)
     Nkw = N === nothing ? NamedTuple() : (N = N,)
     Xs = randn(p, n, q); Xenv = randn(n, q); TR = randn(p, r); X = randn(n, q)
+    Xsite === nothing || (X = Xsite)
     disp(f) = hasproperty(f, :dispersion) && f.dispersion !== nothing &&
               !(f.dispersion isa Real && isnan(f.dispersion)) ? [f.dispersion] : Float64[]
     fs = fit_gllvm_speciescov(Y; family = family, X = Xs, K = K, iterations = 60, Nkw...)
@@ -93,8 +94,16 @@ width(ci, i) = ci.upper[i] - ci.lower[i]
         end
     end
 
-    Y = rand(0:4, p, n)
-    models = _sce_models(Y, Poisson(), q, r; K = 1)
+    # Counts with a latent variable and a site covariate behind them, from fixed formulas, so
+    # they do not depend on the Julia version. Counts without either (`rand(0:4, p, n)`, used
+    # here before) put the constrained fit on a ridge, Λ → 0 with ΛB' fixed: its Hessian was
+    # singular to rounding, and the bounds were finite or NaN depending on the machine.
+    Xsite = [k == 1 ? sin(1.7s) : cos(2.9s) for s in 1:n, k in 1:q]
+    zsite = [1.2 * sin(5.3s + 1) for s in 1:n]
+    Y = [round(Int, exp([1.0, 1.4, 1.2][t] +
+                        [0.8, -0.6, 0.5][t] * (zsite[s] + 0.7 * Xsite[s, 1] - 0.5 * Xsite[s, 2])))
+         for t in 1:p, s in 1:n]
+    models = _sce_models(Y, Poisson(), q, r; K = 1, Xsite = Xsite)
 
     @testset "parm selection" begin
         for m in models
@@ -114,8 +123,13 @@ width(ci, i) = ci.upper[i] - ci.lower[i]
                 for (k, t) in enumerate(sub.term)
                     i = findfirst(==(t), full.term)
                     @test sub.estimate[k] == full.estimate[i]
-                    @test sub.lower[k] ≈ full.lower[i]
+                    # the same numbers, or no bound in both (`NaN ≈ NaN` is false)
+                    @test isequal(sub.lower[k], full.lower[i])
+                    @test isequal(sub.upper[k], full.upper[i])
                 end
+                # The reduced-rank model has no latent variance, so only ΛB' is identified: its
+                # Hessian is singular and its Λ and B may have no bounds. The others must have all.
+                m.name == "rrr" || @test full.pd_hessian && all(isfinite, full.lower) && all(isfinite, full.upper)
                 # nothing matched
                 @test_throws ArgumentError m.ci(parm = "no_such_term")
                 @test_throws ArgumentError m.ci(parm = String[])

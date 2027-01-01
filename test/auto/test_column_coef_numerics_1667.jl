@@ -5,9 +5,13 @@ using GLLVModels, LinearAlgebra, Statistics, Test
     x = collect(-2.5:2.5)
     starts = std(y) .* (0.25, 0.5, 1.0)
 
+    # The fit runs on basis columns of unit root mean square, so the start is
+    # sd^2 * I on that scale and is reported in the units of the predictors.
+    D = Diagonal([1.0, sqrt(mean(abs2, x))])
+
     for formula in (:(1 + x | trait), :(1 + x || trait))
         fit = fit_gaussian_column_coef(y, x, column_coef(formula); iterations=0)
-        @test any(sd -> fit.Sigma ≈ sd^2 * I(2), starts)
+        @test any(sd -> D * fit.Sigma * D ≈ sd^2 * I(2), starts)
     end
 end
 

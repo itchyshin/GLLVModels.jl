@@ -11,7 +11,7 @@ and no value is invented. It reads
   <raw>/<cell>_J.toml   written by tools/true_parity/campaign/run_J.jl   (GLLVModels.jl)
 
 for each C3/C4 cell, the tracked P1 phylo-latent receipts for COV-PHYLO-LATENT-RSZ (plus one fresh
-Julia fit on the same literal fixture), and the merged PR #593 grouping receipts for C5. It writes
+Julia fit on the same literal fixture), and the PR #593 grouping receipts (run again for #824) for C5. It writes
 
   receipts/<family>/campaign/<row>.json     one receipt per row, with a `comparison` block pinned to P1
   receipts/<family>/campaign/raw/*.gz       the raw outputs the receipt was built from (gzip)
@@ -37,8 +37,8 @@ Convergence parity (maintainer ruling 2026-10-05, D-319, N9; applied only to rec
 maintainer chose). When both raw outputs record the gradient max-abs of their own objective at the returned point
 (R `max_abs_gradient`, Julia `max_abs_gradient`), the receipt gets a top-level `convergence_parity` block
 ({gradient_bound 1e-5, compared_point "returned", engines.R / engines.julia max_abs_gradient}) and Julia's gradient in
-its engine block; the checker then binds the row only if both are <= 1e-5. No committed raw Julia output records that
-field yet, so no receipt carries the block (the polished harness of PR #715 is not merged).
+its engine block; the checker then binds the row only if both are <= 1e-5. The ordinal and iSDM receipts carry the block
+(polished run of 2026-12-25), and the checker requires it on those two rows (issue #829).
 
 Newton-polished point (N9 compared_point "newton_polished"; signed stopping rule docs/dev-log/decisions/
 2026-10-21-p1-optimizer-stopping-rule.md). When <raw> also holds <cell>_R_polish.json (run_R.R, CAMPAIGN_POLISH=1) and
@@ -466,7 +466,7 @@ def build_phylo(raw):
     return dict(sid=sid, cell="phylo", clause="C3", cases=cases, legs=legs, R=rr, J=jr, raw_files=[("r-receipt (tracked, PR #547)", PHY / "cov_phylo_latent_rsz/r-receipt.json"), ("julia fit on current main", p)])
 
 
-# ---- C5: the merged PR #593 grouping receipts -----------------------------------------------------
+# ---- C5: the PR #593 grouping receipts, run again for #824 ----------------------------------------
 def build_c5(level):
     p = ROOT / LEDGER / "receipts/grouping" / f"{level}.json"
     d = json.loads(p.read_text())
@@ -507,9 +507,9 @@ RULE_C4 = RULE_C3 + (" (C4 accepts this direct-engine run: maintainer ruling 202
 RULE_PHYLO = ("R side taken from the tracked PR #547 receipt (R was not re-run, so there is no deparse check): R convergence 0 with a positive-definite Hessian, "
               "Julia converged true on a fresh fit, the same data bytes, R recorded as gllvmTMB 0.7.1 at the P1 pin, every listed quantity within its tolerance, "
               "and the #547 R receipt promoted (qualified true) by the maintainer's own dated signature (D-300 answer 9)")
-RULE_C5 = ("the rule applied to the four grouping rows, taken from the merged PR #593 receipts, which record no R Hessian leg, so none is claimed: "
-           "name parity PASS with the misspelt-keyword negative control rejected by both engines; the #593 receipt's own verdict PASS; "
-           "R convergence 0 and Julia converged true in the paired fit; the paired logLik within 1e-6; and a replay on current main that verifies "
+RULE_C5 = ("the rule applied to the four grouping rows, taken from the grouping receipts of PR #593 (run again for #824), which record no R Hessian leg, so none is claimed: "
+           "name parity PASS with the misspelt-keyword negative control rejected by both engines; the grouping receipt's own verdict PASS; "
+           "R convergence 0 and Julia converged true in the paired fit; the paired logLik within 1e-6; and a replay that verifies "
            "the fixture hashes, passes name parity again and reproduces the receipt's logLik within 1e-6")
 
 

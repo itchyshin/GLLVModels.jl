@@ -8,7 +8,7 @@
  "verdict": "PASS",
  "row_status": "binds: the plan's pass rule holds on both engines",
  "pass_rule": {
-  "rule": "the rule applied to the four grouping rows, taken from the merged PR #593 receipts, which record no R Hessian leg, so none is claimed: name parity PASS with the misspelt-keyword negative control rejected by both engines; the #593 receipt's own verdict PASS; R convergence 0 and Julia converged true in the paired fit; the paired logLik within 1e-6; and a replay on current main that verifies the fixture hashes, passes name parity again and reproduces the receipt's logLik within 1e-6",
+  "rule": "the rule applied to the four grouping rows, taken from the grouping receipts of PR #593 (run again for #824), which record no R Hessian leg, so none is claimed: name parity PASS with the misspelt-keyword negative control rejected by both engines; the grouping receipt's own verdict PASS; R convergence 0 and Julia converged true in the paired fit; the paired logLik within 1e-6; and a replay that verifies the fixture hashes, passes name parity again and reproduces the receipt's logLik within 1e-6",
   "legs": {
    "name_parity_PASS": true,
    "negative_control_rejected_on_both_sides": true,
@@ -23,7 +23,7 @@
  },
  "level": "unit",
  "source_receipt": "docs/dev-log/core070/true-parity-latest/receipts/grouping/unit.json",
- "source_receipt_sha256": "9fc486aaa05420aae6e187fd3c7ebd84309afe5331b00b06e9a2f975fc8c4228",
+ "source_receipt_sha256": "fe5ed726fa3bd2c67298bc9bbd66ab83bcde10d78501193e271534f683582c1e",
  "name_parity": "PASS",
  "name_parity_method": "measured by calling each engine with the keyword (the paired fit) and with a misspelt keyword (negative control); signatures were not read",
  "paired_fit": {
@@ -32,14 +32,14 @@
    "call": "value ~ 0 + trait + indep(0 + trait | unit); unit = unit",
    "convergence": 0,
    "optimizer_message": "relative convergence (4)",
-   "max_abs_gradient": 0.000158229527023952,
-   "fit_seconds": 0.550935029983521
+   "max_abs_gradient": 0.000310193477882005,
+   "fit_seconds": 0.826830625534058
   },
   "julia": {
    "call": "fit_gllvm(Y; family=Normal(), grouping=[GroupingTerm(:unit; mode=:indep)], unit=<labels>, iterations=1000)",
    "converged": true,
    "iterations": 9,
-   "fit_seconds": 4.040463924407959,
+   "fit_seconds": 6.919984817504883,
    "start": "fitter default (independent of R)"
   },
   "structural_zero": {
@@ -50,25 +50,25 @@
  },
  "replay": {
   "level": "unit",
-  "glvmodels_commit_of_replay": "896a0a2286c224fe9979d3cf7e7e2c6be27f9357",
+  "glvmodels_commit_of_replay": "27600cf82b4fc26402264186aea0b764f3a8ee63",
   "oracle_reference_commit": "9539352f66f2db2cc26b1c393e67212a359b60c9",
   "gllvmTMB_version": "0.7.1",
-  "R_version": "R version 4.6.0 (2026-04-24)",
-  "julia_version": "1.10.0",
-  "host": "w-kw3k3y6229.psych.ualberta.ca",
+  "R_version": "R version 4.6.1 (2026-06-24)",
+  "julia_version": "1.10.12",
+  "host": "totoro",
   "fixture_sha256_verified": true,
   "name_parity_pass": true,
   "r_convergence": 0,
   "julia_converged": true,
-  "replay_r_logLik": -73.3919463199951,
+  "replay_r_logLik": -73.3919463201538,
   "replay_julia_logLik": -73.39194631980321,
-  "replay_abs_logLik_r_vs_julia": 1.9188917121937266e-10,
-  "receipt_r_logLik": -73.3919463199951,
+  "replay_abs_logLik_r_vs_julia": 3.5059599667874863e-10,
+  "receipt_r_logLik": -73.3919463201538,
   "receipt_julia_logLik": -73.39194631980321,
   "max_abs_logLik_vs_receipt": 0.0,
   "wall_seconds": {
-   "r_all_levels": 2.028308868408203,
-   "julia_all_levels_including_compile": 6.079855918884277
+   "r_all_levels": 1.3132429122924805,
+   "julia_all_levels_including_compile": 10.236944198608398
   },
   "threads": {
    "OPENBLAS_NUM_THREADS": "1",
@@ -90,16 +90,16 @@
    "call": "value ~ 0 + trait + indep(0 + trait | unit); unit = unit",
    "convergence": 0,
    "optimizer_message": "relative convergence (4)",
-   "max_abs_gradient": 0.000158229527023952,
-   "fit_seconds": 0.550935029983521
+   "max_abs_gradient": 0.000310193477882005,
+   "fit_seconds": 0.826830625534058
   },
   "julia": {
    "engine": "GLLVModels.fit_gllvm",
    "call": "fit_gllvm(Y; family=Normal(), grouping=[GroupingTerm(:unit; mode=:indep)], unit=<labels>, iterations=1000)",
    "converged": true,
    "iterations": 9,
-   "fit_seconds": 4.040463924407959,
-   "glvmodels_commit_of_source_receipt": "db5b9ed2e2467e296b153e24671874a017496907"
+   "fit_seconds": 6.919984817504883,
+   "glvmodels_commit_of_source_receipt": "27600cf82b4fc26402264186aea0b764f3a8ee63"
   }
  },
  "comparison": {
@@ -108,10 +108,10 @@
    {
     "case_id": "grouping-p1/unit/logLik",
     "quantity": "logLik",
-    "r_value": -73.3919463199951,
+    "r_value": -73.3919463201538,
     "julia_value": -73.39194631980321,
     "diff_source": "recomputed by the checker from r_value and julia_value",
-    "max_abs_diff": 1.9188917121937266e-10,
+    "max_abs_diff": 3.5059599667874863e-10,
     "tolerance": 1e-06,
     "tolerance_rule": "1e-6 absolute on the marginal log-likelihood",
     "tolerance_status": "twin: #576 reports 1e-8, #563 reports 9e-8",
@@ -121,8 +121,8 @@
   ]
  },
  "read_from": {
-  "docs/dev-log/core070/true-parity-latest/receipts/grouping/unit.json": "9fc486aaa05420aae6e187fd3c7ebd84309afe5331b00b06e9a2f975fc8c4228",
+  "docs/dev-log/core070/true-parity-latest/receipts/grouping/unit.json": "fe5ed726fa3bd2c67298bc9bbd66ab83bcde10d78501193e271534f683582c1e",
   "docs/dev-log/core070/true-parity-latest/receipts/grouping/fixtures/unit.csv": "553c89bcf06b7d864dd1bba5ed72288170c93caa6a5374091b0e305288fb9f7b",
-  "docs/dev-log/core070/true-parity-latest/receipts/fit-input/campaign/raw/c5_replay_unit.json.gz (uncompressed sha256)": "d0428786c77dd163b21485ed5bfe0dd57cbb111ee0e7eb7993675a14e9bc5978"
+  "docs/dev-log/core070/true-parity-latest/receipts/fit-input/campaign/raw/c5_replay_unit.json.gz (uncompressed sha256)": "279e23b4b09006c5f7374966a8094e0ca93cb2a4b2a78b96e4f01e836c196fa6"
  }
 }
