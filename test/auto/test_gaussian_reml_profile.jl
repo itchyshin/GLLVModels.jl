@@ -184,6 +184,9 @@ _rp_rel(a, b) = norm(a - b) / norm(b)
             @test _RPR._reml_value(θ, M) ≈ want atol = 1e-8 * max(1, abs(want))
             # Complete data are rotated; the value is that of the model as given.
             P.shape === nothing && continue
+            # Rotated unless a term without C(ρ) has other eigenvectors.
+            @test length(P.on) < length(P.terms) ||
+                  all(t -> t.C === nothing && t.factor === nothing, M.terms)
             plain = _RPR._REMLModel(P.y, P.X, _RPR._reml_profile_terms(P, ρ)[1])
             @test _RPR._reml_value(θ, plain) ≈ want atol = 1e-8 * max(1, abs(want))
         end
@@ -233,13 +236,8 @@ _rp_rel(a, b) = norm(a - b) / norm(b)
         @test r.status === :interior
         x = [_rp_natural(K.P, r.theta, r.scale); r.rho]
         Σ = _rp_errors(K, x).Σ
-        c(ρ) = _RPR._reml_profile_terms(K.P, ρ)[2]
-        dc = (c(r.rho + 1e-3) .- c(r.rho - 1e-3)) ./ 2e-3
-        J = ForwardDiff.jacobian(x) do z
-            S = _RPD.term_S(z[1:(end - 1)], K.at(r.rho))
-            vec(sum((r.scale[k] + dc[k] * (z[end] - r.rho)) .* S[k] for k in 1:2))
-        end
-        got = _RPR._reml_total_se(_RPR._reml_profile_joint(r), r.M, 1:2, zeros(Int, 3))
+        J = ForwardDiff.jacobian(z -> vec(sum(_RPD.term_S(z[1:(end - 1)], K.at(r.rho)))), x)
+        got = _RPR._reml_profile_total_se(r, K.P, 1:2)
         @test _rp_rel(vec(got), sqrt.(diag(J * Σ * J'))) < 1e-4
     end
 

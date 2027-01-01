@@ -367,13 +367,41 @@ function _reml_profile_joint(r)
     return merge(r.fit, (; inner = merge(r.fit.inner, (; v = merge(v, (; H = v.H .- c .* c' ./ frr))))))
 end
 
+#    _reml_profile_total_se(r, P, ks) -> Matrix
+#
+# Standard errors of the sum over the terms `ks` (of one size m) of S / scale, with scale 1 for a
+# term without C(ρ): the covariance that goes with C(ρ) as the builder returns it.
+function _reml_profile_total_se(r, P::_REMLProfile, ks)
+    m = size(P.terms[first(ks)].W, 1)
+    r.fit.converged || return fill(NaN, m, m)
+    Σ, Js = _reml_joint(_reml_profile_joint(r), r.M)
+    ranges = _reml_ranges(P.terms)
+    # The change of the sum with θ, and with ρ at a fixed θ.
+    J, w = zeros(m^2, size(Σ, 1)), zeros(m^2)
+    for k in ks
+        i = findfirst(==(k), P.on)
+        c = i === nothing ? 1.0 : r.scale[i]
+        J[:, ranges[k]] .= Js[k] ./ c
+        (i === nothing || r.slopes === nothing) && continue
+        L = Matrix(_reml_sparse_L(P.terms[k], r.theta[ranges[k]]))
+        w .-= (r.slopes.dscale[i] / c) .* vec(L * L')
+    end
+    V = vec(sum((J * Σ) .* J; dims = 2))
+    r.slopes === nothing || (V .+= (2 .* w .* (J * r.slopes.dθ) .+ w .^ 2) ./ r.slopes.g2)
+    se = reshape(sqrt.(max.(V, 0.0)), m, m)
+    for i in 1:m                                            # a zero variance: its covariances too
+        se[i, i] == 0 && (se[i, :] .= 0; se[:, i] .= 0)
+    end
+    return ifelse.(se .== 0, NaN, se)
+end
+
 #    _reml_profile_se(r, P) -> (; S, natural, σ, β, cov_β, ρ)
 #
 # Standard errors for a result of `_reml_profile`, from the joint observed Hessian of θ and ρ:
 # `S` and `σ` as in `_reml_se`, `natural[i]` for S / scale of term `P.on[i]`, and `ρ` on the scale of
 # the search. `cov_β` is (XᵀV⁻¹X)⁻¹ + Var(ρ) b bᵀ with b = dβ̂/dρ. `ρ` is `NaN` at an edge in ρ.
-# For a sum of terms use `_reml_total_se(_reml_profile_joint(r), r.M, ks, groups)`. At an end of the
-# range where a term is confounded with the residual, `S`, `natural` and `σ` are `NaN`.
+# At an end of the range where a term is confounded with the residual, `S`, `natural` and `σ` are
+# `NaN`.
 function _reml_profile_se(r, P::_REMLProfile)
     r.converged || throw(ArgumentError("no standard errors: the fit did not converge"))
     if !r.fit.converged
@@ -386,20 +414,9 @@ function _reml_profile_se(r, P::_REMLProfile)
     end
     joint = _reml_profile_joint(r)
     se = _reml_se(joint, r.M)
-    r.slopes === nothing && return (; se.S, natural = [se.S[k] ./ c for (k, c) in zip(P.on, r.scale)],
-        se.σ, se.β, se.cov_β, ρ = NaN)
-    (; dθ, dβ, dscale, g2) = r.slopes
-    Σ, Js = _reml_joint(joint, r.M)
-    ranges = _reml_ranges(P.terms)
-    natural = map(zip(P.on, r.scale, dscale)) do (k, c, dc)
-        # S / scale changes with θ by J / scale, and with ρ by −S dlog(scale) / scale.
-        L = Matrix(_reml_sparse_L(P.terms[k], r.theta[ranges[k]]))
-        w = -dc .* vec(L * L')
-        J = Js[k]
-        V = vec(sum((J * Σ[ranges[k], ranges[k]]) .* J; dims = 2)) .+
-            2 .* w .* (J * dθ[ranges[k]]) ./ g2 .+ w .^ 2 ./ g2
-        ifelse.(isnan.(se.S[k]), NaN, reshape(sqrt.(max.(V, 0.0)), size(L, 1), :) ./ c)
-    end
+    natural = [_reml_profile_total_se(r, P, k:k) for k in P.on]
+    r.slopes === nothing && return (; se.S, natural, se.σ, se.β, se.cov_β, ρ = NaN)
+    (; dβ, g2) = r.slopes
     cov_β = se.cov_β .+ dβ .* dβ' ./ g2
     return (; se.S, natural, se.σ, β = sqrt.(diag(cov_β)), cov_β, ρ = 1 / sqrt(g2))
 end
