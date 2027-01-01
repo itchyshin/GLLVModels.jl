@@ -24,9 +24,12 @@ using GLLVModels, Test, Random, LinearAlgebra
     # the fitter accepts a singular Σ_phy (rank 1), so the message must not send the user back
     # to the matrix given to the fitter
     S1 = ones(p, p)
-    f1 = fit_gaussian_gllvm(y; K = 1, has_phy_unique = true, Σ_phy = S1)
+    # a shift shared by all species is a draw from this Σ_phy; without one σ_phy ends at zero,
+    # and such a fit is not reported as converged (#1163)
+    y1 = y .+ 1.0
+    f1 = fit_gaussian_gllvm(y1; K = 1, has_phy_unique = true, Σ_phy = S1)
     @test f1.converged
-    m1 = argerr(() -> bootstrap_ci(f1; y = y, Σ_phy = S1, n_boot = 12))
+    m1 = argerr(() -> bootstrap_ci(f1; y = y1, Σ_phy = S1, n_boot = 12))
     @test m1 isa String
     @test m1 isa String && occursin("singular or not positive definite", m1) &&
           occursin("even if the fitter accepted it", m1) && !occursin("Pass the matrix", m1)

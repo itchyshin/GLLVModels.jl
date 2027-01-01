@@ -63,6 +63,7 @@ function _compoisson_rank_observed(Y, measured)
     isempty(observed.y) && throw(ArgumentError("$_CMP_RANK_LABEL requires at least one observed count"))
     all(<=(min(maxintfloat(Float64), typemax(Int))), observed.y) ||
         throw(ArgumentError("$_CMP_RANK_LABEL requires counts exactly representable as Float64"))
+    _check_every_trait_observed(measured, Y)
     return merge(observed, (; y=Float64.(observed.y)))
 end
 
@@ -74,7 +75,6 @@ function _compoisson_rank_data(Y, sources, site_groups, mask; fitting=false)
     observed = _compoisson_rank_observed(Y, measured)
     traits, units, values = observed.traits, observed.units, observed.y
     if fitting
-        _check_every_trait_observed(measured, Y)
         for trait in 1:p
             any(>(0), view(values, traits .== trait)) ||
                 throw(ArgumentError("$_CMP_RANK_LABEL requires a positive observed count in trait $trait"))
@@ -506,7 +506,6 @@ function _select_compoisson_ranks(Y, sources; ranks, criterion, site_groups, fol
     geometry = _delta_rank_sources(sources, site_groups, n, p; label=_CMP_RANK_LABEL)
     measured = _compoisson_rank_mask(Y, mask)
     observed = _compoisson_rank_observed(Y, measured)
-    _check_every_trait_observed(measured, Y)
     _delta_rank_validate_measured_groups(geometry, observed, sources, p, _CMP_RANK_LABEL)
 
     function evaluate(candidate, training)
