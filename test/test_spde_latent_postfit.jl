@@ -193,8 +193,10 @@ end
     # (NaN SEs can occur for a Λ term at a boundary; compare with nans = true.)
     ci_def = confint_spde_latent(fit1, Y, locs)
     ci_a1  = confint_spde_latent(fit1, Y, locs; α = 1)
-    keep = [i for (i, t) in enumerate(ci_def.term) if !startswith(t, "Lambda")]
+    # Only Λ/τ is identified, so the τ row has no standard error either (#1228).
+    keep = [i for (i, t) in enumerate(ci_def.term) if !startswith(t, "Lambda") && t != "tau"]
     @test all(isfinite, ci_def.se[keep])
+    @test isnan(ci_def.se[findfirst(==("tau"), ci_def.term)])
     @test isapprox(ci_def.se, ci_a1.se; nans = true)
     # An explicit mismatching α is still allowed (a different model, no consistency check).
     ci_a2 = confint_spde_latent(fit1, Y, locs; α = 2)

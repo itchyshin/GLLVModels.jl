@@ -40,6 +40,8 @@ P1 <- "9539352f66f2db2cc26b1c393e67212a359b60c9"
 
 suppressPackageStartupMessages(library(gllvmTMB))
 stopifnot(as.character(packageVersion("gllvmTMB")) == "0.7.1")
+source("test/fixtures/p1_gllvmtmb_guard.R")
+p1_assert_gllvmtmb()
 
 out_dir <- "test/fixtures/c1_behaviour_p1"
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
