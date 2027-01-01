@@ -36,11 +36,17 @@ include("profile.jl")                    # σ_eps profile-out (used by fit)
 include("fixed_coefficients.jl")         # zero masks for fixed-effect coefficients
 include("prior_table.jl")                # explicit adapter for supported coefficient/loading prior rows
 include("fixed_effect_priors.jl")        # fixed_effect_priors + gllvmTMBcontrol prior fields
+include("phy_unique_modes.jl")           # mode search for the has_phy_unique scales (used by fit)
 include("fit.jl")
+include("gaussian_fit_verdict.jl")       # Gaussian fits at a limit: verdict and accessors (#1163, #1284)
 include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
+include("aireml.jl")          # AI-REML search, the default of fit_gaussian_reml
+include("gaussian_reml_general.jl") # general Gaussian REML: value, gradient, identifiability
+include("gaussian_reml_engine.jl")  # AI-REML search for the general Gaussian REML model
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
+include("per_trait_random_slope.jl")      # per-trait diagonal Gaussian random slopes (diag_B_slope)
 include("twolevel.jl")                    # Gaussian two-level (between/within-individual) reduced-rank decomposition
 include("unit_latent_unique.jl")         # replicated unit-tier Gaussian latent(unit, unique=TRUE)
 include("simulate.jl")
@@ -78,6 +84,7 @@ include("likelihood_contrasts.jl")       # Gaussian marginal log-lik on contrast
 include("edge_incidence.jl")             # Edge-node incidence sparse representation (Bolker phylog.rmd)
 include("likelihood_edge_incidence.jl")  # Gaussian marginal log-lik via edge-node incidence
 include("phylo_branch_re.jl")            # Single-variance branch random-effects model
+include("phylo_unique_safeguards.jl")    # σ_phy origin stall in the EM fitters (#1179)
 include("em_phylo.jl")                   # Gradient-free EM for Gaussian phylogenetic GLLVM
 include("em_squarem.jl")                 # SQUAREM acceleration for phylogenetic EM
 include("relaxed_clock.jl")              # Relaxed-clock per-branch evolution rates
@@ -129,6 +136,7 @@ include("families/ordered_beta.jl")       # ordered-beta (must precede fit_gllvm
 include("families/fit_gllvm.jl")         # unified fit_gllvm(Y; family) dispatcher
 include("families/zi_twin.jl")           # gllvmTMB zi_poisson/zi_nbinom2/zi_binomial twins (R semantics)
 include("none_dep.jl")                    # none × dep matrix fitter (K = p; no formula sugar)
+include("unit_tier_gaussian.jl")         # replicated unit-tier dep / indep Gaussian
 include("phylo_dep.jl")                   # phylo × dep matrix fitter (K_phy = p; no formula sugar)
 include("animal_dep.jl")                  # animal × dep matrix fitter (K_phy = p; no formula sugar)
 include("animal_latent.jl")               # animal × latent matrix fitter (K_phy = d; no formula sugar)
@@ -193,6 +201,8 @@ include("ordination_uncertainty.jl")      # per-site latent-score uncertainty (c
 # Confidence intervals
 include("confint.jl")                    # Wald
 include("confint_profile.jl")            # profile likelihood
+include("calibrated_set.jl")              # experimental fixed-rank Gaussian set
+export calibrated_confset
 include("loading_profile_confirmatory_internal.jl")  # D3 confirmatory pins (not exported)
 include("confirmatory_lambda.jl")        # confirmatory_lambda / suggest_lambda_constraint(s)
 include("confint_bootstrap.jl")          # parametric bootstrap
@@ -208,7 +218,7 @@ include("link_residual.jl")
 include("extractors.jl")                # extract_*/get* post-fit extractor family (core070 Cluster 1)
 include("plot_data.jl")                # plot_Sigma_table / plot_Sigma_heatmap / plot_correlations: plot-ready data twins of gllvmTMB (no plotting dependency). AFTER extractors.jl (extract_Sigma, extract_correlations).
 include("families/nb_grouped_postfit.jl") # predict/fitted/residuals/getResidualCor for NBGroupedFit + NBGroupedCovFit (#555). AFTER extractors.jl (getResidualCor, _canonical_level) and link_residual.jl (_latent_correlation).
-include("families/grouped_cov_postfit.jl") # in-sample predict/fitted for Beta/Gamma/Ordinal grouped cov fits (#1529).
+include("families/grouped_cov_postfit.jl") # predict/fitted for Beta/Gamma/Ordinal grouped cov fits (#1529).
 include("families/beta_binomial_postfit.jl") # residuals for the beta-binomial fits (#1149). AFTER nb_grouped_postfit.jl (_nb_grouped_check_residual_type) and postfit.jl (_ds_z).
 include("re_sd.jl")                      # latent_score_sd (renamed from getREsd): TMB-sdreport-style conditional-on-θ̂ random-effect SDs (core070 E-cluster)
 include("families/mixed.jl")             # mixed-family GLLVM (cross-family VCV): fit_mixed_gllvm + MixedFamilyFit. AFTER link_residual + the family fitters so all dispatch targets exist.
@@ -242,9 +252,11 @@ include("joint_phylo_grouped_gaussian.jl") # one joint Gaussian marginal, evalua
 include("joint_covariance_identification.jl") # actual covariance tangent aliases
 include("joint_phylo_grouped_fit.jl") # private joint optimizer and marginal intervals
 include("joint_phylo_grouped_postfit.jl") # explicit population mean and source-labelled extraction
+include("population_predict_gate.jl")    # ArgumentError when predict(fit, design) is unsupported
 include("bootstrap_sigma_r.jl")        # bootstrap_Sigma_r: pinned-R bootstrap_Sigma behaviour driver. AFTER extractors.jl, confint_derived.jl, twolevel.jl, precision_multivariate_fit.jl + destination_b_postfit.jl (PrecisionMultivariateFit tier :phy) and joint_phylo_grouped_fit.jl + joint_phylo_grouped_postfit.jl + joint_covariance_identification.jl (JointPhyloGroupedGaussianFit tier :phy).
 include("diagnostics.jl")                # check_gllvmTMB / gllvmTMB_diagnose / predictive_check / sanity_multi / compare_* / confint_inspect (core070 diagnostics/compare cluster)
 include("screen.jl")                     # screen_gllvmtmb / screen_control / screen_table (pre-fit binomial screen)
+include("formula_names.jl")              # coefficient and species names of formula fits (#1189)
 include("summary_table.jl")              # coef_table: tidy Wald inference table
 include("postfit_tables.jl")             # final missing-surface cluster (core070 §1): deviance, cross-rho profiles,
                                           # predict_cross_covariance, predict_missing, rotate_loadings, tidy, summary, imputed
@@ -255,6 +267,7 @@ include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussian
 include("temporal_methods.jl")           # extract_temporal and the temporal helper routes
 include("formula.jl")                    # @formula front-end (v1: fixed effects → engine)
 include("column_coef.jl")                # column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef
+include("gllvm_tmb_wide.jl")             # gllvm_tmb_wide (not exported): Gaussian default of R's gllvmTMB_wide
 include("bridge.jl")                      # R→Julia bridge_fit (JuliaCall flat contract); LAST
 include("bridge_precision_multivariate.jl") # explicit multivariate precision bridge candidate
 
@@ -306,6 +319,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_gaussian_structured,
        gaussian_reml_loglik, fit_gaussian_reml, GaussianREMLFit,
        fit_gaussian_random_slope, GaussianRandomSlopeFit, gaussian_grouped_intercept_loglik,
+       fit_per_trait_random_slope_gaussian, PerTraitRandomSlopeFit,
        fit_twolevel_gaussian, TwoLevelFit, twolevel_marginal_loglik,
        fit_latent_unique_unit_gaussian, UnitLatentUniqueGaussianFit,
        unit_latent_unique_marginal_loglik,
@@ -326,9 +340,9 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        slope_sd_ci, standard_errors,
        latent_score_sd, getREsd, bootstrap_Sigma, bootstrap_Sigma_r, BootstrapSigmaR, tmbprofile_wrapper, profile_targets, profile_curve_targets,
        profile_phylo_signal,
-       ppca_init, em_fa,
+       ppca_init, em_fa, convergence_status, boundary_params, heywood_traits,
        sigma_y_site, communality, correlation, phylo_signal, link_residual,
-       extract_Sigma, extract_Sigma_table, extract_loadings, extract_rotated_loadings,
+       extract_Sigma, extract_Sigma_B, extract_Sigma_W, extract_Sigma_table, extract_loadings, extract_rotated_loadings,
        extract_communality, extract_correlations, extract_cross_correlations,
        extract_residual_cov, extract_residual_cor, getResidualCov, getResidualCor,
        extract_ordination, extract_cutpoints, extract_proportions, extract_residual_split, extract_phylo_signal,
@@ -417,6 +431,9 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fixed_effect_priors, FixedEffectPriorTable,
        gllvmTMBcontrol, GllvmTMBControl,
        fit_dep_gllvm,
+       fit_indep_gllvm,
+       unit_tier_gaussian_loglik,
+       UnitTierGaussianFit,
        fit_phylo_dep_gllvm,
        fit_phylo_latent_gllvm,
        fit_phylo_latent_poisson_gllvm, PhyloLatentPoissonFit,

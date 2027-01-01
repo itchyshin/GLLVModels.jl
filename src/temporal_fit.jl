@@ -129,7 +129,7 @@ tier, `Sigma_W`), and the random intercept `(1 | g)`. `unit` defaults to the
 temporal series column; `unit_obs` must be nested in `unit`, and a stable unit
 term requires `series` and `unit` to have the same partition. The marginal
 covariance then gains `J_unit ∘ Sigma_B + J_unit_obs ∘ Sigma_W +
-sigma_re^2 J_g`. As in gllvmTMB, when a unit or unit_obs diagonal term is at
+sigma_re^2 J_g`. As in gllvmTMB, when a unit or `unit_obs` diagonal term is at
 the per-row level in a replicated workflow, `sigma_eps` is fixed at
 `max(1e-3 sd(y), 1e-6)` and leaves the parameter vector (so `dof` drops by
 one); an unreplicated fit keeps it free.
@@ -168,6 +168,7 @@ function fit_temporal_gllvm(long_data; formula, temporal, trait::Symbol=:trait,
     spec = _temporal_with_composition(spec,
         _temporal_composition(spec, structure, cols, y; unit=unit, unit_obs=unit_obs))
     _formula_covariate_columns(formula.rhs, cols; long_route = "fit_temporal_gllvm")  # a `missing` covariate is a named ArgumentError (refs #1283)
+    cols = _formula_narrow_union_cols(formula.rhs, cols)
     response, X, coef_names = _temporal_design(formula, cols)
     L = TemporalLayout(size(X, 2), spec)
     theta0 = if start === nothing
