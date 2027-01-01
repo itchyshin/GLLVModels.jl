@@ -1,10 +1,10 @@
 using GLLVModels, Test, Random, LinearAlgebra, Logging
 
-# profile_ci_derived must be given the data the fit was made on. Every deviance is
-# measured from fit.logLik, so a different y of the right shape gave an interval a
-# few 1e-5 wide around the estimate, labelled :profile, and data of the wrong shape
+# profile_ci_derived is about the data the fit was made on. Every deviance is
+# measured from fit.logLik, so a different y of the right shape gives an interval a
+# few 1e-5 wide around the estimate (now with a warning), and data of the wrong shape
 # or a phylogenetic fit without Σ_phy gave (NaN, NaN, :failed) with no message.
-@testset "profile_ci_derived refuses data that are not the fit's data" begin
+@testset "profile_ci_derived checks the data against the fit" begin
     rng = MersenneTwister(1214)
     p, n = 5, 120
     Λ = reshape([1.0, 0.8, -0.6, 0.5, 0.3], p, 1)
@@ -23,15 +23,27 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         @test isapprox(ok.upper, 0.878973772475858; atol = 1e-6)
     end
 
-    @testset "right shape, other data" begin
+    quiet(f) = with_logger(f, NullLogger())
+
+    @testset "right shape, other data warn" begin
         other = Λ * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n)
+        below = (:warn, r"below the .* the fit reports")
         for bad in (y .+ 1.0, y .* 3.0, other)
-            @test occursin("not the data the fit was made on",
-                           msg(() -> GLLVModels.profile_ci_derived(fit, fc; y = bad, bounds = (0, 1))))
+            @test_logs below match_mode = :any GLLVModels.profile_ci_derived(fit, fc; y = bad, bounds = (0, 1))
         end
         # the wrappers go through the same check
-        @test occursin("not the data", msg(() -> GLLVModels.profile_ci_total_variance(fit, 1; y = y .* 3.0)))
-        @test occursin("not the data", msg(() -> GLLVModels.loading_profile_exploratory(fit, 2, 1; y = y .+ 1.0)))
+        @test_logs below match_mode = :any GLLVModels.profile_ci_total_variance(fit, 1; y = y .* 3.0)
+        @test_logs below match_mode = :any GLLVModels.loading_profile_exploratory(fit, 2, 1; y = y .+ 1.0)
+    end
+
+    @testset "a copy rounded after the fit is accepted" begin
+        exact = GLLVModels.profile_ci_derived(fit, fc; y = y, bounds = (0, 1))
+        for digits in (3, 2)
+            r = quiet(() -> GLLVModels.profile_ci_derived(fit, fc; y = round.(y; digits = digits), bounds = (0, 1)))
+            @test r.method === :profile
+            @test isapprox(r.lower, exact.lower; atol = 1e-2)
+            @test isapprox(r.upper, exact.upper; atol = 1e-2)
+        end
     end
 
     @testset "wrong shape" begin
@@ -57,7 +69,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         @test occursin("`X` is", msg(() -> GLLVModels.profile_ci_derived(fx, fxc; y = yx, X = X[:, 1:50, :], bounds = (0, 1))))
         @test occursin("covariate slices", msg(() -> GLLVModels.profile_ci_derived(fx, fxc; y = yx, X = X[:, :, 1:1], bounds = (0, 1))))
         Xbad = copy(X); Xbad[:, :, 2] .= reverse(X[:, :, 2]; dims = 2)
-        @test occursin("not the data", msg(() -> GLLVModels.profile_ci_derived(fx, fxc; y = yx, X = Xbad, bounds = (0, 1))))
+        @test_logs (:warn, r"below the") match_mode = :any GLLVModels.profile_ci_derived(fx, fxc; y = yx, X = Xbad, bounds = (0, 1))
         # a fit with a coefficient held at zero profiles on its own data
         ff = fit_gaussian_gllvm(yx; K = 1, X = X, β_fixed = [false, true])
         ffc = GLLVModels._make_communality_closure(GLLVModels._derived_spec(ff), 1)

@@ -1384,20 +1384,16 @@ function _derived_bound_side(D::Function, bound::Real, edge::Real,
     return (bound, false)
 end
 
-# The data a derived-quantity profile is taken on must be the data the fit was
-# made on. Every deviance is 2(fit.logLik − ℓ_p(c)) with ℓ_p evaluated on the
-# supplied `y`, `X` and `Σ_phy`, and the constrained refits turn their errors
-# into a barrier value. Data of the wrong shape, or a phylogenetic fit without
-# `Σ_phy`, therefore gave (NaN, NaN, :failed) with no message, and a different
-# `y` of the right shape (shifted, rescaled, another sample) gave an interval a
-# few 1e-5 wide around the estimate, labelled `:profile`: every deviance then
-# starts far above the cutoff, so the search closes in on the estimate itself.
-# This checks the shapes and evaluates the objective once at θ̂, outside any
-# `try`. If the supplied data give a log-likelihood at θ̂ below the one the fit
-# reports, the call stops. Data that give a higher value are the case
-# `_profile_deviance` already warns about (#1185) and are left to it. A fit
-# with a retained data record checks its own data in `_gaussian_record_ci`.
-# The same rule as `profile_ci` (confint_profile.jl), kept local to this file.
+# A derived-quantity profile is about the data the fit was made on: every deviance
+# is 2(fit.logLik − ℓ_p(c)) with ℓ_p evaluated on the supplied `y`, `X` and `Σ_phy`,
+# and the constrained refits turn their errors into a barrier value. Shapes that
+# cannot be the fit's data, and a missing `Σ_phy` on a phylogenetic fit, are
+# refused: they gave (NaN, NaN, :failed) with no message. A `y`, `X` or `Σ_phy` of
+# the right shape that scores below `fit.logLik` at θ̂ only warns, because a copy of
+# the fit's data that was rounded after the fit differs a little too and its
+# interval is fine. Data that score higher are the case `_profile_deviance` already
+# warns about (#1185). A fit with a retained data record checks its own data in
+# `_gaussian_record_ci`.
 const _DERIVED_DATA_RTOL = 1e-6
 function _derived_check_data(fit::GllvmFit, y::AbstractMatrix,
                              X::Union{Nothing, AbstractArray{<:Real, 3}},
@@ -1431,11 +1427,10 @@ function _derived_check_data(fit::GllvmFit, y::AbstractMatrix,
     nll_hat = gaussian_nll_packed(fit.pars.θ_packed, y; spec = _derived_spec(fit),
                                   X = _profile_free_X(fit, X), Σ_phy = Σ_phy)
     if !(isfinite(nll_hat) && -nll_hat ≥ ll - _DERIVED_DATA_RTOL * max(1.0, abs(ll)))
-        throw(ArgumentError(
-            "$caller: the supplied `y`, `X` and `Σ_phy` give log-likelihood $(-nll_hat) at " *
-            "the fitted parameters, below the $(ll) the fit reports. They are not the data " *
-            "the fit was made on, so the profile deviance would be measured from the wrong " *
-            "maximum. Pass the same `y` (and `X`, `Σ_phy`) as in the fit call."))
+        @warn "$caller: the supplied `y`, `X` and `Σ_phy` give log-likelihood $(-nll_hat) " *
+              "at the fitted parameters, below the $(ll) the fit reports. A small difference " *
+              "is expected if the data were rounded after the fit. If they are other data, " *
+              "the interval is wrong: pass the `y` (and `X`, `Σ_phy`) of the fit call."
     end
     return nothing
 end
@@ -1591,9 +1586,9 @@ Returns a NamedTuple with fields:
                           was set to an edge of the support
 
 `y`, `X` and `Σ_phy` must be the data the fit was made on: every deviance is
-measured from `fit.logLik`. Data of the wrong shape, a phylogenetic fit without
-`Σ_phy`, and data whose log-likelihood at the fitted parameters is below
-`fit.logLik` are refused with an `ArgumentError`.
+measured from `fit.logLik`. Data of the wrong shape and a phylogenetic fit without
+`Σ_phy` are refused with an `ArgumentError`. Data whose log-likelihood at the fitted
+parameters is below `fit.logLik` give a warning and the interval is still returned.
 """
 function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
                             level::Real = 0.95,
