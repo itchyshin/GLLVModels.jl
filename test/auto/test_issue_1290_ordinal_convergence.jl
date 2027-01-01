@@ -391,3 +391,47 @@ const _I1290_PHY_6x32 = _i1290_literal(join(split(
                                                q_lv = 1)
     @test fit.loglik ≈ -nll
 end
+
+# 6 species x 32 sites (one string per species) at an interior optimum where the
+# finite-difference gradient (about 5e-6, relative) is above `g_tol = 1e-6`: that is its noise,
+# since the search's predicted logLik gain is spent. The fit must stay converged (#1290).
+const _I1290_PHY_NOISY_6x32 = _i1290_literal(join(split(
+    "44142344444441434433444444442344 43311322121431111324313112131122 " *
+    "34133233324422144314344124411311 43334243314241423312422111112412 " *
+    "14141313411124342122321443421333 42244424121311243132341242421241"), '\n'))
+
+@testset "issue 1290 phylo X_lv interior optimum is not refused on finite-difference noise" begin
+    phy = _I1290.augmented_phy("(((A:0.3,B:0.3):0.2,(C:0.3,D:0.3):0.2):0.2,(E:0.4,F:0.4):0.2);")
+    Y = permutedims(_I1290_PHY_NOISY_6x32)
+    @test size(Y) == (6, 32)
+    X_lv = reshape(collect(range(-1.0, 1.0; length = 32)), 32, 1)
+    fit = _I1290._fit_phylo_ordinal_xlv(Y, phy; K = 1, X_lv = X_lv)
+    @test fit.sigma2_phy > sqrt(eps(Float64))
+    @test fit.convergence.optimizer_finished
+    @test fit.convergence.pd_hessian
+    @test fit.converged
+    @test fit.status === :converged
+    @test fit.stop_reason === :converged
+end
+
+# 6 species x 60 sites with a small, non-zero `sigma2_phy` (about 2e-6). The flattest direction
+# has curvature about 1e-5; a finite-difference step of 1e-4 reads it as negative.
+const _I1290_PHY_FLAT_6x60 = _i1290_literal(join(split(
+    "441431113412323411324241112223334243232232243113333441133131 " *
+    "121112323121124342243233423323123213231324421122213324332422 " *
+    "434211233343211424244324313313412413422324344422423213113412 " *
+    "224331241123223234114441432143232144423213243222341444324143 " *
+    "422422444142442332442443423411224411221224223421242112313411 " *
+    "243343331421121141312421434231313321342224412213432413433444"), '\n'))
+
+@testset "issue 1290 phylo X_lv flat curvature is not read as indefinite" begin
+    phy = _I1290.augmented_phy("(((A:0.3,B:0.3):0.2,(C:0.3,D:0.3):0.2):0.2,(E:0.4,F:0.4):0.2);")
+    Y = permutedims(_I1290_PHY_FLAT_6x60)
+    @test size(Y) == (6, 60)
+    X_lv = reshape(collect(range(-1.0, 1.0; length = 60)), 60, 1)
+    fit = _I1290._fit_phylo_ordinal_xlv(Y, phy; K = 1, X_lv = X_lv)
+    @test sqrt(eps(Float64)) < fit.sigma2_phy < 1e-3
+    @test fit.convergence.pd_hessian
+    @test fit.converged
+    @test fit.status === :converged
+end

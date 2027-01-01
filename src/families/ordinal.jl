@@ -1093,7 +1093,7 @@ _ordinal_fd_diagnostics(res, objective, g_tol::Real; boundary_params = String[])
 
 # The same check at a given point, for a route whose search does not return an `Optim` result.
 function _ordinal_fd_diagnostics_at(θ̂::AbstractVector, optimizer_finished::Bool, objective,
-        g_tol::Real; boundary_params = String[])
+        g_tol::Real; boundary_params = String[], hessian_step::Float64 = 1e-4)
     nll = try
         objective(θ̂)
     catch e
@@ -1103,7 +1103,7 @@ function _ordinal_fd_diagnostics_at(θ̂::AbstractVector, optimizer_finished::Bo
     failed = !(nll isa Real) || _nll_failed(nll)
     ll = failed ? -Inf : -Float64(nll)
     gradient = failed ? fill(NaN, length(θ̂)) : _fit_fd_gradient(objective, θ̂)
-    hessian = failed ? fill(NaN, length(θ̂), length(θ̂)) : _fit_fd_hessian(objective, θ̂)
+    hessian = failed ? fill(NaN, length(θ̂), length(θ̂)) : _fit_fd_hessian(objective, θ̂; step = hessian_step)
     tol = Float64(g_tol)
     isfinite(tol) && tol > 0 || (tol = 1e-5)
     return _fit_convergence(optimizer_finished = optimizer_finished,

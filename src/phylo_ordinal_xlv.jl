@@ -336,10 +336,11 @@ end
 Private point-route wrapper for the phylo x shared-cutpoint Ordinal x
 predictor-informed LV S1 canary. This truth-startable optimiser is intentionally
 not exported; it exists only to support local selected-entry `B_eta_realized`
-profile-LR diagnostics. `converged` is true only at an interior optimum, checked
-by the finite-difference gradient and Hessian of the packed objective; bound
-(`sigma2_phy` at zero, unobserved categories, collapsed cutpoints) and Heywood
-fits report `converged = false` and carry their own `status`.
+profile-LR diagnostics. `converged` is true only at an interior optimum: the search
+must finish (predicted log-likelihood gain) and the finite-difference Hessian of the
+packed objective must be positive definite. Bound (`sigma2_phy` at zero, unobserved
+categories, collapsed cutpoints) and Heywood fits report `converged = false` and carry
+their own `status`.
 """
 function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
         K::Integer, X_lv::AbstractMatrix,
@@ -376,8 +377,12 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     Lambda_hat, alpha_hat, tau_hat, sigma2_hat =
         _phylo_ordinal_xlv_unpack_packed(theta_hat, p, K, q_lv, C)
     # The zero-variance verdict (#1645) comes first. Any other fit is judged at the returned
-    # point by the finite-difference gradient and Hessian, so `loglik`, `theta_packed` and the
-    # verdict all describe the same estimates (#1290).
+    # point, so `loglik`, `theta_packed` and the verdict all describe the same estimates
+    # (#1290). Stationarity is the search's predicted-gain test (`fit.converged`). The
+    # finite-difference gradient of this Laplace objective is noisier than `g_tol`, so it is
+    # recorded but does not decide (`floatmax` tolerance). The Hessian uses a step of 1e-3: at
+    # the default 1e-4 rounding noise (about 1e-4) can turn a flat direction, such as a small
+    # `sigma2_phy`, negative.
     gate = _phylo_zero_variance_verdict("_fit_phylo_ordinal_xlv", sigma2_hat, phy,
         fit.loglik, fit.converged, fit.g_residual)
     convergence = if _phylo_variance_at_zero(sigma2_hat, phy)
@@ -385,8 +390,8 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     else
         boundary = _ordinal_boundary_params(Lambda_hat, tau_hat, Y, C, nothing;
                                             sigma2_phy = sigma2_hat)
-        _ordinal_fd_diagnostics_at(theta_hat, fit.converged, nll, g_tol;
-                                   boundary_params = boundary)
+        _ordinal_fd_diagnostics_at(theta_hat, fit.converged, nll, floatmax(Float64);
+                                   boundary_params = boundary, hessian_step = 1e-3)
     end
     converged = convergence.status === :converged
     reason = convergence.status === :boundary ? :boundary :
