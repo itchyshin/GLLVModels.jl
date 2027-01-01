@@ -8,8 +8,8 @@ const GM = GLLVModels
 # the training offset and have getLV / predict / residuals (test_truncated_postfit_788.jl).
 # The check below pins that the stored offset is the training offset.
 #
-# Still without a stored offset and not pinned here: CensoredPoissonFit,
-# TweediePerTraitPowerFit, NBGroupedCovFit and the other *CovFit types,
+# CensoredPoissonFit and TweediePerTraitPowerFit: test/auto/test_censored_tweedie_postfit_1139.jl.
+# Still without a stored offset and not pinned here: NBGroupedCovFit and the other *CovFit types,
 # ZIPCovFit / ZINBCovFit / ZIBCovFit.
 
 @testset "truncated Poisson fit stores its training offset (#788)" begin
