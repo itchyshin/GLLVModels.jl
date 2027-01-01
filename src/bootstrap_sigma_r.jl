@@ -905,7 +905,7 @@ function bootstrap_Sigma_r(fit::Union{GllvmFit, TwoLevelFit, PrecisionMultivaria
             # Ctrl-C (or any error) on the calling task: tell the workers to stop taking new replicates and wait
             # for the in-flight refits, so no worker outlives the call.
             stop[] = true
-            foreach(t -> (try; wait(t); catch; end), tasks)
+            _drain_tasks(tasks)
             throw(e)
         end
         any(e -> e isa InterruptException, errs) && throw(InterruptException())
@@ -991,3 +991,18 @@ bootstrap_Sigma_r(fit; kwargs...) = _bsig_refuse(
     "unsupported fit class $(typeof(fit)). Supported: GllvmFit, TwoLevelFit, " *
     "PrecisionMultivariateFit and JointPhyloGroupedGaussianFit (tier :phy only for the last two). " *
     "Non-Gaussian fits have no verified simulate-and-refit route.")
+
+# Wait until every task has ended. A further Ctrl-C does not cut this short: the caller is
+# already leaving with an error, and no worker may outlive the call.
+function _drain_tasks(tasks)
+    for t in tasks
+        while !istaskdone(t)
+            try
+                wait(t)
+            catch e
+                e isa Union{InterruptException, TaskFailedException} || rethrow()
+            end
+        end
+    end
+    return nothing
+end

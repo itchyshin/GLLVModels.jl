@@ -140,7 +140,8 @@ function _phylo_nb_xlv_mode(Y, beta, Lambda, alpha_lv, r, mean_eta, Q, leaf_pos;
                                              hessian = :step)
         cholH = try
             cholesky(Symmetric(H))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return nothing, nothing, nothing
         end
         delta = cholH \ grad
@@ -200,7 +201,8 @@ function _phylo_nb_xlv_mode(Y, beta, Lambda, alpha_lv, r, mean_eta, Q, leaf_pos;
         hessian = _default_hessian(NegativeBinomial(r, 0.5), LogLink()))
     cholH = try
         cholesky(Symmetric(H))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return nothing, nothing, nothing
     end
     return eps, u, cholH
@@ -234,7 +236,8 @@ function _phylo_nb_xlv_marginal_loglik(Y::AbstractMatrix, beta::AbstractVector,
     Q = Matrix(Q_cond ./ float(sigma2_phy))
     cholQ = try
         cholesky(Symmetric(Q))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return -Inf
     end
 
@@ -401,7 +404,7 @@ function _phylo_nb_xlv_constrained_refit(nll::Function,
     last_res = nothing
     for weight in penalty_weights
         obj = function (theta)
-            val = try nll(theta) catch; return 1e12 end
+            val = try nll(theta) catch caught_err; caught_err isa InterruptException && rethrow(); return 1e12 end
             isfinite(val) || return 1e12
             b = _phylo_nb_xlv_effects_from_packed(theta, p, K, q_lv)[entry]
             return val + 0.5 * weight * (b - target)^2
@@ -410,16 +413,18 @@ function _phylo_nb_xlv_constrained_refit(nll::Function,
             Optim.optimize(obj, theta_c, Optim.NelderMead(),
                            Optim.Options(iterations = profile_iterations,
                                          f_reltol = 1e-8, x_abstol = 1e-8))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             nothing
         end
         last_res === nothing && break
         theta_c = Optim.minimizer(last_res)
     end
-    val_c = try nll(theta_c) catch; NaN end
+    val_c = try nll(theta_c) catch caught_err; caught_err isa InterruptException && rethrow(); NaN end
     b_c = try
         _phylo_nb_xlv_effects_from_packed(theta_c, p, K, q_lv)[entry]
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         NaN
     end
     return (nll = val_c, theta = collect(theta_c), effect = b_c,

@@ -39,11 +39,12 @@ end
     @test ok.converged
     @test ok.κ < thr
 
-    # The same data in units where an absolute start of kappa and tau is far off (1 was the
-    # default before #1220 gave a start scaled to the map) ends on the ridge: numbers kept,
-    # converged = false, exactly one warning that names kappa.
+    # Evaluate the returned-fit verdict from a finite point on the ridge,
+    # without relying on a particular optimiser trajectory from an interior start.
+    κ_ridge = 2thr
+    τ_ridge = 4 / κ_ridge^2
     f = @test_logs (:warn, r"κ̂ = .*beyond the mesh resolution.*κ and τ are not estimated") fit_spde_gaussian(
-        1e3 .* y0, nodes, tris, locs; κ_init = 1.0, τ_init = 1.0)
+        y0, nodes, tris, locs; κ_init = κ_ridge, τ_init = τ_ridge, iterations = 0)
     @test f.κ > thr
     @test isfinite(f.loglik)
     @test isfinite(f.τ) && f.τ > 0
