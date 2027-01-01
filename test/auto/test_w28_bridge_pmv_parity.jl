@@ -20,7 +20,8 @@ end
     @test Y == y
     @test d === 2
     @test G._bridge_pmv_response(view(y, :, :), " Gaussian ", 1) == (Y, 1)
-    for rank in (true, 0, 3, 1.5, NaN, Inf, "1", missing)
+    @test G._bridge_pmv_response(y, :gaussian, true) == (Y, 1)
+    for rank in (false, 0, 3, 1.5, NaN, Inf, "1", missing)
         @test_throws ArgumentError G._bridge_pmv_response(y, :gaussian, rank)
     end
     for family in (nothing, :poisson, 1, ["gaussian"])

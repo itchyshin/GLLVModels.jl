@@ -138,7 +138,8 @@ function _bridge_pmv_response(y, family, d)
     n_traits, n_observations = size(Y)
     n_traits > 0 && n_observations >= 2 || throw(ArgumentError(
         "multivariate precision bridge: y needs at least one trait and two observations"))
-    d isa Real && !(d isa Bool) && isinteger(d) && 1 <= d <= n_traits || throw(ArgumentError(
+    # `d = true` is rank 1 and was accepted before; keep it so.
+    d isa Real && isinteger(d) && 1 <= d <= n_traits || throw(ArgumentError(
         "multivariate precision bridge: d must be an integer in the range 1:n_traits"))
     return Y, Int(d)
 end
