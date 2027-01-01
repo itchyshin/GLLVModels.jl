@@ -62,6 +62,7 @@ using StableRNGs: StableRNG
         res = fit_gaussian_mi_fiml(y, xm; K = K)
         @test res.converged
         @test length(res.eblup_x) == n
+        @test res.kept_sites == 1:n
         @test all(!ismissing, res.eblup_x)
         # EBLUPs at missing sites track the held-out truth
         @test cor(res.eblup_x[miss], xtrue) > 0.5
@@ -231,5 +232,71 @@ end
         θr = packed(fr)
         @test isapprox(fr.logLik, dense_ll(θr, yrm, xrm, Zr, pr, nr, Kr); rtol = 1e-10)
         @test maximum(abs, ForwardDiff.gradient(t -> dense_ll(t, yrm, xrm, Zr, pr, nr, Kr), θr)) < 1e-3
+    end
+end
+
+# K above the number of traits: the warm start indexes K eigenvectors of a p × p matrix,
+# so this used to end in a raw `BoundsError`. K = p is the largest admissible rank.
+@testset "fit_gaussian_mi_fiml: K > p is an ArgumentError" begin
+    # At K = p the residual variance is not identified, and on 5 to 10% of draws the line search
+    # of the fit below meets a non-finite value and stops with an error, on any Julia version.
+    # This draw does not, also not when the data are changed in the 13th digit.
+    rng = StableRNG(53)
+    pk, nk = 4, 40
+    xk = randn(rng, nk)
+    yk = 0.5 .* randn(rng, pk) * xk' .+ randn(rng, pk, nk)
+    xkm = Vector{Union{Missing,Float64}}(xk)
+    xkm[[3, 9, 20]] .= missing
+    for K in (pk + 1, pk + 2)
+        err = try fit_gaussian_mi_fiml(yk, xkm; K = K); nothing catch e; e end
+        @test err isa ArgumentError
+        @test occursin("K must be at most the number of traits", err.msg)
+    end
+    @test_throws ArgumentError fit_gaussian_mi_fiml(yk, xkm; K = 0)
+    fk = fit_gaussian_mi_fiml(yk, xkm; K = pk)
+    @test isfinite(fk.logLik) && size(fk.Λ) == (pk, pk)
+end
+
+# As many factors as traits (refs #2325). The residual SD is then not identified and the
+# optimiser can push it towards 0. The Woodbury form lost all precision there: the fit stopped
+# with an AssertionError from the line search, or (with missing responses) reported a logLik
+# thousands of units above the value at its own estimates, with converged = true.
+@testset "mi FIML: as many factors as traits" begin
+    # kernel against a BigFloat reference at a residual SD of 1e-8
+    L = [0.7 0.1 -0.2; -0.3 0.6 0.4; 0.2 -0.5 0.8]
+    r = [0.4, -1.1, 0.3]
+    s2 = 1e-16
+    for Lk in (L, hcat(L, [0.5, 0.5, 0.5]))
+        C = cholesky(Symmetric(big.(Lk) * big.(Lk)' + big(s2) * I))
+        ref = Float64((3 * log(2 * big(π)) + logdet(C) + dot(big.(r), C \ big.(r))) / 2)
+        @test GLLVModels._mi_lowrank_halfnll(r, Lk, s2) ≈ ref rtol = 1e-10
+        @test GLLVModels._mi_lowrank_solve(r, Lk, s2) ≈ Float64.(C \ big.(r)) rtol = 1e-8
+    end
+
+    # data sets that used to stop (seed 51) or report a false logLik (seed 85, missing y)
+    for (seed, mask) in ((51, false), (85, true))
+        rng = Xoshiro(seed)
+        n = 40
+        x0 = randn(rng, n)
+        Λ0 = 0.7 .* randn(rng, 3, 2)
+        y = randn(rng, 3) .+ 0.5 .* x0' .+ Λ0 * randn(rng, 2, n) .+ 0.5 .* randn(rng, 3, n)
+        x = Vector{Union{Missing,Float64}}(x0)
+        x[1:5:end] .= missing
+        y = Matrix{Union{Missing,Float64}}(y)
+        mask && (y[1, 3:7:end] .= missing)
+        f = fit_gaussian_mi_fiml(y, x; K = 3)
+        exact = big(0.0)
+        for s in 1:n
+            o = findall(!ismissing, y[:, s])
+            seen = !ismissing(x[s])
+            m = seen ? x[s] : f.μ_x
+            res = big.(Float64.(y[o, s]) .- f.a[o] .- f.b_x * m)
+            Ls = seen ? f.Λ[o, :] : hcat(f.Λ[o, :], fill(f.b_x * f.σ_x, length(o)))
+            C = cholesky(Symmetric(big.(Ls) * big.(Ls)' + big(f.σ_eps)^2 * I))
+            exact -= (length(o) * log(2 * big(π)) + logdet(C) + dot(res, C \ res)) / 2
+            seen && (exact -= (log(2 * big(π)) + 2 * log(big(f.σ_x)) +
+                               ((x[s] - f.μ_x) / big(f.σ_x))^2) / 2)
+        end
+        @test f.logLik ≈ Float64(exact) atol = 1e-6
     end
 end

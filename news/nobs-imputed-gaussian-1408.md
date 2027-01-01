@@ -1,0 +1,1 @@
+- **`nobs(fit, Y)` and `bic(fit, Y)` count the observed cells of a masked Gaussian fit when `Y` is imputed (refs #1408).** With a `Y` of the training size that no longer allows `missing`, they counted every cell without a warning. A Gaussian fit that keeps its training data now uses its own mask; an explicit `mask` still wins.

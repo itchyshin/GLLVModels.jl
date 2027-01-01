@@ -49,18 +49,18 @@
                               Λ_phy=nothing, σ_phy=nothing,
                               Σ_phy=nothing) -> Real
 
-Marginal log-likelihood of `y` (size p × n_sites) under the Gaussian
-GLLVM with unit-tier loadings `Λ_B` (p × K_B), residual SD `σ_eps`,
-and optional W tier (`Λ_W`, p × K_W) and per-trait diagonal random
+Marginal log-likelihood of `y` (size p × `n_sites`) under the Gaussian
+GLLVM with unit-tier loadings `Λ_B` (p × `K_B`), residual SD `σ_eps`,
+and optional W tier (`Λ_W`, p × `K_W`) and per-trait diagonal random
 effects (`σ²_B`, `σ²_W`, length p, positive variances).
 
 The per-trait diagonal contribution is
-    d_total[t] = σ²_B[t] + σ²_W[t] + σ²_eps.
+    `d_total[t] = σ²_B[t] + σ²_W[t] + σ²_eps`.
 Without phylogeny, the site covariance is
 `A = Λ_B Λ_B' + Λ_W Λ_W' + diag(d_total)`: the W-tier scores are shared by
 all traits of a unit, so `Λ_W` contributes its full cross-trait block, as in
 the gllvmTMB C++ engine (#135). `A` is inverted via Woodbury on
-`hcat(Λ_B, Λ_W)` (cost O(p K² + K³) per site, K = K_B + K_W).
+`hcat(Λ_B, Λ_W)` (cost O(p K² + K³) per site, K = `K_B` + `K_W`).
 
 Fixed effects: pass both `X::Array{<:Real, 3}` of shape (p, n_sites, q)
 and `β::Vector` of length q, or neither.
@@ -77,7 +77,7 @@ caller — typically a species-trait covariance derived from a tree):
     flip on its own; when `K_phy ≥ 1`, it is not identified
     separately from `Λ_phy`. It is not gllvmTMB's
     `phylo_unique` scale; see the gllvmTMB parity page.
-With Λ_phy_aug = hcat(Λ_phy, σ_phy) the marginal covariance of vec(y)
+With `Λ_phy_aug` = hcat(`Λ_phy`, `σ_phy`) the marginal covariance of vec(y)
 is `I_n ⊗ A + J_n ⊗ B` where `B = (Λ_phy_aug Λ_phy_aug') .* Σ_phy`.
 The rotation trick (J_n has rank 1) reduces this to two p×p Cholesky
 factorisations regardless of n.
@@ -94,7 +94,9 @@ function gaussian_marginal_loglik(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_ep
     p, n = size(y)
     K    = size(Λ_B, 2)
     σ²   = σ_eps^2
-    T    = promote_type(eltype(y), eltype(Λ_B), typeof(σ²))
+    # float(...): with integer data AND integer parameters the promoted type is Int,
+    # and the first non-integer intermediate (1/σ², log 2π) raised an InexactError.
+    T    = float(promote_type(eltype(y), eltype(Λ_B), typeof(σ²)))
 
     # Residual ε = y - X * β  if fixed effects supplied
     if X === nothing && β === nothing
@@ -149,6 +151,9 @@ function gaussian_marginal_loglik(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_ep
         throw(ArgumentError("Σ_phy must be supplied when Λ_phy or σ_phy is non-nothing"))
     end
     has_phy = Σ_phy !== nothing && (Λ_phy !== nothing || σ_phy !== nothing)
+    has_phy && n == 0 &&
+        throw(ArgumentError("y must have at least one site (size(y, 2) == 0) " *
+                            "when a phylogenetic block is supplied"))
     if Σ_phy !== nothing
         size(Σ_phy, 1) == p ||
             throw(ArgumentError("Σ_phy first dim ($(size(Σ_phy, 1))) must equal p ($p)"))
@@ -210,7 +215,7 @@ function gaussian_marginal_loglik(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_ep
         #   Σ⁻¹ r = D⁻¹ r - D⁻¹ Λ_U z
         Dinv_r = d_inv .* resid                          # p × n
         ΛtDr   = Λ_U' * Dinv_r                           # K × n
-        z      = cA \ ΛtDr                               # K × n
+        z      = _chol_solve(cA, ΛtDr)                    # K × n
         DinvΛz = DinvΛ * z                               # p × n
         Σinv_r = Dinv_r .- DinvΛz                        # p × n
         quad   = sum(resid .* Σinv_r)
@@ -224,6 +229,12 @@ function gaussian_marginal_loglik(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_ep
         # Λ_phy_aug = hcat(Λ_phy, σ_phy) when both supplied, else whichever
         # is non-nothing (as a p × K_aug matrix).
         A = Λ_U * Λ_U'
+        # `d_total` has eltype Td, which also covers Σ_phy, Λ_phy, σ_phy, σ²_B and σ²_W.
+        # When only those carry ForwardDiff duals (Λ_B, y and σ_eps plain), `A` was a
+        # Float64 matrix and the diagonal update below failed with a raw
+        # `MethodError: no method matching Float64(::ForwardDiff.Dual…)`.
+        TA = promote_type(eltype(A), Td)
+        eltype(A) === TA || (A = Matrix{TA}(A))
         @inbounds for t in 1:p
             A[t, t] += d_total[t]
         end
@@ -250,9 +261,9 @@ function gaussian_marginal_loglik(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_ep
         # Quadratic form via the rotation trick:
         #   y' Σ⁻¹ y = n · m' (A + n·B)⁻¹ m + tr(Y_c' A⁻¹ Y_c)
         # Solve (A + n·B) x = m and A X = Y_c, then accumulate.
-        v_mean = cAnB \ m                              # length p
+        v_mean = _chol_solve(cAnB, m)                  # length p
         quad_mean = n * dot(m, v_mean)
-        V_c = cA_sym \ Y_centered                      # p × n
+        V_c = _chol_solve(cA_sym, Y_centered)          # p × n
         quad_centered = sum(Y_centered .* V_c)
 
         logdet_Σ_full = logdet(cAnB) + (n - 1) * logdet(cA_sym)
@@ -274,7 +285,7 @@ J1 / J2-A signature (single-tier, optional fixed effects). Parameter
 layout:
 - `params[1:q]`     = β (when `q > 0`)
 - `params[q + 1]`   = log σ_eps
-- `params[(q+2):end]` = θ_rr (packed Λ_B, length `rr_theta_len(p, K)`)
+- `params[(q+2):end]` = `θ_rr` (packed `Λ_B`, length `rr_theta_len(p, K)`)
 """
 function gaussian_nll_packed(params::AbstractVector, y::AbstractMatrix,
                              p::Integer, K::Integer;

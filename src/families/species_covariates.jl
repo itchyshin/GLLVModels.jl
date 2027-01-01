@@ -65,43 +65,55 @@ function Base.show(io::IO, f::GllvmSpeciesCovFit)
 end
 
 """
-    getLV(fit::GllvmSpeciesCovFit, Y, X; rotate=true, N=nothing) -> n×K matrix
+    getLV(fit::GllvmSpeciesCovFit, Y, X; rotate=true, N=nothing, mask=nothing) -> n×K matrix
 
 Conditional latent scores for a species-specific covariate fit: the per-site
 offset-aware Laplace mode `ẑₛ` at `η = β + Σ_k X[t,s,k]·B[t,k] + Λz`, with the
 species-specific offset `O = _build_offset_species(X, B)`. `rotate=true` applies
 the canonical [`rotation`](@ref).
+`mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
+keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
+`missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes.
 """
-function getLV(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
-               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
+function getLV(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
+               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
+    Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
+    _check_postfit_response(fit.family, Y, N, "getLV(::GllvmSpeciesCovFit)";
+                            mask = msk, takes_mask = true)
     O = _build_offset_species(X, fit.B)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         η0 = fit.β .+ view(O, :, s)
-        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link)
+        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link;
+                                    mask = msk === nothing ? nothing : view(msk, :, s))
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
 
 """
-    predict(fit::GllvmSpeciesCovFit, Y, X; type=:response, N=nothing) -> p×n matrix
+    predict(fit::GllvmSpeciesCovFit, Y, X; type=:response, N=nothing, mask=nothing) -> p×n matrix
 
 `:link` = the linear predictor `η = β + Σ_k X[t,s,k]·B[t,k] + Λẑ`; `:response`
 (= `:mean`) = the mean `μ = linkinv(link, η)`.
+`mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
+keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
+`missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
-function predict(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
-                 type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)
+function predict(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
+                 type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     type in (:response, :mean, :link) ||
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
-    Z = getLV(fit, Y, X; rotate = false, N = N)
+    Z = getLV(fit, Y, X; rotate = false, N = N, mask = mask)
     O = _build_offset_species(X, fit.B)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in
@@ -117,11 +129,13 @@ function _nparams(fit::GllvmSpeciesCovFit)
 end
 
 """
-    fitted(fit::GllvmSpeciesCovFit, Y, X; N=nothing) -> p×n matrix of fitted means.
+    fitted(fit::GllvmSpeciesCovFit, Y, X; N=nothing, mask=nothing) -> p×n matrix of fitted means.
+
+`mask` and `missing` cells of `Y` follow [`predict`](@ref).
 """
-fitted(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
-       N::Union{Nothing, AbstractMatrix} = nothing) =
-    predict(fit, Y, X; type = :response, N = N)
+fitted(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
+       N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing) =
+    predict(fit, Y, X; type = :response, N = N, mask = mask)
 
 """
     fit_gllvm_speciescov(Y; family, X, K, link=nothing, N=nothing, …) -> GllvmSpeciesCovFit
@@ -141,6 +155,10 @@ where present, is jointly estimated). `X` is the `(p, n, q)` covariate array (sa
 contract as the Gaussian engine); `Y` is `p × n`; `N` supplies Binomial trial counts
 (default all-ones). Finite-difference gradient.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 # Poisson abundance with one site covariate, species-specific responses:
 X = reshape(repeat(temp', p), p, n, 1)            # X[t,s,1] = temp[s]
@@ -158,6 +176,8 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "fit_gllvm_speciescov")
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     q = size(X, 3)
@@ -169,6 +189,7 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     # NA handling: derive the observation mask and a sanitized response matrix.
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_gllvm_speciescov"; obs = msk)
+    _refuse_identity_link("fit_gllvm_speciescov", family, link)
     _check_family_response_support(family, Y, msk; caller = "fit_gllvm_speciescov", N = N)
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
 
@@ -184,6 +205,10 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
 
+    # The search runs on a centred and scaled copy of `X` (an exact reparametrisation,
+    # see `_standardise_cov_design`): on the raw scale of a covariate in large units it
+    # stopped below the maximum and could still report `converged = true`.
+    X_std, x_centre, x_scale = _standardise_cov_design(X, msk)
     θ0 = has_disp ? vcat(β0, zeros(p * q), pack_lambda(Λ0), log(_cov_disp_init(family))) :
                     vcat(β0, zeros(p * q), pack_lambda(Λ0))
     function negll(θ)
@@ -191,13 +216,14 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
         B = reshape(θ[(p + 1):(p + p * q)], p, q)
         Λ = unpack_lambda(θ[(p + p * q + 1):(p + p * q + rr)], p, K)
         disp = has_disp ? exp(θ[p + p * q + rr + 1]) : NaN
-        O = _build_offset_species(X, B)
+        O = _build_offset_species(X_std, B)
         v = try
             # Inside the `try`: exp(log-dispersion) can underflow to 0.0 (see fit_gllvm_cov).
             fam = _cov_family(family, disp)
             -_marginal_loglik_offset(fam, Yc, Nm, Λ, β, O, lk;
                                      mask = msk, maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -207,9 +233,12 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    β̂ = θ̂[1:p]
-    B̂ = reshape(θ̂[(p + 1):(p + p * q)], p, q)
+    # Back to the scale of `X` as supplied.
+    B̂ = reshape(θ̂[(p + 1):(p + p * q)], p, q) ./ reshape(x_scale, 1, q)
+    β̂ = θ̂[1:p] .- vec(sum(x_centre .* B̂; dims = 2))
     Λ̂ = unpack_lambda(θ̂[(p + p * q + 1):(p + p * q + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + p * q + rr + 1]) : NaN
-    return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_gllvm_speciescov")
+    return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, ll, conv, iters)
 end

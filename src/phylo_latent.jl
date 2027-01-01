@@ -186,6 +186,39 @@ function _phylo_latent_tree_precision(tree)
     return phy, labels
 end
 
+# Trees whose very short branches make `height / edge_length` entries too large
+# to store in `Float64` without rounding in `Q`: the analytic `log_det` shipped
+# with the bundle is still the right target, but the recomputed value differs
+# from it by more than an admitted fit may carry, 1e-4 (issue #1218; the limit
+# below that grows with the tree, see `_precision_logdet_agrees`).
+# Called by the Gaussian fitter only: the Poisson fitter shares the builder
+# above but does not use `log_det` and fits such trees.
+@noinline function _phylo_latent_tree_precision_float64_gate(phy::PrecisionPhy, tree)
+    _, _, abs_diff = try
+        precision_logdet_check(phy)
+    catch err
+        err isa InterruptException && rethrow()
+        _phylo_latent_refuse("could not verify the tree precision log-determinant.",
+            "GJL-GATE-PRECISION-FIT-LOGDET")
+    end
+    _precision_logdet_agrees(phy.Q, abs_diff) && return
+    F = cholesky(Symmetric(phy.Q); check = false)
+    issuccess(F) ||
+        _phylo_latent_refuse("tree branch lengths do not yield a positive-definite " *
+            "augmented precision.", "GJL-GATE-PRECISION-FIT-PD")
+    min_branch = minimum(_phylo_latent_tree_edges(tree).edge_length)
+    tol = _PRECISION_FIT_LOGDET_MAX_TOL
+    throw(ArgumentError("GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64: shortest branch " *
+        "length is $(min_branch); the augmented phylogenetic precision cannot be " *
+        "stored in Float64 accurately enough for its log-determinant (recomputed " *
+        "from the stored matrix) to match the analytic value within $(tol) " *
+        "(|Δ| = $(abs_diff)). The precision matrix is ill-conditioned but not " *
+        "singular. Use the correlation-kernel route instead of the sparse tree " *
+        "route: `fit_kernel_indep_gllvm` or `fit_kernel_dep_gllvm` with the tip " *
+        "correlation matrix (an independent or unstructured trait covariance, " *
+        "not a rank-d one)."))
+end
+
 """
     _phylo_latent_dense_precision(vcv, tip_labels, levels) -> PrecisionPhy
 
@@ -213,6 +246,26 @@ function _phylo_latent_dense_precision(vcv::AbstractMatrix, labels::Vector{Strin
     I_, J_, V_ = findnz(Qs)
     p = length(levels)
     return PrecisionPhy(I_, J_, V_, p, p, levels, -logdet(F), 1.0, collect(1:p))
+end
+
+# A covariance or precision matrix must be finite and symmetric. The dense
+# route factorises `Symmetric(A)`, which reads the upper triangle only, so a
+# non-symmetric matrix was fitted as if its lower triangle did not exist, and a
+# NaN reached LAPACK. Only the rows and columns in `idx` are read and checked.
+# An asymmetry up to 1e-5 of the largest entry is accepted as rounding.
+function _phylo_latent_check_dense(M::AbstractMatrix, what::AbstractString,
+        idx::AbstractVector{<:Integer} = axes(M, 1))
+    B = view(M, idx, idx)
+    all(isfinite, B) || _phylo_latent_refuse(
+        "$(what) must contain only finite values.", "GJL-GATE-PHYLO-LATENT-VCV")
+    scale = isempty(B) ? 0.0 : Float64(maximum(abs, B))
+    for j in idx, i in idx
+        i < j || continue
+        abs(M[i, j] - M[j, i]) <= 1e-5 * scale || _phylo_latent_refuse(
+            "$(what) must be symmetric; entries [$(i), $(j)] and [$(j), $(i)] differ.",
+            "GJL-GATE-PHYLO-LATENT-VCV")
+    end
+    return nothing
 end
 
 function _phylo_latent_coverage(levels::Vector{String}, covered::Vector{String},
@@ -290,6 +343,14 @@ uncovered level has no observations). One Julia scope fence is labelled as
 such: `rho != 1` (`GJL-GATE-PHYLO-LATENT-RHO`; R accepts `rho`, the twin does
 not yet).
 
+The model is equivariant to a common rescaling of `Y`, but the search is not:
+when the within-trait standard deviation of `Y` is outside `0.1` to `10` and no
+`start` is given, the standardised response is fitted as well. That second fit is returned only when
+its log-likelihood is higher by more than `1e-6`, or when it converged at the
+same value and the first did not, so a response in units of 1e4 does not stop at
+the default start with the phylogenetic loadings near zero. `iterations` then
+counts the search on the standardised response.
+
 `unique = true` adds a per-trait phylogenetic unique variance (positive log
 link); it corresponds to the folded diagonal of gllvmTMB's
 `phylo_latent(species, d = K, unique = TRUE)`.
@@ -301,7 +362,9 @@ requires it. L-BFGS can stall a hair short of the optimum with the gradient
 just above `g_tol` (where it stalls depends on the platform's BLAS); from such
 a stall the fitter takes at most three Newton steps on the finite-difference
 Hessian, accepting only positive-definite descent steps, and refits from the
-polished point under the same `g_tol`. On the A15 receipt (100 species, 5
+polished point under the same `g_tol`. A step that changes the objective by
+less than it can resolve (a rise of at most `1000 * eps() * max(1, |nll|)`)
+is accepted when it lowers the largest gradient entry. On the A15 receipt (100 species, 5
 replicates, 20 traits, `d = 2`, objective about 7372) L-BFGS alone stops at
 gradient `2e-4`; after the polish the fit reports `converged = true` with
 gradient `6e-6` and matches R's logLik to `3e-13`. A fit that is genuinely not
@@ -312,7 +375,9 @@ decrement `g' H^-1 g / 2` at most `1000 * eps() * max(1, |nll|)`, and
 `max |gradient| <= 100 * max(g_tol, 1e-5)`) is reported `converged = true` with
 `stopping_reason = :rounding_floor` only when the stored `gradient_norm` is
 already `<= g_tol` (#822). The fitter never reports `converged = true` when
-`gradient_norm > g_tol`. Returns a
+`gradient_norm > g_tol`. When the phylogenetic loadings end at zero, next to the
+residual standard deviation, the estimates are kept, a warning says so,
+`converged` is `false` and `stopping_reason` is `:boundary`. Returns a
 [`PrecisionMultivariateFit`](@ref) with `residual_mode = :shared`; use
 `extract_Sigma(fit; level = :phy)` and [`extract_phylo_signal`](@ref).
 """
@@ -321,6 +386,7 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
         tip_labels = nothing, species_levels = nothing, unique::Bool = false,
         rho::Real = 1, X = nothing, start = nothing, g_tol::Real = 1e-5,
         iterations::Integer = 400)
+    _refuse_na_response("fit_phylo_latent_gllvm", Y; nan = true)
     rho == 1 || _phylo_latent_refuse(
         "rho is outside the A14/A15 scope of the Julia twin; fit rho = 1 or use R.",
         "GJL-GATE-PHYLO-LATENT-RHO")
@@ -338,6 +404,7 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
         Ainv_dense = Matrix{Float64}(Ainv)
         size(Ainv_dense, 1) == size(Ainv_dense, 2) || _phylo_latent_refuse(
             "Ainv must be square.", "GJL-GATE-PHYLO-LATENT-VCV")
+        _phylo_latent_check_dense(Ainv_dense, "Ainv")
         vcv = try
             inv(Ainv_dense)
         catch err
@@ -371,6 +438,7 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
     phy, tip_names = if tree !== nothing
         phy_t, labels_t = _phylo_latent_tree_precision(tree)
         _phylo_latent_coverage(levels, labels_t, observed, "phylo_tree tip labels")
+        _phylo_latent_tree_precision_float64_gate(phy_t, tree)
         (phy_t, labels_t)
     else
         dense isa AbstractMatrix || _phylo_latent_refuse(
@@ -384,17 +452,98 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
         length(Base.unique(labels_d)) == length(labels_d) || _phylo_latent_refuse(
             "phylo_vcv rownames must be unique.", "GJL-GATE-PHYLO-LATENT-LABELS")
         _phylo_latent_coverage(levels, labels_d, observed, "phylo_vcv rownames")
+        # Only the tips in the fit are read, so only they are checked. A vcv
+        # obtained by inverting Ainv was checked as Ainv above, over all rows
+        # because all of them enter the inverse.
+        Ainv === nothing && _phylo_latent_check_dense(dense, "phylo_vcv",
+            [findfirst(==(l), labels_d) for l in levels])
         (_phylo_latent_dense_precision(dense, labels_d, levels), levels)
     end
     tip_position = Dict(l => i for (i, l) in enumerate(tip_names))
     species_id = [tip_position[l] for l in obs_labels]
-    run = s -> fit_precision_multivariate(Y, phy; rank = d,
+    run_on = (data, s) -> fit_precision_multivariate(data, phy; rank = d,
         mode = unique ? :explicitunique : :barelowrank, residual_mode = :shared,
         species_id = species_id, X = X, start = s, g_tol = g_tol,
         iterations = iterations)
+    run = s -> run_on(Y, s)
     fit = _phylo_latent_newton_polish(run(start), run, g_tol)
     fit = _phylo_latent_accept_rounding_floor(fit, g_tol)
+    start === nothing && (fit = _phylo_latent_scale_rescue(fit, Y, run_on, g_tol))
+    fit = _phylo_latent_apply_loading_boundary(fit)
     return _pmv_with_labels(fit, obs_labels, tip_names)
+end
+
+# Data-scale rescue. The model is equivariant to a common rescaling of `Y`
+# (`Y -> c Y` maps every mean coefficient and loading to `c` times itself, adds
+# `log(c)` to every log standard deviation and subtracts `length(Y) * log(c)`
+# from the log-likelihood), but the default start is not: the loadings start at
+# a fixed size whatever the units of `Y`. With `Y` on a scale of 1e4 the
+# objective is flat in the loadings there, every finite-difference gradient
+# entry is below the absolute `g_tol`, and the fit stopped after a handful of
+# iterations with `converged = true` and the phylogenetic term near zero.
+#
+# When the within-trait standard deviation of `Y` is outside
+# `_PHYLO_LATENT_SCALE_BAND`, also fit `Y / scale` from its own default start,
+# map that optimum back to the units of `Y`, and refit from it so the unchanged
+# fitter recomputes every diagnostic. The band only decides when this second fit
+# is tried. The first fit is kept unless the second log-likelihood is higher by
+# more than `_PHYLO_LATENT_SCALE_GAIN`, or the second converged at the same value
+# and the first did not. Inside the band the fit above is returned untouched.
+const _PHYLO_LATENT_SCALE_BAND = (0.1, 10.0)
+const _PHYLO_LATENT_SCALE_GAIN = 1e-6
+
+function _phylo_latent_prefer_rescued(fit, rescued)
+    isfinite(rescued.loglik) || return false
+    isfinite(fit.loglik) || return true
+    gain = rescued.loglik - fit.loglik
+    return gain > _PHYLO_LATENT_SCALE_GAIN ||
+        (gain >= -_PHYLO_LATENT_SCALE_GAIN && rescued.converged && !fit.converged)
+end
+
+function _phylo_latent_data_scale(Y::AbstractMatrix{<:Real})
+    size(Y, 2) >= 2 || return NaN
+    return sqrt(sum(var(Float64.(Y); dims = 2)) / size(Y, 1))
+end
+
+function _phylo_latent_scale_rescue(fit::PrecisionMultivariateFit, Y::AbstractMatrix{<:Real},
+        run_on, g_tol::Real)
+    scale = _phylo_latent_data_scale(Y)
+    (isfinite(scale) && scale > 0) || return fit
+    _PHYLO_LATENT_SCALE_BAND[1] <= scale <= _PHYLO_LATENT_SCALE_BAND[2] && return fit
+    labels = fit.parameter_labels
+    is_log = [startswith(l, "log_sd") for l in labels]
+    is_linear = [startswith(l, "beta") || startswith(l, "phylo.loading") for l in labels]
+    all(is_log .| is_linear) || return fit
+    search_iterations = 0
+    rescued = try
+        Ys = Float64.(Y) ./ scale
+        run_std = s -> run_on(Ys, s)
+        search = run_std(nothing)
+        search_iterations = search.iterations
+        standardised = _phylo_latent_newton_polish(search, run_std, g_tol)
+        isfinite(standardised.loglik) || return fit
+        theta = copy(standardised.parameters)
+        theta[is_log] .+= log(scale)
+        theta[is_linear] .*= scale
+        run = s -> run_on(Y, s)
+        _phylo_latent_accept_rounding_floor(
+            _phylo_latent_newton_polish(run(theta), run, g_tol), g_tol)
+    catch err
+        err isa InterruptException && rethrow()
+        return fit
+    end
+    _phylo_latent_prefer_rescued(fit, rescued) || return fit
+    # The refit starts at the optimum, so its own count (often 0) says nothing
+    # about the search that found it.
+    return PrecisionMultivariateFit(rescued.beta, rescued.loading,
+        rescued.phylo_unique_variance, rescued.residual_variance, rescued.mode,
+        rescued.rank, rescued.phy, rescued.species_id, rescued.parameters,
+        rescued.loglik, rescued.converged, rescued.gradient_norm,
+        rescued.hessian_min_eigenvalue, rescued.hessian_positive_definite,
+        rescued.hessian_condition_number, search_iterations + rescued.iterations,
+        rescued.stopping_reason, rescued.response, rescued.mean_design,
+        rescued.response_shape, rescued.coefficient_names, rescued.residual_mode,
+        rescued.parameter_labels)
 end
 
 const _PHYLO_LATENT_POLISH_STEPS = 3
@@ -409,13 +558,25 @@ const _PHYLO_LATENT_POLISH_STEPS = 3
 # recomputes every diagnostic and applies the unchanged `g_tol` gate. The
 # convergence criterion is not relaxed; a fit that is genuinely away from a
 # stationary point stays `converged = false`.
-function _phylo_latent_newton_polish(fit::PrecisionMultivariateFit, run, g_tol::Real)
-    (fit.converged || fit.stopping_reason !== :gradient_not_converged ||
-        !isfinite(fit.loglik)) && return fit
-    objective = theta -> _precision_multivariate_nll(fit.response, fit.phy, theta;
-        rank = fit.rank, mode = fit.mode, residual_mode = fit.residual_mode,
-        species_id = fit.species_id, mean_design = fit.mean_design)
-    theta = copy(fit.parameters)
+#
+# At such a stall the step can be worth less than the objective can resolve:
+# on the 50-species tree fit (Julia 1.13, AVX-512 OpenBLAS kernel, one BLAS
+# thread) the Newton decrement is 1.5e-13 while the computed objective at the
+# Newton point is 4.0e-13 (28 rounding units) HIGHER, although the largest
+# gradient entry falls from 1.15e-5 to 1.7e-7. Comparing the two objective
+# values there ranks rounding noise, and the step was refused. So a candidate
+# whose objective is higher by no more than the rounding band
+# `_PHYLO_LATENT_FLOOR_ULPS * eps() * max(1, |nll|)` is accepted when it
+# strictly lowers the largest finite-difference gradient entry. A rise above
+# the band is refused as before, and so is a step inside the band that does
+# not lower the gradient.
+_phylo_latent_rounding_band(value::Real) =
+    _PHYLO_LATENT_FLOOR_ULPS * eps(Float64) * max(1.0, abs(value))
+
+# The Newton steps of the polish on a plain objective. Returns the polished
+# point and whether any step was accepted.
+function _phylo_latent_polish_steps(objective, theta0::AbstractVector, g_tol::Real)
+    theta = copy(theta0)
     value = objective(theta)
     gradient = similar(theta)
     _pmv_fd_gradient!(gradient, objective, theta)
@@ -428,13 +589,37 @@ function _phylo_latent_newton_polish(fit::PrecisionMultivariateFit, run, g_tol::
         issuccess(F) || break
         candidate = theta .- (F \ gradient)
         candidate_value = objective(candidate)
-        (_pmv_valid_objective(candidate_value) && candidate_value <= value) || break
-        theta, value, moved = candidate, candidate_value, true
-        _pmv_fd_gradient!(gradient, objective, theta)
+        _pmv_valid_objective(candidate_value) || break
+        if candidate_value <= value
+            theta, value, moved = candidate, candidate_value, true
+            _pmv_fd_gradient!(gradient, objective, theta)
+        else
+            candidate_value - value <= _phylo_latent_rounding_band(value) || break
+            candidate_gradient = similar(theta)
+            _pmv_fd_gradient!(candidate_gradient, objective, candidate)
+            (all(isfinite, candidate_gradient) &&
+                maximum(abs, candidate_gradient) < maximum(abs, gradient)) || break
+            theta, value, gradient, moved = candidate, candidate_value, candidate_gradient, true
+        end
     end
+    return theta, moved
+end
+
+function _phylo_latent_newton_polish(fit::PrecisionMultivariateFit, run, g_tol::Real)
+    (fit.converged || fit.stopping_reason !== :gradient_not_converged ||
+        !isfinite(fit.loglik)) && return fit
+    objective = theta -> _precision_multivariate_nll(fit.response, fit.phy, theta;
+        rank = fit.rank, mode = fit.mode, residual_mode = fit.residual_mode,
+        species_id = fit.species_id, mean_design = fit.mean_design)
+    theta, moved = _phylo_latent_polish_steps(objective, fit.parameters, g_tol)
     moved || return fit
     polished = run(theta)
-    return isfinite(polished.loglik) && polished.loglik >= fit.loglik ? polished : fit
+    isfinite(polished.loglik) || return fit
+    polished.loglik >= fit.loglik && return polished
+    # Lower only inside the rounding band: keep the refit when it converged
+    # with a smaller gradient, since the two log-likelihoods cannot be ranked.
+    return polished.converged && polished.gradient_norm < fit.gradient_norm &&
+        fit.loglik - polished.loglik <= _phylo_latent_rounding_band(fit.loglik) ? polished : fit
 end
 
 # Rounding-floor acceptance (#822). On some fits (DEP, d = 4, 120 tips; the
@@ -500,4 +685,28 @@ function _phylo_latent_accept_rounding_floor(fit::PrecisionMultivariateFit, g_to
         fit.hessian_positive_definite, fit.hessian_condition_number, fit.iterations,
         :rounding_floor, fit.response, fit.mean_design, fit.response_shape,
         fit.coefficient_names, fit.residual_mode, fit.parameter_labels)
+end
+
+# Phylogenetic loadings that ended at zero (#1645). The numbers are kept; the status goes in
+# `stopping_reason`. A fit that was already not converged is left alone.
+function _phylo_latent_apply_loading_boundary(fit::PrecisionMultivariateFit)
+    fit.converged || return fit
+    residual_sd = sqrt(mean(fit.residual_variance))
+    norm(fit.loading) < _GAUSSIAN_PHY_ZERO_TOL * residual_sd || return fit
+    @warn string("fit_phylo_latent_gllvm: the phylogenetic loadings ended at zero, so this is ",
+        "the model without them. The estimates are kept and the fit is reported as not ",
+        "converged (stopping_reason = :boundary).")
+    return PrecisionMultivariateFit(fit.beta, fit.loading, fit.phylo_unique_variance,
+        fit.residual_variance, fit.mode, fit.rank, fit.phy, fit.species_id,
+        fit.parameters, fit.loglik, false, fit.gradient_norm, fit.hessian_min_eigenvalue,
+        fit.hessian_positive_definite, fit.hessian_condition_number, fit.iterations,
+        :boundary, fit.response, fit.mean_design, fit.response_shape,
+        fit.coefficient_names, fit.residual_mode, fit.parameter_labels)
+end
+
+# `AbstractMatrix{<:Real}` does not accept `Union{Missing,T}`. Missing/NaN is refused;
+# a Union eltype with nothing missing is converted and passed to the Real method (#1147).
+function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, species::AbstractVector;
+        kwargs...)
+    return fit_phylo_latent_gllvm(_complete_response("fit_phylo_latent_gllvm", Y), species; kwargs...)
 end
