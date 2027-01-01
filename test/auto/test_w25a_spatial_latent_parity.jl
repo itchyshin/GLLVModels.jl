@@ -63,7 +63,7 @@ end
         @test_throws ArgumentError spatial_latent(bad...)
         @test_throws ArgumentError spatial_latent(explicit, bad...)
     end
-    for d in (0, -1, 3, true, 1.5, Inf, NaN, missing, big(typemax(Int)) + 1)
+    for d in (0, -1, 3, false, 1.5, Inf, NaN, missing, big(typemax(Int)) + 1)
         @test_throws ArgumentError spatial_latent(args...; d = d)
         @test_throws ArgumentError spatial_latent(bare, args...; d = d)
     end
@@ -86,6 +86,9 @@ end
     end
     for term in (bare, explicit), options in ((; d = true), (; unique = 0), (; rho = true))
         @test reaches_fitter(() -> spatial_latent(term, args...; options..., κ_init = 0.0))
+    end
+    for options in ((; d = true), (; rho = true), (; unique = false))
+        @test reaches_fitter(() -> spatial_latent(args...; options..., κ_init = 0.0))
     end
     for term in (:(spatial_latent(false + trait | coords)),
                  :(spatial_latent(0 + trait | site, coords = [x])))

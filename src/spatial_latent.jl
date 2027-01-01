@@ -59,6 +59,9 @@ function spatial_latent end
 function spatial_latent(Y, nodes, tris, locs; d = 1, unique = false, rho = 1, kwargs...)
     Y isa AbstractMatrix && !isempty(Y) || throw(ArgumentError(
         "spatial_latent Y must be a nonempty traits × sites matrix"))
+    # `true` equals a valid rank and a valid rho, and was accepted before; keep it so.
+    d === true && (d = 1)
+    rho === true && (rho = 1)
     _spatial_latent_check_scope(d, unique, rho, size(Y, 1))
     haskey(kwargs, :K) && throw(ArgumentError(
         "spatial_latent uses d= for the latent rank (R's spatial_latent(d = K)); " *
