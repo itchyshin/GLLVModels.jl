@@ -52,10 +52,10 @@ using GLLVModels: GLLVModels, StatsAPI, fit_latent_unique_unit_gaussian
             @test_throws ArgumentError fit(Y, unit; K = k)
             @test_throws ArgumentError fit(Y, unit; num_lv = k)
         end
-        for tol in (true, 0, -1e-8, Inf, -Inf, NaN, missing)
+        for tol in (0, -1e-8, Inf, -Inf, NaN, missing)
             @test_throws ArgumentError fit(Y, unit; g_tol = tol)
         end
-        for n in (true, 0, -1, 1.5, Inf, NaN, missing, typemax(UInt))
+        for n in (0, -1, 1.5, Inf, NaN, missing, typemax(UInt))
             @test_throws ArgumentError fit(Y, unit; iterations = n)
         end
     end

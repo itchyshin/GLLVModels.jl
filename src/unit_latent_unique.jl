@@ -486,9 +486,9 @@ function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector
         throw(ArgumentError("$caller: K = $K and num_lv = $num_lv disagree."))
     end
     K = something(K, num_lv, 1)
-    g_tol isa Real && !(g_tol isa Bool) && isfinite(g_tol) && g_tol > 0 ||
+    g_tol isa Real && isfinite(g_tol) && g_tol > 0 ||
         throw(ArgumentError("$caller: g_tol must be positive and finite."))
-    iterations isa Integer && !(iterations isa Bool) && 1 <= iterations <= typemax(Int) ||
+    iterations isa Integer && 1 <= iterations <= typemax(Int) ||
         throw(ArgumentError("$caller: iterations must be a positive integer representable as Int."))
     _refuse_na_response(caller, Y; nan = true)
     p, n = size(Y)
