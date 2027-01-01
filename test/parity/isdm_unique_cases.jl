@@ -47,6 +47,8 @@ for name in ISDM_PSI_CASES
 
         # R's parameter vector is [b_fix; theta_rr_B; theta_diag_B], every
         # trait's theta_diag_B free (no diag_B_skip), with z_B and s_B integrated.
+        # Only the plain Gaussian default fit reports z_B alone at P1; refitted at P1 on
+        # 2026-12-25, all three iSDM cases report both blocks (#830).
         pX = length(r["b_fix_names"])
         @test r["par_names"] == vcat(fill("b_fix", pX), fill("theta_rr_B", p * K - K * (K - 1) ÷ 2),
                                      fill("theta_diag_B", p))

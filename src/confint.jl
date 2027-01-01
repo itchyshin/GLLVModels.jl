@@ -120,6 +120,138 @@ function _confint_all_term_names(fit::GllvmFit)
     return terms, kinds
 end
 
+# ---------------------------------------------------------------------------
+# Procrustes alignment of bootstrap loading replicates (gllvmTMB
+# `loading-ci-bootstrap.R`, issue #1210). Each replicate's Λ may sit in a
+# different orthogonal rotation (or sign flip when a diagonal is near zero);
+# percentile CIs on raw packed entries need Λ_boot aligned to the estimate
+# before taking quantiles.
+# ---------------------------------------------------------------------------
+
+const _LAMBDA_BOOTSTRAP_TERM_RE = r"^(Lambda(?:_[A-Za-z]+)?)\[(\d+),(\d+)\]$"
+
+# Orthogonal Procrustes: align rows of `L_boot` to `L_ref` (same as gllvmTMB
+# `.procrustes_align_lambda`: `svd(L_boot' L_ref)`, `Q = U V'`, `L_boot Q`).
+function _procrustes_align_lambda(L_boot::AbstractMatrix, L_ref::AbstractMatrix)
+    size(L_boot) == size(L_ref) || return Matrix{Float64}(L_boot)
+    size(L_ref, 2) < 1 && return Matrix{Float64}(L_boot)
+    A = Matrix{Float64}(L_boot)
+    B = Matrix{Float64}(L_ref)
+    F = try
+        svd(A' * B)
+    catch e
+        e isa InterruptException && rethrow()
+        return A
+    end
+    (isempty(F.S) || !all(isfinite, F.S)) && return A
+    return A * (F.U * F.V')
+end
+
+struct _LambdaBootstrapBlock
+    idx::UnitRange{Int}
+    p::Int
+    K::Int
+    Λ_ref::Matrix{Float64}
+end
+
+function _lambda_rank_from_term_block(terms::AbstractVector{String})
+    isempty(terms) && return 0, 0
+    m = match(_LAMBDA_BOOTSTRAP_TERM_RE, terms[1])
+    m === nothing && return 0, 0
+    prefix = m.captures[1]
+    K = 0
+    for t in terms
+        m2 = match(_LAMBDA_BOOTSTRAP_TERM_RE, t)
+        m2 === nothing && break
+        m2.captures[1] == prefix || break
+        r, c = parse(Int, m2.captures[2]), parse(Int, m2.captures[3])
+        r == c || break
+        K += 1
+    end
+    p = 0
+    for t in terms
+        m2 = match(_LAMBDA_BOOTSTRAP_TERM_RE, t)
+        m2 === nothing && continue
+        m2.captures[1] == prefix || continue
+        p = max(p, parse(Int, m2.captures[2]))
+    end
+    return p, K
+end
+
+function _lambda_bootstrap_blocks_from_names(names::Vector{String}, θ_ref::AbstractVector)
+    blocks = _LambdaBootstrapBlock[]
+    i = 1
+    n = length(names)
+    while i <= n
+        m = match(_LAMBDA_BOOTSTRAP_TERM_RE, names[i])
+        if m === nothing
+            i += 1
+            continue
+        end
+        prefix = m.captures[1]
+        i0 = i
+        while i <= n
+            m2 = match(_LAMBDA_BOOTSTRAP_TERM_RE, names[i])
+            if m2 === nothing || m2.captures[1] != prefix
+                break
+            end
+            i += 1
+        end
+        term_block = @view names[i0:(i - 1)]
+        p, K = _lambda_rank_from_term_block(term_block)
+        rr = rr_theta_len(p, K)
+        length(term_block) == rr || continue
+        idx = i0:(i0 + rr - 1)
+        Λ_ref = Matrix(unpack_lambda(θ_ref[idx], p, K))
+        push!(blocks, _LambdaBootstrapBlock(idx, p, K, Λ_ref))
+    end
+    return blocks
+end
+
+function _gllvmfit_lambda_bootstrap_blocks(fit::GllvmFit, terms::Vector{String})
+    model = fit.model
+    p = model.p
+    blocks = _LambdaBootstrapBlock[]
+    if model.K > 0 && fit.pars.Λ !== nothing
+        names = _confint_lambda_term_names("Lambda_B", p, model.K)
+        i0 = findfirst(==(names[1]), terms)
+        if i0 !== nothing
+            push!(blocks, _LambdaBootstrapBlock(i0:(i0 + length(names) - 1), p, model.K,
+                                              Matrix(fit.pars.Λ)))
+        end
+    end
+    if model.K_W > 0 && fit.pars.Λ_W !== nothing
+        names = _confint_lambda_term_names("Lambda_W", p, model.K_W)
+        i0 = findfirst(==(names[1]), terms)
+        if i0 !== nothing
+            push!(blocks, _LambdaBootstrapBlock(i0:(i0 + length(names) - 1), p, model.K_W,
+                                              Matrix(fit.pars.Λ_W)))
+        end
+    end
+    if model.K_phy > 0 && fit.pars.Λ_phy !== nothing
+        names = _confint_lambda_term_names("Lambda_phy", p, model.K_phy)
+        i0 = findfirst(==(names[1]), terms)
+        if i0 !== nothing
+            push!(blocks, _LambdaBootstrapBlock(i0:(i0 + length(names) - 1), p, model.K_phy,
+                                              Matrix(fit.pars.Λ_phy)))
+        end
+    end
+    return blocks
+end
+
+function _align_bootstrap_lambda_blocks!(reps::AbstractMatrix, blocks::Vector{_LambdaBootstrapBlock})
+    isempty(blocks) && return nothing
+    @inbounds for b in 1:size(reps, 1)
+        for blk in blocks
+            θλ = view(reps, b, blk.idx)
+            all(isfinite, θλ) || continue
+            Λ = unpack_lambda(θλ, blk.p, blk.K)
+            reps[b, blk.idx] .= pack_lambda(_procrustes_align_lambda(Λ, blk.Λ_ref))
+        end
+    end
+    return nothing
+end
+
 # Resolve a single selector string against the term list.
 #   "sigma_eps"           -> matches the single sigma_eps entry
 #   "Lambda"              -> matches all Lambda_* entries (B, W, phy)
@@ -162,7 +294,7 @@ function _confint_select_indices_one(selector::String, terms::Vector{String})
 
     throw(ArgumentError(
         "Could not resolve parm selector \"$selector\" against term names. " *
-        "Use one of the names returned by confint(fit).term."))
+        "Use one of the names returned by confint(fit, y).term."))
 end
 
 function _confint_select_indices(parm, terms::Vector{String})
@@ -175,7 +307,14 @@ function _confint_select_indices(parm, terms::Vector{String})
     elseif parm isa AbstractVector
         idxs = Int[]
         for p in parm
-            append!(idxs, _confint_select_indices_one(String(p), terms))
+            p isa Union{AbstractString, Symbol} || throw(ArgumentError(
+                "`parm` entries must be term names (String or Symbol); got $(repr(p)) " *
+                "($(typeof(p))). Use the names returned by confint(fit, y).term."))
+            r = _confint_select_indices_one(String(p), terms)
+            isempty(r) && throw(ArgumentError(
+                "`parm` entry \"$(String(p))\" matches no term of this fit " *
+                "(for example a group the fit does not have). Use the names returned by confint(fit, y).term."))
+            append!(idxs, r)
         end
         return idxs
     else
@@ -210,7 +349,7 @@ function _confint_reconstruct_nll(fit::GllvmFit, y::AbstractMatrix,
                                   Σ_phy::Union{Nothing, AbstractMatrix})
     _has_gaussian_record(fit) && return _gaussian_record_ci(fit,y;X=X,Σ_phy=Σ_phy).nll
     _require_complete_y("confint", y)
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), "confint")
     model = fit.model
     q_full = fit.pars.β === nothing ? 0 : length(fit.pars.β)
     β_fixed = _pars_fixed_mask(fit.pars, :β_fixed, q_full)
@@ -231,6 +370,22 @@ end
 # SE is NaN and pd = false. Rows and columns of those entries are NaN,
 # off-diagonals are symmetrised (`inv` is symmetric only up to rounding), and
 # the diagonal is `se_all.^2` so `diag(vcov)` matches the squared Wald SEs.
+#
+# The Cholesky can succeed on a singular H by rounding alone: `[2 1; 1 0.5]`
+# has determinant exactly 0 and still factors, because `sqrt(2)` is inexact.
+# Such an H is not positive definite, so two further cases return the all-NaN,
+# pd = false result: `inv` throws (its LU meets an exact zero pivot), or H is
+# singular to working precision once every parameter is measured in its own
+# unit. A Gaussian fit with one trait and one factor gives such an H:
+# `sigma_eps` and the loading enter the likelihood only through
+# `Lambda^2 + sigma_eps^2`.
+#
+# The own-unit form is `H[i, j] / sqrt(H[i, i] * H[j, j])`, with ones on the
+# diagonal, and the test is its 1-norm reciprocal condition number against
+# `n_par * eps(Float64)`, the size of the rounding in a matrix of that order.
+# The condition number of H itself follows the units of `y` and `X` (a
+# covariate in units of 1e9 is enough to pass any fixed limit), and healthy
+# standard errors would be lost with it.
 function _gaussian_wald_covariance_from_hessian(H, n_par::Integer)
     se_all = fill(NaN, n_par)
     V = fill(NaN, n_par, n_par)
@@ -244,7 +399,16 @@ function _gaussian_wald_covariance_from_hessian(H, n_par::Integer)
         nothing
     end
     factor === nothing && return V, se_all, false
-    Σ = inv(Hsym)
+    Σ = try
+        inv(Hsym)
+    catch e
+        e isa SingularException || rethrow()
+        nothing
+    end
+    Σ === nothing && return V, se_all, false
+    d = sqrt.(diag(Hsym))                       # positive: the Cholesky succeeded
+    rcond = 1 / (opnorm(Hsym ./ d ./ d', 1) * opnorm(Σ .* d .* d', 1))
+    rcond >= n_par * eps(Float64) || return V, se_all, false
     diagΣ = diag(Σ)
     pd = true
     for i in 1:n_par
@@ -263,6 +427,39 @@ function _gaussian_wald_covariance_from_hessian(H, n_par::Integer)
     return V, se_all, pd
 end
 
+# The Wald route rebuilds the likelihood from `y`, `X` and `Σ_phy`. A mis-shaped argument
+# made `gaussian_nll_packed` throw inside the Hessian `try` below (or index out of bounds),
+# and the caller got all-NaN bounds with `pd_hessian = false`: that reads as "the model is
+# badly identified", not "an argument has the wrong shape". Only what the likelihood reads is
+# checked: trailing columns of `X` beyond the fit's coefficients are ignored, as are the
+# values in the column of a coefficient fixed at zero. A missing `X` or `Σ_phy` is outside
+# this check.
+function _check_wald_data_shapes(fit::GllvmFit, y::AbstractMatrix, X, Σ_phy)
+    p = fit.model.p
+    n = size(y, 2)
+    size(y, 1) == p || throw(ArgumentError(
+        "confint: `y` has $(size(y, 1)) rows, but the fit has p = $p traits. Pass the matrix " *
+        "given to the fitter (traits in rows, sites in columns)"))
+    q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    if X !== nothing && q > 0
+        (size(X, 1) == p && size(X, 2) == n && size(X, 3) >= q) || throw(ArgumentError(
+            "confint: `X` has size $(size(X)), but the fit and `y` need (p, n_sites, q) = " *
+            "($p, $n, $q). Pass the design array given to the fitter"))
+        β_free = _free_coeff_indices(_pars_fixed_mask(fit.pars, :β_fixed, q))
+        all(isfinite, view(X, :, :, β_free)) || throw(ArgumentError(
+            "confint: `X` holds a non-finite value; pass the design array given to the fitter"))
+    end
+    if Σ_phy !== nothing
+        size(Σ_phy) == (p, p) || throw(ArgumentError(
+            "confint: `Σ_phy` has size $(size(Σ_phy)), but the fit has p = $p traits and needs " *
+            "a $p × $p matrix. Pass the matrix given to the fitter"))
+        (fit.model.K_phy > 0 || fit.model.has_phy_unique) && !all(isfinite, Σ_phy) &&
+            throw(ArgumentError(
+                "confint: `Σ_phy` holds a non-finite value; pass the matrix given to the fitter"))
+    end
+    return nothing
+end
+
 # Observed-information covariance for the legacy (no retained integration
 # record) Gaussian GllvmFit path, shared by `confint(fit::GllvmFit; ...)` and
 # `vcov(fit::GllvmFit, Y)`. Returns (θ̂, terms, kinds, Σ, se_all, pd) over the
@@ -279,21 +476,29 @@ end
 # squared Wald SEs that `confint` reports.
 function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
                                            X::Union{Nothing, AbstractArray{<:Real, 3}},
-                                           Σ_phy::Union{Nothing, AbstractMatrix})
+                                           Σ_phy::Union{Nothing, AbstractMatrix},
+                                           caller::AbstractString = "confint")
+    model = fit.model
+    if (model.K_phy > 0 || model.has_phy_unique) && Σ_phy === nothing
+        throw(ArgumentError(
+            "Σ_phy is required when spec.K_phy > 0 or spec.has_phy_unique"))
+    end
     _has_lv_predictor(fit) && throw(ArgumentError(
         "confint for fit_gaussian_gllvm(...; X_lv=...) is not admitted in the C1 predictor-informed latent-score path; use extract_lv_effects for point estimates"))
     y === nothing && throw(ArgumentError(
         "confint requires the data matrix `y` (the same matrix passed to fit_gaussian_gllvm)"))
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), caller)
 
     θ̂ = fit.pars.θ_packed
     n_par = length(θ̂)
+    _check_unpenalised_gaussian(fit, "The observed-information covariance (confint, vcov)")
 
     terms, kinds = _confint_all_term_names(fit)
     length(terms) == n_par || error(
         "Internal: term-name vector length ($(length(terms))) does not match θ_packed length ($n_par). " *
         "This is a packing layout bug.")
 
+    _has_gaussian_record(fit) || _check_wald_data_shapes(fit, y, X, Σ_phy)
     nll = _confint_reconstruct_nll(fit, y, X, Σ_phy)
 
     H = nothing
@@ -360,7 +565,7 @@ With `method = :wald` (the default) the call returns a NamedTuple with fields:
   - `"Lambda:1,1"` — shorthand for `"Lambda_B[1,1]"`
   - `["sigma_eps", "Lambda:1,1"]` — mixed list
 
-Working-scale convention: σ_eps, σ_B, σ_W are parameterised on the log
+Working-scale convention: `σ_eps`, `σ_B`, `σ_W` are parameterised on the log
 scale internally. The CI bounds returned for those entries are on the
 *raw* (positive) scale via `exp(log_θ ± z * SE_log)`. σ_phy uses an
 identity (signed) link — its Wald CI is the plain `θ̂ ± z * SE`. β and
@@ -400,7 +605,12 @@ stable.
 either runs that method or throws an `ArgumentError` that names the methods
 available for the fit and `parm`. It never returns a Wald interval for a profile
 or bootstrap request, and a keyword the route does not use is refused by name
-rather than ignored.
+rather than ignored. For the model parameters, `method = :wald` is also refused, with
+an `ArgumentError` that says the fit did not converge, when `fit.converged` is
+`false`; `:profile` and `:bootstrap` are not refused for that reason.
+
+`r_defaults = true` makes `:profile` the default, as in gllvmTMB's `confint()`; a
+`method` that is given still decides.
 
 | `method`     | route                                           | extra fields |
 |--------------|-------------------------------------------------|--------------|
@@ -418,6 +628,10 @@ accepted and ignored, as in the non-Gaussian `confint`. `mask`, `offset`, `N`,
 accepted on a fit without a record only at their "not used" value. A fit made
 with `lambda_constraint` pins takes `:wald` only, because the profile and
 bootstrap refits would drop the pins.
+A fit made with a finite `loading_ridge` (recorded in `fit.pars.loading_ridge`) is a
+penalised estimate, and every method, `profile_ci`, `tmbprofile_wrapper`, `bootstrap_ci`,
+their derived-quantity forms, `loading_ci`, the `*_wald_ci` functions, `loading_profile`,
+`flag_unreliable_loadings` and `vcov` throw an `ArgumentError` for it.
 
 # Derived quantities
 
@@ -427,7 +641,7 @@ bootstrap refits would drop the pins.
 
 | `parm`                        | quantity                                      | `:wald` (transform)                    | `:profile`               | `:bootstrap` |
 |-------------------------------|-----------------------------------------------|----------------------------------------|--------------------------|--------------|
-| `"communality[t]"`            | `communality(fit)[t]`                         | [`communality_wald_ci`](@ref) (logit)  | withdrawn (refused)      | `bootstrap_ci_derived` |
+| `"communality[t]"`            | `communality(fit; denominator = :site)[t]`    | [`communality_wald_ci`](@ref) (logit)  | withdrawn (refused)      | `bootstrap_ci_derived` |
 | `"icc[t]"` or `"repeatability[t]"` | [`extract_ICC_site`](@ref)`(fit)[t]`  | [`icc_wald_ci`](@ref) (logit)          | withdrawn (refused)      | `bootstrap_ci_derived` |
 | `"rho[i,j]"` or `"correlation[i,j]"` | `correlation(fit)[i,j]`                | [`correlation_wald_ci`](@ref) (Fisher-z; `:fisher_z` is the same interval) | withdrawn (refused) | same |
 | `"proportion:<component>[t]"` | `proportions(fit; component)[t]`              | [`icc_wald_ci`](@ref) (logit)          | withdrawn (refused)      | same |
@@ -478,9 +692,11 @@ function confint(fit::GllvmFit;
                  y::Union{Nothing, AbstractMatrix} = nothing,
                  X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                  Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                 method = :wald,
+                 method = nothing,
+                 r_defaults::Bool = false,
                  kwargs...)
-    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, method, kwargs)
+    eff_method = method === nothing ? (r_defaults ? :profile : :wald) : method
+    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, eff_method, kwargs)
 end
 
 function confint(fit::GllvmFit, y::AbstractMatrix;
@@ -488,9 +704,11 @@ function confint(fit::GllvmFit, y::AbstractMatrix;
                  parm::Union{Nothing, AbstractString, Symbol, AbstractVector} = nothing,
                  X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                  Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                 method = :wald,
+                 method = nothing,
+                 r_defaults::Bool = false,
                  kwargs...)
-    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, method, kwargs)
+    eff_method = method === nothing ? (r_defaults ? :profile : :wald) : method
+    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, eff_method, kwargs)
 end
 
 # ---------------------------------------------------------------------------
@@ -566,11 +784,27 @@ function _confint_check_unpinned(fit::GllvmFit, method::Symbol, label::AbstractS
         "(profile and bootstrap refits would drop the pins and fit a different model)"))
 end
 
+# A fit made with a finite `loading_ridge` is a penalised (MAP) estimate; the fit records the
+# ridge in `pars.loading_ridge` (absent or `Inf` means no ridge). The intervals here use the
+# unpenalised likelihood, which is not maximised at that estimate, and a bootstrap or profile
+# refit drops the ridge, so they would describe a different estimator. Refuse, as
+# `_binomial_ridge_ci_guard` does for `BinomialFit`.
+function _check_unpenalised_gaussian(fit::GllvmFit, fname::AbstractString)
+    ridge = get(fit.pars, :loading_ridge, Inf)
+    (isfinite(ridge) && ridge > 0) || return nothing
+    throw(ArgumentError(
+        "$fname is not available for a fit with a finite loading_ridge " *
+        "(loading_ridge = $ridge): intervals of a penalised fit are not available, " *
+        "because this fit is a penalised estimate. The point estimates stand; for intervals, " *
+        "refit with loading_ridge = Inf and check that the fit is not a runaway."))
+end
+
 # The same refusal for the direct entry points (`profile_ci`, `tmbprofile_wrapper`,
 # `bootstrap_ci`, `bootstrap_ci_derived`, `profile_ci_derived`), which are public and
 # would otherwise refit a pinned fit without its pins (refs #794).
 function _check_unpinned_refit(fit::GllvmFit, fname::AbstractString)
     _check_optimizer_refit(fit, fname)
+    _check_unpenalised_gaussian(fit, fname)
     isempty(_lambda_constraint_pinned_theta_indices(fit)) && return nothing
     throw(ArgumentError(
         "$fname is not available for a fit with lambda_constraint pins: its refits " *
@@ -585,6 +819,7 @@ function _confint_gaussian(fit::GllvmFit, y, level::Real, parm, X, Σ_phy,
         "confint: method must be a Symbol, one of $(_confint_list(_CONFINT_METHODS)); " *
         "got $(repr(method))"))
     kw = (; kwargs...)
+    _check_unpenalised_gaussian(fit, "confint")
     _has_gaussian_record(fit) || _require_complete_y("confint", y)
     targets = _confint_derived_targets(fit, parm)
     targets === nothing || return _confint_derived(fit, targets, y, level, X, Σ_phy,
@@ -605,6 +840,7 @@ end
 
 # Wald on the packed θ: the observed-information interval, unchanged.
 function _confint_plain_wald(fit::GllvmFit, y, level::Real, parm, X, Σ_phy)
+    _require_converged_for_wald!(fit, "confint")
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     θ̂, terms, kinds, _, se_all, pd = _confint_gaussian_wald_covariance(fit, y, X, Σ_phy)
 
@@ -797,8 +1033,8 @@ function _confint_expand_derived(fit::GllvmFit, pr)
     kind, word, raw = pr.kind, pr.word, pr.raw
     # gllvmTMB's tier spellings (communality:unit:t, rho:unit:i,j) select its aligned
     # estimands (extract_communality, extract_correlations), which differ from the
-    # communality(fit) / correlation(fit) quantities this route computes; refuse them
-    # rather than let one name mean two numbers.
+    # communality(fit; denominator = :site) / correlation(fit) quantities this route
+    # computes; refuse them rather than let one name mean two numbers.
     tier_msg(q, form) = "confint: gllvmTMB's tier spelling \"$raw\" names its aligned $q estimand, " *
         "which differs from the $q this route computes; write $form instead (see the " *
         "confint docstring for which quantity that is)"
@@ -886,7 +1122,7 @@ end
 # The public accessor of the quantity, as a function of a fit: what the bootstrap
 # evaluates on every refit (so the interval is for exactly that accessor).
 function _confint_derived_accessor(tg, Σ_phy)
-    tg.kind === :communality && return f -> communality(f)[tg.t]
+    tg.kind === :communality && return f -> communality(f; denominator = :site)[tg.t]
     tg.kind === :icc && return f -> extract_ICC_site(f)[tg.t]
     tg.kind === :rho && return f -> correlation(f)[tg.i, tg.j]
     tg.kind === :proportion && return f -> proportions(f; component = tg.comp)[tg.t]

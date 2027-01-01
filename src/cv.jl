@@ -6,9 +6,10 @@
 #   - Species-level block split (leave out entire species rows)
 #
 # Evaluates out-of-sample:
-#   - Log-likelihood (conditional and marginal cell/site log-densities)
+#   - Log-likelihood (plug-in: cell log-densities at an estimated latent score, not integrated over it;
+#     a held-out species has no latent term)
 #   - Mean Squared Error (MSE)
-#   - Dunn–Smyth randomized quantile residuals (approx N(0, 1) under well-specified models)
+#   - Dunn–Smyth randomized quantile residuals (their spread is usually above 1, also for a correct model; see `CVResult`)
 #
 # References:
 #   - Warton et al. 2015 (So many variables: Joint species distribution modelling)
@@ -28,11 +29,36 @@ Summary container holding out-of-sample cross-validation evaluation results.
 Fields:
 - `k_folds::Int`: number of folds ($K$)
 - `split::Symbol`: split strategy (`:random`, `:site`, or `:species`)
-- `loglik::Float64`: total out-of-sample log-likelihood summed across all test cells
+- `loglik::Float64`: total out-of-sample plug-in log-density, summed across all test cells. Each cell is
+  scored at the fold's estimates. Under `:random` and `:site` the site's latent score is set to one
+  value: its posterior mode given the site's training cells, or 0 when the site has none (every cell
+  under `:site`). Under `:species` a held-out species has no loadings, so its cells are scored at the
+  mean intercept of the training species (with `X`, at the mean from `X`), with no latent term. The
+  latent score is not integrated out, so this is not the marginal (predictive) log-density of the
+  held-out cells.
 - `mse::Float64`: overall out-of-sample Mean Squared Error
 - `residual_mean::Float64`: sample mean of out-of-sample Dunn–Smyth randomized quantile residuals (target ≈ 0)
-- `residual_std::Float64`: sample standard deviation of out-of-sample randomized quantile residuals (target ≈ 1)
-- `fold_logliks::Vector{Float64}`: out-of-sample log-likelihood for each fold
+- `residual_std::Float64`: sample standard deviation of out-of-sample randomized quantile residuals.
+  Do not use 1 as its target: held-out cells are scored at estimated values, so it is usually above 1
+  even when the fitted model is the correct one. Binary (0/1) data are an exception: there the `:site`
+  and `:species` splits often give values close to 1, or slightly below. The reason depends on `split`:
+    - `:random`: the latent score of a site is estimated from that site's other observed cells (and set
+      to 0 if it has none), and the parameters from the fold's training cells only. A held-out cell
+      therefore differs from its prediction by its own noise plus the error of those estimates.
+      The value depends on the loadings, on `p` and on `n`, so there is no fixed upper limit for a
+      correct model. Examples from five-fold runs on data simulated from the fitted model, `n` = 80
+      and 200: Gaussian with `σ` = 0.6, `K` = 2 and normal loadings of SD 0.8 gave 1.18 to 1.61 at
+      `p` = 8 and 1.09 to 1.16 at `p` = 20. Poisson with `K` = 1 and 2 and loadings of absolute size 0.2 to
+      1.3 gave 1.07 to 1.98 at `p` = 8 and 1.01 to 1.16 at `p` = 20. Stronger loadings, fewer traits
+      or fewer sites can give larger values.
+    - `:site`: a held-out site is scored at latent score 0. For the Gaussian family with all traits
+      observed equally often, `residual_std` is about `sqrt(1 + sum(abs2, Λ) / (p * σ²))`, that is,
+      the squared loadings summed over the `K` latent variables for each trait, then averaged over traits.
+    - `:species`: a held-out species has no fitted intercept or loadings, so it is scored at the mean
+      intercept of the training species, without a latent term. For the Gaussian family without `X`,
+      `residual_std` is about `sqrt(1 + (sum(abs2, Λ) + sum(abs2, d)) / (p * σ²))`, where `d[t]` is
+      the intercept of species `t` minus that mean.
+- `fold_logliks::Vector{Float64}`: the same plug-in log-density for each fold
 - `fold_mses::Vector{Float64}`: out-of-sample MSE for each fold
 - `fold_residual_means::Vector{Float64}`: mean of quantile residuals per fold
 - `fold_residual_stds::Vector{Float64}`: standard deviation of quantile residuals per fold
@@ -67,7 +93,8 @@ function Base.show(io::IO, ::MIME"text/plain", res::CVResult)
     println(io, "  Out-of-sample logLik: ", @sprintf("%.4f", res.loglik))
     println(io, "  Out-of-sample MSE:    ", @sprintf("%.6f", res.mse))
     println(io, "  Residual Mean:        ", @sprintf("%.4f", res.residual_mean), " (target ≈ 0)")
-    println(io, "  Residual Std:         ", @sprintf("%.4f", res.residual_std), " (target ≈ 1)")
+    println(io, "  Residual Std:         ", @sprintf("%.4f", res.residual_std),
+            " (usually above 1, also for a correct model)")
     println(io, "\nFold breakdown:")
     println(io, "  Fold     logLik        MSE   Resid.Mean   Resid.Std")
     for k in 1:res.k_folds
@@ -121,7 +148,9 @@ function _cv_site_mode(fit::GllvmFit, family::Normal, Y::AbstractMatrix, s::Int,
     isempty(obs_in_train) && return zeros(Float64, K)
 
     Λ_obs = fit.pars.Λ[obs_in_train, :]
-    y_obs = Y[train_species[obs_in_train], s]
+    # `Y` may be `Union{Missing,Float64}`. The mask has already dropped those
+    # cells; materialise the observed responses so the score does not see Missing.
+    y_obs = Float64.(Y[train_species[obs_in_train], s])
     Xs = X === nothing ? nothing : X[train_species, s:s, :]
     μ_obs = _fitted_mean(fit, view(Y, train_species, s:s), Xs)[obs_in_train, 1]
 
@@ -158,7 +187,35 @@ function _cv_site_mode(fit, family, Y::AbstractMatrix, s::Int, mask_s, N_mat, tr
         throw(DimensionMismatch("cv site mode: loadings have $p_fit rows; cannot score $(n_train) training species"))
     end
 
-    return _laplace_mode(family, y_sub, n_sub, Λ_sub, β_sub, link; mask = mask_sub)
+    rows = p_fit == n_train ? (1:n_train) : train_species
+    return _cv_laplace_mode(fit, family, y_sub, n_sub, Λ_sub, β_sub, link, mask_sub, rows)
+end
+
+# Dispersion fields of a fold fit, per family, as `_cv_cell_eval` reads them.
+_cv_disp_fields(::NegativeBinomial) = (:r, :rvec, :r_group)
+_cv_disp_fields(::Beta) = (:φ, :φvec)
+_cv_disp_fields(::Gamma) = (:α, :αvec)
+_cv_disp_fields(family) = ()
+
+# Family marker carrying dispersion `d`, in the layout the Laplace mode solvers read.
+_cv_with_disp(::NegativeBinomial, d) = NegativeBinomial(d, 0.5; check_args = false)
+_cv_with_disp(::Beta, d) = Beta(d, 1.0; check_args = false)
+_cv_with_disp(::Gamma, d) = Gamma(d, 1.0; check_args = false)
+
+# Site-mode solve at the fold fit's own dispersion. `family` is the marker the caller passed
+# (`NegativeBinomial()` has r = 1, `Gamma()` shape 1, `Beta()` precision 1) and says nothing
+# about the fitted value, but the mode of z depends on it: the score and curvature of the
+# NB2, Gamma and Beta log-densities scale with the dispersion. `rows` are the rows of the
+# fit that hold the training species. A fit with no dispersion field keeps the marker.
+function _cv_laplace_mode(fit, family, y, n, Λ, β, link, mask, rows)
+    names = _cv_disp_fields(family)
+    any(nm -> hasfield(typeof(fit), nm), names) ||
+        return _laplace_mode(family, y, n, Λ, β, link; mask = mask)
+    d = [_cv_disp(fit, names, 1.0, i, false) for i in rows]
+    all(==(first(d)), d) &&
+        return _laplace_mode(_cv_with_disp(family, first(d)), y, n, Λ, β, link; mask = mask)
+    fams = [_cv_with_disp(family, di) for di in d]
+    return _grouped_getLV_mode(fams, y, n, Λ, β, link; mask = mask)
 end
 
 # -----------------------------------------------------------------------------
@@ -233,8 +290,10 @@ end
 function _cv_cell_eval(fit, family::NegativeBinomial, y::Real, μ::Real, t::Int, s::Int, N_mat, rng::AbstractRNG; heldout::Bool = false)
     μ_c = max(Float64(μ), 1e-12)
     r_disp = _cv_disp(fit, heldout ? (:r, :rvec) : (:r, :rvec, :r_group), 1.0, t, heldout)
-    prob = r_disp / (r_disp + μ_c)
-    d = NegativeBinomial(r_disp, clamp(prob, 1e-12, 1.0 - 1e-12))
+    # Accurate at the Poisson limit, for the score and the residual. The mean is capped at 1e12
+    # times the size (success probability 1e-12), so a predicted mean that overflows to Inf still
+    # gives a finite score.
+    d = _NB2Mean(min(μ_c, 1e12 * r_disp), r_disp)
     yi = round(Int, y)
     ll = logpdf(d, yi)
     r = _ds_z_discrete(d, yi, rand(rng))
@@ -285,6 +344,10 @@ function _cv_species_subset_kwargs(kwargs, ts::Vector{Int}, p::Int)
     return kw
 end
 
+# `mask` keyword for a Gaussian :site / :species fold fit on the training block. Empty when
+# every cell of the block is observed, so a complete block is fitted exactly as before.
+_cv_block_mask_kw(block_mask) = all(block_mask) ? NamedTuple() : (mask = block_mask,)
+
 # -----------------------------------------------------------------------------
 # Main cv_gllvm entry point
 # -----------------------------------------------------------------------------
@@ -312,12 +375,20 @@ Supported `split` strategies:
 For the Gaussian family, a fixed-effect design `X` (a `p×n×q` array, as for
 [`fit_gaussian_gllvm`](@ref)) may be passed as `X = X`; it is subset with each
 fold's training data, and held-out cells are predicted at `X[t, s, :] ⋅ β̂`.
-Other families reject `X`. `offset` is not supported and is rejected.
+On a `:random` split that Gaussian fold is the observed-cell fit: held-out
+cells, and cells already missing in `Y` or marked `false` in `mask`, do not
+enter the fold likelihood. A mean imputation of those cells is only a starting
+value inside [`fit_gaussian_gllvm`](@ref).
+Other families reject `X`. `offset`, `X_lv` and `row_eff` are not supported and are
+rejected: the fold fits would use them but the held-out predictions would not. For the
+Gaussian family `pervar = true` and `disp_group` are rejected as well.
 
 Only `Normal`, `Poisson`, `Binomial`, `NegativeBinomial`, `Beta`, `Gamma` and
 `Exponential` can be scored; any other `family` throws an `ArgumentError`.
 
-Returns a [`CVResult`](@ref) containing out-of-sample log-likelihood, MSE,
+Returns a [`CVResult`](@ref) containing the out-of-sample plug-in log-density
+(at an estimated latent score, not integrated over it; for a held-out species at
+the mean intercept, with no latent term), MSE,
 Dunn–Smyth randomized quantile residuals, predictions, and per-fold metrics.
 
 # Examples
@@ -346,6 +417,8 @@ function cv_gllvm(Y::AbstractMatrix;
                   N = nothing,
                   kwargs...)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "cv_gllvm")
     K_actual = num_lv === nothing ? K : num_lv
     k_folds >= 2 || throw(ArgumentError("k_folds must be ≥ 2; got $k_folds"))
 
@@ -370,10 +443,31 @@ function cv_gllvm(Y::AbstractMatrix;
     haskey(kwargs, :offset) && throw(ArgumentError(
         "cv_gllvm does not support `offset`: the fold fits would use it but the held-out " *
         "predictions would not, which inflates CV error (#772)."))
+    # Same for a latent-variable predictor and a row effect: the scoring below reads only β, Λ,
+    # the link and the dispersion of each fold fit, so the site scores would be centred at 0
+    # instead of `X_lv * alpha_lv` and the row effect would be left out of every held-out mean.
+    get(kwargs, :X_lv, nothing) === nothing || throw(ArgumentError(
+        "cv_gllvm does not support `X_lv`: the fold fits would use it but the held-out " *
+        "predictions would not (the site scores are centred at 0, not at X_lv * alpha_lv), " *
+        "so the score does not describe the fitted model."))
+    get(kwargs, :row_eff, :none) === :none || throw(ArgumentError(
+        "cv_gllvm does not support `row_eff`: the fold fits would estimate a row effect but " *
+        "the held-out predictions would leave it out, so the score does not describe " *
+        "the fitted model."))
+    if family isa Normal
+        get(kwargs, :pervar, false) === false || throw(ArgumentError(
+            "cv_gllvm does not support `pervar = true`: the Gaussian fold fits and the " *
+            "held-out density use one shared residual SD."))
+        get(kwargs, :disp_group, nothing) === nothing || throw(ArgumentError(
+            "cv_gllvm does not support `disp_group` for the Gaussian family: the fold fits " *
+            "and the held-out density use one shared residual SD."))
+    end
 
     # A Gaussian fixed-effect design X (p×n×q) is subset alongside each fold's data.
     X = get(kwargs, :X, nothing)
-    fit_kw = Base.structdiff(values(kwargs), NamedTuple{(:X,)})
+    # `fit_kw` goes to the Gaussian fold fits, which are not routed through `fit_gllvm`; the
+    # dispatcher's keywords are checked above and only their neutral values reach this point.
+    fit_kw = Base.structdiff(values(kwargs), NamedTuple{(:X, :X_lv, :row_eff, :pervar, :disp_group)})
     if X !== nothing
         family isa Normal || throw(ArgumentError(
             "cv_gllvm supports a fixed-effect design X only for the Gaussian family"))
@@ -394,6 +488,17 @@ function cv_gllvm(Y::AbstractMatrix;
 
     n_obs = count(base_mask)
     n_obs > 0 || throw(ArgumentError("No observed cells in response matrix Y"))
+
+    # `missing` cells are already out of `base_mask`, and the Gaussian fold fits subset or
+    # impute them. The other families hand `Y` itself to `fit_gllvm(...; mask = train_mask)`
+    # and to the site-mode solver, where a column of `Union{Missing, T}` stopped with a raw
+    # `MethodError` although the same data with the cells marked by `mask` ran. Those cells
+    # get a placeholder inside the family's support, as in the fitters (`_sanitize_unobserved`);
+    # no fold fit and no score reads it, because every use of `Y` below is behind a mask.
+    if !(family isa Normal) && Missing <: eltype(Y) && any(ismissing, Y)
+        Y = _sanitize_unobserved(Y, base_mask, family isa Beta ? 0.5 :
+                                 family isa Union{Gamma, Exponential} ? 1.0 : 0)
+    end
 
     # Partitioning into K folds
     test_cell_groups = Vector{Vector{Tuple{Int, Int}}}(undef, k_folds)
@@ -479,32 +584,30 @@ function cv_gllvm(Y::AbstractMatrix;
             elseif split_mode === :site
                 train_sites = findall(s -> any(view(train_mask, :, s)), 1:n)
                 Xk = X === nothing ? nothing : X[:, train_sites, :]
-                Xk === nothing ? _fit_gaussian_trait_intercepts(view(Y, :, train_sites); K = K_actual, fit_kw...) :
-                                 fit_gaussian_gllvm(view(Y, :, train_sites); K = K_actual, X = Xk, fit_kw...)
+                # Training sites can still hold unobserved cells (`mask = false` or `missing`):
+                # the fold fit must not read them as data.
+                mk = _cv_block_mask_kw(train_mask[:, train_sites])
+                Xk === nothing ? _fit_gaussian_trait_intercepts(view(Y, :, train_sites); K = K_actual, mk..., fit_kw...) :
+                                 fit_gaussian_gllvm(view(Y, :, train_sites); K = K_actual, X = Xk, mk..., fit_kw...)
             elseif split_mode === :species
                 train_species = findall(t -> any(view(train_mask, t, :)), 1:p)
                 Xk = X === nothing ? nothing : X[train_species, :, :]
-                Xk === nothing ? _fit_gaussian_trait_intercepts(view(Y, train_species, :); K = K_actual, fit_kw...) :
-                                 fit_gaussian_gllvm(view(Y, train_species, :); K = K_actual, X = Xk, fit_kw...)
+                mk = _cv_block_mask_kw(train_mask[train_species, :])
+                Xk === nothing ? _fit_gaussian_trait_intercepts(view(Y, train_species, :); K = K_actual, mk..., fit_kw...) :
+                                 fit_gaussian_gllvm(view(Y, train_species, :); K = K_actual, X = Xk, mk..., fit_kw...)
             else
-                # Random cell split: impute unobserved cells with species mean + PPCA refinement
-                Y_imputed = Matrix{Float64}(undef, p, n)
-                for t in 1:p
-                    obs_t = findall(view(train_mask, t, :))
-                    m_t = isempty(obs_t) ? 0.0 : mean(view(Y, t, obs_t))
-                    for s in 1:n
-                        Y_imputed[t, s] = train_mask[t, s] ? Float64(Y[t, s]) : m_t
-                    end
+                # Random cell split. Fit p(Y_train | θ) on the observed cells.
+                # Held-out cells and cells already missing in Y stay masked, so
+                # they add nothing to the fold likelihood. `fit_gaussian_gllvm`
+                # mean-imputes those cells only as a warm start, then refits the
+                # masked marginal (G18-F1). A second fit of the imputed matrix
+                # as if those cells were observed shrinks the fold toward its
+                # own predictions.
+                if X === nothing
+                    _fit_gaussian_trait_intercepts(Y; K = K_actual, mask = train_mask, fit_kw...)
+                else
+                    fit_gaussian_gllvm(Y; K = K_actual, X = X, mask = train_mask, fit_kw...)
                 end
-                fit_init = X === nothing ? _fit_gaussian_trait_intercepts(Y_imputed; K = K_actual, fit_kw...) :
-                                           fit_gaussian_gllvm(Y_imputed; K = K_actual, X = X, fit_kw...)
-                Z_init = getLV(fit_init, Y_imputed; X = X, rotate = false)
-                for (t, s) in test_cells
-                    Y_imputed[t, s] = _cv_gaussian_mean(fit_init, X, t, s) +
-                                      dot(view(fit_init.pars.Λ, t, :), view(Z_init, s, :))
-                end
-                X === nothing ? _fit_gaussian_trait_intercepts(Y_imputed; K = K_actual, fit_kw...) :
-                                fit_gaussian_gllvm(Y_imputed; K = K_actual, X = X, fit_kw...)
             end
         else
             if split_mode === :species

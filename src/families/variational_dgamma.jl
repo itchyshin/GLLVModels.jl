@@ -86,11 +86,15 @@ function _va_site_dgamma(y::AbstractVector, Λc::AbstractMatrix, Λc2::AbstractM
         βz::AbstractVector, βc::AbstractVector, α::Real;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λc, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return _va_site_dgamma_elbo(Float64[], y, Λc, Λc2, βz, βc, α; obs = obs)
     negelbo(ψ) = -_va_site_dgamma_elbo(ψ, y, Λc, Λc2, βz, βc, α; obs = obs)
     g!(G, ψ) = _va_site_dgamma_grad!(G, ψ, y, Λc, Λc2, βz, βc, α; obs = obs)
-    res = Optim.optimize(negelbo, g!, zeros(2K), Optim.LBFGS(),
-                         Optim.Options(g_tol = tol, iterations = maxiter))
-    return -Optim.minimum(res)
+    # Second start and the choice between the two: `_va_site_profile_value` (variational_gamma.jl).
+    # Only the positive cells enter the search, as in the gradient above.
+    return _va_site_profile_value(negelbo, g!, K, () -> _va_gamma_alt_start(y, Λc2, βc, α, obs);
+                                  maxiter = maxiter, tol = tol)
 end
 
 """
@@ -115,6 +119,7 @@ function delta_gamma_marginal_loglik_va(Y::AbstractMatrix, Λc::AbstractMatrix,
         throw(DimensionMismatch("Λc, Y, βz, βc must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
     _va_check_response("delta_gamma_marginal_loglik_va", Y, mask)
+    _check_response_support(:nonneg_real, Y, mask; caller = "delta_gamma_marginal_loglik_va")
     α > 0 || throw(ArgumentError("shape α must be > 0"))
     Λc2 = Λc .^ 2
     acc = 0.0
@@ -138,8 +143,10 @@ from `log` mean positives, `Λc` from the SVD of positive-part log-residuals, a
 method-of-moments `α₀`) and finite-difference gradient, with the same `log α` clamp
 to `[log(1e-3), log(1e3)]` used by [`fit_gamma_gllvm_va`](@ref) to avoid the
 catastrophic-cancellation runaway in `α log α − logΓ(α)`. The returned `DeltaGammaFit`'s
-`loglik` field holds the maximised ELBO (a lower bound on the true log-marginal).
+`loglik` field holds the maximised ELBO (a lower bound on the true log-marginal);
+[`aic`](@ref) and [`bic`](@ref) warn on such a fit.
 The ELBO is derived for the log link only: any other `link` throws `ArgumentError`.
+A fit whose shape ends at either bound is returned with `converged = false` and a warning.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
 derived from those cells (a one-time `@info`) and unobserved cells are dropped
@@ -213,7 +220,8 @@ function fit_delta_gamma_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
         v = try
             -delta_gamma_marginal_loglik_va(Y, Λc, βz, βc, α; maxiter = maxiter,
                                             tol = tol, mask = mask)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -225,7 +233,11 @@ function fit_delta_gamma_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
     α = exp(clamp(θ̂[2p + rr + 1], logαlo, logαhi))
-    return DeltaGammaFit(βz, βc, Λc, α, _fit_verdict(res)...)
+    # A shape at the bound is not an optimum: `_va_shape_bound_verdict` (variational_gamma.jl).
+    loglik, conv, its = _fit_verdict(res)
+    conv = _va_shape_bound_verdict(conv, θ̂[2p + rr + 1], logαlo, logαhi;
+                                   caller = "fit_delta_gamma_gllvm_va")
+    return _mark_variational(DeltaGammaFit(βz, βc, Λc, α, loglik, conv, its))
 end
 
 function fit_delta_gamma_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Real}};

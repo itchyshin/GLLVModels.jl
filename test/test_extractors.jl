@@ -48,6 +48,59 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test_throws ArgumentError extract_Sigma(fit; part = :bogus)
     end
 
+    @testset "extract_Sigma(::PoissonFit) — latent scale (Y arg and stored μ̂)" begin
+        Random.seed!(109)
+        p, K, n = 4, 1, 120
+        Y = round.(Int, [max(0, round(exp(0.3 * randn() + 1.2))) for _ in 1:p, _ in 1:n])
+        fit = fit_poisson_gllvm(Y; K = K)
+        ref = sigma_y_site(fit, Y)
+        out_y = extract_Sigma(fit, Y)
+        @test out_y.Sigma ≈ ref atol = 1e-10
+        @test out_y.R ≈ correlation(fit, Y) atol = 1e-10
+        out_stored = extract_Sigma(fit)
+        @test out_stored.Sigma ≈ ref atol = 1e-10
+        shared = extract_Sigma(fit, Y; part = :shared)
+        @test shared.Sigma ≈ fit.Λ * fit.Λ' atol = 1e-10
+        uniq = extract_Sigma(fit, Y; part = :unique)
+        @test extract_Sigma(fit, Y; part = :total).Sigma ≈ shared.Sigma + Diagonal(uniq.s) atol = 1e-10
+        @test_throws ArgumentError extract_Sigma(fit, Y; level = :unit_obs)
+
+        # Offset, missing cells and weights: the stored means are those of link_residual.
+        O = 0.2 .* randn(p, n)
+        fo = fit_poisson_gllvm(Y; K = K, offset = O)
+        @test extract_Sigma(fo).Sigma ≈ sigma_y_site(fo, Y) atol = 1e-10
+        Ym = Matrix{Union{Missing, Int}}(Y); Ym[2, 3] = missing; Ym[1, 5] = missing
+        fm = fit_poisson_gllvm(Ym; K = K)
+        @test extract_Sigma(fm).Sigma ≈ sigma_y_site(fm, Ym) atol = 1e-10
+        W = 1.0 .+ rand(0:1, p, n)
+        fw = fit_poisson_gllvm(Y; K = K, weights = W)
+        @test extract_Sigma(fw).Sigma ≈ sigma_y_site(fw, Y) atol = 1e-10
+
+        # A fit without stored means asks for Y; :shared never needs it.
+        old = GLLVModels.PoissonFit(fit.β, fit.Λ, fit.link, fit.loglik, fit.converged,
+            fit.iterations, fit.alpha_lv, fit.theta_packed, fit.hessian, fit.integration,
+            fit.offset, fit.weights, fit.optimizer_info)
+        @test old.trait_mean_response === nothing
+        err = try extract_Sigma(old) catch e; e end
+        @test err isa ArgumentError && occursin("extract_Sigma(fit, Y)", err.msg)
+        @test extract_Sigma(old, Y).Sigma ≈ ref atol = 1e-10
+        @test extract_Sigma(old; part = :shared).Sigma ≈ fit.Λ * fit.Λ' atol = 1e-10
+        @test_throws ArgumentError extract_Sigma(fit; part = :bogus)
+    end
+
+    @testset "extract_Sigma for binomial and NB2 fits given Y" begin
+        Random.seed!(110)
+        p, n = 4, 120
+        z = randn(1, n); L = [0.8, 0.5, -0.6, 0.4]
+        Yb = Int.(rand(p, n) .< inv.(1 .+ exp.(-(L * z))))
+        fb = fit_binomial_gllvm(Yb; K = 1)
+        @test extract_Sigma(fb, Yb).Sigma ≈ sigma_y_site(fb, Yb) atol = 1e-10
+        @test extract_Sigma(fb, Yb; part = :unique).s ≈ fill(π^2 / 3, p) atol = 1e-10
+        Yc = [rand(GLLVModels.Poisson(exp(1 + L[t] * z[s]) * (0.5 + rand()))) for t in 1:p, s in 1:n]
+        fc = fit_nb_gllvm(Yc; K = 1)
+        @test extract_Sigma(fc, Yc).Sigma ≈ sigma_y_site(fc, Yc) atol = 1e-10
+    end
+
     @testset "extract_Sigma(::GllvmFit) — J2 (W tier + diag)" begin
         Random.seed!(102)
         p, K_B, K_W, n = 4, 1, 1, 400
@@ -164,7 +217,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test all(x -> isapprox(abs(x), 1.0; atol = 1e-8), extract_correlations(fit))
 
         # `level = :total` recovers the legacy total-variance forward.
-        @test extract_communality(fit; level = :total) ≈ GLLVModels.communality(fit)
+        @test extract_communality(fit; level = :total) ≈ GLLVModels.communality(fit; denominator = :site)
         @test extract_correlations(fit; level = :total) ≈ GLLVModels.correlation(fit)
         R_total = extract_correlations(fit; level = :total)
         @test all(≈(1.0; atol = 1e-10), diag(R_total))
@@ -201,13 +254,33 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         # component=:shared)` forward. Same degeneracy as
         # extract_communality above (K > 0, no diag, no W tier): shared ==
         # total tier sum exactly -- algebraic identity, exact tolerance.
-        @test extract_proportions(fit) ≈ ones(p) atol = 1e-10
+        # Q-F5P2-1 (15 Dec 2026): sigma_eps^2 is in the default denominator, as R's
+        # `residual` component, so the default equals the :total route.
+        @test extract_proportions(fit) ≈ GLLVModels.proportions(fit; component = :shared) atol = 1e-10
+        @test all(extract_proportions(fit) .< 1)
         @test extract_proportions(fit; level = :total) ≈
               GLLVModels.proportions(fit; component = :shared)
+        # For :shared, `level` is checked: :unit (legacy :B) or :total. Any other value
+        # used to be read as :unit without a word, so level = :unit_obs or a misspelt
+        # :total returned the :unit shares.
+        @test extract_proportions(fit; level = :B) == extract_proportions(fit)
+        @test_throws ArgumentError extract_proportions(fit; level = :unit_obs)
+        @test_throws ArgumentError extract_proportions(fit; level = :W)
+        @test_throws ArgumentError extract_proportions(fit; level = :site)
+        @test_throws ArgumentError extract_proportions(fit; level = :totl)
+        # The message names the levels this function takes, for a misspelt level too.
+        for level in (:unit_obs, :totl)
+            err = try extract_proportions(fit; level = level); nothing catch e; e end
+            @test err isa ArgumentError && occursin("level = :total; got :$level", err.msg)
+        end
         # Any non-:shared component forwards unchanged regardless of level
         # (not part of this alignment slice).
         @test extract_proportions(fit; component = :residual) ≈
               GLLVModels.proportions(fit; component = :residual)
+        for component in (:residual, :unique_W), level in (:unit_obs, :W)
+            @test isequal(extract_proportions(fit; component = component, level = level),
+                          GLLVModels.proportions(fit; component = component))
+        end
 
         # No phylo block on this fit: phylo signal is all-NaN.
         hs = extract_phylo_signal(fit)
@@ -287,6 +360,20 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
 
         sub = extract_cross_correlations(fit; level = :unit, traits_i = [1], traits_j = [2, 3])
         @test sub ≈ correlation_B(fit)[[1], [2, 3]] atol = 1e-12
+
+        # A two-level fit has no :site tier. extract_Sigma refused it, but these three read
+        # level = :site as :unit_obs and returned the within-unit values without a message.
+        @test_throws ArgumentError extract_Sigma(fit; level = :site)
+        @test_throws ArgumentError extract_communality(fit; level = :site)
+        @test_throws ArgumentError extract_correlations(fit; level = :site)
+        @test_throws ArgumentError extract_cross_correlations(fit; level = :site, traits_i = [1],
+                                                              traits_j = [2, 3])
+        @test_throws ArgumentError extract_communality(fit; level = :bogus)
+        # The legacy :B / :W names still map to the two tiers.
+        @test extract_communality(fit; level = :B) ≈ communality_B(fit)
+        @test extract_correlations(fit; level = :W) ≈ correlation_W(fit)
+        @test extract_cross_correlations(fit; level = :unit_obs, traits_i = [1], traits_j = [2, 3]) ≈
+              correlation_W(fit)[[1], [2, 3]] atol = 1e-12
 
         # extract_proportions / extract_residual_split: structure and identities (the R-vs-Julia
         # numbers are in test_variance_decomp_p1.jl)
@@ -420,7 +507,10 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         # -- and GLLVModels.jl's new tier-scoped default reproduces that
         # degeneracy exactly.
         @test extract_communality(fit_g) ≈ ones(p_g) atol = 1e-10
-        @test extract_proportions(fit_g) ≈ ones(p_g) atol = 1e-10
+        # (Q-F5P2-1: extract_proportions now adds sigma_eps^2, R's `residual`
+        # component, to the default denominator, so it no longer degenerates to 1.)
+        @test extract_proportions(fit_g) ≈ extract_proportions(fit_g; level = :total) atol = 1e-10
+        @test extract_proportions(fit_g) ≈ diag(Σ_R) ./ (diag(Σ_R) .+ fit_g.pars.σ_eps^2) atol = 1e-4   # R shared_unit / (shared_unit + residual)
 
         # extract_correlations default (level = :unit) pins against R's
         # traced GETRESIDUALCOR / EXTRACT-SIGMA-derived correlation matrix.
@@ -473,6 +563,93 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test extract_proportions(fit) ≈ GLLVModels.proportions(fit; component = :shared) atol = 1e-10
         # Omega: the diagonal W tier is already inside the unit total.
         @test diag(extract_Omega(fit)) ≈ diag(Σ) atol = 1e-10
+
+        # extract_Sigma(level = :unit) must use the same identified total, so
+        # its diagonal agrees with sigma_y_site and the unique part is the
+        # remainder (LL' + diag(s) = Sigma), consistent with extract_correlations.
+        LL = fit.pars.Λ * fit.pars.Λ'
+        tot = extract_Sigma(fit; level = :unit, part = :total)
+        @test tot.Sigma ≈ Σ atol = 1e-10
+        @test tot.R ≈ extract_correlations(fit; level = :unit) atol = 1e-10
+        un = extract_Sigma(fit; level = :unit, part = :unique)
+        @test un.s ≈ diag(Σ) .- diag(LL) atol = 1e-10
+        @test Matrix(extract_Sigma(fit; level = :unit, part = :shared).Sigma) +
+              Diagonal(un.s) ≈ tot.Sigma atol = 1e-10
+
+        # Quantities that combine the two tiers keep the fitted split, so
+        # σ²_W + σ²_eps is not counted twice: the ICC is v_B / diag(Σ_y), and
+        # Omega at :total is Σ_y, the same as :auto.
+        vB = diag(LL) .+ fit.pars.σ²_B
+        @test extract_ICC_site(fit) ≈ vB ./ diag(Σ) atol = 1e-10
+        @test extract_Omega(fit; level = :total) ≈ Σ atol = 1e-10
+        @test extract_Omega(fit; level = :total) ≈ extract_Omega(fit) atol = 1e-10
+        s = summary(fit, Y)
+        @test s.ICC ≈ vB ./ diag(Σ) atol = 1e-10
+        @test s.Sigma_B .+ s.Sigma_W ≈ Σ atol = 1e-10
+
+        # Only extract_Sigma moved to the identified total. The other tier readouts
+        # keep the fitted split LL' + diag(σ²_B).
+        Σ_B = LL + Diagonal(fit.pars.σ²_B)
+        R_B = Σ_B ./ sqrt.(diag(Σ_B) * diag(Σ_B)')
+        @test maximum(abs, Σ .- Σ_B) > 1e-3
+        @test extract_residual_cov(fit) ≈ Σ_B atol = 1e-10
+        @test extract_residual_cor(fit) ≈ R_B atol = 1e-10
+        @test getResidualCov(fit) ≈ Σ_B atol = 1e-10
+        @test getResidualCor(fit) ≈ R_B atol = 1e-10
+        @test all(r.value ≈ Σ_B[r.trait_i, r.trait_j] for r in extract_Sigma_table(fit))
+        for r in plot_Sigma_table(fit; entries = :all, include_diagonal = true).data
+            @test r.estimate ≈ Σ_B[r.i, r.j] atol = 1e-10
+        end
+        for r in plot_Sigma_table(fit; part = :unique, entries = :diag, include_diagonal = true).data
+            @test r.estimate ≈ fit.pars.σ²_B[r.i] atol = 1e-10
+        end
+        @test all(r.estimate ≈ R_B[r.i, r.j] for r in plot_Sigma_heatmap(fit).data)
+        raw = extract_rotated_loadings_table(fit, Y)
+        stdz = extract_rotated_loadings_table(fit, Y; loading_scale = :standardized)
+        @test stdz.loading ≈ raw.loading ./ sqrt.(diag(Σ_B)[raw.trait]) atol = 1e-10
+
+        # The interval code reports the same ICC as the extractor.
+        @test GLLVModels._icc_packed(fit.pars.θ_packed, GLLVModels._derived_spec(fit), 3) ≈
+              extract_ICC_site(fit)[3] atol = 1e-10
+    end
+
+    @testset "extract_communality(level = :unit_obs) needs a W-tier loading block" begin
+        # With K_W = 0 and has_diag = true the fit stores a positive sigma2_W
+        # but has no reduced-rank term at the within-unit tier. The W shared
+        # variance is 0 and the W total is sigma2_W, so the ratio used to come
+        # out as 0 for every trait, although `_r_tier_present` treats that
+        # tier as folded into the unit tier. gllvmTMB returns NULL for a tier
+        # without a reduced-rank term.
+        Random.seed!(99)
+        p, n = 4, 250
+        Λ0 = [0.9, 0.7, 0.4, 0.6]
+        Y = Λ0 * randn(1, n) .+ sqrt.([0.1, 0.4, 1.5, 0.7]) .* randn(p, n)
+        Y .-= sum(Y; dims = 2) ./ n
+        fit = fit_gaussian_gllvm(Y; K = 1, has_diag = true)
+        @test fit.model.K_W == 0 && fit.model.has_diag
+        @test all(fit.pars.σ²_W .> 0)
+        @test !GLLVModels._r_tier_present(fit, :unit_obs)
+        cW = extract_communality(fit; level = :unit_obs)
+        @test cW isa Vector{Float64}
+        @test length(cW) == p
+        @test all(isnan, cW)
+        @test all(isnan, extract_communality(fit; level = :W))  # legacy alias
+        # The other levels of the same fit are unchanged.
+        @test extract_communality(fit; level = :unit) ≈ communality(fit) atol = 1e-10
+        @test extract_communality(fit; level = :total) ≈ communality(fit) atol = 1e-10
+
+        # Same answer as a fit with neither a W loading block nor a diagonal
+        # (already NaN before this change: 0 / 0).
+        fit0 = fit_gaussian_gllvm(Y; K = 1)
+        @test all(isnan, extract_communality(fit0; level = :unit_obs))
+
+        # A genuine W loading block still reports the tier-scoped ratio.
+        Random.seed!(7)
+        fitW = fit_gaussian_gllvm(Y; K = 1, K_W = 1, has_diag = true)
+        cWW = extract_communality(fitW; level = :unit_obs)
+        sW = diag(fitW.pars.Λ_W * fitW.pars.Λ_W')
+        @test cWW ≈ sW ./ (sW .+ fitW.pars.σ²_W) atol = 1e-10
+        @test all(isfinite, cWW)
     end
 
     @testset "extract_ICC_site: NaN without a separate within-unit tier (has_diag, K_W = 0)" begin

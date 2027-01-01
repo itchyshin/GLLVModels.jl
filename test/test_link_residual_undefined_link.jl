@@ -33,3 +33,31 @@ const GM = GLLVModels
     fl = fit_beta_gllvm(Yb; K = 1)
     @test all(0 .<= communality(fl, Yb) .<= 1)
 end
+
+# Poisson-log: log(1 + 1/μ̂) needs a finite positive mean. Otherwise gllvmTMB reports NA
+# (extract-sigma.R, the fid 2 branch). This side returned 0, the μ̂ → ∞ limit, which reads
+# as "no link residual" and gives a communality of exactly 1.
+@testset "link_residual: Poisson mean that is not finite and positive gives NaN, not 0" begin
+    for μ in (0.0, -1.0, NaN, Inf, -Inf)
+        @test isnan(GM.link_residual(Poisson(), GM.LogLink(), μ, nothing))
+    end
+    @test GM.link_residual(Poisson(), GM.LogLink(), 1e-300, nothing) ≈ log1p(1e300)
+    @test GM.link_residual(Poisson(), GM.LogLink(), 1e300, nothing) ≈ 1e-300
+
+    # Through a fit: a trait with no observed cell has no fitted mean.
+    rng = MersenneTwister(8); p, n = 4, 60
+    z = randn(rng, n); L = [0.7, 0.5, -0.6, 0.4]
+    Y = [rand(rng, Poisson(exp(0.8 + L[j] * z[i]))) for j in 1:p, i in 1:n]
+    fit = fit_poisson_gllvm(Y; K = 1)
+    mask = trues(p, n); mask[1, :] .= false
+    lr = link_residual(fit, Y; mask = mask)
+    @test isnan(lr[1]) && all(isfinite, lr[2:end]) && all(>(0), lr[2:end])
+    cm = communality(fit, Y; mask = mask)
+    @test isnan(cm[1])                       # was exactly 1.0
+    @test all(0 .< cm[2:end] .< 1)
+    R = correlation(fit, Y; mask = mask)
+    @test all(isnan, R[1, :]) && all(isnan, R[:, 1])
+    @test all(isfinite, R[2:end, 2:end])
+    # complete data: unchanged, all finite
+    @test all(0 .< communality(fit, Y) .< 1)
+end
