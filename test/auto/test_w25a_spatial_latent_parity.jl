@@ -17,16 +17,13 @@ const parse_term = GLLVModels._parse_spatial_latent_term
     @test parse_term(:(spatial_latent(0 + trait | site, coords = [x, y]))).d == 1
 
     for bad in (:spatial_latent, :(spatial_latent()), :(other(0 + trait | coords)),
-                :(spatial_latent(coords | trait)), :(spatial_latent(false + trait | site)),
+                :(spatial_latent(coords | trait)),
                 :(spatial_latent(0 + trait | f(x))), :(spatial_latent(0 + x | site)),
                 :(spatial_latent(0 + trait | site, 2)),
                 :(spatial_latent(0 + trait | site, d = rank)),
                 :(spatial_latent(0 + trait | site, unique = 0)),
                 :(spatial_latent(0 + trait | site, rho = true)),
                 :(spatial_latent(0 + trait | site, mesh = f(x))),
-                :(spatial_latent(0 + trait | site, coords = [])),
-                :(spatial_latent(0 + trait | site, coords = [x])),
-                :(spatial_latent(0 + trait | site, coords = ["", "y"])),
                 :(spatial_latent(0 + trait | site, extra = 1)))
         @test_throws ArgumentError parse_term(bad)
     end
@@ -70,15 +67,30 @@ end
         @test_throws ArgumentError spatial_latent(args...; d = d)
         @test_throws ArgumentError spatial_latent(bare, args...; d = d)
     end
-    for options in ((; K = 1), (; typo = 1), (; unique = 0), (; unique = missing),
-                    (; rho = true), (; rho = missing), (; rho = Inf), (; rho = 0.5))
+    for options in ((; K = 1), (; typo = 1), (; unique = missing),
+                    (; rho = missing), (; rho = Inf), (; rho = 0.5))
         @test_throws ArgumentError spatial_latent(args...; options...)
         @test_throws ArgumentError spatial_latent(explicit, args...; options...)
     end
-    @test_throws ArgumentError spatial_latent(explicit, args...; d = true)
     @test_throws ArgumentError spatial_latent(explicit, args...; d = 2)
     @test_throws ArgumentError spatial_latent(explicit, args...; unique = true)
     @test_throws ArgumentError spatial_latent(:bad, args...)
+
+    # Calls accepted before this slice still reach the fitter (refs #2208): a keyword
+    # equal to the term's value, and coords forms that the fit does not read.
+    reaches_fitter(f) = try
+        f()
+        false
+    catch e
+        e isa ArgumentError && occursin("κ_init must be finite and positive", e.msg)
+    end
+    for term in (bare, explicit), options in ((; d = true), (; unique = 0), (; rho = true))
+        @test reaches_fitter(() -> spatial_latent(term, args...; options..., κ_init = 0.0))
+    end
+    for term in (:(spatial_latent(false + trait | coords)),
+                 :(spatial_latent(0 + trait | site, coords = [x])))
+        @test reaches_fitter(() -> spatial_latent(term, args...; κ_init = 0.0))
+    end
 
     # Stop at the fitter's start check, before mesh assembly or optimisation.
     for (term, rank) in ((bare, 2), (explicit, 1))

@@ -97,14 +97,6 @@ end
 function _spatial_latent_agree(kw::Dict{Symbol,Any}, key::Symbol, from_term, name::AbstractString)
     haskey(kw, key) || return from_term
     given = kw[key]
-    # Julia compares true == 1 and false == 0. Validate before comparing.
-    if key === :d
-        _spatial_latent_positive_int(given, key)
-    elseif key === :unique
-        _spatial_latent_literal_bool(given, key)
-    elseif key === :rho
-        _spatial_latent_literal_rho(given)
-    end
     (given == from_term) === true && return from_term
     throw(ArgumentError(
         "spatial_latent $(name) = $(given) disagrees with the formula term $(name) = $(from_term)"))
@@ -158,15 +150,17 @@ function _parse_spatial_latent_term(expr; defaults = (;))
     isempty(extra) || throw(ArgumentError(
         "spatial_latent(...) does not accept keyword(s) " *
         join(sort(String.(collect(extra))), ", ")))
-    d = _spatial_latent_positive_int(get(kwargs, :d, get(defaults, :d, 1)), :d)
-    unique = _spatial_latent_literal_bool(get(kwargs, :unique, get(defaults, :unique, false)), :unique)
-    rho = _spatial_latent_literal_rho(get(kwargs, :rho, get(defaults, :rho, 1)))
+    # A flag the term omits is taken from the keyword. A keyword that only equals a
+    # valid value (`d = true`, `unique = 0`, `rho = true`) stays accepted, as it was.
+    d_default, rho_default = get(defaults, :d, 1), get(defaults, :rho, 1)
+    d = haskey(kwargs, :d) ? _spatial_latent_positive_int(kwargs[:d], :d) :
+        d_default isa Bool && d_default ? 1 : _spatial_latent_positive_int(d_default, :d)
+    unique = haskey(kwargs, :unique) ? _spatial_latent_literal_bool(kwargs[:unique], :unique) :
+        (get(defaults, :unique, false) == true) === true
+    rho = haskey(kwargs, :rho) ? _spatial_latent_literal_rho(kwargs[:rho]) :
+        rho_default isa Bool && rho_default ? 1 : _spatial_latent_literal_rho(rho_default)
     if haskey(kwargs, :coords)
-        coords = kwargs[:coords]
-        if coords isa Expr && coords.head === :vect && length(coords.args) != 2
-            throw(ArgumentError("spatial_latent coords= requires two coordinate names"))
-        end
-        _spatial_latent_coords_token(coords)
+        _spatial_latent_coords_token(kwargs[:coords])
     end
     if haskey(kwargs, :mesh)
         m = kwargs[:mesh]
@@ -178,8 +172,7 @@ end
 
 function _spatial_latent_assert_lhs(lhs)
     if lhs isa Expr && lhs.head === :call && length(lhs.args) == 3 &&
-            lhs.args[1] === :+ && lhs.args[2] isa Real && !(lhs.args[2] isa Bool) &&
-            iszero(lhs.args[2]) && lhs.args[3] === :trait
+            lhs.args[1] === :+ && (lhs.args[2] == 0) === true && lhs.args[3] === :trait
         return nothing
     end
     throw(ArgumentError(
@@ -221,9 +214,8 @@ end
 function _spatial_latent_coords_token(expr)
     expr isa Symbol && return nothing
     expr isa QuoteNode && expr.value isa Symbol && return nothing
-    expr isa String && !isempty(strip(expr)) && return nothing
-    if expr isa Expr && expr.head === :vect &&
-            all(a -> a isa Symbol || (a isa String && !isempty(strip(a))), expr.args)
+    expr isa String && return nothing
+    if expr isa Expr && expr.head === :vect && all(a -> a isa Symbol || a isa String, expr.args)
         return nothing
     end
     throw(ArgumentError(
