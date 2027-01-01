@@ -2069,6 +2069,8 @@ function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Union{Missing, Real}};
     Y, mask = _postfit_Y_mask(Y, mask, 0)
     _check_response_support(:count, Y, mask; caller = "getLV")
     _require_int_range(Y, "Laplace NB1 getLV"; mask = mask)
+    # The mode search converts every cell to Int before masking; unobserved cells must not be read.
+    Y = _sanitize_unobserved(Y, mask, 0)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N

@@ -33,11 +33,12 @@ import Distributions
                 @test err isa ArgumentError
                 err isa ArgumentError && @test occursin("getLV: Y[2, 3]", err.msg)
             end
-            # an unobserved cell is not checked (the NB1 mode search still converts every cell
-            # to Int before masking, so a masked 2.5 is only tested for NB2)
+            # an unobserved cell is not checked or read
             m = trues(p, n); m[2, 3] = false
-            Yb = Float64.(Y); Yb[2, 3] = startswith(name, "NB1") ? 7.0 : 2.5
-            @test getLV(fit, Yb; mask = m) == getLV(fit, Y; mask = m)
+            for v in (2.5, -1.0, NaN)
+                Yb = Float64.(Y); Yb[2, 3] = v
+                @test getLV(fit, Yb; mask = m) == getLV(fit, Y; mask = m)
+            end
         end
     end
 end
