@@ -85,6 +85,10 @@ end
     # platform-dependent (#966: indefinite on Julia 1 / 1.10 CI, PD on others).
     # Assert only what #779 promises: N is accepted and enters the likelihood, and
     # the well-identified intercepts get finite, positive Wald SEs.
+    # Such a fit need not converge, and then it gets no Wald interval (refs #780). The
+    # flag is set by hand: the test is about N.
+    fit = typeof(fit)((k === :converged ? true : getfield(fit, k)
+                       for k in fieldnames(typeof(fit)))...)
     ci = confint_spde_latent(fit, Y, locs; N = Ntr)
     rr = GLLVModels.rr_theta_len(p, K)
     @test length(ci.se) == p + rr + 2

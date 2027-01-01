@@ -3836,6 +3836,7 @@ end
 function getLV(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true,
                offset = nothing)
     p, n = size(Y)
+    _check_twopart_postfit_counts("getLV", Y, "non-negative integer counts")
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "getLV"; maskable = false)
     K = size(fit.Λc, 2)
     Λz = zeros(p, K)
@@ -3864,6 +3865,7 @@ function predict(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real}; type::Symbol 
     _check_twopart_support("predict", Y, _tp_count_ok, "non-negative integer counts")
     type in (:response, :occurrence, :positive, :link) ||
         throw(ArgumentError("type must be :response, :occurrence, :positive, or :link; got :$type"))
+    _check_twopart_postfit_counts("predict", Y, "non-negative integer counts")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -3891,6 +3893,7 @@ otherwise the `offset` you pass.
 function residuals(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
     _check_twopart_support("residuals", Y, _tp_count_ok, "non-negative integer counts")
+    all(isinteger, Y) || _check_twopart_counts("residuals", Y, "non-negative integer counts")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -3946,6 +3949,7 @@ vector). New units from an offset fit without an `offset` are refused.
 function getLV(fit::HurdleNBFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true,
                offset = nothing)
     p, n = size(Y); K = size(fit.Λc, 2)
+    _check_twopart_postfit_counts("getLV", Y, "non-negative integer counts")
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "getLV"; maskable = false)
     Λz = zeros(p, K)
     Z = Matrix{Float64}(undef, K, n)
@@ -3972,6 +3976,7 @@ function predict(fit::HurdleNBFit, Y::AbstractMatrix{<:Real}; type::Symbol = :re
     _check_twopart_support("predict", Y, _tp_count_ok, "non-negative integer counts")
     type in (:response, :occurrence, :positive, :link) ||
         throw(ArgumentError("type must be :response, :occurrence, :positive, or :link; got :$type"))
+    _check_twopart_postfit_counts("predict", Y, "non-negative integer counts")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -3998,6 +4003,7 @@ rule as [`predict`](@ref).
 function residuals(fit::HurdleNBFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
     _check_twopart_support("residuals", Y, _tp_count_ok, "non-negative integer counts")
+    all(isinteger, Y) || _check_twopart_counts("residuals", Y, "non-negative integer counts")
     p, n = size(Y); r = fit.r
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -4196,6 +4202,7 @@ vector). New units from an offset fit without an `offset` are refused.
 function getLV(fit::ZIPFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true,
                offset = nothing)
     p, n = size(Y); K = size(fit.Λc, 2)
+    _check_twopart_postfit_counts("getLV", Y, "non-negative integer counts")
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "getLV"; maskable = false)
     Λz = zeros(p, K)
     Z = Matrix{Float64}(undef, K, n)
@@ -4217,6 +4224,7 @@ function getLV(fit::ZIPCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Rea
     p, n = size(Y); K = size(fit.Λc, 2)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q); got $(size(X))"))
+    _check_twopart_postfit_counts("getLV", Y, "non-negative integer counts")
     Oz = _build_offset(X, fit.γz)
     Oc = _build_offset(X, fit.γc)
     Λz = zeros(p, K)
@@ -4243,6 +4251,7 @@ vector). New units from an offset fit without an `offset` are refused.
 function getLV(fit::ZINBFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true,
                offset = nothing)
     p, n = size(Y); K = size(fit.Λc, 2)
+    _check_twopart_postfit_counts("getLV", Y, "non-negative integer counts")
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "getLV"; maskable = false)
     Λz = zeros(p, K)
     Z = Matrix{Float64}(undef, K, n)
@@ -4265,6 +4274,7 @@ function getLV(fit::ZINBCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Re
     p, n = size(Y); K = size(fit.Λc, 2)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q); got $(size(X))"))
+    _check_twopart_postfit_counts("getLV", Y, "non-negative integer counts")
     Oz = _build_offset(X, fit.γz)
     Oc = _build_offset(X, fit.γc)
     Λz = zeros(p, K)
@@ -4293,6 +4303,7 @@ function predict(fit::ZIPFit, Y::AbstractMatrix{<:Real}; type::Symbol = :respons
     _check_twopart_support("predict", Y, _tp_count_ok, "non-negative integer counts")
     type in (:response, :zeroinfl, :mean, :link) ||
         throw(ArgumentError("type must be :response, :zeroinfl, :mean, or :link; got :$type"))
+    _check_twopart_postfit_counts("predict", Y, "non-negative integer counts")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -4321,6 +4332,7 @@ function predict(fit::ZINBFit, Y::AbstractMatrix{<:Real}; type::Symbol = :respon
     _check_twopart_support("predict", Y, _tp_count_ok, "non-negative integer counts")
     type in (:response, :zeroinfl, :mean, :link) ||
         throw(ArgumentError("type must be :response, :zeroinfl, :mean, or :link; got :$type"))
+    _check_twopart_postfit_counts("predict", Y, "non-negative integer counts")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -4372,6 +4384,7 @@ rule as [`predict`](@ref).
 function residuals(fit::ZIPFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
     _check_twopart_support("residuals", Y, _tp_count_ok, "non-negative integer counts")
+    all(isinteger, Y) || _check_twopart_counts("residuals", Y, "non-negative integer counts")
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
     ηc = fit.βc .+ fit.Λc * Z'
@@ -4391,6 +4404,7 @@ rule as [`predict`](@ref).
 function residuals(fit::ZINBFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
     _check_twopart_support("residuals", Y, _tp_count_ok, "non-negative integer counts")
+    all(isinteger, Y) || _check_twopart_counts("residuals", Y, "non-negative integer counts")
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
     ηc = fit.βc .+ fit.Λc * Z'
@@ -4453,6 +4467,7 @@ vector). New units from an offset fit without an `offset` are refused.
 function getLV(fit::ZIBFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true,
                offset = nothing)
     p, n = size(Y); K = size(fit.Λc, 2)
+    _check_twopart_postfit_counts("getLV", Y, "integer counts 0..N")
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "getLV"; maskable = false)
     Λz = zeros(p, K)
     Z = Matrix{Float64}(undef, K, n)
@@ -4475,6 +4490,7 @@ function getLV(fit::ZIBCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Rea
     p, n = size(Y); K = size(fit.Λc, 2)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q); got $(size(X))"))
+    _check_twopart_postfit_counts("getLV", Y, "integer counts 0..N")
     Oz = _build_offset(X, fit.γz)
     Oc = _build_offset(X, fit.γc)
     Λz = zeros(p, K)
@@ -4502,6 +4518,7 @@ function predict(fit::ZIBFit, Y::AbstractMatrix{<:Real}; type::Symbol = :respons
                  offset = nothing)
     type in (:response, :zeroinfl, :mean, :link) ||
         throw(ArgumentError("type must be :response, :zeroinfl, :mean, or :link; got :$type"))
+    _check_twopart_postfit_counts("predict", Y, "integer counts 0..N")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -4526,6 +4543,7 @@ rule as [`predict`](@ref).
 """
 function residuals(fit::ZIBFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
+    all(isinteger, Y) || _check_twopart_counts("residuals", Y, "integer counts 0..N")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)

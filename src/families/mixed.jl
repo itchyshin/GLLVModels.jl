@@ -942,3 +942,20 @@ function StatsAPI.nobs(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
 end
+
+# No interval method exists for a mixed-family fit (refs #2351). Say so, with or
+# without `Y`, instead of a bare `MethodError`.
+_mixed_no_intervals(caller::AbstractString) = throw(ArgumentError(
+    "$caller: confidence intervals, standard errors and the covariance matrix are " *
+    "not available for mixed-family fits (MixedFamilyFit)."))
+
+confint(fit::MixedFamilyFit; kwargs...) = _mixed_no_intervals("confint")
+confint(fit::MixedFamilyFit, Y::AbstractMatrix; kwargs...) = _mixed_no_intervals("confint")
+StatsAPI.vcov(fit::MixedFamilyFit; kwargs...) = _mixed_no_intervals("vcov")
+StatsAPI.vcov(fit::MixedFamilyFit, Y::AbstractMatrix; kwargs...) = _mixed_no_intervals("vcov")
+StatsAPI.stderror(fit::MixedFamilyFit; kwargs...) = _mixed_no_intervals("stderror")
+StatsAPI.stderror(fit::MixedFamilyFit, Y::AbstractMatrix; kwargs...) =
+    _mixed_no_intervals("stderror")
+StatsAPI.coeftable(fit::MixedFamilyFit; kwargs...) = _mixed_no_intervals("coeftable")
+StatsAPI.coeftable(fit::MixedFamilyFit, Y::AbstractMatrix; kwargs...) =
+    _mixed_no_intervals("coeftable")

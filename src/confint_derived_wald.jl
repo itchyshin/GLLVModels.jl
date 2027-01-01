@@ -324,6 +324,7 @@ function transformed_wald_ci_derived(fit::GllvmFit, derived_fn_packed::Function;
     y === nothing && throw(ArgumentError(
         "transformed_wald_ci_derived requires the data matrix `y` " *
         "(the same matrix passed to fit_gaussian_gllvm)"))
+    _require_converged_for_wald!(fit, "transformed_wald_ci_derived")
 
     h, back, (lo_bound, hi_bound) = _tw_link(transform)
 
@@ -414,6 +415,7 @@ function _phylo_signal_wald_ci_all(fit::GllvmFit;
     y === nothing && throw(ArgumentError(
         "_phylo_signal_wald_ci_all requires the data matrix `y` " *
         "(the same matrix passed to fit_gaussian_gllvm)"))
+    _require_converged_for_wald!(fit, "phylo_signal_wald_ci")
     spec = _derived_spec(fit)
     _derived_check_sigma_phy(Σ_phy, spec.p, "phylo_signal_wald_ci")
     diag_Σphy = Σ_phy === nothing ? nothing : diag(Σ_phy)
@@ -653,6 +655,8 @@ gllvmTMB's `loading_ci()` returns `NA` for every row, pinned rows included, when
 `lambda_constraint` fit the standard error of a free entry comes from the
 covariance of the free parameters only, with the pinned loadings removed from
 the observed information before it is inverted, as R's `sd_report\$cov.fixed`.
+
+Throws an `ArgumentError` when `fit.converged` is `false`.
 """
 function raw_loading_wald_ci(fit::GllvmFit, t::Integer, k::Integer;
                              level::Real = 0.95,
@@ -667,6 +671,7 @@ function raw_loading_wald_ci(fit::GllvmFit, t::Integer, k::Integer;
             "raw_loading_wald_ci requires the data matrix `y` (the same matrix passed " *
             "to fit_gaussian_gllvm), also for a pinned entry: its se is 0 only when the " *
             "observed information of the free parameters is positive definite"))
+        _require_converged_for_wald!(fit, "raw_loading_wald_ci")
         _, pd = _tw_sigma_from_hessian(fit, y, X, Σ_phy)
         return _fixed_loading_wald_ci(k > t ? 0.0 : fit.pars.Λ[t, k], pd)
     end
@@ -722,6 +727,9 @@ structural rows included, as R's `loading_ci()` returns `NA` for every row when
 their empirical coverage on this repo's dense reduced-rank path is not
 separately certified; the point estimates (`estimate`) are the supported
 claim.
+
+On a fit with `converged = false`, `:wald` and `:wald_asym` throw an `ArgumentError`, as do
+the other derived-quantity Wald intervals; `:profile` does not.
 """
 function loading_ci(fit::GllvmFit, y::AbstractMatrix;
                     level::Symbol = :unit,
@@ -764,6 +772,7 @@ function loading_ci(fit::GllvmFit, y::AbstractMatrix;
     wald = method !== :profile
     wald && !(0 < conf_level < 1) &&
         throw(ArgumentError("level must be in (0, 1); got $conf_level"))
+    wald && _require_converged_for_wald!(fit, "loading_ci")
     spec = _derived_spec(fit)
     θ̂ = fit.pars.θ_packed
     Σ, pd = wald ? _tw_sigma_from_hessian(fit, y, X, Σ_phy) : (nothing, false)
@@ -847,6 +856,8 @@ from `y`, `grouping`, `Z` at `fit`'s converged
 Returns a `NamedTuple` per `k` with fields `estimate` (`sd_b[k]`),
 `lower`, `upper`, `se_transformed` (SE on `log(Σ_b[k,k])`), `transform =
 :log`, `pd_hessian`, `method`.
+
+Throws an `ArgumentError` when `fit.converged` is `false`.
 """
 function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
                      grouping::AbstractVector, Z::AbstractMatrix;
@@ -868,6 +879,7 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
     L = maximum(codes)
     L == fit.nlevels || throw(ArgumentError(
         "slope_sd_ci: grouping has $L groups but fit.nlevels = $(fit.nlevels)"))
+    _require_converged_for_wald!(fit, "slope_sd_ci")
     # A singular / non-PD Σ_b (variance on its boundary) has no log-Cholesky
     # packing: return failed rows rather than throwing from the packing step.
     if !isposdef(Symmetric(Matrix{Float64}(fit.Σ_b)))

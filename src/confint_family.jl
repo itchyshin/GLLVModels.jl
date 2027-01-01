@@ -2770,6 +2770,8 @@ _structural_ci_design(fn::AbstractString, what::AbstractString, got, need) =
     confint_speciescov(fit::GllvmSpeciesCovFit, Y, X; level=0.95, parm=nothing, N=nothing) -> NamedTuple
 
 Wald CIs for the species-specific-covariate GLLVM. `X` is the p×n×q design used in the fit.
+Throws an `ArgumentError` when `fit.converged` is `false`, unless
+a flagged NB2 size is the only fault (`fit.size_flagged`).
 An NB2 size above 1e6 (the Poisson limit) has `NaN` for its standard error and limits; the other
 terms are computed with the size held at its estimate.
 """
@@ -2805,6 +2807,7 @@ function confint_speciescov(fit::GllvmSpeciesCovFit, Y::AbstractMatrix, X::Abstr
                    _cov_disp_boundary(fit, length(θ)))
     sel = _family_select(parm, ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
+    _require_converged_for_wald!(fit, "confint_speciescov")
     res, elog = _ci_collect(() -> _family_wald(ad, sel, level))
     return _ci_finish(res, elog, "confint_speciescov")
 end
@@ -2813,6 +2816,8 @@ end
     confint_fourthcorner(fit::FourthCornerFit, Y, Xenv, TR; level=0.95, parm=nothing, N=nothing) -> NamedTuple
 
 Wald CIs for the fourth-corner trait–environment GLLVM (`Xenv` n×q, `TR` p×r).
+Throws an `ArgumentError` when `fit.converged` is `false`, unless
+a flagged NB2 size is the only fault (`fit.size_flagged`).
 An NB2 size above 1e6 (the Poisson limit) has `NaN` for its standard error and limits; the other
 terms are computed with the size held at its estimate.
 """
@@ -2851,6 +2856,7 @@ function confint_fourthcorner(fit::FourthCornerFit, Y::AbstractMatrix,
                    _cov_disp_boundary(fit, length(θ)))
     sel = _family_select(parm, ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
+    _require_converged_for_wald!(fit, "confint_fourthcorner")
     res, elog = _ci_collect(() -> _family_wald(ad, sel, level))
     return _ci_finish(res, elog, "confint_fourthcorner")
 end
@@ -2859,6 +2865,7 @@ end
     confint_rrr(fit::RRRFit, Y, X; level=0.95, parm=nothing, N=nothing) -> NamedTuple
 
 Wald CIs for the reduced-rank-regression (constrained) ordination (`X` n×q).
+Throws an `ArgumentError` when `fit.converged` is `false`.
 """
 function confint_rrr(fit::RRRFit, Y::AbstractMatrix, X::AbstractMatrix;
         level::Real = 0.95, parm = nothing, N::Union{Nothing,AbstractMatrix} = nothing)
@@ -2887,6 +2894,7 @@ function confint_rrr(fit::RRRFit, Y::AbstractMatrix, X::AbstractMatrix;
     ad = _FamilyCI(θ, nll, names, kinds, _ -> error("bootstrap unsupported"), _ -> nothing)
     sel = _family_select(parm, ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
+    _require_converged_for_wald!(fit, "confint_rrr")
     res, elog = _ci_collect(() -> _family_wald(ad, sel, level))
     return _ci_finish(res, elog, "confint_rrr")
 end
@@ -2895,6 +2903,8 @@ end
     confint_constrained(fit::ConstrainedOrdinationFit, Y, X; level=0.95, parm=nothing, N=nothing) -> NamedTuple
 
 Wald CIs for the concurrent / constrained ordination (`X` n×q).
+Throws an `ArgumentError` when `fit.converged` is `false`, unless
+a flagged NB2 size is the only fault (`fit.size_flagged`).
 An NB2 size above 1e6 (the Poisson limit) has `NaN` for its standard error and limits; the other
 terms are computed with the size held at its estimate.
 """
@@ -2929,6 +2939,7 @@ function confint_constrained(fit::ConstrainedOrdinationFit, Y::AbstractMatrix, X
                    _cov_disp_boundary(fit, length(θ)))
     sel = _family_select(parm, ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
+    _require_converged_for_wald!(fit, "confint_constrained")
     res, elog = _ci_collect(() -> _family_wald(ad, sel, level))
     return _ci_finish(res, elog, "confint_constrained")
 end
@@ -3294,7 +3305,7 @@ function _family_ci(fit::ZIBFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_zib_gllvm(Yb; K = K, N = Ntr, offset = offset) catch e; _ci_swallowed(e); return nothing end
+        fb = try fit_zib_gllvm(Yb; K = K, N = Ntr, offset = offset, _warn_zero_columns = false) catch e; _ci_swallowed(e); return nothing end
         return (θ = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -4420,16 +4431,22 @@ end
 # ---------------------------------------------------------------------------
 # Refuse Wald intervals and `vcov` on a fit whose `converged` flag is false (refs #780).
 function _require_converged_for_wald!(fit, context::AbstractString)
+    _wald_refused(fit) && throw(ArgumentError(
+        "$context: the supplied fit did not converge (fit.converged = false); " *
+        "Wald intervals and vcov need a converged maximum"))
+    return nothing
+end
+
+# Whether `_require_converged_for_wald!` refuses `fit`. The bridge asks first, so that it
+# can return the fit without the interval instead of failing the whole call.
+function _wald_refused(fit)
     # The Student-t fitter sets `converged = false` when an estimated ν reaches its Gaussian
     # limit. The Wald route conditions such a ν out, so that alone is not a reason to refuse.
-    fit isa StudentTFit && fit.nu_boundary && return nothing
+    fit isa StudentTFit && fit.nu_boundary && return false
     # The same for an NB2 size the data cannot estimate (ZINB, hurdle NB2, row effects): when it
     # is the only fault, only `r` loses its standard error and limits (#2020, #2046).
-    hasproperty(fit, :size_flagged) && fit.size_flagged && return nothing
-    hasproperty(fit, :converged) && !fit.converged &&
-        throw(ArgumentError(
-            "$context: the supplied fit did not converge (fit.converged = false); " *
-            "Wald intervals and vcov need a converged maximum"))
+    hasproperty(fit, :size_flagged) && fit.size_flagged && return false
+    return hasproperty(fit, :converged) && !fit.converged
 end
 
 # Argument validation and `_FamilyCI` adapter construction shared by
@@ -4798,6 +4815,8 @@ estimates with `NaN` for the standard error and both bounds, and a warning says 
 rows for `beta`, `kappa` and the dispersion come from the observed information with `tau`
 held at its estimate; their standard errors do not depend on where `tau` is held.
 `pd_hessian` is the positive-definiteness of that information, without `tau`.
+
+Throws an `ArgumentError` when `fit.converged` is `false`.
 """
 function confint_spde_latent(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix;
                              level::Real = 0.95, parm = nothing,
@@ -4867,6 +4886,7 @@ function confint_spde_latent(fit::SPDELatentFit, Y::AbstractMatrix, locs::Abstra
     keep = setdiff(1:length(θ), iτ)
     full(θr) = vcat(θr[1:(iτ - 1)], θ[iτ], θr[iτ:end])
     ad = _FamilyCI(θ[keep], θr -> nll(full(θr)), names[keep], kinds[keep], sim, refit)
+    _require_converged_for_wald!(fit, "confint_spde_latent")
     res, elog = _ci_collect(() -> _family_wald(ad, collect(1:length(keep)), level))
     ci = _ci_finish(res, elog, "confint_spde_latent")
     unidentified = vcat((p + 1):(p + rr), iτ)
@@ -5196,6 +5216,9 @@ ordinary latent block. Shared-cutpoint Julia-side `OrdinalFit` is admitted
 through its own method; per-trait ordinal bridge CIs stay gated. Every other
 structure (masks, `X` + `X_lv`, mixed-family, W-tier,
 phylo/animal/spatial/kernel sources) stays gated.
+
+A fit with `converged = false` gets no Wald interval: `method = :wald` throws an
+`ArgumentError`. `:profile` and `:bootstrap` are not refused for that reason.
 """
 confint_lv_effects(fit::Union{PoissonFit, BinomialFit, NBFit, GammaFit, BetaFit},
                             Y::AbstractMatrix, X_lv::AbstractMatrix;
@@ -5268,6 +5291,7 @@ function _confint_lv_effects(fit::Union{PoissonFit, BinomialFit, NBFit, GammaFit
     method === :bootstrap &&
         return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
                              bootstrap_iterations = bootstrap_iterations)
+    method === :wald && _require_converged_for_wald!(fit, "confint_lv_effects")
     if method === :profile
         wald = _lv_effect_wald(nll, fit.theta_packed, p, K, q_lv, level)
         return _lv_effect_profile(nll, fit.theta_packed, p, K, q_lv, level,
@@ -5345,6 +5369,7 @@ function _confint_lv_effects(fit::OrdinalFit, Y::AbstractMatrix, X_lv::AbstractM
     method === :bootstrap &&
         return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
                              bootstrap_iterations = bootstrap_iterations)
+    method === :wald && _require_converged_for_wald!(fit, "confint_lv_effects")
     x = collect(Float64, fit.theta_packed)
     safenll = function (v)
         val = try nll(v) catch e; _ci_swallowed(e); return 1e12 end
@@ -5390,6 +5415,9 @@ search. For `method = :bootstrap`, `n_boot` (default `200`) refits are drawn wit
 iteration cap unless `bootstrap_iterations` is supplied. `N` is accepted for
 signature parity with the other families and is unused for a Gaussian fit. `K ≥ 1` (`B_lv` rotation-invariant),
 complete responses, single unit-tier latent block, no fixed-effect `X`.
+
+A fit with `converged = false` gets no Wald interval: `method = :wald` and `:wald_t_unit` throws an
+`ArgumentError`. `:profile` and `:bootstrap` are not refused for that reason.
 """
 confint_lv_effects(fit::GllvmFit, Y::AbstractMatrix, X_lv::AbstractMatrix;
                             N::Union{Nothing, AbstractMatrix} = nothing, level::Real = 0.95,
@@ -5435,6 +5463,7 @@ function _confint_lv_effects(fit::GllvmFit, Y::AbstractMatrix, X_lv::AbstractMat
         throw(ArgumentError("method must be :wald, :wald_t_unit, :bootstrap, or :profile; got :$method"))
     profile_indices === nothing || method === :profile ||
         throw(ArgumentError("profile_indices is only supported with method=:profile"))
+    method in (:wald, :wald_t_unit) && _require_converged_for_wald!(fit, "confint_lv_effects")
     x = collect(Float64, fit.pars.θ_packed)
     # Model A: carry any phylo block so the observed-information Hessian is built
     # on the SAME augmented objective the fit used. The B_lv extractor is unchanged

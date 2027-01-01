@@ -56,6 +56,8 @@ fit = fit_gaussian_gllvm(y; K = 2, lambda_constraint = M)   # y centred by trait
 flag_unreliable_loadings(fit, y)
 flag_unreliable_loadings(fit, y; null_region = (-0.5, 0.5))
 ```
+
+A fit with `converged = false` is refused with an `ArgumentError`.
 """
 function flag_unreliable_loadings(fit::GllvmFit, y::AbstractMatrix;
                                   null_region = (-0.1, 0.1),
@@ -73,6 +75,7 @@ function flag_unreliable_loadings(fit::GllvmFit, y::AbstractMatrix;
         "Without pins Λ is identified only up to rotation."))
     p, K = fit.model.p, fit.model.K
     size(y, 1) == p || throw(DimensionMismatch("y must have p = $p rows; got $(size(y, 1))"))
+    _require_converged_for_wald!(fit, "flag_unreliable_loadings")
     Λ = fit.pars.Λ
     pinned = _lambda_constraint_is_pinned(M, p, K)
 

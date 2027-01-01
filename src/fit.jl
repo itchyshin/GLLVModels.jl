@@ -158,15 +158,11 @@ function _warn_zero_mean_large_trait_means!(y::AbstractMatrix, mask = nothing, o
     return nothing
 end
 
-# A trait whose observed cells are all equal (all zero, for example) shows nothing about how the traits vary
-# together (#1568). If the model can fit the value (it is 0, or the trait has an intercept), the trait pulls a
-# residual variance towards zero; if not, the value goes into the loadings and the residual SD. The fit still
-# runs, so this is a warning; `consequence` says what the calling fitter does with such a trait. An offset is
-# subtracted first, as it is part of the mean.
-function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; caller::AbstractString,
-                                consequence::AbstractString)
+# Traits with more than one observed cell, all with the same value once the offset is taken off, as
+# (trait, value) pairs.
+function _constant_traits(y::AbstractMatrix, mask, offset)
     p, n = size(y)
-    constant = Int[]
+    constant = Tuple{Int,Float64}[]
     for t in 1:p
         first_value = nothing
         cnt = 0
@@ -182,8 +178,35 @@ function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; ca
                 break
             end
         end
-        cnt > 1 && !varies && push!(constant, t)
+        cnt > 1 && !varies && push!(constant, (t, Float64(first_value)))
     end
+    return constant
+end
+
+# Constant traits that a model with a residual variance of their own can fit exactly, so that its
+# log-likelihood has no upper limit (#2324): the value is 0, a `free` column combination of the design
+# `X` reproduces it in every observed cell, or `any_value` says that the model can hold any constant
+# (a per-trait intercept, or a phylogenetic species effect, which is constant across sites).
+function _unbounded_constant_traits(y::AbstractMatrix, mask, X, free, any_value::Bool)
+    function fits(t, c)
+        (any_value || c == 0) && return true
+        (X === nothing || isempty(free)) && return false
+        cells = [s for s in axes(y, 2) if mask === nothing || mask[t, s]]
+        A = Float64[X[t, s, k] for s in cells, k in free]
+        b = fill(c, length(cells))
+        return norm(A * (qr(A, ColumnNorm()) \ b) - b) <= 1e-8 * norm(b)
+    end
+    return [t for (t, c) in _constant_traits(y, mask, nothing) if fits(t, c)]
+end
+
+# A trait whose observed cells are all equal (all zero, for example) shows nothing about how the traits vary
+# together (#1568). If the model can fit the value (it is 0, or the trait has an intercept), the trait pulls a
+# residual variance towards zero; if not, the value goes into the loadings and the residual SD. The fit still
+# runs, so this is a warning; `consequence` says what the calling fitter does with such a trait. An offset is
+# subtracted first, as it is part of the mean.
+function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; caller::AbstractString,
+                                consequence::AbstractString)
+    constant = first.(_constant_traits(y, mask, offset))
     isempty(constant) && return nothing
     shown = join(first(constant, 5), ", ") * (length(constant) > 5 ? ", ..." : "")
     _warn_unidentified_once(key,

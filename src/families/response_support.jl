@@ -349,12 +349,13 @@ _converged_veto_all_zero_columns(conv::Bool, Y::AbstractMatrix, mask) =
 
 # The fitters whose all-zero species also leave the zero-inflation term without an estimate.
 const _ZI_ZERO_COLUMN_CALLERS =
-    ("fit_zip_gllvm", "fit_zinb_gllvm", "fit_zip_gllvm_cov", "fit_zinb_gllvm_cov")
+    ("fit_zip_gllvm", "fit_zinb_gllvm", "fit_zip_gllvm_cov", "fit_zinb_gllvm_cov",
+     "fit_zib_gllvm", "fit_zib_gllvm_cov")
 
 # All-zero count columns (ruling on constant columns, second sentence). A species whose
 # observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
-# large negative value and the optimiser still reports convergence. The Poisson, ZIP, ZINB
-# and hurdle-Poisson fitters call this once per public call; no number changes. All but Poisson are then
+# large negative value and the optimiser still reports convergence. The Poisson, ZIP, ZINB,
+# ZIB and hurdle-Poisson fitters call this once per public call; no number changes. All but Poisson are then
 # reported as not converged (`_converged_veto_all_zero_columns`, #1464). A Poisson fit is only warned about, except one
 # in which every species is all zero, which reports `false` (`_poisson_degenerate_converged`). A column
 # with even one non-zero observed cell, a column with no observed cell at all, and sparse inputs are left alone.
@@ -366,7 +367,7 @@ const _ZI_ZERO_COLUMN_CALLERS =
 function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractString)
     cols = _all_zero_count_column_indices(Y, mask)
     isempty(cols) && return nothing
-    # ZIP and ZINB: the zero-inflation logit can also absorb the column, so it runs off too (observed on
+    # ZIP, ZINB and ZIB: the zero-inflation logit can also absorb the column, so it runs off too (observed on
     # 24 ZIP fits: logit +13 to +1600 and intercept -12 to -1500).
     zinote = caller in _ZI_ZERO_COLUMN_CALLERS ? " The zero-inflation term of such a species also runs off to a large value, so it is not identified either." : ""
     # Hurdle: only the presence intercept runs off. The count part sees positive cells only, so the count

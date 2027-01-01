@@ -56,8 +56,11 @@ never centred automatically). It also warns once per session when a trait has th
 same value in every observed cell (all zero, for example), because such a trait shows
 nothing about how the traits vary together. When that value is 0, or the trait has an
 intercept, its loadings go to about zero and it lowers the shared residual SD; without an
-intercept, any other value goes into the loadings and the residual SD. The fit itself is
-unchanged.
+intercept, any other value goes into the loadings and the residual SD. The estimates are not
+changed. With `has_diag = true` each trait has a residual variance of its own, so a constant
+trait that the model can fit (value 0, a value the columns of `X` reproduce, or any value with a
+phylogenetic effect) leaves the log-likelihood without an upper limit, and `converged` is
+`false` (#2324).
 
 **W tier (`K_W`, `has_diag`; #135):** `K_W > 0` adds a second loading block
 `Λ_W` whose scores are shared by all traits of a unit, so it contributes the
@@ -213,7 +216,8 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
             "trait has an intercept or a phylogenetic effect, their loadings go to about zero and they lower " *
             "the residual SD that all traits share. Without these, a value other than 0 goes into the " *
             "loadings and the residual SD, as if it were variation. `converged = true` says only that the " *
-            "optimiser stopped cleanly.")
+            "optimiser stopped cleanly. With has_diag = true, a fit that can hold the constant this way has " *
+            "no upper limit of its log-likelihood and is reported as not converged.")
     # With a phylogenetic or animal block a species effect is constant across sites, so large trait means
     # are the signal being fitted, and an intercept per trait would absorb it: no warning.
     (get(kwargs,:X,nothing)!==nothing || get(kwargs,:K_phy,0)>0 || get(kwargs,:has_phy_unique,false)) ||

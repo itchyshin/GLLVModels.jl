@@ -625,7 +625,10 @@ StatsAPI.dof(fit::UnitTierGaussianFit) = fit.npar
 StatsAPI.nobs(fit::UnitTierGaussianFit) = fit.p * fit.n_obs
 StatsAPI.aic(fit::UnitTierGaussianFit) = fit.aic
 StatsAPI.bic(fit::UnitTierGaussianFit) = fit.bic
-StatsAPI.vcov(fit::UnitTierGaussianFit) = copy(fit.vcov)
+function StatsAPI.vcov(fit::UnitTierGaussianFit)
+    _require_converged_for_wald!(fit, "vcov")
+    return copy(fit.vcov)
+end
 StatsAPI.stderror(fit::UnitTierGaussianFit) = copy(fit.stderror)
 
 """
@@ -637,9 +640,12 @@ fit. Rows follow `fit.parameter_names` and [`coef`](@ref)`(fit)`. Columns are
 [`stderror`](@ref)`(fit)`, which comes from the observed Hessian on the
 optimizer scale (`log(sigma_eps)`, log-Cholesky or log standard deviations),
 not on the entries of `Sigma_B`.
+
+`confint` and [`vcov`](@ref) throw an `ArgumentError` when `fit.converged` is `false`.
 """
 function StatsAPI.confint(fit::UnitTierGaussianFit; level::Real=0.95)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    _require_converged_for_wald!(fit, "confint")
     z = quantile(Normal(), 0.5 + level / 2)
     est = fit.parameters
     se = fit.stderror

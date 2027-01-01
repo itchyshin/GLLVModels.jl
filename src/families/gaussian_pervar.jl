@@ -307,6 +307,11 @@ end
 # `converged` is false. `Y`, `X` and `msk` (`nothing` when complete) are the data of the fit; they
 # tell a trait explained by the latent variables from one with an unbounded log-likelihood.
 function _pervar_finish(fit::GaussianPerVarFit, request, controls, Y, X, msk)
+    # A constant trait that the model can fit: no upper limit wherever the search stopped (#2324).
+    # A fixed residual SD bounds the likelihood. `X === nothing` means per-trait intercepts.
+    unbounded = fit.converged && fit.fixed_residual_sd == 0 &&
+        !isempty(_unbounded_constant_traits(Y, msk, X, X === nothing ? Int[] : axes(X, 3),
+                                            X === nothing))
     traits = fit.converged ? _pervar_zero_variance_traits(fit) : Int[]
     if !isempty(traits)
         @warn string("fit_gaussian_pervar_gllvm: the unique variance ended at zero for ",
@@ -315,8 +320,10 @@ function _pervar_finish(fit::GaussianPerVarFit, request, controls, Y, X, msk)
             "does this", fit.fixed_residual_sd > 0 ? "" :
             ", and its log-likelihood then has no upper limit", "; so does a trait that ",
             "the latent variables explain completely (a Heywood case; try a smaller K).")
-        (fit.fixed_residual_sd > 0 || _pervar_zero_bounded(fit, traits, Y, X, msk)) &&
-            _note_fit_at_limit()
+        !unbounded && (fit.fixed_residual_sd > 0 ||
+                       _pervar_zero_bounded(fit, traits, Y, X, msk)) && _note_fit_at_limit()
+    end
+    if unbounded || !isempty(traits)
         fit = GaussianPerVarFit(fit.β, fit.Λ, fit.φ², fit.loglik, false, fit.iterations,
             fit.ψ², fit.fixed_residual_sd, fit.integration, fit.has_X, fit.X, fit.n, fit.weights)
     end
@@ -430,6 +437,11 @@ By default `aghq=false` keeps `integration=nothing`. Invalid integration control
 are rejected before optimization. The formula `pervar=true` route forwards these
 options; this does not establish R bridge or interval parity.
 
+With `fixed_residual_sd = 0`, a constant trait that the model can fit (its value is 0, or
+the mean can reproduce it, as the default per-trait intercepts always can) leaves the
+log-likelihood without an upper limit: the estimates are kept and `converged` is `false`
+(#2324).
+
 When a unique variance `ψ²` ends at zero (below 1e-6 of the variance of its trait),
 the estimates are kept, a warning names the trait, and `converged` is `false`. A
 trait that the latent variables explain completely (a Heywood case) does this, and
@@ -507,8 +519,9 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     _warn_constant_traits!(:pervar_constant_trait, Y, msk, nothing; caller = "fit_gaussian_pervar_gllvm",
         consequence = "They show nothing about how the traits vary together." * (c > 0 ? "" :
             " When the value is 0, or each trait has an intercept (the default), their own residual variance " *
-            "can go to zero, where the log-likelihood has no upper limit. Do not use loglik, aic or bic of " *
-            "such a fit even when converged = true; the estimates for the other traits can be wrong too."))
+            "can go to zero, where the log-likelihood has no upper limit, so the fit is reported as not " *
+            "converged. Do not use loglik, aic or bic of such a fit; the estimates for the other traits can " *
+            "be wrong too."))
     if msk !== nothing && any(iszero, msk)
         return _fit_gaussian_pervar_masked(Y, msk; K = K, X = X, c = c, c² = c²,
             request = request, integration_controls = integration_controls,
