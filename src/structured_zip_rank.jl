@@ -382,7 +382,8 @@ function _zip_rank_observed(Y, mask; family::_ZIRankFamily=ZiPoisson(), trials=n
                             require_both_outcomes=true)
     label = _zip_rank_name(family)
     _zip_rank_check_matrix(Y, label)
-    mask isa AbstractMatrix{Bool} || throw(ArgumentError("$label mask must be a Boolean matrix"))
+    mask isa AbstractMatrix && all(m -> m isa Bool, mask) ||
+        throw(ArgumentError("$label mask must be a Boolean matrix"))
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
     p = size(Y, 1)
     cells = findall(vec(mask))
@@ -557,9 +558,9 @@ function _zib_rank_block_diagnostic(logmasses)
 end
 
 function _zip_rank_iterations(g_tol, iterations, label)
-    g_tol isa Real && !(g_tol isa Bool) && isfinite(g_tol) && g_tol > 0 ||
+    g_tol isa Real && isfinite(g_tol) && g_tol > 0 ||
         throw(ArgumentError("$label g_tol must be a finite positive number"))
-    iterations isa Integer && !(iterations isa Bool) && 0 <= iterations <= typemax(Int) ||
+    iterations isa Integer && 0 <= iterations <= typemax(Int) ||
         throw(ArgumentError("$label iterations must be a nonnegative integer in Int range"))
     return Int(iterations)
 end

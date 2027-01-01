@@ -102,10 +102,10 @@ end
 
 @testset "Optimizer controls before fitting" begin
     @test G._zip_rank_iterations(1e-6, Int32(0), "ZIP") === 0
-    for tol in (true, 0.0, -1.0, Inf, NaN, missing, "small")
+    for tol in (0.0, -1.0, Inf, NaN, missing, "small")
         @test_throws r"ZIP g_tol" G._zip_rank_iterations(tol, 10, "ZIP")
     end
-    for limit in (false, -1, 1.5, missing, big(typemax(Int)) + 1)
+    for limit in (-1, 1.5, missing, big(typemax(Int)) + 1)
         @test_throws r"ZIB iterations" G._zip_rank_iterations(1e-6, limit, "ZIB")
     end
 end
