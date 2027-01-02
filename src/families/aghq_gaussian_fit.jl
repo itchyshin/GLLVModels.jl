@@ -60,6 +60,11 @@ intercept, its loadings go to about zero and it lowers the shared residual SD; w
 intercept, any other value goes into the loadings and the residual SD. The fit itself is
 unchanged.
 
+`K` may be at most `p`. At `K = p` the loadings and the residual SD `σ_eps` are not
+separately identified: `σ_eps` can be anywhere from 0 to the square root of the smallest
+eigenvalue of `Λ Λᵀ + σ_eps² I` with the same log-likelihood (refs #2326). `K = p - 1`
+already fits any positive-definite covariance.
+
 **W tier (`K_W`, `has_diag`; #135):** `K_W > 0` adds a second loading block
 `Λ_W` whose scores are shared by all traits of a unit, so it contributes the
 full `Λ_W Λ_Wᵀ` to the per-unit covariance, as in gllvmTMB. Each column of `Y`

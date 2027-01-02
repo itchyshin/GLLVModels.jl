@@ -593,6 +593,41 @@ end
 # — far cheaper than the suite split across the files below, so it is not
 # worth spreading across shards: it runs once, in shard 1 only (or always
 # when unsharded), and is deliberately NOT behind `_shard_include` above.
+# CI PR tier: TEST_FILES is a comma-separated list relative to test/.
+_ci_test_files = get(ENV, "TEST_FILES", "")
+for _ci_arg in ARGS
+    startswith(_ci_arg, "--test-files=") && (global _ci_test_files = replace(_ci_arg, "--test-files=" => ""; count=1))
+end
+_ci_selected_list = String[]
+if !isempty(_ci_test_files)
+    for _ci_file in split(_ci_test_files, ",")
+        _ci_name = String(_ci_file)
+        _ci_path = joinpath(@__DIR__, _ci_name)
+        if occursin(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$", _ci_name) &&
+           !(".." in split(_ci_name, "/")) && endswith(_ci_name, ".jl") &&
+           _ci_name != "runtests.jl" && isfile(_ci_path)
+            push!(_ci_selected_list, _ci_name)
+        else
+            @warn "Unknown test file; running the full suite" file=_ci_name
+            empty!(_ci_selected_list)
+            break
+        end
+    end
+end
+if !isempty(_ci_selected_list)
+    println("CI: running ", length(_ci_selected_list), " selected test file(s)")
+    @testset "Selected PR tests" begin
+        for _ci_selected_file in _ci_selected_list
+            println("CI selected: ", _ci_selected_file)
+            include(joinpath(@__DIR__, _ci_selected_file))
+        end
+    end
+    # Keep the full suite at top level (modules and world age require this).
+    # Pkg.test runs this file in a separate process.
+    flush(stdout)
+    flush(stderr)
+    exit(0)
+end
 _RUN_QUALITY = _SHARD === nothing || _SHARD[1] == 1
 
 # File count for the header below: every `_shard_include("` call literally
