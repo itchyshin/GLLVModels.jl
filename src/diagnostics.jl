@@ -1230,7 +1230,9 @@ function predictive_check(fit, y::AbstractMatrix; nsim::Integer = 100,
                            stats::NamedTuple = (mean = Statistics.mean, sd = Statistics.std),
                            N = nothing, mask = nothing, X_lv = nothing, offset = nothing)
     nsim >= 2 || throw(ArgumentError("nsim must be >= 2; got $nsim"))
-    hasmethod(simulate, Tuple{typeof(fit), Int}) || throw(ArgumentError(
+    # `simulate(::GllvmCovFit, n)` exists only to explain that it needs `X`, which this
+    # function cannot pass; keep this function's own refusal for covariate fits.
+    (hasmethod(simulate, Tuple{typeof(fit), Int}) && !(fit isa GllvmCovFit)) || throw(ArgumentError(
         "predictive_check has no simulate(fit, n) method for $(typeof(fit)); " *
         "see the docstring gap note"))
 
