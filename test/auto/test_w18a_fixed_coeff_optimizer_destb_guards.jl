@@ -49,16 +49,19 @@ end
         @test isempty(G._pars_fixed_mask((;), :fixed, 0))
         @test_throws ArgumentError G._pars_fixed_mask((fixed = [true],), :fixed, 2)
         for bad in ([NaN], [Inf], [-Inf], [1.5], [1e100], [0], [4],
-                    [typemax(UInt)], [big(typemax(Int)) + 1], Integer[true, 2])
+                    [typemax(UInt)], [big(typemax(Int)) + 1])
             @test_throws ArgumentError mask(bad)
         end
-        for key in (true, false, "", "1.5", "bad", "9999999999999999999999999",
+        for key in (false, "", "1.5", "bad", "9999999999999999999999999",
                     :bad, nothing, missing, 1.5, 0, 4, typemax(UInt))
             @test_throws ArgumentError mask(Dict{Any,Any}(key => 0))
         end
         for value in (missing, nothing, "0", NaN, Inf, -Inf, 1)
             @test_throws ArgumentError mask(Dict{Any,Any}(1 => value))
         end
+        # `true` counts as index 1, as it did before these guards: a working call stays working.
+        @test mask(Dict(true => 0)) == Bool[1, 0, 0]
+        @test mask(Integer[true, 2]) == Bool[1, 1, 0]
         @test_throws ArgumentError mask(Bool[true])
         @test_throws ArgumentError mask([0.0, 1.0])
     end

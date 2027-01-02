@@ -5,8 +5,8 @@
 # Xcoef_fixed values into a positional mask before calling Julia.
 
 function _fixed_coefficient_count(q::Integer, label::AbstractString)
-    !(q isa Bool) && 0 <= q <= typemax(Int) || throw(ArgumentError(
-        "$label: q must be a non-negative integer representable as Int"))
+    !(q isa Bool) && q >= 0 || throw(ArgumentError("$label: q must be non-negative"))
+    q <= typemax(Int) || throw(ArgumentError("$label: q must be representable as Int"))
     return Int(q)
 end
 
@@ -14,9 +14,9 @@ function _fixed_coefficient_index(raw, q::Int, label::AbstractString)
     if raw isa AbstractString || raw isa Symbol
         i = tryparse(Int, String(raw))
         i === nothing && throw(ArgumentError("$label index $raw is not a valid integer"))
-    elseif raw isa Real && !(raw isa Bool) && isfinite(raw) && isinteger(raw)
+    elseif raw isa Real && isfinite(raw) && isinteger(raw)
         1 <= raw <= q || throw(ArgumentError(
-            "$label index $raw is outside 1:$q"))
+            "$label index $(BigInt(raw)) is outside 1:$q"))
         i = Int(raw)
     else
         throw(ArgumentError("$label index $raw is not a valid integer"))
