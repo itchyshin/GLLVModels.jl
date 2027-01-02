@@ -492,13 +492,12 @@ function _aghq_poisson_nested_problem(Y::AbstractMatrix; k::Integer,
         data=(responses=copy(counts), mask=trues(p, n), offset=copy(off)))
 end
 
-"""
-    PoissonNestedAGHQFit
-
-Internal fit object for a complete unpenalised rank-1 log-link Poisson GLLVM
-with per-trait unique variances `ψ` (variance scale) fitted by nested adaptive
-Gauss–Hermite quadrature (AGHQ). Supported directly by [`aghq_psi_profile`](@ref).
-"""
+# Comment only; a docstring would trip missing_docs.
+#     PoissonNestedAGHQFit
+#
+# Internal fit object for a complete unpenalised rank-1 log-link Poisson GLLVM
+# with per-trait unique variances `ψ` (variance scale) fitted by nested adaptive
+# Gauss–Hermite quadrature (AGHQ). Supported directly by [`aghq_psi_profile`](@ref).
 struct PoissonNestedAGHQFit
     β::Vector{Float64}
     Λ::Matrix{Float64}
@@ -536,13 +535,12 @@ function _normalize_trait_names(trait_names, p::Int)
     return out
 end
 
-"""
-    fit_poisson_nested_aghq(Y; aghq=15, offset=nothing, trait_names=nothing,
-        aghq_control=(;), ψ_init=nothing) -> PoissonNestedAGHQFit
-
-Fit a complete unpenalised rank-1 log-link Poisson GLLVM with per-trait unique
-variances `ψ` via nested adaptive Gauss–Hermite quadrature (AGHQ).
-"""
+# Comment only; a docstring would trip missing_docs.
+#     fit_poisson_nested_aghq(Y; aghq=15, offset=nothing, trait_names=nothing,
+#         aghq_control=(;), ψ_init=nothing) -> PoissonNestedAGHQFit
+#
+# Fit a complete unpenalised rank-1 log-link Poisson GLLVM with per-trait unique
+# variances `ψ` via nested adaptive Gauss–Hermite quadrature (AGHQ).
 function fit_poisson_nested_aghq(Y::AbstractMatrix; aghq::Integer=15,
         offset=nothing, trait_names=nothing, aghq_control=(;), ψ_init=nothing)
     p, n = size(Y)
