@@ -138,7 +138,7 @@ function _multinomial_response(Y::AbstractMatrix; n_categories = nothing)
     if r == 1
         return _multinomial_int_y(vec(Y), n_categories)
     end
-    if c == 1 && (n_categories === nothing || n_categories != r)
+    if c == 1 && (n_categories === nothing || n_categories != r || !_is_onehot_columns(Y))
         return _multinomial_int_y(vec(Y), n_categories)
     end
     if _is_onehot_columns(Y)

@@ -1,0 +1,1 @@
+- **`MultinomialFit`: `simulate` works for covariate fits (refs #1552).** Pass the `n×p` design as `simulate(fit, n; X = X)`. An `n×1` matrix of category codes with `n` equal to the number of categories is now read as codes instead of being refused. `simulate` and the new `getLV` keyword `X` refuse `NaN` or `Inf` entries. Results on valid input are unchanged.
