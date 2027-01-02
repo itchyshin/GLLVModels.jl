@@ -23,10 +23,11 @@ _gsr_run(f) = Test.collect_test_logs(f; min_level = Base.CoreLogging.Warn)
             logs, fit = _gsr_run(call)
             said = any(l -> occursin(_GSR, string(l.message)), logs)
             flat = any(l -> occursin("unidentified shape", string(l.message)), logs)
+            limit = any(l -> occursin("at or above", string(l.message)), logs)   # the 1e8 limit
             # A converged fit is not told it failed; a fit that did not converge gets a reason.
             fit.converged && @test !said
             if !fit.converged && fit.iterations < 500
-                @test said || flat
+                @test said || flat || limit
             end
             said && @test !any(l -> occursin("converged is not affected", string(l.message)), logs)
         end
