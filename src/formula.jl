@@ -385,6 +385,8 @@ Grouping identifiers may be vectors or symbols naming data columns, for example
 `unit=:plot`. Grouped support covers Gaussian, Poisson-log, Binomial-logit,
 Beta-logit and NB2-log responses; do not also supply `K`, `sources`, `X`, or
 `pervar`. Unsupported links and covariance combinations fail explicitly.
+Gaussian `grouping` terms without `phylo` also take `reml = true` (experimental) and return a
+[`GaussianREMLTermsFit`](@ref); see [`fit_gllvm`](@ref).
 With `phylo=precision`, the same complete-design route supports Gaussian
 precision-only or precision-plus-grouping fits; `species_id=:tip_column`
 resolves the observation-to-tip map from `data`. Use `phylo_rank` for the
@@ -426,7 +428,8 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                sources = nothing, grouping=nothing,
                pervar::Bool = false,
                contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)
-    _refuse_reml_route("gllvm", kwargs)
+    grouping !== nothing && get(kwargs, :phylo, nothing) === nothing && family isa Normal ||
+        _refuse_reml_route("gllvm", kwargs)
     _refuse_offset_term(formula.rhs)
     haskey(kwargs, :numlv) && throw(ArgumentError(
         "gllvm: keyword `numlv` is not accepted; use `K` for the number of latent variables"))

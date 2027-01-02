@@ -375,7 +375,7 @@ end
     fit_gaussian_column_coef(Y, predictors, term::ColumnCoefTerm;
         predictor_names=nothing, column_labels=nothing,
         fixed=nothing, fixed_names=nothing, family=Normal(),
-        g_tol=1e-8, iterations=400) -> GaussianColumnCoefFit
+        g_tol=1e-8, iterations=400, reml=false, algorithm=nothing) -> GaussianColumnCoefFit
 
 EXPERIMENTAL: fit a Gaussian model with IID response-column coefficients.
 
@@ -395,6 +395,11 @@ refuses them: those sources are not the estimand of `fit_phylo_dep_gllvm`,
 `fit_animal_dep_gllvm`, `fit_kernel_dep_gllvm`, `fit_spatial_dep_gllvm`, or
 `fit_phylo_latent_gllvm`.
 
+With `reml = true` (experimental) `Σ` and the residual SD are estimated by restricted maximum
+likelihood, and the result is a [`GaussianREMLTermsFit`](@ref). `algorithm` is then `:ai_reml` (the default)
+or `:lbfgs`. Missing responses are allowed there, and `g_tol` is not available. `column_coef(fit)`
+and `extract_Sigma(fit)` work on both results; the latter gives fewer fields for a REML fit.
+
 ```julia
 term = column_coef(:(0 + x | trait))
 fit = fit_gaussian_column_coef(Y, x, term; column_labels=["sp1", "sp2"])
@@ -410,7 +415,10 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
                                   fixed_names::Union{Nothing,AbstractVector}=nothing,
                                   family=Normal(),
                                   g_tol::Real=1e-8,
-                                  iterations::Integer=400)
+                                  iterations::Integer=400,
+                                  reml::Bool=false,
+                                  algorithm::Union{Nothing,Symbol}=nothing)
+    search = _reml_controls("fit_gaussian_column_coef", reml, algorithm, (; g_tol=(g_tol, 1e-8)))
     family isa Normal || throw(ArgumentError(
         "Response-column coefficients are currently available for Gaussian responses only; got $(nameof(typeof(family)))."))
     if term.helper !== :column_coef || term.source !== :iid
@@ -420,10 +428,12 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
             "fit_phylo_dep_gllvm, fit_animal_dep_gllvm, fit_kernel_dep_gllvm, fit_spatial_dep_gllvm, " *
             "or fit_phylo_latent_gllvm, so this slice does not route them there."))
     end
-    _refuse_na_response("fit_gaussian_column_coef", Y; nan=true)
-    Yf = Matrix{Float64}(Y)
-    p, n = size(Yf)
-    all(isfinite, Yf) || throw(ArgumentError("fit_gaussian_column_coef does not accept non-finite entries in Y."))
+    p, n = size(Y)
+    if !reml                                                # REML leaves missing cells out
+        _refuse_na_response("fit_gaussian_column_coef", Y; nan=true)
+        Yf = Matrix{Float64}(Y)
+        all(isfinite, Yf) || throw(ArgumentError("fit_gaussian_column_coef does not accept non-finite entries in Y."))
+    end
     P = predictors isa AbstractVector ? reshape(collect(Float64, predictors), :, 1) :
         Matrix{Float64}(predictors)
     size(P, 1) == n || throw(DimensionMismatch(
@@ -472,6 +482,7 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
             Z[:, j] = P[:, name_to_col[bname]]
         end
     end
+    reml && return _fit_column_coef_reml(Y, Z, Xf, term, fnames; algorithm=search, iterations)
     # Fit on basis columns of unit root mean square. The covariance starts below
     # (0.25, 0.5 and 1 times the residual SD) are coefficient SDs, so their size
     # relative to the data depends on the units of each predictor: with x in units

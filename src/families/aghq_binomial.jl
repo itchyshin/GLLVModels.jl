@@ -89,8 +89,11 @@ function aghq_binomial_problem(Y::AbstractMatrix, K; k, N=nothing, link=LogitLin
         beta,loading=unpack(theta)
         caches=AGHQAdaptation[];diagnostics=NamedTuple[]
         for s in 1:n
+            # This adapter's joint clamps μ at 1e-12 (frozen R tail policy), so its
+            # starting mode search keeps the matching clamp.
             z=_laplace_mode(Binomial(),view(counts,:,s),view(trials,:,s),loading,beta,link;
-                mask=view(observed,:,s),offset=view(off,:,s),maxiter=mode_maxiter,tol=mode_tol)
+                mask=view(observed,:,s),offset=view(off,:,s),maxiter=mode_maxiter,tol=mode_tol,
+                link_clamp=false)
             logjoint=v->joint(v,beta,loading,s)
             gradient=ForwardDiff.gradient(logjoint,z)
             g=maximum(abs,gradient)
