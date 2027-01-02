@@ -36,8 +36,8 @@ row, the pinned rows included, `pd_hessian = false`, and every `unreliable` is
 `missing` (R's `loading_ci()` returns `NA` for every row). Only
 `level = :unit`, the shared tier, is available, because `lambda_constraint` fits
 have no other loading tier. The alias `:B` selects the same tier. Both symbols
-and strings work for `level`, `method` and `loading_scale`. Supply finite responses
-and a confidence level strictly between zero and one.
+and strings work for `level`, `method` and `loading_scale`. Supply a confidence level
+strictly between zero and one.
 
 `pinned` marks the user's numeric entries of `M` and the structural zeros above the
 diagonal of the first `K` rows (`k > i`). R marks only the user's entries, so a
@@ -73,6 +73,7 @@ function flag_unreliable_loadings(fit::GllvmFit, y::AbstractMatrix;
                                   loading_scale::Union{Nothing, Symbol, AbstractString} = nothing,
                                   conf_level::Real = 0.95)
     a, b = _flag_null_region(null_region)
+    _check_unpenalised_gaussian(fit, "flag_unreliable_loadings")
     String(level) in ("unit", "B") || throw(ArgumentError(
         "flag_unreliable_loadings: level must be :unit or :B; got $level"))
     String(method) == "wald" || throw(ArgumentError(
@@ -88,7 +89,6 @@ function flag_unreliable_loadings(fit::GllvmFit, y::AbstractMatrix;
         "Without pins Λ is identified only up to rotation."))
     p, K = fit.model.p, fit.model.K
     size(y, 1) == p || throw(DimensionMismatch("y must have p = $p rows; got $(size(y, 1))"))
-    all(isfinite, y) || throw(ArgumentError("flag_unreliable_loadings: y must be finite"))
     Λ = fit.pars.Λ
     pinned = _lambda_constraint_is_pinned(M, p, K)
 

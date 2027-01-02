@@ -7,7 +7,9 @@ using GLLVModels, Test, SHA, TOML, LinearAlgebra
 # 2026-09-27, finding F1; same mechanism as the zi_* guard of PR #557). On seed 104 the
 # breakdown point was a spurious GLOBAL maximum of the Laplace objective: -1663.100,
 # against -1686.335 at the healthy optimum, while the exact marginal there is -1741.2
-# (and -1686.39 at the healthy optimum). Seeds 106 and 110 stalled at local breakdown
+# (and -1686.39 at the healthy optimum). The -1663.100 came partly from site mode
+# searches that stopped short (#503); with the current search the value at that point is
+# -1677.05, and at bisected modes -1681.90: still above the healthy optimum. Seeds 106 and 110 stalled at local breakdown
 # points below the healthy optimum and were still reported converged.
 # Data: literal draws of the audit's genTNB (p = 4, n = 150, K = 1, r = 0.3).
 
@@ -22,7 +24,7 @@ end
 
 # Exact marginal (K = 1) by a 4001-point trapezoid over z in [-12, 12], using the
 # package's own conditional density and clamps; and the smallest site Laplace
-# precision eigenvalue at the kernel's own mode.
+# precision eigenvalue at the kernel's own mode (the search the guard uses).
 function _tnb_exact_and_minA(Y, β, Λ, r)
     G = GLLVModels
     fam = TruncatedNegBin2(r); link = LogLink()
@@ -42,13 +44,43 @@ function _tnb_exact_and_minA(Y, β, Λ, r)
         end
         m = maximum(vals)
         exact += m + log(sum(exp.(vals .- m)) * h)
-        ẑ = G._grouped_laplace_mode(fams, y, N1, Λ, β, link)
+        ẑ = G._truncnb2_site_mode(fams, y, N1, Λ, β, link)
         η = G._clamp_eta.(β .+ Λ * ẑ)
         μ = G._clamp_mu.(fams, exp.(η))
         W = [G._truncnb2_observed_weight(fam, μ[t], y[t], link) for t in 1:p]
         minA = min(minA, eigmin(Symmetric(Λ' * (W .* Λ) + I)))
     end
     return exact, minA
+end
+
+# Reference for K = 1 that does not use the kernel's mode search: bracket each site's mode
+# on a grid, then bisect the sign of the gradient. Returns the Laplace value and the
+# smallest site precision eigenvalue at those modes.
+function _tnb_reference_laplace(Y, β, Λ, r)
+    G = GLLVModels
+    fam = TruncatedNegBin2(r); link = LogLink()
+    p, n = size(Y); λ = vec(Λ)
+    fams = fill(fam, p); N1 = ones(Int, p)
+    zs = range(-12, 12; length = 4001); h = step(zs)
+    total = 0.0; minA = Inf
+    for i in 1:n
+        y = Y[:, i]
+        logpost(z) = G._grouped_laplace_mode_logpost(fams, y, N1, Λ, β, link, [z])
+        grad(z) = G._grouped_laplace_mode_grad(fams, y, N1, Λ, β, link, [z])[1]
+        z0 = zs[argmax(map(logpost, zs))]
+        a, b = z0 - h, z0 + h
+        @assert grad(a) > 0 > grad(b)
+        for _ in 1:60
+            m = (a + b) / 2
+            grad(m) > 0 ? (a = m) : (b = m)
+        end
+        z = (a + b) / 2
+        μ = [G._clamp_mu(fam, exp(G._clamp_eta(β[t] + λ[t] * z))) for t in 1:p]
+        A = 1 + sum(λ[t]^2 * G._truncnb2_observed_weight(fam, μ[t], y[t], link) for t in 1:p)
+        total += sum(G._glm_logpdf(fam, μ[t], 1, y[t]) for t in 1:p) - 0.5 * z^2 - 0.5 * log(A)
+        minA = min(minA, A)
+    end
+    return total, minA
 end
 
 const _TNB_BD_FITS = Dict{Int, Any}()
@@ -73,25 +105,34 @@ end
     mineig(β, Λ, r) = GLLVModels._truncnb2_min_site_eigen(Y, Λ, β, fill(r, 4))
     lap(β, Λ, r; kw...) = truncated_nbinom2_marginal_loglik_laplace(Y, Λ, β, r; kw...)
 
-    # The spurious maximum: a near-singular site inflates the unguarded Laplace value
-    # far above both the healthy optimum and the exact marginal at the same point. The
-    # guarded objective walls it off.
-    βb, Λb, rb = _tnb_bd_theta(104, "theta_breakdown")
-    raw = lap(βb, Λb, rb)
-    raw_exact, raw_minA = _tnb_exact_and_minA(Y, βb, Λb, rb)
-    @test raw_minA < 1e-3
-    @test mineig(βb, Λb, rb) ≈ raw_minA rtol = 1e-6
-    @test raw > -1686.335 + 20
-    @test raw - raw_exact > 50
-    @test lap(βb, Λb, rb; eigmin_floor = -Inf) == raw       # public marginal is unguarded by default
-    @test lap(βb, Λb, rb; eigmin_floor = flr) == -Inf
-
     # The healthy optimum: the guard leaves it untouched, and Laplace is accurate there.
     βh, Λh, rh = _tnb_bd_theta(104, "theta_healthy")
     ex_h, minA_h = _tnb_exact_and_minA(Y, βh, Λh, rh)
     @test minA_h > 5 * flr
+    @test mineig(βh, Λh, rh) ≈ minA_h rtol = 1e-6
     @test lap(βh, Λh, rh; eigmin_floor = flr) == lap(βh, Λh, rh)
     @test abs(lap(βh, Λh, rh) - ex_h) < 3.0
+
+    # The breakdown point: a near-singular site inflates the unguarded Laplace value, so
+    # the unguarded objective ranks this point ABOVE the healthy optimum although its
+    # exact marginal is far below. The guard walls it off.
+    βb, Λb, rb = _tnb_bd_theta(104, "theta_breakdown")
+    raw = lap(βb, Λb, rb)
+    raw_exact, raw_minA = _tnb_exact_and_minA(Y, βb, Λb, rb)
+    @test raw_minA < flr
+    @test mineig(βb, Λb, rb) ≈ raw_minA rtol = 1e-6
+    @test raw > lap(βh, Λh, rh)
+    @test raw_exact < ex_h - 50
+    @test raw - raw_exact > 50
+    # Neither result is an artefact of a mode search that stops short. At this point the
+    # kernel's search is still not fully converged on some sites (its value and smallest
+    # eigenvalue differ from the reference), so both are checked at bisected modes too.
+    ref, ref_minA = _tnb_reference_laplace(Y, βb, Λb, rb)
+    @test ref_minA < flr
+    @test ref > lap(βh, Λh, rh)
+    @test ref - raw_exact > 50
+    @test lap(βb, Λb, rb; eigmin_floor = -Inf) == raw       # public marginal is unguarded by default
+    @test lap(βb, Λb, rb; eigmin_floor = flr) == -Inf
 
     # A second, small-r basin (r = 0.0085), about 1 log unit below the healthy optimum:
     # not a breakdown (eigenvalue 0.83), so the guard correctly passes it, but the
@@ -118,12 +159,12 @@ end
             exact, minA = _tnb_exact_and_minA(Y, fit.β, fit.Λ, fit.r)
             @test fit.converged
             # Not at a near-singular site: healthy optima measure 0.74 to 1.1 (16 random
-            # starts per seed, including the seed-104 small-r basin), breakdown points
-            # 8e-6 to 1.3e-4.
+            # starts per seed, including the seed-104 small-r basin); the breakdown points
+            # measured in the audit, before the #503 mode search, were 8e-6 to 1.3e-4.
             @test fit.min_site_eigen ≈ minA rtol = 1e-8
             @test minA > 5 * flr
             # No spurious maximum above the best healthy point (the breakdown on seed 104
-            # was 23 units above it).
+            # was 23 units above it in the audit).
             @test fit.loglik < healthy[seed] + 0.1
             if fit.loglik >= healthy[seed] - 0.05
                 # At the healthy optimum the Laplace value is a usable approximation to

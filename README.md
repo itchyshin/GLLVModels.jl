@@ -97,6 +97,10 @@ GLLVModels.profile_ci(fit_shared, "sigma_eps"; y = y)                 # profile 
 GLLVModels.bootstrap_ci(fit_shared; y = y, n_boot = 20, seed = 42)    # parametric bootstrap; use 1000 or more for real work
 ```
 
+For complete Gaussian data with a known kernel and known observation variances,
+the experimental, opt-in `calibrated_confset` method builds confidence sets for
+covariance targets at supplied ranks. See the [confidence interval guide](docs/src/confidence-intervals.md#experimental-calibrated-confidence-sets).
+
 ## Prior-table adapter
 
 The Binomial covariate Laplace route accepts named Normal or Student-t priors
@@ -324,8 +328,9 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   measurements, Poisson counts and Gamma amounts, and Gaussian or Poisson
   paired with NB2 count traits.
 - Wald / profile / bootstrap CI routes across scalar-dispersion GLM, grouped
-  NB2/NB1/Beta/Gamma, and two-part families; grouped Tweedie, per-trait
-  ordinal, and bridge-only edge rows remain status-gated before promotion
+  NB2/NB1/Beta/Gamma/Tweedie, per-trait ordinal, and two-part families;
+  bridge-only edge rows remain status-gated before promotion, and the R bridge
+  still refuses intervals for per-trait ordinal fits
 - Predictor-informed latent-score effect CIs target `B_lv = Lambda * alpha_lv'`
   for admitted ordinary Gaussian, Poisson, NB2, Binomial, Beta, Gamma, and
   shared-cutpoint Ordinal fits; profile-likelihood calls can be limited to
@@ -364,8 +369,8 @@ route supports precision-only fits and a bounded joint independent-grouping
 model; source-specific covariance and full-marginal interval diagnostics remain
 separate from frozen-R admission and recovery evidence.
 GLLVModels.jl remains an experimental partial R-to-Julia bridge, not 0.7 parity.
-Precision-only fitting offers `residual_mode=:shared` alongside the unchanged
-trait-specific default; the joint grouping route remains trait-specific.
+Precision-only fitting and the joint grouping route offer `residual_mode=:shared`
+(one residual variance for all traits) alongside the unchanged trait-specific default.
 Eligible independent Gaussian grouping models also have an explicit
 `grouped_gaussian_variance_profile(Y, fit; term=:unit, trait=1)` route;
 inspect its status and limitations in the grouping guide before using endpoints.

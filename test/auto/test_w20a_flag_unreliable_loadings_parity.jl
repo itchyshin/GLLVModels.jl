@@ -35,6 +35,13 @@ using Test, Random, GLLVModels
         bad[end] = value
         @test_throws ArgumentError flag_unreliable_loadings(fit, bad)
     end
+    # A missing cell is refused by the shared complete-data check, which names the cell.
+    for (hole, kind) in ((missing, "missing"), (NaN, "NaN"))
+        holed = convert(Matrix{Union{Missing, Float64}}, y)
+        holed[3, 7] = hole
+        @test_throws "$kind cell(s), first at (row, column) = (3, 7)" flag_unreliable_loadings(
+            fit, holed)
+    end
 end
 
 @testset "interval scales and null bounds" begin
