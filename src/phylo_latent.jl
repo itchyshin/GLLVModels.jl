@@ -380,13 +380,24 @@ residual standard deviation, the estimates are kept, a warning says so,
 `converged` is `false` and `stopping_reason` is `:boundary`. Returns a
 [`PrecisionMultivariateFit`](@ref) with `residual_mode = :shared`; use
 `extract_Sigma(fit; level = :phy)` and [`extract_phylo_signal`](@ref).
+
+`reml = true` (experimental) fits the same model by restricted maximum likelihood and returns a
+[`GaussianREMLTermsFit`](@ref) (`model = :phylo`, no species labels). `Y` may then have `missing`
+cells, `algorithm` is `:ai_reml` (the default) or `:lbfgs`, and `start` and `g_tol` are refused.
+A `tree` is used in sparse form for large trees with few traits. With complete data and many traits
+for the number of columns, a dense matrix between the columns is faster and is used instead. `vcv`,
+`A` and `Ainv` are always dense.
+Each fit is run from several starts, which does not guarantee the highest maximum.
 """
-function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVector;
+function fit_phylo_latent_gllvm(Y0::AbstractMatrix{<:Union{Missing,Real}}, species::AbstractVector;
         d::Integer = 1, tree = nothing, vcv = nothing, A = nothing, Ainv = nothing,
         tip_labels = nothing, species_levels = nothing, unique::Bool = false,
         rho::Real = 1, X = nothing, start = nothing, g_tol::Real = 1e-5,
-        iterations::Integer = 400)
-    _refuse_na_response("fit_phylo_latent_gllvm", Y; nan = true)
+        iterations::Integer = 400, reml::Bool = false, algorithm = nothing)
+    _reml_controls("fit_phylo_latent_gllvm", reml, algorithm,
+        (; start = (start, nothing), g_tol = (g_tol, 1e-5)))
+    # With reml = true, missing cells are left out of the likelihood; otherwise they are refused.
+    Y = reml ? Y0 : _complete_response("fit_phylo_latent_gllvm", Y0)
     rho == 1 || _phylo_latent_refuse(
         "rho is outside the A14/A15 scope of the Julia twin; fit rho = 1 or use R.",
         "GJL-GATE-PHYLO-LATENT-RHO")
@@ -435,11 +446,11 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
         "species_levels must include every label in species; missing: " *
         join(setdiff(observed, levels), ", ")))
 
-    phy, tip_names = if tree !== nothing
+    phy, tip_names, C = if tree !== nothing
         phy_t, labels_t = _phylo_latent_tree_precision(tree)
         _phylo_latent_coverage(levels, labels_t, observed, "phylo_tree tip labels")
         _phylo_latent_tree_precision_float64_gate(phy_t, tree)
-        (phy_t, labels_t)
+        (phy_t, labels_t, nothing)
     else
         dense isa AbstractMatrix || _phylo_latent_refuse(
             "phylo_vcv must be a numeric matrix.", "GJL-GATE-PHYLO-LATENT-VCV")
@@ -457,10 +468,17 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
         # because all of them enter the inverse.
         Ainv === nothing && _phylo_latent_check_dense(dense, "phylo_vcv",
             [findfirst(==(l), labels_d) for l in levels])
-        (_phylo_latent_dense_precision(dense, labels_d, levels), levels)
+        idx = [findfirst(==(l), labels_d) for l in levels]
+        (_phylo_latent_dense_precision(dense, labels_d, levels), levels,
+            reml ? Matrix(Symmetric(Matrix{Float64}(dense[idx, idx]))) + _PHYLO_LATENT_RIDGE * I : nothing)
     end
     tip_position = Dict(l => i for (i, l) in enumerate(tip_names))
     species_id = [tip_position[l] for l in obs_labels]
+    # REML takes a tree as its precision, and a covariance matrix as it is (with the same ridge).
+    reml && C !== nothing && _validate_precision_fit_input(phy)     # the same admission as ML
+    reml && return _fit_phylo_reml("fit_phylo_latent_gllvm", Y, C === nothing ? phy : C;
+        species_id, rank = d, mode = unique ? :explicitunique : :barelowrank,
+        residual_mode = :shared, X, algorithm, iterations)
     run_on = (data, s) -> fit_precision_multivariate(data, phy; rank = d,
         mode = unique ? :explicitunique : :barelowrank, residual_mode = :shared,
         species_id = species_id, X = X, start = s, g_tol = g_tol,
@@ -702,11 +720,4 @@ function _phylo_latent_apply_loading_boundary(fit::PrecisionMultivariateFit)
         fit.hessian_positive_definite, fit.hessian_condition_number, fit.iterations,
         :boundary, fit.response, fit.mean_design, fit.response_shape,
         fit.coefficient_names, fit.residual_mode, fit.parameter_labels)
-end
-
-# `AbstractMatrix{<:Real}` does not accept `Union{Missing,T}`. Missing/NaN is refused;
-# a Union eltype with nothing missing is converted and passed to the Real method (#1147).
-function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, species::AbstractVector;
-        kwargs...)
-    return fit_phylo_latent_gllvm(_complete_response("fit_phylo_latent_gllvm", Y), species; kwargs...)
 end

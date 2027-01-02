@@ -46,7 +46,7 @@ function fit_phylo_dep_gllvm(Y::AbstractMatrix, phy::AugmentedPhy;
                              Σ_phy = nothing,
                              σ²_phy::Real = 1.0,
                              kwargs...)
-    _refuse_reml_route("fit_phylo_dep_gllvm", kwargs; shared_effect = true)
+    _refuse_reml_route("fit_phylo_dep_gllvm", kwargs; shared_effect = :none)
     p = size(Y, 1)
     p == phy.n_leaves ||
         throw(ArgumentError(

@@ -353,7 +353,7 @@ _rt_diag = column_coef(:(1 + x || trait))
         @test (@test_logs (:warn, r"restricted likelihood") match_mode = :any aic(f)) ≈ 2dof(f) - 2f.reml_loglik
         @test bic(f) ≈ log(nobs(f)) * dof(f) - 2f.reml_loglik
         @test_throws "reml = false" GLLVModels.gllvm_anova(f, f)
-        @test_throws MethodError grouped_gaussian_intervals(Y, f; unit, cluster = cl)
+        @test_throws "is not available for a REML fit" grouped_gaussian_intervals(Y, f; unit, cluster = cl)
         @test_throws "slope_sd_ci needs" slope_sd_ci(f)
         @test_throws "column_coef needs" column_coef(f)
         d = _rt_quiet(() -> fit_gllvm(Y; grouping = [GroupingTerm(:unit; mode = :dep)], unit, reml = true))
@@ -405,7 +405,7 @@ _rt_diag = column_coef(:(1 + x || trait))
         @test_throws "reml = true is not available" fit_gllvm(C; family = Poisson(), grouping = g, unit, reml = true)
         @test_throws "reml = true is not available" fit_gllvm(Y; K = 1, reml = true)
         tree = sparse(1.0I, 3, 3)
-        @test_throws "reml = true is not available" fit_gllvm(Y; grouping = g, unit, phylo = tree, reml = true)
+        @test_throws "phylo must be a PrecisionPhy" fit_gllvm(Y; grouping = g, unit, phylo = tree, reml = true)
         @test_throws "reml = true is not available" gllvm(StatsModels.@formula(y ~ 1), Y, (; z = randn(n)); K = 1, reml = true)
         # a mask leaves cells out in the same way as `missing`
         M = trues(3, n); M[2, 5] = false

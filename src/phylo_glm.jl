@@ -274,7 +274,7 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         N = nothing, σ²_phy_init::Real = 1.0,
         g_tol::Real = 1e-5, iterations::Integer = 300,
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9, reml::Bool = false)
-    _refuse_reml_route("fit_phylo_glm", (; reml); shared_effect = family isa Normal)
+    _refuse_reml_route("fit_phylo_glm", (; reml); shared_effect = family isa Normal ? :per_row : :no)
     _refuse_mask_route("fit_phylo_glm", mask, Y)
     p, n = size(Y)
     family isa Binomial &&

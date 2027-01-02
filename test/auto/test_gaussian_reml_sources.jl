@@ -486,11 +486,25 @@ end
         tree = augmented_phy("((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);")
         W = randn(StableRNG(3), 4, 12)
         A = Matrix(1.0I, 4, 4) .+ 0.2
-        why = "one effect per row is shared by all sites"
+        why = "no mean by default"
         @test_throws why fit_phylo_dep_gllvm(W, tree; reml = true)
         @test_throws why fit_animal_dep_gllvm(W, A; reml = true)
         @test_throws why fit_animal_latent_gllvm(W, A, 1; reml = true)
-        @test_throws why fit_phylo_glm(W, tree; family = GLLVModels.Normal(), reml = true)
+        # with an X that is not an intercept per row, REML is not maximum likelihood
+        @test_throws "then REML is maximum likelihood" fit_animal_dep_gllvm(W, A;
+            X = randn(StableRNG(4), 4, 12, 1), reml = true)
+        @test_throws "an intercept per row" fit_phylo_glm(W, tree; family = GLLVModels.Normal(), reml = true)
+        kw = (; K = 1, K_phy = 1, Σ_phy = sigma_phy_dense(tree))
+        @test_throws "one intercept for all cells" fit_gllvm(W; kw..., reml = true)
+        # another family: the reason is the family, not the intercept
+        for refused in (() -> fit_gllvm(round.(Int, abs.(W)); family = GLLVModels.Poisson(), kw..., reml = true),
+                () -> gllvm(GLLVModels.@formula(y ~ 1), round.(Int, abs.(W)), (; z = ones(12));
+                    family = GLLVModels.Poisson(), kw..., reml = true))
+            @test_throws "Call a Gaussian fitter" refused()
+        end
+        # the reasons: no mean in the first kind of fit, one intercept in the second
+        @test isempty(fit_phylo_dep_gllvm(W, tree).pars.β)
+        @test length(fit_gllvm(W; kw...).pars.β) == 1
         @test_throws "reml = true is not available" fit_phylo_glm(round.(Int, abs.(W)), tree; reml = true)
     end
 

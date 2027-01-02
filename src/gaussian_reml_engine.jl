@@ -512,8 +512,9 @@ end
 # `:edge` (a maximum of the likelihood with the variances named in `edges` at zero),
 # `:no_maximum` or `:failed`; `converged` is true for the first two. It finds a local maximum;
 # there can be several. `spread` more starts are each searched for a few steps, the best
-# `_REML_FINISH` of them to the end, and the best answer is kept. `iterations` counts every search; `fallback_used` says that the answer
-# is from L-BFGS.
+# `_REML_FINISH` of them to the end, and the best answer is kept; a start that ends `:no_maximum`
+# below every maximum found gives that status. `iterations` counts every search; `fallback_used`
+# says that the answer is from L-BFGS.
 function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
         max_steps::Integer = 100, algorithm::Symbol = :ai_reml, iterations::Integer = 1000,
         spread::Integer = 0)
@@ -532,15 +533,25 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
     u = [log(clamp(sqrt(sum(abs2.(e[r]) .+ known[r]) / max(count(r), 1)) / s, 1e-8, Inf))
          for r in (M.resid .== g for g in 1:M.nresid)]
     Ms = _reml_rebase(M, Bs, s)
+    # L-BFGS can run a residual SD down to where nothing can be computed, or where rounding hides
+    # the slope and it stops: then back to the floor.
+    function floored(θ)
+        o = length(θ) - Ms.nresid
+        return vcat(θ[1:o], max.(θ[(o + 1):end], u .+ _REML_FLOOR))
+    end
+    function at(θ)
+        pt = _reml_point(θ, Ms)
+        return pt === nothing && Ms.nresid > 0 ? _reml_point(floored(θ), Ms) : pt
+    end
     function lbfgs(φ, most = iterations)
         r = _reml_lbfgs(Ms, φ; iterations = most)
-        pt = _reml_point(r.theta, Ms)
+        pt = at(r.theta)
         pt === nothing && return nothing, r.iterations
         got = _reml_verdict(pt, Ms, u)
         (got.status === :not_yet && r.iterations < most) || return got, r.iterations
         # On a flat likelihood the slope can pass the usual tolerance short of the maximum.
-        r2 = _reml_lbfgs(Ms, got.pt.θ; g_tol = 1e-8, iterations = most - r.iterations)
-        pt = _reml_point(r2.theta, Ms)
+        r2 = _reml_lbfgs(Ms, floored(got.pt.θ); g_tol = 1e-8, iterations = most - r.iterations)
+        pt = at(r2.theta)
         return pt === nothing ? got : _reml_verdict(pt, Ms, u), r.iterations + r2.iterations
     end
     ai(φ, most = max_steps) = _reml_search(φ, Ms, u; max_steps = most)
@@ -555,14 +566,12 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
         w === nothing || (v = w)
     end
     used = algorithm === :lbfgs || fallback ? :lbfgs : :ai_reml
-    v === nothing && return (; theta = _reml_change(φ, M, [Matrix(B') for B in Bs], 1 / s),
-        value = Inf, converged = false,
-        status = :failed, algorithm = used, fallback_used = fallback, iterations = steps,
-        edges = String[], inner = nothing)
-    if v.status !== :no_maximum
+    # `v` is nothing where the first start led to no point at all; further starts may still.
+    if v === nothing || v.status !== :no_maximum
         # Further starts; the better answer is kept. A variance at zero is where a better maximum
         # most often hides, so an edge gets one with larger variances and smaller residuals.
-        starts = v.status === :edge ? [_reml_larger_start(_reml_start(Ms), Ms)] : Vector{Float64}[]
+        starts = v !== nothing && v.status === :edge ?
+            [_reml_larger_start(_reml_start(Ms), Ms)] : Vector{Float64}[]
         most = algorithm === :lbfgs ? iterations : max_steps
         early = map(1:spread) do j
             w, more = first_(_reml_spread_start(j, Ms), min(_REML_SCREEN, most))
@@ -571,16 +580,27 @@ function _reml_ai(M::_REMLModel, θ0::Union{Nothing, AbstractVector} = nothing;
         end
         sort!(filter!(x -> isfinite(x[1]), early); by = first)
         append!(starts, last.(early[1:min(end, _REML_FINISH)]))
+        rising = nothing                    # the lowest start along which f never stops falling
         for φ in starts
             w, more = first_(φ)
             steps += more
-            w !== nothing && w.status in (:interior, :edge) || continue
-            if !(v.status in (:interior, :edge)) || w.pt.f < v.pt.f - v.pt.tol
+            w === nothing && continue
+            w.status === :no_maximum && (rising === nothing || w.pt.f < rising.pt.f) && (rising = w)
+            if v === nothing || w.status in (:interior, :edge) &&
+                    (!(v.status in (:interior, :edge)) || w.pt.f < v.pt.f - v.pt.tol)
                 v, fallback = w, false
                 used = algorithm
             end
         end
+        # Below every maximum found and still falling: there is no highest likelihood.
+        if rising !== nothing && rising.pt.f < v.pt.f - v.pt.tol
+            v, fallback, used = rising, false, algorithm
+        end
     end
+    v === nothing && return (; theta = _reml_change(φ, M, [Matrix(B') for B in Bs], 1 / s),
+        value = Inf, converged = false,
+        status = :failed, algorithm = used, fallback_used = fallback, iterations = steps,
+        edges = String[], inner = nothing)
     ok = v.status in (:interior, :edge)
     return (; theta = _reml_change(v.pt.θ, M, [Matrix(B') for B in Bs], 1 / s),
         value = v.pt.f + (N - q) * log(s), converged = ok,
