@@ -242,7 +242,7 @@ function _bsig_setup(fit::GllvmFit, n_boot::Int, y, n_sites, X, _refit; sufficie
     μ̂ = Xm === nothing ? zeros(Float64, p, n) : _derived_mean_from_X(fit, Xm)
     A = _derived_site_cov(fit)
     L_site = cholesky(Symmetric((A + A') ./ 2)).L
-    refit_fn = _refit === nothing ? fit_gaussian_gllvm : _refit
+    refit_fn = _refit === nothing ? _gaussian_bootstrap_refit : _refit
     simulate = function (rng)
         Ys = Vector{Matrix{Float64}}(undef, n_boot)
         for b in 1:n_boot
@@ -308,7 +308,8 @@ function _bsig_setup(fit::TwoLevelFit, n_boot::Int, individual, center::Bool, _r
         end
         return Ys
     end
-    refit = Y -> refit_fn(Y, individual; K_B = K_B, K_W = K_W, center = center)
+    pins = _twolevel_refit_pins(fit)          # a constrained fit is refitted with its pins
+    refit = Y -> refit_fn(Y, individual; K_B = K_B, K_W = K_W, center = center, pins...)
     return simulate, refit
 end
 
@@ -425,10 +426,12 @@ function _bsig_setup(fit::JointPhyloGroupedGaussianFit, n_boot::Int, _refit)
     refit_fn = _refit === nothing ? fit_joint_phylo_grouped_gaussian : _refit
     labels = _bsig_jpg_group_labels(fit)
     simulate = rng -> _bsig_jpg_simulate_batch(rng, fit, n_boot)
+    # The default per-trait layout adds no keyword; a :shared fit refits with its own residual layout.
+    mode_kw = fit.residual_mode === :trait ? (;) : (; residual_mode = fit.residual_mode)
     refit = Y -> Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
         refit_fn(Y, fit.phy; rank = fit.rank, phylo_mode = fit.phylo_mode, terms = fit.terms,
                  species_id = fit.species_id, X = fit.mean_design,
-                 coefficient_names = fit.coefficient_names, labels...)
+                 coefficient_names = fit.coefficient_names, labels..., mode_kw...)
     end
     return simulate, refit
 end
@@ -662,7 +665,7 @@ comparison with an R run exists and NO R parity is claimed; `link_residual` and 
 
 # Other behaviour worth knowing
 
-- `X` is the p x n_sites x q design array used at fit time (a 2-d matrix is refused) and
+- `X` is the p x `n_sites` x q design array used at fit time (a 2-d matrix is refused) and
   must agree with `n_sites` when both are given. For a fit from
   `fit_gllvm(Y; family = Normal(), K)` (trait intercepts) no `X` is needed, but `n_sites`
   (or `y`) still is. `y` must be p x n; only `size(y, 2)` is read, its values are ignored.
@@ -692,7 +695,7 @@ comparison with an R run exists and NO R parity is claimed; `link_residual` and 
   never a user `_refit`): refit with the sufficient-statistic form of the same profile likelihood
   (10 to 13x faster measured on the fixtures). It is the same function to rounding, but L-BFGS then takes a
   rounding-level different path, so draws move: typically about 2e-6, up to 3e-5 for Heywood-boundary
-  replicates and up to about 4e-4 for flat-ridge ones (bounds at n_boot = 999 within 8.1e-6). It is therefore
+  replicates and up to about 4e-4 for flat-ridge ones (bounds at `n_boot` = 999 within 8.1e-6). It is therefore
   opt-in: the default reproduces the stock path. Not run for `K_W > 0` refit grids; phylo paths untouched.
 - Entries whose point estimate is itself non-finite (for example a zero-variance trait) are
   not counted in the attrition warning.
@@ -902,7 +905,7 @@ function bootstrap_Sigma_r(fit::Union{GllvmFit, TwoLevelFit, PrecisionMultivaria
             # Ctrl-C (or any error) on the calling task: tell the workers to stop taking new replicates and wait
             # for the in-flight refits, so no worker outlives the call.
             stop[] = true
-            foreach(t -> (try; wait(t); catch; end), tasks)
+            _drain_tasks(tasks)
             throw(e)
         end
         any(e -> e isa InterruptException, errs) && throw(InterruptException())
@@ -988,3 +991,18 @@ bootstrap_Sigma_r(fit; kwargs...) = _bsig_refuse(
     "unsupported fit class $(typeof(fit)). Supported: GllvmFit, TwoLevelFit, " *
     "PrecisionMultivariateFit and JointPhyloGroupedGaussianFit (tier :phy only for the last two). " *
     "Non-Gaussian fits have no verified simulate-and-refit route.")
+
+# Wait until every task has ended. A further Ctrl-C does not cut this short: the caller is
+# already leaving with an error, and no worker may outlive the call.
+function _drain_tasks(tasks)
+    for t in tasks
+        while !istaskdone(t)
+            try
+                wait(t)
+            catch e
+                e isa Union{InterruptException, TaskFailedException} || rethrow()
+            end
+        end
+    end
+    return nothing
+end

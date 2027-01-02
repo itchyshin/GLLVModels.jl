@@ -21,7 +21,7 @@ end
 
 function _row_residual_cell(::NegativeBinomial, y, μ, N, d, type::Symbol, rng)
     type === :pearson && return (y - μ) / sqrt(μ + μ^2 / d)
-    return _ds_z_discrete(NegativeBinomial(d, d / (d + μ)), y, rand(rng))
+    return _ds_z_discrete(_NB2Mean(μ, d), y, rand(rng))   # as `residuals(::NBFit)`
 end
 
 function _row_residual_cell(::Gamma, y, μ, N, d, type::Symbol, rng)

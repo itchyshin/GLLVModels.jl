@@ -316,6 +316,8 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
         α_bound::Real = 2.0,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_count_laplace_links(link, "fit_gp1_gllvm", "GP-1";
+        allow_identity = true, allow_inverse = true)
     _check_response_support(:count, Y, _resolve_obs_mask(mask, Y); caller = "fit_gp1_gllvm")
     # A bound of 0 or below (or NaN / Inf) left the profile grid empty and the fit died on
     # a FieldError (`best` was still `nothing`).
@@ -368,7 +370,8 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
                                          hessian = hessian,
                                          mask = msk, offset = offset,
                                          maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12
@@ -438,7 +441,7 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
             os === nothing || (η = η .+ os)
             for t in 1:p
                 (ms === nothing || ms[t]) || continue
-                push!(μs, _clamp_mu(GeneralizedPoisson1(best.α), linkinv(link, _clamp_eta(η[t]))))
+                push!(μs, _clamp_mu(GeneralizedPoisson1(best.α), linkinv(link, _clamp_eta(link, η[t]))))
             end
         end
         push!(ends, _gp1_lower_edge(μs, grid[1], lo_edge))
@@ -477,6 +480,7 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
 
     conv = _eta_cap_verdict(fit_star.converged, link, fit_star.β, offset; mask = msk,
                             caller = "fit_gp1_gllvm")   # #869
+    conv = _zero_lambda_init_verdict(conv, Λ_init, fit_star.Λ; caller = "fit_gp1_gllvm")
     return GP1Fit(fit_star.β, fit_star.Λ, fit_star.α, link, -fit_star.nll,
                   conv, fit_star.iters, hessian, _stored_offset(offset))
 end

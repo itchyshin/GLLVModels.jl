@@ -109,7 +109,11 @@ using Distributions: Normal, quantile
         Λ_unit = 0.5 .* randn(p, 1)
         y = Λ_unit * randn(1, n) .+ (L_phy_true * randn(p, n)) .+ 0.3 .* randn(p, n)
         fit = fit_gaussian_gllvm(y; K = 1, K_phy = 1, Σ_phy = K_star)
-        @test fit.converged
+        # Moved under the converged rule (SHINICHI-1753-1118): Λ_phy collapses to
+        # ~0 on this fixture, so the fit is :boundary rather than converged.
+        @test !fit.converged
+        @test fit.convergence.status == :boundary
+        @test "Λ_phy" in fit.convergence.boundary_params
 
         row_traits = 1:n_H
         col_traits = (n_H + 1):p
@@ -217,6 +221,31 @@ using Distributions: Normal, quantile
 
         @test_throws ArgumentError simulate_unit_trait(; n_units = 0)
         @test_throws ArgumentError simulate_unit_trait(; alpha = [1.0, 2.0])
+
+        # psi_B / psi_W are variances. A negative entry used to be drawn as variance 0 while
+        # `truth.psi_B` and `truth.Sigma_B` reported the negative value.
+        @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                       psi_B = [-0.5, 0.5])
+        @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                       psi_W = [0.5, -0.1])
+        # psi_W + sigma2_eps is positive here, but psi_W itself is still not a variance.
+        @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                       psi_W = [-0.3, 0.5], sigma2_eps = 0.5)
+        @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                       psi_B = [Inf, 0.5])
+        # The r_compat route has the same rule, for a single number and for a vector.
+        for bad in (Inf, NaN, -0.3, [0.5, Inf], [NaN, 0.5])
+            @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                           psi_B = bad, r_compat = true)
+            @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                           psi_W = bad, r_compat = true)
+        end
+        # A zero variance is valid: the unit-level draw of that trait is then all loadings.
+        sim0 = simulate_unit_trait(Random.MersenneTwister(2); n_units = 5, n_obs_per_unit = 2,
+                                   n_traits = 2, psi_B = [0.0, 0.5], psi_W = [0.0, 0.0],
+                                   sigma2_eps = 0.0)
+        @test all(isfinite, sim0.Y)
+        @test all(>=(0), diag(sim0.truth.Sigma_B)) && all(>=(0), diag(sim0.truth.Sigma_W))
     end
 
     @testset "1.6 profile_cross_rho — duck-typed grid driver" begin
@@ -534,6 +563,50 @@ using Distributions: Normal, quantile
         @test tab_std.axis_variance == tab.axis_variance
 
         @test_throws ArgumentError extract_rotated_loadings_table(fit, y; loading_scale = :bogus)
+    end
+
+    @testset "1.11 extract_coevolution_modules — input checks" begin
+        # A trait index outside the matrix was a raw BoundsError, an empty index set an
+        # "empty collection" error from the eigenvalue reduction, and a matrix that is not
+        # symmetric was accepted (its blocks are symmetrised, Γ is not).
+        # Fixed loadings, not random draws: those differ between Julia versions, and the rounding
+        # check below moves R by up to 2e-6 times the largest entry of Σ_shared.
+        L = [sin(3.0t + 5.0k) for t in 1:6, k in 1:2]
+        Σ_shared = L * L' + 0.5I
+        out = extract_coevolution_modules(Σ_shared; row_traits = [1, 2, 3], col_traits = [4, 5, 6])
+        @test all(s -> s <= 1 + 1e-10, out.modules.singular_value)
+        @test_throws ArgumentError extract_coevolution_modules(Σ_shared; row_traits = [0, 1],
+                                                               col_traits = [4, 5])
+        @test_throws ArgumentError extract_coevolution_modules(Σ_shared; row_traits = [1, 2],
+                                                               col_traits = [6, 7])
+        @test_throws ArgumentError extract_coevolution_modules(Σ_shared; row_traits = Int[],
+                                                               col_traits = [4, 5])
+        @test_throws ArgumentError extract_coevolution_modules(Σ_shared; row_traits = [1, 2],
+                                                               col_traits = Int[])
+        @test_throws ArgumentError extract_coevolution_modules(Σ_shared[1:5, :];
+                                                               row_traits = [1, 2], col_traits = [4, 5])
+        Σ_asym = copy(Σ_shared); Σ_asym[1, 4] += 1.0
+        @test_throws ArgumentError extract_coevolution_modules(Σ_asym; row_traits = [1, 2, 3],
+                                                               col_traits = [4, 5, 6])
+        Σ_nan = copy(Σ_shared); Σ_nan[2, 5] = NaN; Σ_nan[5, 2] = NaN
+        @test_throws ArgumentError extract_coevolution_modules(Σ_nan; row_traits = [1, 2, 3],
+                                                               col_traits = [4, 5, 6])
+        # A trait outside both index sets is not read: NaN or a one-sided entry there
+        # changes nothing.
+        ref = extract_coevolution_modules(Σ_shared; row_traits = [1, 2], col_traits = [3, 4])
+        Σ_unused = copy(Σ_shared); Σ_unused[6, :] .= NaN; Σ_unused[:, 6] .= NaN; Σ_unused[1, 5] += 1.0
+        @test extract_coevolution_modules(Σ_unused; row_traits = [1, 2], col_traits = [3, 4]).R == ref.R
+        # An asymmetry of 1e-6 of the largest entry is rounding; 1e-4 is not.
+        big = maximum(abs, Σ_shared)
+        Σ_near = copy(Σ_shared); Σ_near[1, 4] += 1e-6 * big
+        @test extract_coevolution_modules(Σ_near; row_traits = 1:3, col_traits = 4:6).R ≈ out.R atol = 1e-5
+        Σ_far = copy(Σ_shared); Σ_far[1, 4] += 1e-4 * big
+        @test_throws ArgumentError extract_coevolution_modules(Σ_far; row_traits = 1:3, col_traits = 4:6)
+        # Rounding-level asymmetry (a Λ * Λ' product, or a symmetrised sum) is still accepted,
+        # and a range or an overlap between the two index sets is allowed as before.
+        Σ_round = copy(Σ_shared); Σ_round[1, 4] += 1e-13
+        @test extract_coevolution_modules(Σ_round; row_traits = 1:3, col_traits = 4:6).R ≈ out.R atol = 1e-8
+        @test size(extract_coevolution_modules(Σ_shared; row_traits = [1, 2], col_traits = [2, 3]).R) == (2, 2)
     end
 
     @testset "1.11 extract_coevolution_modules — known low-rank Γ, hand SVD" begin

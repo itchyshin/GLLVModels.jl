@@ -5,9 +5,8 @@
 # on the fitter's failure sentinel (θ is the finite warm start) was counted as a
 # good replicate. They now report `(θ = ..., converged = ..., loglik = ...)`.
 #
-# No `upper_boundary` flag (the #542 option-3 field) is set: this slice only
-# reports the refit's verdict. Whether the ZINB size `r` needs such a flag (as
-# NB2 `r` does) is left open and is not tested here.
+# The ZINB refits also carry the `upper_boundary` flag (the #542 option-3 field) for
+# the size `r`; `test/auto/test_zinbr_1215.jl` tests it, not this file.
 #
 # Assertions are relations (adapter against a direct refit, new contract against
 # the old bare-vector one, counts), so the seeded draw differing across Julia
@@ -75,7 +74,8 @@ end
 # A draw no fit on the route can evaluate, so each fitter ends on its failure
 # sentinel (`converged = false`, `loglik = -Inf`, finite θ, no throw), with or
 # without bounds checking. Data-driven, not RNG-driven. For ZIP and ZINB one
-# cell holds a half count: the count log-density converts `y` with `Int(y)`, the
+# cell holds 1e300 (a whole number, so it passes the input check, which refuses a half
+# count since #1521): the count log-density converts `y` with `Int(y)`, the
 # `InexactError` is caught by the objective, and every evaluation returns the
 # sentinel. For ZIB one cell exceeds the trial number (log-density -Inf). A
 # negative count is NOT a failing draw: `y > 0` is false, so it is scored as a
@@ -86,7 +86,7 @@ function _zi504_bad(route::Symbol, Y)
         B[1, 1] = _ZI504_NTR + 1
     else
         B = Float64.(Y)
-        B[1, 1] = 0.5
+        B[1, 1] = 1e300
     end
     return B
 end
@@ -107,7 +107,9 @@ end
         @test raw.converged == fb.converged
         @test raw.loglik == fb.loglik
         @test raw.θ == pack(fb)
-        @test !haskey(raw, :upper_boundary)   # deliberately not flagged (see header)
+        # only the ZINB routes have the flag (see header), and this ordinary `r` is not marked
+        @test haskey(raw, :upper_boundary) == (route in (:zinb, :zinb_cov))
+        @test !any(get(raw, :upper_boundary, false))
     end
 
     @testset "a failed refit is rejected ($route)" for (route, fit, Y, ad, direct, pack) in routes
