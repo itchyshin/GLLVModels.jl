@@ -28,6 +28,12 @@ using Distributions: Poisson
     # effects run off to -Inf, and the log-likelihood is the same with and without the masked cells.
     Yr = rand(MersenneTwister(776), 1:6, p, n)
     Yo = rand(rng, 1:3, p, n); Yo[1, :] .= rand(rng, 1:3, n)
+    # The per-trait covariate ordinal case needs an interior maximum. On the unstructured `Yo`
+    # its unmasked fit has a runaway loading (|Λ| = 37.5, gradient 0.5) and is rightly reported
+    # as not converged (#1290), so it gets ordinal data with one latent variable.
+    ro = MersenneTwister(777)
+    eta = [1.0, -0.8, 0.8, 1.0] .* randn(ro, 1, n)
+    Yl = [1 + (u > 1 / (1 + exp(1 + e))) + (u > 1 / (1 + exp(e - 1))) for (u, e) in zip(rand(ro, p, n), eta)]
 
     iters = 120
     cases = [
@@ -36,7 +42,7 @@ using Distributions: Poisson
         ("OrderedBetaFit", mk, m -> fit_ordered_beta_gllvm(Yu; K = K, mask = m, iterations = iters), Yu, (;)),
         ("RowEffectFit", mkr, m -> fit_roweffect_gllvm(Yr; family = Poisson(), K = K, mask = m, iterations = iters), Yr, (;)),
         ("GllvmCovFit", mk, m -> fit_gllvm_cov(Yp; family = Poisson(), X = X, K = K, mask = m, iterations = iters), Yp, (X = X,)),
-        ("OrdinalPerTraitCovFit", mk, m -> fit_ordinal_gllvm_pertrait_cov(Yo; X = X, K = K, mask = m, iterations = iters), Yo, (X = X,)),
+        ("OrdinalPerTraitCovFit", mk, m -> fit_ordinal_gllvm_pertrait_cov(Yl; X = X, K = K, mask = m, iterations = iters), Yl, (X = X,)),
     ]
 
     for (name, mfit, fitter, Y, kw) in cases

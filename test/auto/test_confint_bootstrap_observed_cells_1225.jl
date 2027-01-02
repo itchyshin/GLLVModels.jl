@@ -17,30 +17,36 @@ using Test, GLLVModels, StableRNGs, Logging, Distributions
     Yb = [sum(rand(rng, 8) .< logistic(e + 0.9z)) for (e, z) in zip(E, randn(rng, p, n))]
     Yo = [u < 0.12 ? 0.0 : u > 0.88 ? 1.0 : clamp(logistic(e + 0.6z), 0.02, 0.98)
           for (u, e, z) in zip(rand(rng, p, n), E, randn(rng, p, n))]
-    Yc = [1 + (l > -0.7) + (l > 0.8) for l in E .+ 0.5 .* X[:, :, 1] .+ 0.9 .* randn(rng, p, n)]
     N = fill(8, p, n)
     M = trues(p, n); M[1:2, 1:15] .= false; M[3, 20:30] .= false
-    gaps(Y) = (Z = Matrix{Union{Missing, eltype(Y)}}(Y); Z[.!M] .= missing; Z)
+    gaps(Y, M) = (Z = Matrix{Union{Missing, eltype(Y)}}(Y); Z[.!M] .= missing; Z)
+    # Per-trait ordinal has 150 sites: with 50, about half of the bootstrap refits have a runaway
+    # loading and are rightly reported as not converged (#1290), so too few are left for an interval.
+    no = 3n
+    Xo = randn(rng, p, no, 1)
+    Eo = [0.3, -0.2, 0.1, 0.4] .+ [0.9, -0.9, 0.9, 0.9] * randn(rng, 1, no)
+    Yc = [1 + (l > -0.7) + (l > 0.8) for l in Eo .+ 0.5 .* Xo[:, :, 1] .+ randn(rng, p, no)]
+    Mo = repeat(M, 1, 3)
 
-    # (label, Y, fitter, confint keywords, a value of the family for the unobserved cells)
+    # (label, Y, fitter, confint keywords, a value of the family for the unobserved cells, mask)
     cases = Any[
-        ("Tweedie", Yt, Y -> fit_tweedie_gllvm(Y; K = 1), (;), 3.0),
-        ("beta-binomial", Yb, Y -> fit_beta_binomial_gllvm(Y; K = 1, N = N), (; N = N), 8),
-        ("ordered beta", Yo, Y -> fit_ordered_beta_gllvm(Y; K = 1), (;), 1.0),
-        ("covariate, Poisson", Yp, Y -> fit_gllvm_cov(Y; family = Poisson(), X = X, K = 1), (; X = X), 40.0),
-        ("covariate, per-trait ordinal", Yc, Y -> fit_ordinal_gllvm_pertrait_cov(Y; X = X, K = 1), (; X = X), 3),
+        ("Tweedie", Yt, Y -> fit_tweedie_gllvm(Y; K = 1), (;), 3.0, M),
+        ("beta-binomial", Yb, Y -> fit_beta_binomial_gllvm(Y; K = 1, N = N), (; N = N), 8, M),
+        ("ordered beta", Yo, Y -> fit_ordered_beta_gllvm(Y; K = 1), (;), 1.0, M),
+        ("covariate, Poisson", Yp, Y -> fit_gllvm_cov(Y; family = Poisson(), X = X, K = 1), (; X = X), 40.0, M),
+        ("covariate, per-trait ordinal", Yc, Y -> fit_ordinal_gllvm_pertrait_cov(Y; X = Xo, K = 1), (; X = Xo), 3, Mo),
     ]
     with_logger(NullLogger()) do
-        for (label, Y, fitter, kw, other) in cases
+        for (label, Y, fitter, kw, other, M) in cases
             @testset "$label" begin
-                Ym = gaps(Y)
+                Ym = gaps(Y, M)
                 fit = fitter(Ym)
                 ad = G._family_ci(fit, Ym; kw...)
                 draw = ad.simulate(StableRNG(1))
-                @test size(draw) == (p, n) && !any(ismissing, draw)
+                @test size(draw) == size(Y) && !any(ismissing, draw)
                 one = ad.refit(draw)
                 # the refit is the fit of the same draw with the same cells missing
-                ref = G._family_ci(fitter(gaps(draw)), gaps(draw); kw...).θ
+                ref = G._family_ci(fitter(gaps(draw, M)), gaps(draw, M); kw...).θ
                 @test one !== nothing && one.θ == ref
                 # what the draw holds in those cells does not matter
                 changed = copy(draw); changed[.!M] .= other

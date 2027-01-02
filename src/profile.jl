@@ -34,9 +34,9 @@
 #   -2ℓ_profile = n·p·(log(2π) + 1) + n·p·log(Q̃/(n·p)) + (logdet pieces)
 #
 # Profile β (non-phy path): given Ã, Q̃ is a quadratic form in (y − Xβ).
-# The GLS minimiser is β̂ = (Σ_s X_s' Ã⁻¹ X_s)⁻¹ (Σ_s X_s' Ã⁻¹ y_s),
-# computed via Woodbury through the same A_K factor used for the data
-# quadratic form.
+# Solve GLS by QR on the whitened design. The whitening uses the same
+# small Woodbury factor A_K as the residual quadratic form. A rank-deficient X
+# gives a basic solution (zeros for redundant columns).
 
 
 # ---------------------------------------------------------------- SCRATCH (ss/gllvmfit): sufficient statistics
@@ -89,6 +89,84 @@ function _ss_quad(Ainv::AbstractMatrix, β, suff)
         quad = quad - 2 * dot(β, v) + dot(β, Mm * β)
     end
     return quad
+end
+
+# Upper bound on the diagonal-whitened residual energy by the triangle
+# inequality. This also detects cancellation in the low-rank inverse when q = 0.
+function _ss_quad_scale(d_inv, β, suff)
+    p = length(d_inv)
+    scale = sqrt(sum(t -> d_inv[t] * suff.Syy[t, t], 1:p))
+    for j in 1:suff.q
+        col = (j - 1) * suff.q + j
+        weighted_norm2 = sum(t -> d_inv[t] * suff.Sxx[t + (t - 1) * p, col], 1:p)
+        scale += abs(β[j]) * sqrt(weighted_norm2)
+    end
+    return scale^2
+end
+
+function _profile_residual(y, X, β)
+    X === nothing && return y
+    T = promote_type(eltype(y), eltype(X), eltype(β))
+    resid = Matrix{T}(undef, size(y))
+    for s in axes(y, 2), t in axes(y, 1)
+        μ = zero(T)
+        for j in eachindex(β)
+            μ += X[t, s, j] * β[j]
+        end
+        resid[t, s] = y[t, s] - μ
+    end
+    return resid
+end
+
+function _profile_residual_quad(resid, L, d_inv, DinvL, cA)
+    Dinv_r = d_inv .* resid
+    z = _chol_solve(cA, L' * Dinv_r)
+    quad = sum(resid .* (Dinv_r .- DinvL * z))
+    return _quad_cancel_guard(quad, sum(Dinv_r .* resid), resid, L, z, d_inv)
+end
+
+_profile_primal(x::Real) = Float64(x)
+_profile_primal(x::ForwardDiff.Dual) = _profile_primal(ForwardDiff.value(x))
+
+# Least squares with a basic solution when `design` is rank deficient: columns
+# that add nothing to the span get a zero coefficient. The rank is read from a
+# pivoted QR of the small factor R (columns scaled to unit norm), which has the
+# same column dependencies as `design`. Full rank solves with `qr(design)`.
+function _profile_lsq(design, response)
+    F = qr(design)
+    R = _profile_primal.(F.R)
+    for col in eachcol(R)
+        s = norm(col)
+        s > 0 && (col ./= s)
+    end
+    P = qr(R, ColumnNorm())
+    d = abs.(diag(P.R))
+    rank = count(>(maximum(size(design)) * eps() * maximum(d; init = 0.0)), d)
+    rank == size(design, 2) && return F \ response
+    keep = sort(P.p[1:rank])
+    β = zeros(promote_type(eltype(design), eltype(response)), size(design, 2))
+    rank > 0 && (β[keep] = qr(design[:, keep]) \ response)
+    return β
+end
+
+# For z = (I + L'D⁻¹L)⁻¹L'D⁻¹V, stacking D⁻¹/²(V - Lz) over z gives
+# a whitening map: its squared norm is V'(D + LL')⁻¹V, summed over sites.
+function _profile_gls(y, X, L, d_inv, cA, q)
+    sqrt_d_inv = sqrt.(d_inv)
+    function whiten(V)
+        z = _chol_solve(cA, L' * (d_inv .* V))
+        return vcat(vec(sqrt_d_inv .* (V .- L * z)), vec(z))
+    end
+    response = whiten(y)
+    T = promote_type(eltype(response), eltype(X))
+    design = Matrix{T}(undef, length(response), q)
+    for j in 1:q
+        design[:, j] = whiten(@view X[:, :, j])
+    end
+    β = _profile_lsq(design, response)
+    # Work with the original Gaussian residuals to avoid subtracting two
+    # large quadratic forms when the fixed effects explain nearly all of y.
+    return β, sum(abs2, whiten(_profile_residual(y, X, β)))
 end
 
 """
@@ -236,96 +314,17 @@ function gaussian_profile_nll(params::AbstractVector, y::AbstractMatrix;
         logdet_A_tilde = sum(log, d_tilde) + logdet(cA)
 
         if do_profile_beta
-            # ----- β profile-out via GLS on the Woodbury Ã⁻¹.
-            # M β = v with
-            #   M = Σ_s X_s' Ã⁻¹ X_s,    v = Σ_s X_s' Ã⁻¹ y_s
-            # Apply Ã⁻¹ to each y_s and to each column of stacked X to build
-            # both M (q × q) and v (q-vector). Same Woodbury cost as the
-            # data path; we just do (q+1) right-hand sides instead of 1.
-            # Stack residuals/data: layout (p, n) for y, (p, n, q) for X.
-            # Apply Ã⁻¹ column-by-column using the Woodbury Σ⁻¹ r formula.
-            # Cheaper as one big batched solve:
-            #   X_flat[:, j] := vec of X[:, :, j_col_idx] for j = q+1 stacked cols
-            # We instead loop over q+1 RHSs and reuse the K-dim solve.
-            #
-            # Build M and v using batched matrix ops to minimise allocs:
-            #   Ã⁻¹ Y_full where Y_full = hcat(y, X[:, :, 1], ..., X[:, :, q])
-            # Build the augmented RHS as a 2D matrix of width n*(q+1).
-            # Then split back into y-block and per-X blocks.
-            #
-            # Compact implementation: do all the Ã⁻¹ solves for y and for
-            # each X-column block, accumulate M and v as we go.
-            Ty = promote_type(Td, eltype(X), eltype(y))
-            M = zeros(Ty, q, q)
-            vvec = zeros(Ty, q)
-
-            # Ã⁻¹ y (p × n)
-            Dinv_y = d_inv .* y                       # p × n
-            LtDy = L_U' * Dinv_y                      # (K_B + K_W) × n
-            zy = _chol_solve(cA, LtDy)
-            Ainv_y = Dinv_y .- DinvL * zy             # p × n
-
-            # Per-q apply: Ã⁻¹ X[:, :, j] (p × n), accumulate into M and v.
-            # We accumulate M[j, k] = sum_s X[:, s, j]' (Ã⁻¹ X[:, s, k])_p.
-            # Doing the q solves once and then double-summing is the cheap path.
-            Ainv_X = Array{Ty}(undef, p, n, q)
-            for j in 1:q
-                Xj = @view X[:, :, j]
-                Dinv_Xj = d_inv .* Xj
-                LtDXj = L_U' * Dinv_Xj
-                zXj = _chol_solve(cA, LtDXj)
-                @inbounds Ainv_X[:, :, j] = Dinv_Xj .- DinvL * zXj
+            _, quad = _profile_gls(y, X, L_U, d_inv, cA, q)
+        elseif suff !== nothing
+            Ainv = Matrix{Td}(Diagonal(d_inv)) .- DinvL * (_chol_solve(cA, Matrix(DinvL')))
+            quad = _ss_quad(Ainv, β, suff)
+            if !(isfinite(quad) && quad > 1.0e-8 * _ss_quad_scale(d_inv, β, suff))
+                resid = q == 0 ? y : _profile_residual(y, X, β)
+                quad = _profile_residual_quad(resid, L_U, d_inv, DinvL, cA)
             end
-            for j in 1:q
-                Xj = @view X[:, :, j]
-                # v[j] = sum_s X[:, s, j]' Ã⁻¹ y[:, s]
-                vvec[j] = sum(Xj .* Ainv_y)
-                for k in j:q
-                    Xk_ainv = @view Ainv_X[:, :, k]
-                    M[j, k] = sum(Xj .* Xk_ainv)
-                    if k > j
-                        M[k, j] = M[j, k]
-                    end
-                end
-            end
-            β_hat = M \ vvec
-
-            # Now r_s = y_s - X_s β̂. Quad = y' Ã⁻¹ y − 2 β̂' v + β̂' M β̂.
-            # By the GLS normal eqns M β̂ = v, this collapses to:
-            #   Q̃ = y' Ã⁻¹ y − β̂' v
-            quad_y = sum(y .* Ainv_y)
-            quad = quad_y - dot(β_hat, vvec)
         else
-            # Pass-through residual computation (β provided or no X)
-            if suff !== nothing
-                # SCRATCH sufficient-statistic form (no p x n Dual temporaries)
-                Ainv = Matrix{Td}(Diagonal(d_inv)) .- DinvL * (_chol_solve(cA, Matrix(DinvL')))
-                quad = _ss_quad(Ainv, β, suff)
-            else
-            if X === nothing || q == 0
-                resid = y
-            else
-                Tres = promote_type(Td, eltype(X), eltype(y), eltype(β))
-                resid = Matrix{Tres}(undef, p, n)
-                @inbounds for s in 1:n, t in 1:p
-                    μ_ts = zero(Tres)
-                    for k in 1:q
-                        μ_ts += X[t, s, k] * β[k]
-                    end
-                    resid[t, s] = y[t, s] - μ_ts
-                end
-            end
-            Dinv_r = d_inv .* resid
-            LtDr = L_U' * Dinv_r
-            z = _chol_solve(cA, LtDr)
-            Ainv_r = Dinv_r .- DinvL * z
-            quad = sum(resid .* Ainv_r)
-            # Cancellation guard: the subtractive form r'D̃⁻¹r − z'L'D̃⁻¹r loses
-            # about eps*T/quad relative accuracy (T = r'D̃⁻¹r). Keep it bit-for-bit
-            # unless quad <= 1e-8*T (relative error would exceed ~2e-8, or sign flips);
-            # only then use the nonnegative form (r−Lz)'D̃⁻¹(r−Lz) + z'z.
-            quad = _quad_cancel_guard(quad, sum(Dinv_r .* resid), resid, L_U, z, d_inv)
-            end # suff
+            resid = q == 0 ? y : _profile_residual(y, X, β)
+            quad = _profile_residual_quad(resid, L_U, d_inv, DinvL, cA)
         end
 
         # Profile σ²_eps from Q̃; build profile NLL.
@@ -524,54 +523,10 @@ function profile_recover(params::AbstractVector, y::AbstractMatrix;
         logdet_A_tilde = sum(log, d_tilde) + logdet(cA)
 
         if do_profile_beta
-            M = zeros(Float64, q, q)
-            vvec = zeros(Float64, q)
-            Dinv_y = d_inv .* y
-            LtDy = L_U' * Dinv_y
-            zy = _chol_solve(cA, LtDy)
-            Ainv_y = Dinv_y .- DinvL * zy
-            Ainv_X = Array{Float64}(undef, p, n, q)
-            for j in 1:q
-                Xj = @view X[:, :, j]
-                Dinv_Xj = d_inv .* Xj
-                LtDXj = L_U' * Dinv_Xj
-                zXj = _chol_solve(cA, LtDXj)
-                @inbounds Ainv_X[:, :, j] = Dinv_Xj .- DinvL * zXj
-            end
-            for j in 1:q
-                Xj = @view X[:, :, j]
-                vvec[j] = sum(Xj .* Ainv_y)
-                for k in j:q
-                    Xk_ainv = @view Ainv_X[:, :, k]
-                    M[j, k] = sum(Xj .* Xk_ainv)
-                    if k > j
-                        M[k, j] = M[j, k]
-                    end
-                end
-            end
-            β_hat = M \ vvec
-            quad_y = sum(y .* Ainv_y)
-            quad = quad_y - dot(β_hat, vvec)
-            β_out = collect(β_hat)
+            β_out, quad = _profile_gls(y, X, L_U, d_inv, cA, q)
         else
-            if X === nothing || q == 0
-                resid = y
-            else
-                resid = similar(y, Float64)
-                @inbounds for s in 1:n, t in 1:p
-                    μ_ts = 0.0
-                    for k in 1:q
-                        μ_ts += X[t, s, k] * β_in[k]
-                    end
-                    resid[t, s] = y[t, s] - μ_ts
-                end
-            end
-            Dinv_r = d_inv .* resid
-            LtDr = L_U' * Dinv_r
-            z = _chol_solve(cA, LtDr)
-            Ainv_r = Dinv_r .- DinvL * z
-            quad = sum(resid .* Ainv_r)
-            quad = _quad_cancel_guard(quad, sum(Dinv_r .* resid), resid, L_U, z, d_inv)  # as in gaussian_profile_nll
+            resid = q == 0 ? y : _profile_residual(y, X, β_in)
+            quad = _profile_residual_quad(resid, L_U, d_inv, DinvL, cA)
             β_out = β_in === nothing ? Float64[] : collect(β_in)
         end
 

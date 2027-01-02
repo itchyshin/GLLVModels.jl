@@ -76,6 +76,44 @@ end
 function _tweedie_rank_normalizer(y, dispersion, power, free_power, differentiate)
     y == 0 && return (; value=0.0, logphi=0.0, power=0.0)
     differentiate || return (; value=_tweedie_logA(y, dispersion, power), logphi=0.0, power=0.0)
+    yf, φf, pf = Float64(y), Float64(dispersion), Float64(power)
+    if _tweedie_use_quad(yf, φf, pf)
+        # Stirling-factored 97-point trapezoidal rule around j*, matching `_tweedie_logA`
+        # without series truncation or log(φ) cancellation at tiny dispersion (#1177).
+        nu = (2.0 - pf) / (pf - 1.0)
+        one_plus_nu = inv(pf - 1.0)
+        jstar = yf^(2.0 - pf) / (φf * (2.0 - pf))
+        N = jstar * one_plus_nu
+        s0 = sqrt((pf - 1.0) * jstar)
+        h = 0.25
+        m = -Inf
+        for k in -48:48
+            dx = (h * k) * s0
+            x = jstar + dx
+            t = dx / jstar
+            fk = N * _tweedie_g(t) - _tweedie_stirling_rem(x) - _tweedie_stirling_rem(x * nu)
+            fk > m && (m = fk)
+        end
+        dnu = -inv((pf - 1.0)^2)
+        const_dp = free_power ? (dnu * (pf - 1.0) * log(yf) - nu / (pf - 1.0) + inv(2.0 - pf)) : 0.0
+        total = 0.0; weighted_j = 0.0; weighted_power = 0.0
+        for k in -48:48
+            dx = (h * k) * s0
+            x = jstar + dx
+            t = dx / jstar
+            fk = N * _tweedie_g(t) - _tweedie_stirling_rem(x) - _tweedie_stirling_rem(x * nu)
+            w = (abs(k) == 48 ? 0.5 : 1.0) * exp(fk - m)
+            total += w
+            weighted_j += w * x
+            if free_power
+                dp_k = x * (const_dp - dnu * (log1p(t) + _tweedie_digamma_minus_log(x * nu)))
+                weighted_power += w * dp_k
+            end
+        end
+        rem = -log(yf) + 0.5 * log(nu) - log(2π) + log(h * s0) + m + log(total)
+        return (; value=N + rem, logphi=-one_plus_nu * weighted_j / total,
+                 power=weighted_power / total)
+    end
     # The term weights are those of the native Dunn-Smyth series. Its log
     # derivatives are posterior-weighted derivatives of the log terms.
     nu = (2 - power) / (power - 1)
@@ -93,9 +131,10 @@ function _tweedie_rank_normalizer(y, dispersion, power, free_power, differentiat
         max(up, down) > height || break
         j, height = up >= down ? (j+1, up) : (j-1, down)
     end
+    cap = _tweedie_series_cap(j)
     total, weighted_j, weighted_power = 1.0, Float64(j), dp(j)
     for direction in (-1, 1)
-        for step in 1:5000
+        for step in 1:cap
             k = j + direction * step
             k >= 1 || break
             relative = logterm(k) - height
