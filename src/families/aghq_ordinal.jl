@@ -200,7 +200,10 @@ seam (default `identity`), not public API.
 
 A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
-function fit_ordinal_gllvm_pertrait_aghq(Y::AbstractMatrix{<:Integer};K::Integer,aghq=:auto,aghq_control=(;),_adapt_hook=identity,kwargs...)
+function fit_ordinal_gllvm_pertrait_aghq(Y::AbstractMatrix{<:Integer};K::Integer,aghq=:auto,aghq_control=(;),n_init::Integer=1,_adapt_hook=identity,kwargs...)
+    n_init>=1 || throw(ArgumentError("fit_ordinal_gllvm_pertrait_aghq: n_init must be at least 1; got $n_init"))
+    n_init>1 && throw(ArgumentError(
+        "fit_ordinal_gllvm_pertrait_aghq: n_init > 1 is not available with aghq; use aghq_control=(multistart=true,)"))
     request=_aghq_request(aghq);request===:off && throw(ArgumentError("fit_ordinal_gllvm_pertrait_aghq needs aghq != false; call fit_ordinal_gllvm_pertrait"))
     c=_aghq_controls(aghq_control)
     c=_aghq_controls(merge(c,(mode_maxiter=get(kwargs,:newton_maxiter,c.mode_maxiter),mode_tol=get(kwargs,:newton_tol,c.mode_tol))))

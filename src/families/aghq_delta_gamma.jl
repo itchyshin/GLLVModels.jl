@@ -180,7 +180,10 @@ not re-adapted stationarity. `aghq_control` is as for Poisson. `hessian` must be
 `:observed`.
 """
 function fit_delta_gamma_gllvm_aghq(Y::AbstractMatrix{<:Real};K::Integer,predictor::Symbol=:separate,
-        disp_group::Symbol=:species,aghq=:auto,aghq_control=(;),kwargs...)
+        disp_group::Symbol=:species,aghq=:auto,aghq_control=(;),n_init::Integer=1,kwargs...)
+    n_init>=1 || throw(ArgumentError("fit_delta_gamma_gllvm_aghq: n_init must be at least 1; got $n_init"))
+    n_init>1 && throw(ArgumentError(
+        "fit_delta_gamma_gllvm_aghq: n_init > 1 is not available with aghq; use aghq_control=(multistart=true,)"))
     kwargs=_entry_offset_kwargs(kwargs,Y,"fit_delta_gamma_gllvm_aghq";maskable=false)
     request=_aghq_request(aghq);request===:off && throw(ArgumentError("fit_delta_gamma_gllvm_aghq needs aghq != false; call fit_delta_gamma_gllvm"))
     predictor in (:separate,:shared) || throw(ArgumentError(

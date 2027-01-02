@@ -230,8 +230,21 @@ A shape `α` of `1e8` or more (the limit gllvmTMB uses) is a boundary fit:
 `converged` is `false` and the estimates are kept. Only that verdict changes:
 [`select_lv`](@ref) can still choose such a fit, and bootstrap refits are not
 dropped for it.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref)
+(start 1 is the usual warm start or your `Λ_init`; starts `2:n_init` use seeded
+lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init` times the
+single-start time. A start that throws is skipped; if all of starts `2:n_init` fail, the first
+fit is returned.
 """
-function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
+function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_gamma_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_gamma_gllvm_start, Y, K, n_init, kwargs)
+end
+
+function _fit_gamma_gllvm_start(Y::AbstractMatrix; K::Integer,
         link::Link = LogLink(), mask = nothing, offset = nothing,
         gradient::Symbol = :analytic,
         hessian::Symbol = _default_hessian(Gamma(1.0, 1.0), link),

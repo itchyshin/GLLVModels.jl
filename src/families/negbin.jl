@@ -233,7 +233,7 @@ end
 # of the rule. A comparison with no stalled start is left to `better`.
 function _best_of_starts(fitter, Y, K, n_init, kwargs; reports_stall::Bool = false,
         better = (a, b) -> a.converged != b.converged ? a.converged : a.loglik > b.loglik,
-        loading_scale = 1.0)
+        loading_scale = 1.0, startkw::Symbol = :Λ_init)
     stalled = Ref(false)
     extra = reports_stall ? (; stalled = stalled) : (;)
     best = fitter(Y; K = K, kwargs..., extra...)
@@ -253,8 +253,9 @@ function _best_of_starts(fitter, Y, K, n_init, kwargs; reports_stall::Bool = fal
         for k in 1:K, i in 1:min(k - 1, p)
             L[i, k] = 0.0
         end
+        start = NamedTuple{(startkw,)}((L,))
         cand = try
-            fitter(Y; K = K, merge((; kwargs...), (Λ_init = L,), extra)...)
+            fitter(Y; K = K, merge((; kwargs...), start, extra)...)
         catch e
             e isa InterruptException && rethrow()
             nothing
@@ -263,6 +264,17 @@ function _best_of_starts(fitter, Y, K, n_init, kwargs; reports_stall::Bool = fal
             ((best, best_stalled) = (cand, stalled[]))
     end
     return best
+end
+
+# Two-part fitters have no public `Λ_init`. Extra `n_init` starts pass the same
+# seeded loadings through this internal keyword; `nothing` keeps the SVD start.
+function _n_init_loading_start(Λ0, Λ_init, p::Integer, K::Integer, caller::AbstractString)
+    Λ_init === nothing && return Λ0
+    size(Λ_init) == (p, K) || throw(ArgumentError(
+        "$caller: start loadings must be $(p)×$(K); got $(size(Λ_init))"))
+    all(isfinite, Λ_init) || throw(ArgumentError(
+        "$caller: start loadings must be finite"))
+    return Matrix{Float64}(Λ_init)
 end
 
 # One Laplace NB2 fit from a single start (the historical `fit_nb_gllvm` body).

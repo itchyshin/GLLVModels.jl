@@ -661,8 +661,21 @@ one shared SVD (PPCA-style) + per-family default dispersions.
 A `NegativeBinomial()` trait whose fitted size r ends above 1e6 is at the Poisson limit;
 the fit warns and names the trait (read the size from `fit.dispersion`). `converged` is
 the optimizer verdict and is not changed by this.
+
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref)
+(start 1 is the usual warm start or your `Λ_init`; starts `2:n_init` use seeded
+lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init` times the
+single-start time. A start that throws is skipped; if all of starts `2:n_init` fail, the first
+fit is returned.
 """
-function fit_mixed_gllvm(Y::AbstractMatrix; mask = nothing, families::AbstractVector, K::Integer,
+function fit_mixed_gllvm(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_mixed_gllvm: n_init must be at least 1; got $n_init"))
+    return _best_of_starts(_fit_mixed_gllvm_start, Y, K, n_init, kwargs)
+end
+
+function _fit_mixed_gllvm_start(Y::AbstractMatrix; mask = nothing, families::AbstractVector, K::Integer,
         links::Union{Nothing, AbstractVector} = nothing,
         N::Union{Nothing, AbstractMatrix} = nothing,
         β_init = nothing, Λ_init = nothing, dispersion_init = nothing,

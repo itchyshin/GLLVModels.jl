@@ -28,6 +28,15 @@ is the packed start; `fit_gllvm` passes the penalised Laplace estimate.
 The original seed43 five-node R/Julia comparison remains a known failed gate;
 this API is not a full parity or calibrated-inference claim.
 
+`n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
+fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
+converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref)
+(start 1 is the usual warm start or your `Λ_init`; starts `2:n_init` use seeded
+lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init` times the
+single-start time. A start that throws is skipped; if all of starts `2:n_init` fail, the first
+fit is returned. `n_init > 1` is not available with `aghq`
+(`aghq_control.multistart` is its own multistart).
+
 **Laplace audit (warning only).** With the default `aghq=false`, a fit with `1 <= K <= 3`, a supported link (logit, probit or cloglog) and no `X_lv` is
 checked after fitting: the 9-node adaptive Gauss-Hermite marginal likelihood is evaluated at the fitted parameters
 (no refit), and one warning is issued if the Laplace `loglik` is more than 2 units above it, the threshold of
@@ -36,11 +45,14 @@ returned fit, `loglik` and `converged` are unchanged. Refit with `aghq = 9` to c
 quadrature gives no warning. Families without an existing quadrature marginal evaluated at given parameters
 (NB2, Tweedie, ordinal, delta-Gamma, Gaussian, and every other Laplace fitter) are not audited.
 """
-function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
+function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=false,aghq_control=(;),
         prior_penalty=nothing,theta_init=nothing,_laplace_audit::Bool=true,kwargs...)
     Y = _ordinary_response(Y; caller = "fit_binomial_gllvm")
+    n_init>=1 || throw(ArgumentError("fit_binomial_gllvm: n_init must be at least 1; got $n_init"))
     kwargs=_entry_offset_kwargs(kwargs,Y,"fit_binomial_gllvm")
     request=_aghq_request(aghq);c=_aghq_controls(aghq_control)
+    n_init>1 && request!==:off && throw(ArgumentError(
+        "fit_binomial_gllvm: n_init > 1 is not available with aghq; use aghq_control=(multistart=true,)"))
     if request!==:off && isfinite(get(kwargs,:loading_ridge,Inf))
         throw(ArgumentError("fit_binomial_gllvm: loading_ridge is not supported together with aghq (aghq != false)"))
     end
@@ -51,7 +63,7 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
             "fit_binomial_gllvm: prior_penalty belongs on an AGHQ fit; Laplace prior fits use fit_gllvm"))
     end
     if request===:off
-        fit=_fit_binomial_gllvm_laplace(Y;K=K,kwargs...)
+        fit=_best_of_starts(_fit_binomial_gllvm_laplace, Y, K, n_init, kwargs)
         _laplace_audit && _laplace_audit_warn(fit,"fit_binomial_gllvm") do
             get(kwargs,:X_lv,nothing)===nothing && 1<=K<=3 && fit.link isa Union{LogitLink,ProbitLink,CLogLogLink} ?
                 aghq_binomial_problem(Y,K;k=9,N=get(kwargs,:N,nothing),link=fit.link,mask=get(kwargs,:mask,nothing),offset=fit.offset) : nothing
