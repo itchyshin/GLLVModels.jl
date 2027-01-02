@@ -24,8 +24,9 @@ end
     Y = _nb1_row_1238_sim(rng, p, n, K; φ = 0.8)
     rr = GLLVModels.rr_theta_len(p, K)
 
-    @testset "default_link and row_random_marginal_loglik_laplace with NB1()" begin
-        @test GLLVModels.default_link(NB1()) isa LogLink
+    @testset "row_random_marginal_loglik_laplace with NB1()" begin
+        # No `default_link` for NB1: it would open phylo and coevolution fits by default.
+        @test !applicable(GLLVModels.default_link, NB1())
         β = zeros(p)
         Λ = fill(0.2, p, K)
         ll_rr = row_random_marginal_loglik_laplace(NB1(0.8), Y, ones(Int, p, n), Λ, β, 0.0)

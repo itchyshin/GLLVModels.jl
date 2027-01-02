@@ -23,6 +23,11 @@
 # mode-finder (for the BLUPs), and the `_cov_*` dispersion / link / warm-start helpers
 # (src/families/covariates.jl). Only the Λ̃ augmentation and the σ_row parameter differ.
 
+# NB1 has no `default_link` method on purpose: with one, `fit_phylo_glm` and
+# `fit_coevolution_glm` accept `NB1()` by default and return `β = -Inf` as converged.
+_row_marginal_default_link(family) = default_link(family)
+_row_marginal_default_link(::NB1) = LogLink()
+
 """
     row_random_marginal_loglik_laplace(family, Y, N, Λ, β, σ_row; link=default_link(family),
                                        maxiter=100, tol=1e-9, mask=nothing, offset=nothing) -> Float64
@@ -43,7 +48,7 @@ N, Λ, β, link)`.
 """
 function row_random_marginal_loglik_laplace(family, Y::AbstractMatrix, N::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, σ_row::Real;
-        link::Link = default_link(family), maxiter::Integer = 100, tol::Real = 1e-9,
+        link::Link = _row_marginal_default_link(family), maxiter::Integer = 100, tol::Real = 1e-9,
         mask = nothing, offset = nothing)
     p = size(Λ, 1)
     Λ̃ = hcat(Λ, fill(float(σ_row), p))          # p×(K+1); σ_row == 0 ⇒ zero last column
