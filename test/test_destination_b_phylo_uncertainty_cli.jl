@@ -6,7 +6,7 @@ using Test, JSON3
     checker = joinpath(repository, "tools", "destination_b", "compare_phylo_uncertainty.jl")
     r_source = joinpath(core070, "destination-b-uncertainty", "tree-r-attempt-01.json")
     precision = joinpath(core070, "destination-b-tree", "precision-reference.json")
-    julia_fit = joinpath(core070, "destination-b-tree", "independent-attempt-01.json")
+    julia_fit = joinpath(core070, "destination-b-tree", "independent-attempt-02.json")
 
     mktempdir() do directory
         unsealed_r = joinpath(directory, "unsealed-tree-r.json")

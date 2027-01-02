@@ -7,7 +7,9 @@ function compare_phylo_uncertainty(r, reference, j)
     require(ok,msg) = ok || throw(ArgumentError(msg))
     checked = r["input_route"] == "tree" ? _db_check_tree_gaussian(r,reference) :
         _db_check_pedigree_gaussian(r,reference)
-    return _db_compare_checked_uncertainty(r,j,checked)
+    result = _db_compare_checked_uncertainty(r,j,checked)
+    result["dll_verification"] = j["dll_verification"]
+    return result
 end
 
 function _db_compare_checked_uncertainty(r,j,checked)
@@ -109,10 +111,10 @@ if abspath(PROGRAM_FILE)==abspath(@__FILE__)
         allowed = Dict(
             "c8fcb957ba4e90f9fa2c15718409b6169c6355f265b3911564a3ae8a88209a0b" =>
                 ["ab01ee47206565eb1af7da391af313953b8a97c6bb11d9b6160655aaa0429170",
-                 "681a751f1298fc729218b37c999572e001bc5aba9bcf9e0a37877de40b5294dc"],
+                 "037a0399fff438ce8f1da7da135a7182dfd04001687c1ae42fe27e70e61ae99d"],
             "ebbe46e9f620f89b60bd6c3e44544d0c7abe5da40f39a2bbca9b4a0629f15e77" =>
                 ["c428e369e6fb554cc4b9bb03f250418d0d51474ba86e01d1be9c7c7301e615ee",
-                 "3e7dc59a5f5a5c2437cceca8c6409a14451113a0efd1de69e0dbf127959012f1"])
+                 "63aa70c8554cf1b01cfddf95fc7e19527a9872f6c0d9a6391aa1479d4846c9a9"])
         get(allowed,hashes[1],nothing)==hashes[2:3] || error("unsealed uncertainty input files")
         docs=[JSON3.read(read(p,String),Dict{String,Any}) for p in ARGS[1:3]]
         merge!(result,compare_phylo_uncertainty(docs...))

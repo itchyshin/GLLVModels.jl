@@ -61,3 +61,20 @@ admission. No frozen R engine or parser edits were made. Direct Ainv syntax
 remains a recorded limitation. Feasible intervals on one dataset do not imply
 nominal coverage or programme completion. External review transmission is still
 awaiting explicit approval. No push, merge or public qualification has occurred.
+
+## Julia-only renewal, 2027-01-02
+
+`independent-attempt-02.json` is a new independent Julia pedigree fit on Julia 1.10.12
+(Totoro), after #2213 changed `src/precision_multivariate_fit.jl`. It was written
+by `tools/destination_b/fit_pedigree_gaussian_reference.jl` from the retained R record.
+SHA256: 63aa70c8554cf1b01cfddf95fc7e19527a9872f6c0d9a6391aa1479d4846c9a9.
+It converges in 21 iterations; its NLL differs from the retained R value by -4.81e-11.
+
+Not verified: that the frozen gllvmTMB DLL exists on disk, that its bytes match
+the recorded SHA256, and that its path matches the R record. The DLL could not be
+found or rebuilt. No R code ran. The owner approved this skip once, on 2027-01-02;
+`retained_dll_waiver.jl` refuses it as soon as a covered Julia source changes.
+
+`independent-attempt-01.json` is kept unchanged. Its committed bytes have hash
+b898b01454cfa9dc83c72ec9308fe8d82a3f11074973986213d567f2e56bb5ef, not the SHA256
+listed above, and have done since the first commit (6c46873a); the cause is unknown.
