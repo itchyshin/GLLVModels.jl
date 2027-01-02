@@ -602,6 +602,7 @@ GLLVModels.aghq_grid_ok
 GLLVModels.aghq_stage1a_marginal_loglik
 GLLVModels.aghq_stage1a_loglik_site
 GLLVModels.AGHQGrid
+aghq_psi_profile
 beta_marginal_loglik_va
 delta_gamma_marginal_loglik_va
 poisson_marginal_loglik_va
