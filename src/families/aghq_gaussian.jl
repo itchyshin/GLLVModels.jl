@@ -1,3 +1,14 @@
+# If forming B'B + I loses the prior in a weak direction, factor
+# [B; I] instead. Its R (with positive diagonal) is the Cholesky root
+# of the exact precision. No eigenvalue floor or extra ridge is needed.
+function _aghq_qr_adaptation(z, factor)
+    R = UpperTriangular(factor.R)
+    d = diag(R)
+    root = R \ Matrix(Diagonal(sign.(d)))
+    logjac = -sum(log, abs.(d))
+    return AGHQAdaptation(z, root, logjac, false, minimum(svdvals(R))^2)
+end
+
 """
     aghq_gaussian_problem(Y, K; k, X=nothing, mask=nothing, offset=nothing,
                          mode_maxiter=100, mode_tol=1e-9, mode_gradient_tol=1e-7)
@@ -68,7 +79,7 @@ function aghq_gaussian_problem(Y::AbstractMatrix,K;k,X=nothing,mask=nothing,offs
         value=-K*log(2pi)/2-sum(abs2,z)/2
         for t in rows[s]
             residual=responses[t,s]-mean_at(beta,t,s)-off[t,s]-dot(view(loading,t,:),z)
-            value-=log(2pi)/2+log_sigma+residual^2/(2variance)
+            value-=log(2pi)/2+log_sigma+(residual/sqrt(variance))^2/2
         end
         return value
     end
@@ -80,12 +91,20 @@ function aghq_gaussian_problem(Y::AbstractMatrix,K;k,X=nothing,mask=nothing,offs
             residual=[responses[t,s]-mean_at(beta,t,s)-off[t,s] for t in obs]
             H=Matrix{Float64}(I,K,K)+L'*L/variance
             all(isfinite,H) || error("Gaussian AGHQ observed curvature is nonfinite at site $s")
-            F=cholesky(Symmetric(H));z=F\(L'*residual/variance)
-            logjoint=v->joint(v,beta,log_sigma,variance,loading,s)
-            # Hz - L'r/σ² is the gradient of the conditional log-joint. The
-            # Cholesky solve is the exact mode; its residual is judged on the
-            # scale of H and the right-hand side, not as a raw O(1) score.
             rhs=L'*residual/variance
+            F=cholesky(Symmetric(H); check=false)
+            # Avoid normal equations when rounding in the Gram matrix
+            # can swamp the unit prior, even if Cholesky happens to pass.
+            use_qr = !issuccess(F) || (K > 1 && maximum(abs,H) > inv(sqrt(eps(Float64))))
+            if use_qr
+                σ=sqrt(variance)
+                factor=qr(vcat(L/σ, Matrix{Float64}(I,K,K)))
+                z=factor \ vcat(residual/σ, zeros(K))
+            else
+                z=F \ rhs
+            end
+            logjoint=v->joint(v,beta,log_sigma,variance,loading,s)
+            # Judge the linear solve on the scale of H and the RHS.
             g=norm(H*z-rhs)
             scale=max(1.0,norm(H),norm(rhs))
             limit=mode_gradient_tol*scale
@@ -101,7 +120,7 @@ function aghq_gaussian_problem(Y::AbstractMatrix,K;k,X=nothing,mask=nothing,offs
             end
             all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) && g<=limit ||
                 error("Gaussian AGHQ mode check failed at site $s (gradient_max=$g, scale=$scale, tolerance=$limit)")
-            cache=aghq_adaptation(z,H)
+            cache=use_qr ? _aghq_qr_adaptation(z,factor) : aghq_adaptation(z,H)
             push!(caches,cache)
             push!(diagnostics,(site=s,gradient_max=g,gradient_scale=scale,
                 minimum_eigenvalue=cache.minimum_eigenvalue,
@@ -109,9 +128,31 @@ function aghq_gaussian_problem(Y::AbstractMatrix,K;k,X=nothing,mask=nothing,offs
         end
         return caches,diagnostics
     end
+    # For narrow conditionals, adding a node displacement to the mode
+    # and then subtracting the fitted mean loses digits on division by σ.
+    # Transform the residual and the loading separately, keeping the
+    # supplied mode and root fixed even for off-centre parameter values.
+    function narrow_integral(beta,log_sigma,variance,loading,s,cache)
+        obs=rows[s]
+        L=loading[obs,:]
+        σ=sqrt(variance)
+        r=[responses[t,s]-mean_at(beta,t,s)-off[t,s] for t in obs]
+        e=(r-L*cache.mode)/σ
+        B=(L*cache.inverse_root)/σ
+        terms=map(axes(grid.nodes,1)) do j
+            u=view(grid.nodes,j,:)
+            z=cache.mode+cache.inverse_root*u
+            grid.logw[j] - (sum(abs2,z)+sum(abs2,e-B*u))/2
+        end
+        return cache.logjac + _aghq_logsumexp(terms) -
+            (K+length(obs))*log(2pi)/2 - length(obs)*log_sigma
+    end
     function objective(theta,caches)
         beta,log_sigma,variance,loading=unpack(theta)
         length(caches)==n || throw(DimensionMismatch("Gaussian AGHQ requires one cache per site"))
+        if variance < sqrt(eps(Float64))
+            return -sum(narrow_integral(beta,log_sigma,variance,loading,s,caches[s]) for s in 1:n)
+        end
         return -sum(aghq_frozen_logintegral(z->joint(z,beta,log_sigma,variance,loading,s),caches[s],grid) for s in 1:n)
     end
     return (adapt=t->first(checked_modes(t)),mode_diagnostics=t->last(checked_modes(t)),

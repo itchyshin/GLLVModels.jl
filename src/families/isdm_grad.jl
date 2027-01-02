@@ -13,7 +13,7 @@
 #     not the observed curvature; on Poisson-log rows the two agree);
 #   * the offset is carried explicitly inside eta_o(theta) = x_o'b + offset_o +
 #     lambda_t(o)'z, so an offset never forces a finite-difference fallback;
-#   * Poisson rows use the AD-friendly `_pois_logpmf`.
+#   * Poisson rows retain eta directly, even when exp(eta) underflows.
 # A cell whose mode search did not converge makes the gradient `nothing`, and
 # `_optimize_with_analytic` falls back to central finite differences for that
 # theta (spec risk R6).
@@ -47,26 +47,17 @@ function _isdm_cell_onestep(y, fid, tr, eta0, Λ, ẑ::AbstractVector)
     T = promote_type(eltype(Λ), eltype(eta0))
     g = Vector{T}(undef, K)
     A = Matrix{T}(undef, K, K)
-    @inbounds for k in 1:K
-        g[k] = -ẑ[k]
-        for j in 1:K
-            A[j, k] = j == k ? one(T) : zero(T)
-        end
-    end
-    @inbounds for o in eachindex(y)
-        t = tr[o]
-        η = _isdm_eta(eta0[o], Λ, t, ẑ)
-        s = _isdm_row_score(fid[o], y[o], η)
-        W = _isdm_row_obs_weight(fid[o], y[o], η)
-        for k in 1:K
-            g[k] += s * Λ[t, k]
-            for j in 1:K
-                A[j, k] += W * Λ[t, j] * Λ[t, k]
-            end
-        end
-    end
-    z = ẑ .+ Symmetric(A) \ g
-    return _isdm_cell_value_at(y, fid, tr, eta0, Λ, z)
+    Δ = _isdm_newton_step!(A, g, y, fid, tr, eta0, Λ, ẑ)
+    (Δ === nothing || !all(isfinite, Δ)) && return T(-Inf)
+    return _isdm_cell_value_at(y, fid, tr, eta0, Λ, ẑ .+ Δ)
+end
+
+# A constant -Inf barrier has zero AD partials. Never return that zero
+# vector as a stationary score when the objective itself failed.
+function _isdm_checked_gradient(f, θ)
+    result = ForwardDiff.gradient!(ForwardDiff.DiffResults.GradientResult(θ), f, θ)
+    g = ForwardDiff.DiffResults.gradient(result)
+    return isfinite(ForwardDiff.DiffResults.value(result)) && all(isfinite, g) ? g : nothing
 end
 
 """
@@ -76,7 +67,7 @@ end
 Gradient of [`isdm_marginal_loglik_laplace`](@ref) with respect to
 `θ = [b; pack_lambda(Λ)]` (with `with_unique = true`, `θ = [b; pack_lambda(Λ);
 theta_diag_B]`) by the one-step implicit method. Returns `nothing` when any
-cell's mode search fails at `θ`.
+cell's mode search fails or the value or gradient is nonfinite at `θ`.
 """
 function isdm_laplace_grad(table::IsdmTable, θ::AbstractVector; K::Integer = table.K,
         with_unique::Bool = table.unique, maxiter::Integer = 100, tol::Real = 1e-9)
@@ -96,10 +87,10 @@ function isdm_laplace_grad(table::IsdmTable, θ::AbstractVector; K::Integer = ta
             end
             acc
         end
-        return ForwardDiff.gradient(f0, θ)
+        return _isdm_checked_gradient(f0, θ)
     end
     eta0 = table.X * b .+ table.offset
-    Ẑ = Matrix{Float64}(undef, Ka, length(table.rows_by_unit))
+    Ẑ = Matrix{promote_type(eltype(Λ), eltype(eta0))}(undef, Ka, length(table.rows_by_unit))
     for (u, rows) in enumerate(table.rows_by_unit)
         z, ok = _isdm_cell_mode_retry(view(table.y, rows), view(table.fid, rows),
                                       view(table.trait_id, rows), view(eta0, rows), Λ;
@@ -119,5 +110,5 @@ function isdm_laplace_grad(table::IsdmTable, θ::AbstractVector; K::Integer = ta
         end
         return acc
     end
-    return ForwardDiff.gradient(marg, θ)
+    return _isdm_checked_gradient(marg, θ)
 end
