@@ -73,11 +73,15 @@ function _aghq_rows(d::Int, k::Int)
     return rows
 end
 
+# From a few dozen nodes on, the outermost Gauss-Hermite weights underflow to
+# zero (`logw = -Inf`) and add nothing to the sum. NaN or +Inf is not a weight.
+_aghq_logw_ok(logw) = all(l -> l < Inf, logw) && any(isfinite, logw)
+
 function _aghq_grid_valid(grid::AGHQGrid)
     rows = _aghq_rows(grid.d, grid.k)
     return rows > 0 && size(grid.nodes) == (rows, grid.d) &&
         length(grid.logw) == rows && all(isfinite, grid.nodes) &&
-        all(isfinite, grid.logw) && (grid.k != 1 || all(iszero, grid.nodes))
+        _aghq_logw_ok(grid.logw) && (grid.k != 1 || all(iszero, grid.nodes))
 end
 
 """
@@ -96,7 +100,7 @@ function aghq_grid(d, k)
     k == 1 && return AGHQGrid(zeros(1, d), [(d / 2) * log(2π)], d, k)
     nodes1, w1 = _aghq_gh_normal(k)
     logw1 = log.(w1)
-    all(isfinite, logw1) || throw(ArgumentError("aghq_grid: nonfinite log weights for k=$k"))
+    _aghq_logw_ok(logw1) || throw(ArgumentError("aghq_grid: invalid log weights for k=$k"))
     nodes = Matrix{Float64}(undef, ngrid, d)
     logw = Vector{Float64}(undef, ngrid)
     half_log2π = (d / 2) * log(2π)

@@ -152,4 +152,15 @@ import GLLVModels as G
     end
 end
 
+@testset "many nodes: underflowed outer weights are accepted (2207)" begin
+    for k in (61, 101)
+        g = G.aghq_grid(1, k)
+        @test size(g.nodes) == (k, 1)
+        @test G.aghq_grid_ok(g; tol = 1e-6)
+        a = G.aghq_adaptation([0.0], ones(1, 1))
+        normal(z) = -(sum(abs2, z) + log(2π)) / 2
+        @test G.aghq_frozen_logintegral(normal, a, g) ≈ 0 atol = 1e-8
+    end
+end
+
 end # module
