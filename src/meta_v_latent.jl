@@ -27,7 +27,7 @@ known sampling covariance `V`, matching gllvmTMB's
 `known_V = V`.
 
 `y` is the long response (length `n`), `X` the `n × q` fixed-effect design
-(full column rank), `trait` and `unit` integer codes `1:T` and `1:U` per row,
+(full column rank), `trait` codes `1:T`, positive integer `unit` labels per row,
 and `V` the `n × n` known covariance. The marginal covariance is
 `(ΛΛ' + Ψ)[trait, trait] ∘ 1{unit = unit} + V + 1e-8 I + σ² I`. `Λ` is
 `T × d` lower triangular; `Ψ = diag(ψ)` is present only when `unique = true`.
@@ -60,7 +60,7 @@ function _fit_gaussian_known_v_latent(y::AbstractVector{<:Real}, X::AbstractMatr
     all(>=(1), trait) && all(>=(1), unit) || throw(ArgumentError(
         "trait and unit must be one-based integer codes."))
     T = maximum(trait)
-    sort!(Base.unique(trait)) == collect(1:T) || throw(ArgumentError(
+    length(Base.unique(trait)) == T || throw(ArgumentError(
         "every trait code 1:$(T) must appear at least once."))
     1 <= d <= T || throw(ArgumentError("latent rank d must be in 1:$(T); got $(d)."))
     y64 = collect(Float64, y)
@@ -174,10 +174,23 @@ end
 function _kvl_start(y, X, tr, un, spec)
     T, d = spec.T, spec.d
     r = y - X * (X \ y)
-    U = maximum(un)
+    # Like factor(site) in gllvmTMB, count only observed unit labels.
+    levels = sort!(unique(un))
+    U = length(levels)
     W = zeros(U, T)
+    counts = zeros(Int, U, T)
     for i in eachindex(r)
-        W[un[i], tr[i]] = r[i]
+        u, t = searchsortedfirst(levels, un[i]), tr[i]
+        W[u, t] += r[i]
+        counts[u, t] += 1
+    end
+    # R/init-warmstart.R: average replicates before centring each trait
+    # across observed units. Missing cells must stay zero.
+    for t in 1:T
+        observed = findall(>(0), view(counts, :, t))
+        cells = view(W, observed, t)
+        cells ./= view(counts, observed, t)
+        cells .-= sum(cells) / length(cells)
     end
     S = Symmetric(W' * W / max(U - 1, 1))
     ev = eigen(S)
