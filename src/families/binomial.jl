@@ -168,6 +168,23 @@ function _laplace_mode_step_weight(f::Binomial, μ, n, me, y, link::CLogLogLink,
     return y * (u * u * v / (omv * omv) - u * v / omv) + (n - y) * u
 end
 
+# logit (#870): η is already clamped to ±30, so μ stays strictly inside (0, 1) and needs no
+# clamp. The [1e-12, 1 - 1e-12] bound binds from |η| = 27.6, where it froze the log density
+# and, the score being (y - nμ)·me/(μ(1-μ)) with the true me, shrank the score towards 0.
+# On the positive side 1 - μ loses digits as η grows (about 4 are left at η = 28), so past
+# η = 10 (about 12 left) the score and log density come from η; otherwise the value is a
+# staircase in the parameters and disagrees with its gradient.
+_clamp_mu(::Binomial, μ, ::LogitLink) = μ
+_logit_upper_tail(η) = η > 10
+_glm_score_eta(f::Binomial, μ, n, me, y, ::LogitLink, η) =
+    _logit_upper_tail(η) ? y - n * μ : _glm_score(f, μ, n, me, y)
+function _laplace_mode_merit_term_eta(f::Binomial, μ, n, y, link::LogitLink, η)
+    _logit_upper_tail(η) || _binom_clamped(μ) || return _glm_logpdf(f, μ, n, y)
+    return -y * log1p(exp(-η)) - (n - y) * log1p(exp(η)) + _binom_logchoose(n, y)
+end
+_glm_logpdf_eta(f::Binomial, μ, n, y, link::LogitLink, η) =
+    _laplace_mode_merit_term_eta(f, μ, n, y, link, η)
+
 # Binomial-default convenience methods (back-compat: family ⇒ Binomial()), used
 # by getLV(::BinomialFit) and the Binomial tests.
 _laplace_mode(y::AbstractVector, n::AbstractVector, Λ::AbstractMatrix,

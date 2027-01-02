@@ -66,6 +66,9 @@ training site count; any other `n` on an offset fit throws an `ArgumentError` as
 `offset`. The `simulate` methods of those types document the same keyword.
 
 The `ExponentialFit` method takes `offset` as the other Laplace methods do (see below).
+
+A `GammaGroupedFit` takes the same `rng` and `offset` keywords, and draws trait `t` with
+its own shape `α[group[t]]`.
 """
 function simulate(fit::_ScalarMuFit, n::Integer; rng::AbstractRNG = default_rng(),
                   offset = nothing)
@@ -311,6 +314,26 @@ function simulate(fit::GammaFit, n::Integer;
         for t in 1:p
             μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
+        end
+    end
+    return Y
+end
+
+# Grouped-shape Gamma (the fit of `gllvm(@formula(y ~ 1), ...; family = Gamma())`, #2332): the
+# `GammaFit` draw with trait t's shape `α[group[t]]`, on the same RNG stream.
+function simulate(fit::GammaGroupedFit, n::Integer; rng::AbstractRNG = default_rng(),
+                  offset = nothing)
+    p, K = size(fit.Λ)
+    link = fit.link
+    fams = [Gamma(fit.α[g], 1.0) for g in fit.group]
+    off = _sim_offset(fit, n, offset)
+    Y = Matrix{Float64}(undef, p, n)
+    @inbounds for s in 1:n
+        η = fit.β .+ fit.Λ * randn(rng, K)
+        off === nothing || (η .+= view(off, :, s))
+        for t in 1:p
+            μ = linkinv(link, _clamp_eta(link, η[t]))
+            Y[t, s] = _cov_sample(fams[t], μ, 1, rng)
         end
     end
     return Y
