@@ -1,0 +1,4 @@
+- **Behaviour change: results differ from before for Gamma and Beta spatial latent fits (refs #1227).** `fit_spde_latent_gllvm`, and `spatial_latent` and `spatial_dep` which call it, now estimate one shared Gamma shape or Beta precision.
+  - Before, the value on the `family` argument was held fixed, `dispersion` was `NaN`, and a fit could still report `converged = true`. The value on `family` is now ignored, so a known value can no longer be fixed.
+  - Estimates, `loglik`, `aic`, `bic`, predictions and intervals change, and the parameter count is one higher.
+  - gllvmTMB estimates one value per species, so results need not match R exactly.
