@@ -19,12 +19,12 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         @test ok.method === :profile
         @test ok.lower < ok.estimate < ok.upper
         @test ok.upper - ok.lower > 0.05
-        # MersenneTwister(1214) gives other data before Julia 1.11, so the numbers
-        # are pinned from 1.11 on.
-        if VERSION >= v"1.11"
-            @test isapprox(ok.lower, 0.7887218183860936; atol = 1e-6)
-            @test isapprox(ok.upper, 0.878973772475858; atol = 1e-6)
-        end
+        # The numbers main gives without this check. MersenneTwister(1214) gives
+        # other data before Julia 1.11, hence the two pairs.
+        lower, upper = VERSION >= v"1.11" ? (0.7887218183860936, 0.8789532978946215) :
+                                            (0.7545195304246779, 0.8588920223612813)
+        @test isapprox(ok.lower, lower; atol = 1e-6)
+        @test isapprox(ok.upper, upper; atol = 1e-6)
         @test_logs min_level = Logging.Warn GLLVModels.profile_ci_derived(fit, fc; y = y, bounds = (0, 1))
     end
 
