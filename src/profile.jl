@@ -35,7 +35,8 @@
 #
 # Profile β (non-phy path): given Ã, Q̃ is a quadratic form in (y − Xβ).
 # Solve GLS by QR on the whitened design. The whitening uses the same
-# small Woodbury factor A_K as the residual quadratic form.
+# small Woodbury factor A_K as the residual quadratic form. A rank-deficient X
+# gives a basic solution (zeros for redundant columns).
 
 
 # ---------------------------------------------------------------- SCRATCH (ss/gllvmfit): sufficient statistics
@@ -124,6 +125,30 @@ function _profile_residual_quad(resid, L, d_inv, DinvL, cA)
     return _quad_cancel_guard(quad, sum(Dinv_r .* resid), resid, L, z, d_inv)
 end
 
+_profile_primal(x::Real) = Float64(x)
+_profile_primal(x::ForwardDiff.Dual) = _profile_primal(ForwardDiff.value(x))
+
+# Least squares with a basic solution when `design` is rank deficient: columns
+# that add nothing to the span get a zero coefficient. The rank is read from a
+# pivoted QR of the small factor R (columns scaled to unit norm), which has the
+# same column dependencies as `design`. Full rank solves with `qr(design)`.
+function _profile_lsq(design, response)
+    F = qr(design)
+    R = _profile_primal.(F.R)
+    for col in eachcol(R)
+        s = norm(col)
+        s > 0 && (col ./= s)
+    end
+    P = qr(R, ColumnNorm())
+    d = abs.(diag(P.R))
+    rank = count(>(maximum(size(design)) * eps() * maximum(d; init = 0.0)), d)
+    rank == size(design, 2) && return F \ response
+    keep = sort(P.p[1:rank])
+    β = zeros(promote_type(eltype(design), eltype(response)), size(design, 2))
+    rank > 0 && (β[keep] = qr(design[:, keep]) \ response)
+    return β
+end
+
 # For z = (I + L'D⁻¹L)⁻¹L'D⁻¹V, stacking D⁻¹/²(V - Lz) over z gives
 # a whitening map: its squared norm is V'(D + LL')⁻¹V, summed over sites.
 function _profile_gls(y, X, L, d_inv, cA, q)
@@ -138,7 +163,7 @@ function _profile_gls(y, X, L, d_inv, cA, q)
     for j in 1:q
         design[:, j] = whiten(@view X[:, :, j])
     end
-    β = qr(design) \ response
+    β = _profile_lsq(design, response)
     # Work with the original Gaussian residuals to avoid subtracting two
     # large quadratic forms when the fixed effects explain nearly all of y.
     return β, sum(abs2, whiten(_profile_residual(y, X, β)))

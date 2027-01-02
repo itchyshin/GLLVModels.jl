@@ -70,6 +70,40 @@ using Test, GLLVModels, LinearAlgebra, ForwardDiff, TOML
     end
 end
 
+@testset "Gaussian profile with a rank-deficient X" begin
+    G = GLLVModels
+    p, n = 3, 20
+    y = [(mod(7t + 11s + 3t*s, 19) - 9) / 16 + t / 4 for t in 1:p, s in 1:n]
+    X = zeros(p, n, p)
+    for t in 1:p
+        X[t, :, t] .= 1.0
+    end
+    spec = (p = p, q = p, K_B = 1, K_W = 0, has_diag = false)
+    theta = [0.75, -0.5, 0.25]
+    full = G.profile_recover(theta, y; spec, X)
+    nll(Xd, θ) = G.gaussian_profile_nll(θ, y; spec = merge(spec, (q = size(Xd, 3),)), X = Xd)
+    deficient = (
+        global_intercept = cat(X, ones(p, n); dims = 3),
+        global_intercept_first = cat(ones(p, n), X; dims = 3),
+        duplicated = cat(X, X[:, :, 1]; dims = 3),
+        zero_column = cat(X, zeros(p, n); dims = 3),
+    )
+    for (name, Xd) in pairs(deficient)
+        @testset "$name" begin
+            rec = G.profile_recover(theta, y; spec = merge(spec, (q = size(Xd, 3),)), X = Xd)
+            @test rec.logLik ≈ full.logLik atol = 1e-10
+            @test rec.σ_eps ≈ full.σ_eps atol = 1e-12
+            @test norm(rec.β) < 10
+            @test reshape(Xd, p * n, :) * rec.β ≈ reshape(X, p * n, :) * full.β atol = 1e-10
+            @test nll(Xd, theta) ≈ -full.logLik atol = 1e-10
+            @test ForwardDiff.gradient(θ -> nll(Xd, θ), theta) ≈
+                ForwardDiff.gradient(θ -> nll(X, θ), theta) atol = 1e-9
+            @test ForwardDiff.hessian(θ -> nll(Xd, θ), theta) ≈
+                ForwardDiff.hessian(θ -> nll(X, θ), theta) atol = 1e-8
+        end
+    end
+end
+
 @testset "Gaussian profile at the pinned gllvmTMB ML and REML fits" begin
     G = GLLVModels
     fixtures = joinpath(@__DIR__, "..", "fixtures")
