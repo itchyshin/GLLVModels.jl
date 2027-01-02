@@ -1,5 +1,5 @@
-# Species-specific covariate coefficients (a p×q matrix B) for the non-Gaussian
-# Laplace families.
+# Species-specific covariate coefficients (a p×q matrix B) for the Laplace families,
+# plus `Normal()`, which uses the closed-form Gaussian marginal (#2281).
 #
 # The shared-coefficient path (src/families/covariates.jl) puts ONE coefficient
 # vector γ (length q) in front of the covariates, so every species responds to a
@@ -42,15 +42,16 @@ Result of [`fit_gllvm_speciescov`](@ref): a GLLVM fit with **species-specific**
 fixed-effect covariate coefficients. Fields: `family` (the Distributions marker),
 per-species intercepts `β` (length p), the species-specific coefficient matrix `B`
 (p×q, row `t` are species `t`'s slopes), loadings `Λ` (p×K), `dispersion`
-(`r`/`φ`/`α`, or `NaN` when the family has none), `link`, the maximised Laplace
-`loglik`, `converged`, and `iterations`.
+(`r`/`φ`/`α`, the residual SD `σ` for `Normal` (a length-p vector with `pervar = true`),
+or `NaN` when the family has none),
+`link`, the maximised Laplace (`Normal`: exact) `loglik`, `converged`, and `iterations`.
 """
 struct GllvmSpeciesCovFit
     family::Distribution
     β::Vector{Float64}
     B::Matrix{Float64}
     Λ::Matrix{Float64}
-    dispersion::Float64
+    dispersion::Union{Float64, Vector{Float64}}
     link::Link
     loglik::Float64
     converged::Bool
@@ -60,7 +61,11 @@ end
 function Base.show(io::IO, f::GllvmSpeciesCovFit)
     p, K = size(f.Λ); q = size(f.B, 2)
     print(io, "GllvmSpeciesCovFit(", nameof(typeof(f.family)), ", p=", p, ", q=", q, ", K=", K)
-    isnan(f.dispersion) || print(io, ", disp=", round(f.dispersion; sigdigits = 4))
+    if f.dispersion isa Vector
+        print(io, ", disp=per-species")
+    else
+        isnan(f.dispersion) || print(io, ", disp=", round(f.dispersion; sigdigits = 4))
+    end
     print(io, ", loglik=", round(f.loglik; sigdigits = 7), f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
@@ -79,7 +84,8 @@ function getLV(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
-    fam = _cov_family(fit.family, fit.dispersion)
+    gaussian = fit.family isa Normal
+    fam = gaussian ? fit.family : _cov_family(fit.family, fit.dispersion)
     Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
     _check_postfit_response(fit.family, Y, N, "getLV(::GllvmSpeciesCovFit)";
                             mask = msk, takes_mask = true)
@@ -87,8 +93,10 @@ function getLV(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         η0 = fit.β .+ view(O, :, s)
-        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link;
-                                    mask = msk === nothing ? nothing : view(msk, :, s))
+        mi = msk === nothing ? nothing : view(msk, :, s)
+        Z[:, s] = gaussian ?
+            first(_gaussian_site(fit.Λ, fit.dispersion, view(Y, :, s) .- η0, mi)) :
+            _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link; mask = mi)
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
@@ -116,6 +124,23 @@ function predict(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Rea
     return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
+# Gaussian per-site quantities at residuals `r` (length p), over the cells where `obs` is
+# true (`nothing` = all), with residual SD `σ` (one value, or one per species). Returns the
+# latent conditional mean `z = M⁻¹Λ'Wr` and the exact marginal log-density of
+# r ~ N(0, ΛΛ' + W⁻¹), with W = diag(σ⁻²) and M = I + Λ'WΛ (Woodbury, K×K).
+function _gaussian_site(Λ::AbstractMatrix, σ, r::AbstractVector, obs)
+    o = obs === nothing ? eachindex(r) : findall(obs)
+    Λo = view(Λ, o, :); ro = view(r, o)
+    σo = σ isa AbstractVector ? σ[o] : fill(σ, length(ro))
+    w = inv.(σo .^ 2)
+    C = cholesky(Symmetric(Λo' * (w .* Λo) + I))
+    b = Λo' * (w .* ro)
+    z = C \ b
+    ll = -(length(ro) * log(2π) + 2 * sum(log, σo) + logdet(C) +
+           dot(ro, w .* ro) - dot(b, z)) / 2
+    return z, ll
+end
+
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in
 # src/postfit.jl): `_loglik`/`_nparams` unlock the generic `aic`/`bic`, and
 # `fitted` is the response-scale conditional prediction. (No `residuals`: like
@@ -125,7 +150,7 @@ _loglik(fit::GllvmSpeciesCovFit) = fit.loglik
 # Free parameters: β (p) + vec(B) (p·q) + Λ (modulo K(K−1)/2 rotational df) + dispersion?
 function _nparams(fit::GllvmSpeciesCovFit)
     p, K = size(fit.Λ); q = size(fit.B, 2)
-    return p + p * q + (p * K - div(K * (K - 1), 2)) + (isnan(fit.dispersion) ? 0 : 1)
+    return p + p * q + (p * K - div(K * (K - 1), 2)) + count(!isnan, fit.dispersion)
 end
 
 """
@@ -140,9 +165,9 @@ fitted(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::Ab
 """
     fit_gllvm_speciescov(Y; family, X, K, link=nothing, N=nothing, …) -> GllvmSpeciesCovFit
 
-Fit a non-Gaussian GLLVM with **species-specific** covariate coefficients by
-L-BFGS over `[β; vec(B); vec(Λ); (log-dispersion)]` on the offset-augmented Laplace
-marginal, where the linear predictor is
+Fit a GLLVM with **species-specific** covariate coefficients, by L-BFGS over
+`[β; vec(B); vec(Λ); (log-dispersion)]` on the offset-augmented Laplace marginal
+(non-Gaussian families), where the linear predictor is
 `η_{ts} = β_t + Σ_k X[t,s,k]·B[t,k] + (Λ z_s)_t`.
 
 This generalises [`fit_gllvm_cov`](@ref): rather than one shared coefficient vector
@@ -150,10 +175,19 @@ This generalises [`fit_gllvm_cov`](@ref): rather than one shared coefficient vec
 fit is the special case where all rows of `B` are equal.
 
 `family` is a `Distributions` marker — `Poisson()`, `NegativeBinomial()`,
-`Binomial()`, `Beta()`, or `Gamma()` — and dispatches the marginal (the dispersion,
+`Binomial()`, `Beta()`, `Gamma()`, or `Normal()` — and dispatches the marginal (the dispersion,
 where present, is jointly estimated). `X` is the `(p, n, q)` covariate array (same
 contract as the Gaussian engine); `Y` is `p × n`; `N` supplies Binomial trial counts
-(default all-ones). Finite-difference gradient.
+(default all-ones). Finite-difference gradient (non-Gaussian families).
+
+`Normal()` fits `y_ts = η_ts + ε_ts` with Gaussian `ε`, through the exact Gaussian
+marginal. By default one residual SD is shared by all species (returned as
+`dispersion`), as in [`fit_gaussian_gllvm`](@ref), which needs `1 ≤ K ≤ p ≤ n`.
+`pervar = true` estimates one residual SD per species (`dispersion` is then a
+length-p vector), as in [`fit_gaussian_pervar_gllvm`](@ref) and subject to its
+bound on `K`; this is the model gllvmTMB fits for
+`y ~ 0 + trait + trait:(x) + latent(1 | unit, d = K)`. The only link is
+`IdentityLink()`; `N`, `newton_maxiter` and `newton_tol` are not used.
 
 An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
 is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
@@ -174,13 +208,18 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
         K::Integer, link::Union{Nothing, Link} = nothing,
         N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        pervar::Bool = false)
     p, n = size(Y)
     family isa Binomial &&
         _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "fit_gllvm_speciescov")
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     q = size(X, 3)
+    family isa Normal && return _fit_speciescov_gaussian(family, Y, X, K, link, mask;
+        pervar = pervar, g_tol = g_tol, iterations = iterations)
+    pervar && throw(ArgumentError(
+        "fit_gllvm_speciescov: pervar=true is only supported for family=Normal()"))
     rr = rr_theta_len(p, K)
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
@@ -241,4 +280,40 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     ll, conv, iters = _fit_verdict(res)
     conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_gllvm_speciescov")
     return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, ll, conv, iters)
+end
+
+# Normal(): the model is linear in (β, B), so it is the closed-form Gaussian fit on a
+# block design with p trait-intercept columns followed by p columns per covariate
+# (column p·k + t holds species t's values of covariate k).
+function _fit_speciescov_gaussian(family, Y, X, K, link, mask; pervar, g_tol, iterations)
+    link === nothing || link isa IdentityLink || throw(ArgumentError(
+        "fit_gllvm_speciescov: Gaussian responses use the identity link (IdentityLink()); " *
+        "got $(nameof(typeof(link)))."))
+    p, n, q = size(X)
+    msk = _resolve_obs_mask(mask, Y)
+    _check_finite_covariates(X, "fit_gllvm_speciescov"; obs = msk)
+    _check_response_support(:finite, Y, msk; caller = "fit_gllvm_speciescov")
+    X_std, x_centre, x_scale = _standardise_cov_design(X, msk)
+    D = zeros(p, n, p * (q + 1))
+    for k in 1:q, s in 1:n, t in 1:p
+        (msk === nothing || msk[t, s]) && (D[t, s, p * k + t] = X_std[t, s, k])
+    end
+    for s in 1:n, t in 1:p
+        D[t, s, t] = 1.0
+    end
+    Yc = _sanitize_missing(Y, 0.0)
+    if pervar
+        fit = fit_gaussian_pervar_gllvm(Yc; K = K, X = D, mask = msk, g_tol = g_tol,
+                                        iterations = iterations)
+        coefs, Λ, σ = fit.β, fit.Λ, sqrt.(fit.φ²)
+        ll, iters = fit.loglik, fit.iterations
+    else
+        fit = fit_gaussian_gllvm(Yc; K = K, X = D, mask = msk, g_tol = g_tol,
+                                 iterations = iterations)
+        coefs, Λ, σ = fit.pars.β, Matrix(fit.pars.Λ), fit.pars.σ_eps
+        ll, iters = fit.logLik, fit.n_iter
+    end
+    B = reshape(coefs[(p + 1):end], p, q) ./ reshape(x_scale, 1, q)
+    β = coefs[1:p] .- vec(sum(x_centre .* B; dims = 2))
+    return GllvmSpeciesCovFit(family, β, B, Λ, σ, IdentityLink(), ll, fit.converged, iters)
 end

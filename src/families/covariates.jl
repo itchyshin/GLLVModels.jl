@@ -336,6 +336,10 @@ _cov_default_link(::Gamma)            = LogLink()
 _cov_default_link(::Exponential)      = LogLink()
 
 function _refuse_fit_gllvm_cov_family(family)
+    family isa Normal && throw(ArgumentError(
+        "fit_gllvm_cov does not support family Normal(); use " *
+        "`gllvm(@formula(...), Y, data; family = Normal(), ...)` for slopes shared by all " *
+        "traits, or `fit_gllvm_speciescov` for a slope per trait"))
     alt = if family isa Ordinal
         "use `fit_ordinal_gllvm_pertrait_cov` or `gllvm(@formula(...), Y, data; family = Ordinal(), ...)`"
     elseif family isa ZIPoisson
@@ -398,6 +402,8 @@ _cov_family(::Exponential, d)      = Exponential(1.0)
 # NB1 the Poisson limit is the lower end. The interval code uses the same test and gives such an
 # `r` no standard error.
 _cov_nb2_at_poisson_limit(family, disp::Real) = family isa NegativeBinomial && disp > 1e6
+# One residual SD per species (`Normal()`, `pervar = true`): not an NB2 size.
+_cov_nb2_at_poisson_limit(::Normal, ::AbstractVector) = false
 
 function _cov_disp_upper_verdict(conv::Bool, family, disp::Real;
                                  caller::AbstractString = "fit")
