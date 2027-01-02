@@ -1,0 +1,1 @@
+- **`BinomialRankSourcesFit` prints one summary line and answers `GLLVModels.isconverged` (refs #2228).** A mask derived from `missing` trial counts now refuses a trait with no observed cell, as for `missing` responses. The internal cross-validation scorer checks its inputs.

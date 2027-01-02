@@ -21,6 +21,14 @@ coef(fit::BinomialRankSourcesFit) = fit.beta
 loglikelihood(fit::BinomialRankSourcesFit) = fit.loglik
 nobs(fit::BinomialRankSourcesFit) = fit.observations
 dof(fit::BinomialRankSourcesFit) = length(fit.parameters)
+isconverged(fit::BinomialRankSourcesFit) = fit.converged
+
+function Base.show(io::IO, fit::BinomialRankSourcesFit)
+    link = fit.link isa ProbitLink ? "probit" : "cloglog"
+    print(io, "BinomialRankSourcesFit(link=", link, ", nobs=", nobs(fit),
+          ", dof=", dof(fit), ", loglik=", loglikelihood(fit),
+          ", converged=", isconverged(fit), ")")
+end
 
 # Retain the binomial coefficient, including for very unequal counts.
 function _binomial_rank_logchoose(y, trials)
@@ -171,14 +179,18 @@ function _binomial_rank_loading_value(y, trials, loading, intercept, link::_Nonc
 end
 
 function _binomial_rank_mask(Y, N, mask)
+    Y isa AbstractMatrix && !isempty(Y) ||
+        throw(ArgumentError("binomial rank fitting requires a nonempty trait-by-unit matrix Y"))
     N === nothing || (N isa AbstractMatrix && size(N) == size(Y)) ||
         throw(ArgumentError("binomial rank fitting requires a matching trial-count matrix N"))
     mask === nothing || mask isa AbstractMatrix{Bool} ||
         throw(ArgumentError("binomial rank mask must be a Boolean matrix"))
     missing_trials = N !== nothing && Missing <: eltype(N) && any(ismissing, N)
     if mask === nothing && missing_trials
+        resolved = observed_mask(Y) .& observed_mask(N)
+        _check_every_trait_observed(resolved, Y)
         @info "structured binomial rank selection: derived the observation mask from missing successes or trial counts" maxlog=1
-        return observed_mask(Y) .& observed_mask(N)
+        return resolved
     end
     resolved = _derive_obs_mask(mask, Y; caller="structured binomial rank selection")
     if missing_trials && any(ismissing, N[resolved])
@@ -217,7 +229,43 @@ function _binomial_rank_cv_point(Y, N, design, sources, fit; observed=nothing)
     return _binomial_rank_loading_value(y, trials, loading, D * fit.beta, fit.link)
 end
 
+function _binomial_rank_training_columns(training, n)
+    if training isa AbstractVector{Bool}
+        length(training) == n ||
+            throw(ArgumentError("binomial training mask must have one entry per unit"))
+        training = findall(training)
+    end
+    training isa AbstractVector && 2 <= length(training) < n ||
+        throw(ArgumentError("binomial CV requires at least two training units and one held unit"))
+    all(i -> i isa Integer && !(i isa Bool) && 1 <= i <= n, training) && allunique(training) ||
+        throw(ArgumentError("binomial training columns must be distinct integer indices in 1:$n"))
+    return training
+end
+
+function _binomial_rank_cv_inputs(Y, N, design, training, sources, link)
+    # This scorer uses complete matrices. Masked CV has a separate joint likelihood.
+    _binomial_rank_mask(Y, N, nothing) === nothing ||
+        throw(ArgumentError("use masked binomial CV for missing successes or trial counts"))
+    N === nothing && (N = ones(Int, size(Y)))
+    _laplace_rank_trials(Binomial(), Y, N; require_both_outcomes=false)
+    training = _binomial_rank_training_columns(training, size(Y, 2))
+    design isa AbstractMatrix && size(design, 1) == length(Y) &&
+        all(x -> x isa Real && isfinite(x), design) ||
+        throw(ArgumentError("binomial CV requires a finite design matrix with one row per response cell"))
+    sources isa Union{AbstractVector,Tuple} && !isempty(sources) &&
+        all(s -> s isa SourceCovariance && size(s.projection, 1) == size(Y, 2), sources) ||
+        throw(ArgumentError("binomial CV requires source projections with one row per unit"))
+    if link isa Union{Symbol,AbstractString}
+        name = lowercase(String(link))
+        link = name == "probit" ? ProbitLink() : name == "cloglog" ? CLogLogLink() : link
+    end
+    link isa _NoncanonicalBinomialRankLink ||
+        throw(ArgumentError("noncanonical binomial CV requires a probit or cloglog link"))
+    return (; N, training, link)
+end
+
 function _structured_binomial_cv_score(Y, N, design, training, sources, link, fit_candidate)
+    (; N, training, link) = _binomial_rank_cv_inputs(Y, N, design, training, sources, link)
     p = size(Y, 1)
     cells = vec(reshape(1:length(Y), size(Y))[:, training])
     training_data = Y[:, training]
