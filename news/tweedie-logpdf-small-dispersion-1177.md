@@ -1,2 +1,0 @@
-- **Tweedie log-density: accurate at small dispersion (refs #1177).** At a small `φ` (or a large response) the normalising series was cut off at a fixed number of terms, so `tweedie_logpdf` and the Tweedie likelihoods were too low, and a `φ` small enough could overflow an integer.
-  When the series is wide, `sqrt((p - 1) * j*) >= 100` with `j* = y^(2-p) / (φ (2-p))`, the normaliser is now evaluated by quadrature. Below that switch the direct sum is used as before. Refit a Tweedie model whose estimated `φ` is very small relative to its responses.

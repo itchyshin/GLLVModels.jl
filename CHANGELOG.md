@@ -4,6 +4,89 @@ All notable changes to GLLVModels.jl are documented here.
 
 ## GLLVModels.jl v0.3.1
 
+- **Beta-hurdle: responses below 1e-6 and above 1 − 1e-6 keep their own density.** The positive part of `BetaHurdle` (`fit_beta_hurdle_gllvm`, `beta_hurdle_marginal_loglik_laplace`, `residuals`) no longer clamps the response to [1e-6, 1 − 1e-6].
+  A response beyond the clamp was scored at it, so the Λ = 0 marginal of one `y = 1e-8` cell was 2.30 above the exact independent log-likelihood and its Dunn-Smyth residual sat at the clamp.
+  The guard is now the plain Beta family's (`[1e-12, 1 − 1e-12]`, for exact 0/1 data only). Values for responses inside [1e-6, 1 − 1e-6] are bit-identical.
+- **The multivariate precision bridge checks its inputs before fitting and takes `coefficient_names`.** A whole-numbered real `d` from R is accepted; non-real or non-finite responses, Boolean tip indices or numeric controls, and interval methods other than `none` or `wald` are an `ArgumentError`.
+- **Structured Delta rank fits: `coef`, `GLLVModels.isconverged` and a one-line display.**
+  `predictor`, `link` and `optimizer` also accept their string names, as in gllvmTMB.
+  - Missing or `NaN` `site_groups` labels, unknown optimizers and iteration counts that are
+    not whole numbers now stop with an `ArgumentError` before any candidate is fitted.
+- **`fit_dep_gllvm`: R's family, link and Hessian names, and input checks (refs #2227).**
+  `family` may be `:gaussian` or `"gaussian"`, `link` and `hessian` take symbols or strings.
+  An empty `Y`, a `λ_init` that is not a `p × p` matrix with a finite lower triangle, and a
+  non-positive or non-finite `σ_eps_init` raise `ArgumentError`. The `σ_eps_init` check also
+  applies without `λ_init`, where `main` does not use the value and fits correctly. A
+  `λ_init` of another shape but the same packed length (3 × 1 when `p = 2`) was also
+  accepted as a start before.
+- **`gaussian_profile_nll`: stable ML profile likelihood for exact REML comparison (refs #1280).**
+  The profile objective reused cached GLS cross-products between the negative log-likelihood and coefficient recovery; when fixed effects nearly explained the response, cancellation could distort the profile. Whitening now shares the small Woodbury factor for a QR solve on the whitened design, and the residual energy comes from whitened Gaussian residuals with a cancellation guard. Dense base R reproduces the pinned gllvmTMB ML and REML values within 6e-11 at matched covariance ratios on the wave fixture.
+  `profile_recover` and Gaussian fits with fixed effects `X` use the same solve. For a full-rank `X`, the returned values differ from before only where cancellation affected them. For a rank-deficient `X` the likelihood and residual SD are those of the independent columns, and `profile_recover` returns one solution with zeros for redundant columns (before: an unidentified solution, or `SingularException` for a duplicated column).
+- **`getLV`, `predict` and `residuals` on `NB1Fit` take whole-numbered real counts (refs #1893).** They took only an integer-typed `Y`, so `getLV(fit, Float32.(Y))` was a raw `MethodError`. A whole-numbered `Float64` or `Float32` matrix now gives exactly the scores of the `Int` matrix. `getLV` on `NBFit` and `NB1Fit` refuses an observed value that is not a finite whole number >= 0 with an `ArgumentError` naming the cell, and does not read unobserved cells.
+- **`getLV` on grouped fits warns when a unit's mode search did not converge (refs Q-F6-3).** For a valid but extreme response (for example a Gamma response of 1e30) the mode search fails and the generic fallback returned its last point, with no message: that unit's score was exactly 0.0. `getLV` now prints one warning per call that names the units whose mode search did not converge. The returned values are unchanged.
+- **`getLV` on grouped-dispersion fits: responses outside the family's support are refused.** `getLV` on an `NBGroupedFit`, `NB1GroupedFit`, `BetaGroupedFit`, `GammaGroupedFit` or their `Cov` versions scored any number it was given. A `NaN` response gave a score of exactly 0 (the mode search stops at its start), and a negative count, a negative Gamma response, or a Beta response of 0 or 1 gave a shifted finite score; a `NaN` in `X` at an observed cell of a covariate fit also gave 0. The fitters refuse all of these. A Gamma response of exactly 0 (for example a small value after rounding) is still accepted by `getLV`: its score is the limit of y -> 0+. A Beta response rounded to exactly 0 or 1 is refused, because its score can be far from that of the unrounded value. `getLV` now stops with the same `ArgumentError` as the fitters (`getLV: Y[2, 3] = -4 is outside the count support ...`), and with an `ArgumentError` naming the trait and unit when the offset, or `Xγ` on a covariate fit, is not finite at an observed cell. Cells the mask marks unobserved are still not read, and scores for valid data are unchanged. `test/auto/test_grouped_getlv_values.jl` pins this for the eight fit types.
+- **`fit_isdm_gllvm`: checked ranks, limits and starts, and more extractors (refs #2206).**
+  `IsdmFit` gains `coefnames`, `modelmatrix`, `response`, `dof`, `dof_residual`, `deviance`,
+  `aic` and `bic`, and the starts may be spelled `Lambda_init` and `log_diag_init`. These now raise
+  `ArgumentError` or `DimensionMismatch`: a rank outside `0:p`; a Boolean `K`, `iterations`,
+  `newton_maxiter` or `g_tol`; negative `iterations`; `g_tol = Inf`; `newton_maxiter` below 1
+  when `K > 0`, or negative when `K = 0`; a `NaN` or infinite value in a start the model uses,
+  including a single `-Inf` log SD; and a wrongly shaped start, including a `b_init` that is
+  too long in a model with no latent factor. Some of these give a correct answer on `main`
+  today, for example a Boolean read as 0 or 1, or extra `b_init` entries that are ignored.
+- **`isdm_table`: `trait` and `unit` may be strings, and `n_trials` may name a column.** This
+  matches gllvmTMB. `n_trials` values that are not integers, and `weights` that are not finite
+  non-negative numbers, stop with an `ArgumentError`. `fit_isdm_gllvm` called with a formula
+  still takes `trait` and `unit` as symbols.
+- **`fit_kernel_indep_gllvm`: `groups` may be given by keyword, and unusable arguments are an `ArgumentError`.**
+  Bad `groups`, `common`, `rho`, `iterations`, `g_tol` or an unsupported keyword are named before fitting.
+  Complete `Y` and `K` with a missing-capable or mixed element type are accepted.
+- **`fit_kernel_latent_gllvm` accepts keyword `groups`, `d` / `num_lv`, and Gaussian `family` / `link` labels.** With keyword `groups` the rank defaults to one, as in gllvmTMB `kernel_latent(unit, K, d = 1)`; positional `groups` still needs an explicit rank. Non-finite `K`, fewer than two units and non-logical `unique` are now refused with an `ArgumentError`.
+- **`communality`, `correlation`, `link_residual` and `sigma_y_site` work on grouped-dispersion NB2 fits with covariates (`NBGroupedCovFit`, refs #1497).** They used to stop with a `MethodError`, as did `extract_communality` and `extract_correlations`.
+  Each trait uses the dispersion of its own group, `trigamma(r)`. The design `X` is optional, because this residual does not depend on the fitted mean.
+- **Structured ordinal rank fits have `coefnames`, `isconverged`, a compact printed summary and `extract_cutpoints`.** The rank selector also takes the optimizer as a string, and refuses a non-Boolean or mis-shaped mask, Boolean numeric controls and a missing measured response with an `ArgumentError`.
+- **`ordination_uncertainty` of a Gaussian fit accepts `level = :B` (and `"B"`).**
+  It is gllvmTMB's older name for `:unit`; the result still reports `level = :unit`.
+- **`fit_phylo_latent_poisson_gllvm`: `num_lv` alias for `d`, extractors and input checks (refs #2214).**
+  The fit gains `loglikelihood`, `coef`, `dof` and `nobs`. These now raise `ArgumentError`:
+  a `d` and `num_lv` that disagree; a Boolean rank, `iterations`, `newton_maxiter`, `g_tol`
+  or `newton_tol`; negative `iterations`; `newton_maxiter` below 1; a non-finite or
+  non-positive `newton_tol`; a non-finite or wrongly sized `start`; and a `Y` with no traits
+  or no observations. Some of these give a correct answer on `main` today: `d = true` fits
+  rank 1, and negative `iterations` evaluates the fit at the start.
+- **`linkfun`, `linkinv` and `mu_eta` accept link names; `Exponential` has a default link (refs #2221).** The six implemented links can be named by string or symbol, as in gllvmTMB.
+  `default_link(Exponential())` is now `LogLink()`, matching gllvmTMB's `exponential()`; it previously had no method.
+  The logit and complementary log-log inverse links and their derivatives stay finite at extreme linear predictors.
+- **`ridge_path`: per-trait stability verdict, as in gllvmTMB.** `GLLVModels.ridge_path_verdict`
+  labels each trait `interior`, `penalty-determined` or `insufficient`, and the multi-line
+  display of a path prints these labels under the table.
+  - `ridge_path` now stops with an `ArgumentError` on: `loading_ridge` passed next to `tau`
+    (it replaced the ridge at every grid point, so the `tau` labels were wrong), a
+    value that is zero or infinite only after conversion to `Float64` in `tau`, data with no
+    traits, and `trait_names` given as a single string. Repeated trait names are accepted;
+    the per-trait classification is then not given.
+- **`screen_control`, `screen_gllvmtmb`, `screen_table`: names as symbols or strings (refs #2189).**
+  Module, separation and table names also take a unique prefix, and `screen_table` takes
+  `table` as a keyword. `screen_control` now refuses a Boolean used as a count
+  (`rare_warn_n`, `rare_strong_n`, `discordant_warn_n`, `discordant_strong_n`), as a threshold
+  or probability (`prevalence_warn`, `prevalence_strong`, `phi_warn`, `phi_strong`,
+  `hamming_rate_warn`) or as `separation_tolerance`. Before, these were read as 0 or 1
+  (only `true` for the tolerance) and gave a result. Other invalid controls raise
+  `ArgumentError`. Warning and strong thresholds are still not ordered against each other.
+- **`fit_gaussian_reml(...; algorithm = :lbfgs)`: a collapsed residual scale is reported as not converged.** With no residual left to describe (for example one site) `σ_eps` runs to zero and the REML likelihood has no maximum, but the `:lbfgs` search could return `converged = true` with `σ_eps` near 1e-8. It now keeps the estimates, sets `converged = false` and warns. The default `:ai_reml` algorithm and ordinary fits are unchanged.
+- **`spatial_latent` checks its inputs before fitting.** Empty or non-finite `Y`, `nodes` or `locs`, wrong shapes, an unknown keyword and `rho` outside [0, 1] are an `ArgumentError`. In the quoted term, `d` may be a whole-numbered real (`d = 2.0`) and semicolon keywords are read; a flag the term omits is taken from the keyword of the same name.
+- **`spde_mesh_grid`: unusable input is now an `ArgumentError`.** This covers non-finite or non-numeric
+  coordinates, limits or `pad`, an empty point set, limits with equal endpoints or not two values, and a
+  grid too narrow for distinct nodes (for example a constant axis with `pad = 0`). A negative `pad` and
+  decreasing limits are still accepted.
+- **Tweedie log-density: accurate at small dispersion (refs #1177).** At a small `φ` (or a large response) the normalising series was cut off at a fixed number of terms, so `tweedie_logpdf` and the Tweedie likelihoods were too low, and a `φ` small enough could overflow an integer.
+  When the series is wide, `sqrt((p - 1) * j*) >= 100` with `j* = y^(2-p) / (φ (2-p))`, the normaliser is now evaluated by quadrature. Below that switch the direct sum is used as before. Refit a Tweedie model whose estimated `φ` is very small relative to its responses.
+- **Two-part and zero-inflated Laplace kernels: accurate `log(1 − π)` at a large occurrence predictor.** In the delta-lognormal, delta-Gamma, hurdle-Poisson, hurdle-NB, Beta-hurdle, ZIP, ZINB and ZIB kernels (and the `zi_*()` routes that reuse them) the term is computed as `−η − log(1 + e^{−η})` once the occurrence predictor η is above 8.
+  The old `log1p(-π)` lost about `eps·e^η` per cell (1e-7 at η = 20, 2e-3 at the cap of 30), which made the per-site mode search fail and the Laplace value `-Inf` at parameter values where gllvmTMB's objective is finite.
+  Values at η ≤ 8 are bit-identical.
+- **`fit_latent_unique_unit_gaussian`: `num_lv` is accepted as another name for `K`.** Giving both with
+  different values is an `ArgumentError`, as are a non-finite `Y` or `X` and an unusable `g_tol`,
+  `iterations` or `confint` level. The fit also has `GLLVModels.isconverged`.
 - **New export `calibrated_confset` (refs #2308).** Experimental bootstrap likelihood-ratio inversion for a complete Gaussian model with a known kernel, known observation variances and supplied ranks. Targets are `:communality` (default), `:variance`, `:repeatability` and `:correlation`. Components are grid approximations; continuous coverage still needs separate validation.
 - **New exports `meta_V`, `meta_known_V` and `MetaVTerm` (refs #1665).** Experimental formula markers for a known sampling covariance, matching gllvmTMB's `meta_V`. `type = "exact"` is the implemented mode; `type = "proportional"` is refused. `meta_known_V` is a deprecated alias and warns once per session. The marker does not store `V` and does not fit a model.
 - **New export `auto_rank` (refs #2060).** Marks a latent or independent `SourceCovariance` for automatic rank selection in `fit_gllvm`. Other sources in the vector keep their fixed ranks.

@@ -1,1 +1,0 @@
-- **The multivariate precision bridge checks its inputs before fitting and takes `coefficient_names`.** A whole-numbered real `d` from R is accepted; non-real or non-finite responses, Boolean tip indices or numeric controls, and interval methods other than `none` or `wald` are an `ArgumentError`.

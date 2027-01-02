@@ -1,2 +1,0 @@
-- **`communality`, `correlation`, `link_residual` and `sigma_y_site` work on grouped-dispersion NB2 fits with covariates (`NBGroupedCovFit`, refs #1497).** They used to stop with a `MethodError`, as did `extract_communality` and `extract_correlations`.
-  Each trait uses the dispersion of its own group, `trigamma(r)`. The design `X` is optional, because this residual does not depend on the fitted mean.
