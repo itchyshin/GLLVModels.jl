@@ -108,8 +108,62 @@ _laplace_mode_robust(::StudentTFamily) = true
 # that trait fits exactly, and the higher peak is kept. It only runs where such a
 # residual exists (a concave joint has one peak), and a restart must beat the first
 # peak by more than rounding level, so single-peak sites keep the same mode.
+# Newton steps on the observed curvature from where the Fisher-type search stopped.
+# That search converges only linearly, at a rate near one when the observed curvature
+# at the mode is small, so it can reach its iteration limit short of the mode. The
+# Laplace log-determinant is then far from its value at the mode (measured: 18
+# log-likelihood units at one site), the fitted surface has jumps, and fits stop
+# beside them. A step is taken only when the curvature is positive definite and the
+# site log-posterior does not fall, so the search stays on the peak it was on.
+# Returns `(z, converged)`.
+function _studentt_polish_mode(fams::AbstractVector{<:StudentTFamily}, y::AbstractVector,
+        n::AbstractVector, Λ::AbstractMatrix, β::AbstractVector, link::Link, z::AbstractVector;
+        mask = nothing, offset = nothing, maxiter::Integer = 50, tol::Real = 1e-9)
+    off = offset === nothing ? false : offset
+    logpost(v) = _grouped_laplace_mode_logpost(fams, y, n, Λ, β, link, v;
+                                               mask = mask, offset = offset)
+    q = logpost(z)
+    isfinite(q) || return z, false
+    for _ in 1:maxiter
+        η = β .+ off .+ Λ * z
+        s = map(eachindex(y)) do t
+            (mask === nothing || mask[t]) ? _glm_score(fams[t], η[t], n[t], 1, y[t]) : zero(η[t])
+        end
+        W = map(eachindex(y)) do t
+            (mask === nothing || mask[t]) ?
+                _glm_obs_weight(fams[t], η[t], n[t], 1, y[t], link, η[t]) : zero(η[t])
+        end
+        F = cholesky(Symmetric(Λ' * (W .* Λ) + I); check = false)
+        issuccess(F) || return z, false
+        Δ = F \ (Λ' * s .- z)
+        all(isfinite, Δ) || return z, false
+        maximum(abs, Δ) < tol && return z .+ Δ, true
+        step = 1.0
+        accepted = false
+        for _half in 1:30
+            ztrial = z .+ step .* Δ
+            qtrial = logpost(ztrial)
+            if isfinite(qtrial) && qtrial >= q - 1e-12 * (1 + abs(q))
+                z, q, accepted = ztrial, qtrial, true
+                break
+            end
+            step /= 2
+        end
+        accepted || return z, false
+    end
+    return z, false
+end
+
 function _laplace_mode_alt_starts(f::StudentTFamily, z, y, n, Λ, β, link::IdentityLink;
         mask = nothing, offset = nothing, maxiter::Integer = 100, tol::Real = 1e-9)
+    peak = _studentt_higher_peak(f, z, y, n, Λ, β, link;
+                                 mask = mask, offset = offset, maxiter = maxiter, tol = tol)
+    return _studentt_polish_mode(fill(f, length(y)), y, n, Λ, β, link, peak;
+                                 mask = mask, offset = offset, tol = tol)[1]
+end
+
+function _studentt_higher_peak(f::StudentTFamily, z, y, n, Λ, β, link::IdentityLink;
+        mask, offset, maxiter::Integer, tol::Real)
     off = offset === nothing ? false : offset
     η = β .+ off .+ Λ * z
     thr = f.σ * sqrt(f.ν)
@@ -286,6 +340,17 @@ function _studentt_grouped_mode(fams::AbstractVector{<:StudentTFamily}, y::Abstr
         Λ::AbstractMatrix, β::AbstractVector, link::Link;
         mask = nothing, offset = nothing, maxiter::Integer = 100, tol::Real = 1e-9,
         grad_tol::Real = 1e-6)
+    z, ok = _studentt_grouped_fisher_mode(fams, y, n, Λ, β, link; mask = mask,
+        offset = offset, maxiter = maxiter, tol = tol, grad_tol = grad_tol)
+    link isa IdentityLink || return z, ok
+    z, polished = _studentt_polish_mode(fams, y, n, Λ, β, link, z;
+                                        mask = mask, offset = offset, tol = tol)
+    return z, ok || polished
+end
+
+function _studentt_grouped_fisher_mode(fams::AbstractVector{<:StudentTFamily}, y::AbstractVector,
+        n::AbstractVector, Λ::AbstractMatrix, β::AbstractVector, link::Link;
+        mask, offset, maxiter::Integer, tol::Real, grad_tol::Real)
     p, K = size(Λ)
     off = offset === nothing ? false : offset
     z = zeros(K)
@@ -512,6 +577,9 @@ sites or fewer or data of exact low rank, so do not trust a very small `σ` ther
 `converged = true`.
 `link` must be `IdentityLink()`; any other link is an `ArgumentError`.
 `hessian` selects the Laplace log-det curvature (`:observed` default / `:fisher`).
+Under `:observed` the log-likelihood has no upper limit where a site's curvature matrix
+`Λ'WΛ + I` becomes singular. A fit that moves towards such a point keeps its estimates, is
+reported as not converged, and a warning names the site and suggests `hessian = :fisher`.
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
 
 A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
@@ -754,20 +822,24 @@ function _fit_studentt_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K:
             scaled_start[1:(p + rr)] ./= scale
             scaled_negll = θ -> negll(θ, scaled_response)
             retry = Optim.optimize(scaled_negll, scaled_start, ls, opts; autodiff = :finite)
-            if _fit_verdict(retry)[2]
+            retry_converged = _fit_verdict(retry)[2]
+            original_nll = Optim.minimum(res)
+            # A retry that did not converge is used only when the first search never found
+            # a finite likelihood: its estimates are then the only finite fit there is.
+            if retry_converged || _nll_failed(original_nll)
                 original = copy(Optim.minimizer(retry))
                 original[1:(p + rr)] .*= scale
                 original[(p + rr + 1):(p + rr + ndisp)] .+= log(scale)
                 # Extreme responses can still overflow the original likelihood.
                 # Accept only a finite likelihood at the returned parameters.
                 retry_nll = negll(original)
-                original_nll = Optim.minimum(res)
                 if !_nll_failed(retry_nll) && retry_nll <= original_nll + 8eps(original_nll)
                     θ̂ = original
-                    settled = true
+                    settled = retry_converged
                     # The retry's estimates are kept as before; its flag gets the same test.
                     loglik, conv, iters = _fit_verdict(retry_nll,
-                        _fit_verdict(retry, scaled_negll)[2], Optim.iterations(retry))
+                        retry_converged && _fit_verdict(retry, scaled_negll)[2],
+                        Optim.iterations(retry))
                 end
             end
         end
@@ -795,14 +867,65 @@ function _fit_studentt_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     # Scale-collapse honesty: with no residual left for a σ to describe, the likelihood
     # rises without bound as σ → 0. The line search then ends on a zero-length step,
     # which Optim reports as converged, at whatever σ it stopped on.
-    collapse = settled && !boundary ? _studentt_scale_collapse(negll, θ̂, (p + rr + 1):(p + rr + ndisp), Y, nu, K,
+    # Also looked for when an estimated ν is at its boundary: one trait's ν can run to the
+    # Gaussian limit while another trait's σ collapses.
+    collapse = settled ? _studentt_scale_collapse(negll, θ̂, (p + rr + 1):(p + rr + ndisp), Y, nu, K,
         θ -> Optim.minimizer(Optim.optimize(negll, θ, ls, opts; autodiff = :finite))) : nothing
-    if collapse !== nothing
-        @warn "fit_studentt_gllvm: the search did not settle at a maximum of the likelihood in the scale $(disp_group === :shared ? "σ = $(σ̂)" : "σ = $(σ̂[collapse.trait]) of trait $(collapse.trait)"): $(collapse.reason). With one site, or with many exactly equal responses in a trait, the likelihood can rise without limit as σ goes to zero, and then it has no maximum and the search can stop at any σ. With many equal responses, a larger fixed nu, such as nu = 4, can give it one. Otherwise the search stopped too early; refitting with β_init and Λ_init from this fit and σ_init at half its σ can help. The fit is reported as not converged."
+    # A fit that is not converged is not at a maximum wherever it stopped. If the data give
+    # the likelihood no upper limit, say so: this uses the data and ν alone, so it does not
+    # change with the Julia version or platform.
+    unbounded = collapse !== nothing ? collapse :
+                !conv && iterations > 0 ? _studentt_unbounded(Y, nu, K, ndisp) : nothing
+    if unbounded !== nothing
+        @warn "fit_studentt_gllvm: the search did not settle at a maximum of the likelihood in the scale $(disp_group === :shared ? "σ = $(σ̂)" : "σ = $(σ̂[unbounded.trait]) of trait $(unbounded.trait)"): $(unbounded.reason). With one site, or with many exactly equal responses in a trait, the likelihood can rise without limit as σ goes to zero, and then it has no maximum and the search can stop at any σ. With many equal responses, a larger fixed nu, such as nu = 4, can give it one. Otherwise the search stopped too early; refitting with β_init and Λ_init from this fit and σ_init at half its σ can help. The fit is reported as not converged."
         conv = false
+    end
+    # A stuck fit whose cause is the observed curvature: name it and the other setting.
+    # The verdict and the estimates are not touched. Given also beside the warning from the
+    # count of equal responses (tied data can have both), but not beside the comparisons at
+    # the fitted scale.
+    if !conv && isfinite(loglik) && collapse === nothing && hessian === :observed &&
+       K > 0 && iterations > 0
+        λmin, site = _studentt_flattest_site(Y, β̂, Λ̂, ν̂, σ̂, link;
+                                             maxiter = newton_maxiter, tol = newton_tol)
+        λmin < _STUDENTT_NEAR_SINGULAR && @warn "fit_studentt_gllvm: the fit is not converged, and the observed curvature is nearly singular at site (column) $site: the smallest eigenvalue of Λ'WΛ + I there is $(round(λmin; sigdigits = 3)). The log-likelihood under hessian = :observed grows without limit as this value goes to zero, so there may be no stable best answer. The estimates are returned as they are. Refitting with hessian = :fisher uses the expected curvature, which has no such singularity; it does not converge for every such fit, and its log-likelihood is not comparable with this one."
     end
     return StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
                        disp_group, estimated, boundary)
+end
+
+# Below this smallest eigenvalue of `Λ'WΛ + I` a fit that did not converge is said to be
+# stopped beside a singular site. The eigenvalue is 1 where the data add no curvature. On 96
+# simulated fits of the kind in issue #2328 it was at most 0.076 for the 12 refused fits
+# with ν away from its bound, and at least 0.55 for every converged fit.
+const _STUDENTT_NEAR_SINGULAR = 0.1
+
+# Smallest eigenvalue over the sites of `Λ'WΛ + I` at the site mode, with the observed
+# curvature `W`, and the site (column of `Y`) where it occurs.
+function _studentt_flattest_site(Y::AbstractMatrix, β::AbstractVector, Λ::AbstractMatrix, ν, σ,
+        link::Link; maxiter::Integer, tol::Real)
+    p = size(Y, 1)
+    fams = [StudentTFamily(ν isa AbstractVector ? ν[t] : ν, σ isa AbstractVector ? σ[t] : σ) for t in 1:p]
+    shared = !(ν isa AbstractVector) && !(σ isa AbstractVector)
+    trials = ones(Int, p)
+    λmin, site = Inf, 0
+    for s in axes(Y, 2)
+        y = view(Y, :, s)
+        z = if shared
+            _laplace_mode(fams[1], y, trials, Λ, β, link; maxiter = maxiter, tol = tol)
+        else
+            zs, ok = _studentt_grouped_mode(fams, y, trials, Λ, β, link; maxiter = maxiter, tol = tol)
+            ok ? zs : _studentt_grouped_mode(fams, y, trials, Λ, β, link;
+                                             maxiter = 20 * maxiter, tol = tol)[1]
+        end
+        η = β .+ Λ * z
+        W = [_glm_obs_weight(fams[t], η[t], 1, 1, y[t], link, η[t]) for t in 1:p]
+        A = Λ' * (W .* Λ) + I
+        all(isfinite, A) || continue              # the diagnosis must never make the fit fail
+        λ = eigmin(Symmetric(A))
+        λ < λmin && ((λmin, site) = (λ, s))
+    end
+    return λmin, site
 end
 
 # Is the fit below a higher point at smaller σ, or on its way to σ = 0? Returns `nothing`, or the
@@ -832,6 +955,8 @@ end
 # varies, `search` (the fitter's own optimiser, from a given θ) starts once more at σ/√e, and a
 # fit to whose σ it returns (at most 10% below) is not reported. The slope at θ̂ would not do in
 # its place: fits that stop beside a jump of the objective have a large slope and return too.
+# These comparisons are made at the fitted σ, so their outcome depends on where the search
+# stopped. A fit that is not converged is also tested by `_studentt_unbounded`, which does not.
 function _studentt_scale_collapse(negll, θ̂::AbstractVector, iσ, Y::AbstractMatrix, nu, K::Integer, search)
     f0 = negll(θ̂)
     function returns(i)
@@ -839,11 +964,8 @@ function _studentt_scale_collapse(negll, θ̂::AbstractVector, iσ, Y::AbstractM
         return !_nll_failed(negll(θs)) && search(θs)[i] > θ̂[i] - 0.1
     end
     p, n = size(Y)
-    common = map(_most_common, eachrow(Y))
-    d = abs.(Y .- common)
-    gain = vec(sum(ifelse.(iszero.(d), 1.0, .-(nu === nothing ? 1.0 : nu)); dims = 2))
+    (; common, d, gain, carried) = _studentt_ties(Y, nu, K, length(iσ))
     shared = length(iσ) == 1
-    carried = shared ? sort(filter(r -> gain[r] < 0, sortperm(gain)[1:K])) : Int[]
     for (t, i) in enumerate(iσ)
         rows = shared ? axes(Y, 1) : (t:t)
         others = filter(>(0), vec(view(d, rows, :)))
@@ -868,6 +990,28 @@ function _studentt_scale_collapse(negll, θ̂::AbstractVector, iσ, Y::AbstractM
         rise = f0 - negll(θs)
         rise > 0.5 && !returns(i) && return (trait = t,
             reason = "the log-likelihood is higher by $(round(rise; sigdigits = 3)) at a point with σ divided by e² that fits the equal responses exactly")
+    end
+    return nothing
+end
+
+# The count behind "Ties" above: the most common response of each trait, the distances from
+# it, the gain of each trait, and the traits that the latent variables carry.
+function _studentt_ties(Y::AbstractMatrix, nu, K::Integer, ndisp::Integer)
+    common = map(_most_common, eachrow(Y))
+    d = abs.(Y .- common)
+    gain = vec(sum(ifelse.(iszero.(d), 1.0, .-(nu === nothing ? 1.0 : nu)); dims = 2))
+    carried = ndisp == 1 ? sort(filter(r -> gain[r] < 0, sortperm(gain)[1:K])) : Int[]
+    return (; common, d, gain, carried)
+end
+
+# The first σ for which that count shows that the likelihood has no upper limit, in the same
+# form as `_studentt_scale_collapse` returns, or `nothing`. It needs no fitted value.
+function _studentt_unbounded(Y::AbstractMatrix, nu, K::Integer, ndisp::Integer)
+    (; d, gain, carried) = _studentt_ties(Y, nu, K, ndisp)
+    for t in 1:ndisp
+        rows = ndisp == 1 ? axes(Y, 1) : (t:t)
+        sum(gain[setdiff(rows, carried)]) > 0 || continue
+        return (trait = t, reason = "$(count(iszero, view(d, rows, :))) of $(length(rows) * size(Y, 2)) responses equal the most common value of their trait, so the likelihood has no upper limit as σ goes to zero")
     end
     return nothing
 end

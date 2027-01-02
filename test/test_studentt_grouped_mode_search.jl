@@ -32,7 +32,8 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions, ForwardDiff
 # `converged` flag to catch it (this kernel has none pre-fix). The fixed kernel cannot
 # certify a stationary point for this site within its iteration budget either (the same
 # constant-Fisher-weight limitation that motivates the gradient check above) and
-# correctly reports -Inf rather than propagate that -10.7086 value.
+# reported -Inf rather than propagate that -10.7086 value. Since #2328 it reaches the mode
+# and returns the value there, -10.6753.
 const _T503_NU = 1.5
 const _T503_SIGMA = [1.2211909342381375, 0.7747393451163731, 1.3436898558784005, 1.4855763107354496]
 const _T503_LAMBDA = reshape([2.051198273371866, -4.746111968974984,
@@ -82,20 +83,33 @@ end
         @test v_old < -8.61025079974842 - 1e-6  # strictly below the true per-site mode's value
     end
 
-    @testset "fixed kernel refuses rather than propagate the garbage value" begin
+    # Refs #2328: the search now finishes with Newton steps on the observed curvature, so it
+    # reaches this site's mode. Before that it could not certify a mode here and returned
+    # -Inf. The expected value is computed here on its own: Newton steps on the site
+    # log-posterior from the recorded mode, then the Laplace term at that point.
+    q(z) = sum(GLLVModels._glm_logpdf(fams[t], _T503_BETA[t] + _T503_LAMBDA[t, 1] * z, 1,
+                                      _T503_Y[t]) for t in 1:4) - 0.5 * z^2
+    dq(z) = ForwardDiff.derivative(q, z)
+    zref = let z = -0.065
+        for _ in 1:20
+            z -= dq(z) / ForwardDiff.derivative(dq, z)
+        end
+        z
+    end
+    @test abs(dq(zref)) < 1e-10
+    @test isapprox(q(zref), -8.61025079974842; atol = 1e-8)
+    ref = q(zref) - 0.5 * log(-ForwardDiff.derivative(dq, zref))
+
+    @testset "fixed kernel returns the value at the true mode" begin
         v = GLLVModels._studentt_grouped_loglik_site(fams, _T503_Y, n, _T503_LAMBDA, _T503_BETA, link)
-        @test !isfinite(v)
-        @test v == -Inf
+        @test isapprox(v, ref; atol = 1e-8)
     end
 
-    @testset "a fit reaching only this site's failure returns -Inf, not a finite garbage value" begin
-        # Objective screening (mirrors fit_studentt_gllvm's negll): a non-finite site value
-        # must make the total marginal non-finite too, which is what lets the fitter's own
-        # 1e12 sentinel catch it.
+    @testset "the marginal log-likelihood of this one site is the same value" begin
         total = GLLVModels.studentt_marginal_loglik_laplace(
             reshape(_T503_Y, 4, 1), _T503_LAMBDA, _T503_BETA, _T503_SIGMA;
             ν = _T503_NU, link = link)
-        @test !isfinite(total)
+        @test isapprox(total, ref; atol = 1e-8)
     end
 end
 

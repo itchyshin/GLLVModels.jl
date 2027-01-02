@@ -124,9 +124,22 @@ end
         path(σ) = GLLVModels.studentt_marginal_loglik_laplace(Y, Λ, β, σ * maximum(Y); ν = 1.0001)
         @test f.loglik < path(1e-9) < path(1e-12) - 10
     end
+    # The warning must not depend on where the search stops, which differs between Julia
+    # versions and platforms. A short iteration limit stops it at other points.
+    for Y in (Y60, Y75, Ymix), iterations in (5, 10, 20)
+        f = @test_logs (:warn, _STT_COLLAPSE) match_mode = :any fit_studentt_gllvm(
+            Y; K = 1, iterations = iterations)
+        @test !f.converged
+    end
     # The same data with a bounded likelihood: 60% zeros and ν = 4.
     g = @test_logs fit_studentt_gllvm(Y60; K = 1, nu = 4.0)
     @test g.converged
+    # Bounded and stopped short: not converged, but not called collapsed.
+    logs, h = Test.collect_test_logs() do
+        fit_studentt_gllvm(Y60; K = 1, nu = 4.0, iterations = 5)
+    end
+    @test !h.converged
+    @test !any(l -> occursin(_STT_COLLAPSE, l.message), logs)
 end
 
 @testset "Student-t ordinary fits are not called collapsed" begin
@@ -144,11 +157,14 @@ end
     Yn = copy(Yo); Yn[2, :] .= 0.7 .+ 1e-6 .* Yn[2, :]                   # a small but real σ
     # The first three are not collapsed, but they are not reported as converged either: the
     # stationarity test (refs #505) finds a point nearby that is higher by 0.002 to 0.04, over
-    # its threshold of 0.001.
+    # its threshold of 0.001. Each has a site where the observed curvature is nearly singular
+    # (smallest eigenvalue below 0.01), and since #2328 the fit says so and names
+    # hessian = :fisher. That is the only warning: they are still not called collapsed.
     for fit in (() -> fit_studentt_gllvm(ordinary(16, 5, 100); K = 1),
                 () -> fit_studentt_gllvm(ordinary(19, 5, 30); K = 1),
                 () -> fit_studentt_gllvm(ordinary(32, 5, 30); K = 1))
-        g = @test_logs fit()
+        g = @test_logs (:warn, r"nearly singular.*hessian = :fisher") fit()
+        @test !g.converged
         @test isfinite(g.loglik) && minimum(g.σ) > 0.05
     end
     for fit in (() -> fit_studentt_gllvm(Yc; K = 1, nu = 4.0),       # shared σ, one constant trait
@@ -176,6 +192,14 @@ end
         w = argmin(vec(sum(Y .== c; dims = 2)))
         Λ = zeros(5, 1); Λ[w, 1] = std(Y[w, :]); c[w] = mean(Y[w, :])
         @test GLLVModels.studentt_marginal_loglik_laplace(Y, Λ, c, 1e-9; ν = 1.0001) > ll + 10
+    end
+    # Three categories (default call): not converged, the likelihood unbounded by the count
+    # of equal responses, and one site nearly singular. Both warnings are given, so the
+    # advice to refit with hessian = :fisher is not lost.
+    for seed in (5, 7, 15)
+        Y = clamp.(round.(0.7 .* ordinary(seed, 4, 40) .+ 2), 1.0, 3.0)
+        g = @test_logs (:warn, _STT_COLLAPSE) (:warn, r"nearly singular.*hessian = :fisher") fit_studentt_gllvm(Y; K = 1)
+        @test !g.converged
     end
 end
 
