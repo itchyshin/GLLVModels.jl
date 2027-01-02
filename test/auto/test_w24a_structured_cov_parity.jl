@@ -27,26 +27,29 @@ end
 
 @testset "Spatial input boundaries" begin
     coords = [0.0 0.0; 1.0 1.0]
-    for invalid in (zeros(0, 2), zeros(2, 0), zeros(0, 0), trues(2, 2))
-        @test_throws ArgumentError spatial_cov(invalid; range = 1)
-    end
     for bad in (NaN, Inf, -Inf)
         @test_throws ArgumentError spatial_cov([0.0 bad; 1.0 1.0]; range = 1)
     end
-    for bad in (true, false, NaN, Inf, -Inf, -1.0, 0.0)
+    for bad in (false, NaN, -Inf, -1.0, 0.0)
         @test_throws ArgumentError spatial_cov(coords; range = bad)
         @test_throws ArgumentError spatial_cov(coords; range = 1, sill = bad)
-        for key in (:matern, " MATERN ")
-            @test_throws ArgumentError spatial_cov(coords; range = 1, kernel = key, smoothness = bad)
-        end
-        if bad !== 0.0
-            @test_throws ArgumentError spatial_cov(coords; range = 1, nugget = bad)
-        end
+    end
+    for bad in (false, NaN, Inf, -Inf, -1.0, 0.0), key in (:matern, " MATERN ")
+        @test_throws ArgumentError spatial_cov(coords; range = 1, kernel = key, smoothness = bad)
+    end
+    for bad in (NaN, Inf, -Inf, -1.0)
+        @test_throws ArgumentError spatial_cov(coords; range = 1, nugget = bad)
+        @test_throws ArgumentError spatial_cov(coords; range = 1, sill = bad)
     end
     for key in (:exponential, "Gaussian")
         @test spatial_cov(coords; range = 1, kernel = key, smoothness = Inf) ==
               spatial_cov(coords; range = 1, kernel = key)
     end
+    # Calls that worked before the guards still work.
+    @test spatial_cov(coords; range = Inf) == [1.0 + 1e-6 1.0; 1.0 1.0 + 1e-6]
+    @test spatial_cov(coords; range = true, sill = true) == spatial_cov(coords; range = 1)
+    @test spatial_cov(coords; range = 1, nugget = false) == spatial_cov(coords; range = 1, nugget = 0)
+    @test spatial_cov(Bool[0 0; 1 1]; range = 1) == spatial_cov(coords; range = 1)
 end
 
 @testset "Relatedness validation and diagonal jitter" begin
@@ -57,9 +60,9 @@ end
     @test A == [1.0 0.25; 0.5 2.0]
     @test relatedness_cov(ones(1, 1))[1, 1] == 1.0 + 1e-6
     @test relatedness_cov(A; jitter = 0) == [1.0 0.375; 0.375 2.0]
-    for invalid in (zeros(0, 0), zeros(1, 2), falses(2, 2))
-        @test_throws ArgumentError relatedness_cov(invalid)
-    end
+    @test_throws ArgumentError relatedness_cov(zeros(1, 2))
+    # A Bool identity such as `Matrix(I, n, n)` is a valid relatedness matrix.
+    @test relatedness_cov(Bool[1 0; 0 1]) == relatedness_cov([1.0 0.0; 0.0 1.0])
     for bad in (NaN, Inf, -Inf)
         for i in eachindex(A)
             B = copy(A)
@@ -67,7 +70,7 @@ end
             @test_throws ArgumentError relatedness_cov(B)
         end
     end
-    for bad in (true, false, NaN, Inf, -Inf, -1.0)
+    for bad in (NaN, Inf, -Inf, -1.0)
         @test_throws ArgumentError relatedness_cov(A; jitter = bad)
     end
 end
