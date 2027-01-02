@@ -16,7 +16,8 @@ availability status), documentation, and tests agree at the stated scope.
 For complete non-phylogenetic Gaussian data, [`fit_gaussian_reml`](@ref) offers
 opt-in AI-REML with one shared residual standard deviation. The fit has an
 exact solution when each trait has its own coefficients on the same site
-design, or when there are no fixed effects.
+design, or when there are no fixed effects. `reml = true` in the per-trait-variance, repeated-unit
+and two-level Gaussian fitters is experimental; it returns a [`GaussianREMLModelFit`](@ref).
 
 ## Phase → release map
 

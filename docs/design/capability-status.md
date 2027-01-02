@@ -307,10 +307,12 @@ span-of-`X` invariance, recovery, bridge route). `fit_gaussian_reml`
 and the bridge use the AI-REML route (#2172, `src/aireml.jl`), which has a
 closed form for trait intercepts alone, the bridge's design; `algorithm = :lbfgs`
 asks `fit_gaussian_reml` for the earlier search. Both maximise the same criterion. Twin admits a Gaussian-only
-REML pilot and non-Gaussian REML stays `rejected`; the `fit_gaussian_gllvm(reml
-= true)` profile engine and phylogenetic REML are **not** on `main` (feature
-branch), so this row is the standalone + bridge path only — no twin light Δ, no
-coverage certificate.
+REML pilot and non-Gaussian REML stays `rejected`. Experimental: `reml = true` in
+`fit_gaussian_gllvm`, `fit_gaussian_pervar_gllvm`, `fit_latent_unique_unit_gaussian`,
+`fit_dep_gllvm(Y, unit)`, `fit_indep_gllvm(Y, unit)` and `fit_twolevel_gaussian`
+(`src/gaussian_reml_models.jl`, `test/auto/test_gaussian_reml_models.jl`), which agrees
+with 16 stored gllvmTMB REML fits. Phylogenetic REML is **not** on `main`. No coverage
+certificate.
 
 AGHQ (this row and "Broad AGHQ (Julia)" below) stays `missing`. Julia has no
 `aghq` symbol under `src/` or `test/` (probed 2026-08-17 at `origin/main`
@@ -810,8 +812,8 @@ experimental (#1189).
 - REML promote: `src/reml.jl` + bridge `reml=true` + `test/test_reml.jl`
   (dense-oracle criterion rtol 1e-8; FD gradient ≤ 1e-6; span-of-`X` invariance;
   β/σ_eps recovery; bridge `gaussian_reml_rr` route vs the standalone fitter).
-  Gaussian-only; `fit_gaussian_gllvm(reml = true)` and phylo REML are not on
-  `main`
+  Gaussian-only; `reml = true` in the fitters is experimental and phylo REML is
+  not on `main`
 - AGHQ Identity (estimator absent; twin opt-in experimental; VA GH ≠ AGHQ):
   `docs/dev-log/decisions/2026-08-17-aghq-identity.md` — both AGHQ ledger
   rows stay `missing`; no engine, no stub knob, no twin Δ

@@ -454,7 +454,7 @@ end
     # the signed names are in the file with their signed decision
     @test all(n -> haskey(entries, n) && entries[n][1] == SIGNED_OVERRIDES[n][1], keys(SIGNED_OVERRIDES))
     # one name waits for the maintainer: its class says internal, but docs/src/tutorial.md presents it to users
-    @test length(gap) == 426
+    @test length(gap) == 427
     @test setdiff(gap, keys(entries)) == Set(["spde_gaussian_marginal_loglik"])
     # decided names that share an object agree on the decision (the guard held the others)
     twins = object_twins(exports_now())

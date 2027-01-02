@@ -41,7 +41,8 @@ end
 """
     fit_gaussian_gllvm(Y; K, aghq=false, aghq_control=(;), mask=nothing,
                        offset=nothing, hessian=:observed,
-                       lambda_constraint=nothing, kwargs...) -> GllvmFit
+                       lambda_constraint=nothing, reml=false, algorithm=nothing,
+                       kwargs...) -> GllvmFit
 
 Fit a Gaussian GLLVM with shared residual SD. Default `aghq=false` retains the
 closed-form Gaussian fitter and its existing keywords. In particular `X=nothing`
@@ -188,13 +189,32 @@ and `fit_phylo_latent_gllvm(...; unique = true)` for the paired form (the
 latter a documented extra, not yet a verified twin).
 
 A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers (and `missing`) is narrowed to its concrete type; a cell that is not a number is an `ArgumentError` naming the cell.
+
+With `reml = true` the variances are estimated by restricted maximum likelihood, and the result is
+a [`GaussianREMLFit`](@ref). `algorithm` is then `:ai_reml` (the default) or `:lbfgs`. A mean
+design `X` is needed: with a zero mean, REML is the same as maximum likelihood. Complete data go to
+[`fit_gaussian_reml`](@ref). Data with missing cells or a `mask` are fitted too (experimental).
+Only `K`, `X`, `mask`, `iterations` and, for complete data, `g_tol` can be given with it. A
+`GaussianREMLFit` holds `β`, `Λ` and `σ_eps` but no standard errors; the REML fit of
+[`fit_gaussian_pervar_gllvm`](@ref) has them.
 """
 function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
         mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,
-        _flag_limits::Bool=true,kwargs...)
+        _flag_limits::Bool=true,reml::Bool=false,algorithm::Union{Nothing,Symbol}=nothing,kwargs...)
     kwargs = _peel_gaussian_link(kwargs)
+    search = _reml_controls("fit_gaussian_gllvm", reml, algorithm, (; aghq = (aghq, false),
+        aghq_control = (aghq_control, (;)), offset = (offset, nothing), hessian = (hessian, :observed),
+        lambda_constraint = (lambda_constraint, nothing)))
     Y = _ordinary_response(Y; caller = "fit_gaussian_gllvm")
     Y = _narrow_loose_response(Y, "fit_gaussian_gllvm"; allow_missing = true)
+    if reml
+        for k in keys(kwargs)
+            k in (:X, :iterations, :g_tol) || throw(ArgumentError(
+                "fit_gaussian_gllvm: $k is not available with reml = true, which fits loadings, " *
+                "one residual SD and the mean design X."))
+        end
+        return _fit_gaussian_gllvm_reml(Y; K = K, mask = mask, algorithm = search, kwargs...)
+    end
     # The fits made below from `warm` or as an unpinned base are only starts: no verdict there.
     finish(fit) = _flag_limits ? _gaussian_heywood_screen(fit) : fit
     requested_optimizer = get(kwargs, :optimizer, nothing)

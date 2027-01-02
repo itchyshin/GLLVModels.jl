@@ -54,6 +54,7 @@ function fit_animal_latent_gllvm(Y::AbstractMatrix, A::AbstractMatrix, d::Intege
                                  Σ_animal = nothing,
                                  jitter::Real = 1e-6,
                                  kwargs...)
+    _refuse_reml_route("fit_animal_latent_gllvm", kwargs)
     p = size(Y, 1)
     haskey(kwargs, :d) && throw(ArgumentError(
         "fit_animal_latent_gllvm: supply d only once, positionally or by keyword"))

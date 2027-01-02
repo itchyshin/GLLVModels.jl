@@ -209,6 +209,7 @@ const _SELECT_LV_KW_ALIASES = (
 # `:lbfgs`), so it is accepted, and forwarded unchanged through `fit_gllvm`, when
 # the sweep is the per-variable Normal route (`pervar = true`, `family = Normal()`).
 function _select_lv_check_kwargs(kwargs, family = nothing)
+    _refuse_reml_route("select_lv", kwargs)
     pervar_normal = get(kwargs, :pervar, false) === true && family isa Normal
     bad = Symbol[]
     for (wrong, right) in pairs(_SELECT_LV_KW_ALIASES)

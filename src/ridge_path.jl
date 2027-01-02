@@ -71,6 +71,7 @@ not gllvmTMB's MAP.
 function ridge_path(y::AbstractMatrix; K::Integer,
         tau::AbstractVector{<:Real} = [0.5, 1, 2, 4, 8, Inf],
         trait_names = nothing, fit_kw...)
+    _refuse_reml_route("ridge_path", fit_kw)
     τ_sorted = _validate_ridge_tau(tau)
     traits = _ridge_trait_names(y, trait_names)
     p = size(y, 1)

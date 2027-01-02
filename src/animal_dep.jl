@@ -46,6 +46,7 @@ function fit_animal_dep_gllvm(Y::AbstractMatrix, A::AbstractMatrix;
                               Σ_animal = nothing,
                               jitter::Real = 1e-6,
                               kwargs...)
+    _refuse_reml_route("fit_animal_dep_gllvm", kwargs)
     p = size(Y, 1)
     size(A, 1) == p && size(A, 2) == p ||
         throw(ArgumentError(

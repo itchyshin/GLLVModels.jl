@@ -1117,7 +1117,9 @@ Explicit designs use L-BFGS with direct covariance Cholesky (O(p³) factorizatio
 to avoid cancellation near a zero residual variance; the default intercept-only
 path can use EM. A
 zero-column design specifies zero mean; nonfinite or rank-deficient designs
-are rejected. This is maximum likelihood, not REML.
+are rejected. By default this is maximum likelihood. `reml = true`
+(experimental) gives restricted maximum likelihood, for example
+`fit_gaussian_pervar_gllvm(Y; K = 1, reml = true)`.
 
 The development option `fixed_residual_sd=c` fits
 `Λ*Λ′ + Diagonal(ψ² .+ c^2)` and retains `fit.ψ²` (unique variances),
