@@ -84,10 +84,10 @@ end
     @test_throws r"`weights` is not available" table(family = counts, weights = :w)
 end
 
-end
-
 @testset "iSDM n_trials containers that were accepted before stay accepted" begin
     base = table(n_trials = DATA.trials)
     @test table(n_trials = reshape(DATA.trials, :, 1)).n_trials == base.n_trials
     @test table(n_trials = (x for x in DATA.trials)).n_trials == base.n_trials
+end
+
 end
