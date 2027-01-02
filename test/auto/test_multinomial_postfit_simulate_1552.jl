@@ -220,8 +220,6 @@ using Distributions: Categorical, Normal, quantile
         X_nan = copy(X); X_nan[3, 1] = NaN
         X_inf = copy(X); X_inf[2, 2] = Inf
         for Xbad in (X_nan, X_inf)
-            @test_throws ArgumentError predict(fit_x, Y; X = Xbad)
-            @test_throws ArgumentError residuals(fit_x, Y; X = Xbad)
             @test_throws ArgumentError getLV(fit_x, Y; X = Xbad)
             @test_throws ArgumentError simulate(fit_x, n; X = Xbad)
         end

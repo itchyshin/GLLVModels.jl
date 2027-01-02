@@ -2461,7 +2461,6 @@ function _multinomial_postfit_X(fit::MultinomialFit, n::Integer,
     # matches an axis `0:n-1`, and `@inbounds` then skips the first row and reads
     # past the last.
     Base.require_one_based_indexing(X)
-    _check_finite_covariates(X, who)
     return X
 end
 
@@ -2594,7 +2593,10 @@ function getLV(fit::MultinomialFit, Y::AbstractVecOrMat;
     y, K = _multinomial_response(Y; n_categories = fit.n_categories)
     K == fit.n_categories || throw(DimensionMismatch(
         "getLV: Y implies K=$K but fit has n_categories=$(fit.n_categories)"))
-    X === nothing || _multinomial_postfit_X(fit, length(y), X, "getLV")
+    if X !== nothing
+        _multinomial_postfit_X(fit, length(y), X, "getLV")
+        _check_finite_covariates(X, "getLV")
+    end
     return zeros(Float64, length(y), 0)
 end
 

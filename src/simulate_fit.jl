@@ -456,6 +456,7 @@ function simulate(fit::MultinomialFit, n::Integer;
     end
     Xmat = _multinomial_postfit_X(fit, n, X, "simulate";
                                   usage = "simulate(fit, n; X=X)")
+    _check_finite_covariates(Xmat, "simulate")
     Y = Matrix{Int}(undef, 1, n)
     xbuf = Vector{Float64}(undef, p_cov)
     @inbounds for i in 1:n
