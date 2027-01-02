@@ -1,0 +1,1 @@
+- **`MultinomialLatentFit` gains `coef`, `loglikelihood`, `dof`, `nobs`, `aic`, `bic` and `GLLVModels.isconverged`; `fit_multinomial_gllvm_latent` takes `d` as an alias of `K` (refs #2218).** A fit in which the baseline category 1 never occurs now stops with an `ArgumentError`: its contrasts are not identified.

@@ -21,6 +21,9 @@ pinned at `η₁ ≡ 0`). `λ` is the length-`(K−1)` vector of loadings on one
 standard-normal site factor, oriented so the first nonzero entry is ≥ 0
 (a global sign flip of `λ` does not change the Laplace likelihood).
 `marginal` is `:Laplace`. `theta_packed` is `[β; λ]`.
+`coef(fit)` returns a copy of the fixed intercepts. `dof(fit)` counts both
+intercepts and loadings. `nobs(fit)` and `bic(fit)` count categorical draws,
+including repeats within sites. `GLLVModels.isconverged(fit)` reads `converged`.
 """
 struct MultinomialLatentFit
     β::Vector{Float64}
@@ -33,22 +36,61 @@ struct MultinomialLatentFit
     iterations::Int
     theta_packed::Vector{Float64}
     marginal::Symbol
+    n_obs::Union{Nothing, Int}
+end
+
+# Older positional constructors have no record of the number of draws.
+MultinomialLatentFit(β, λ, nc, ns, link, ll, conv, it, θ, marginal) =
+    MultinomialLatentFit(β, λ, nc, ns, link, ll, conv, it, θ, marginal, nothing)
+
+StatsAPI.coef(f::MultinomialLatentFit) = copy(f.β)
+StatsAPI.dof(f::MultinomialLatentFit) = length(f.β) + length(f.λ)
+isconverged(f::MultinomialLatentFit) = f.converged
+
+function StatsAPI.loglikelihood(f::MultinomialLatentFit)
+    _warn_ic_not_converged!(f)
+    return f.loglik
+end
+
+function StatsAPI.nobs(f::MultinomialLatentFit)
+    isnothing(f.n_obs) && throw(ArgumentError(
+        "MultinomialLatentFit: observation count unavailable, use bic(fit, n)"))
+    return f.n_obs
+end
+
+StatsAPI.aic(f::MultinomialLatentFit) = 2 * dof(f) - 2 * loglikelihood(f)
+StatsAPI.bic(f::MultinomialLatentFit) = bic(f, nobs(f))
+function StatsAPI.bic(f::MultinomialLatentFit, n::Integer)
+    n > 0 || throw(ArgumentError("MultinomialLatentFit: n must be positive"))
+    return dof(f) * log(n) - 2 * loglikelihood(f)
 end
 
 function Base.show(io::IO, f::MultinomialLatentFit)
     print(io, "MultinomialLatentFit(K=", f.n_categories,
-          ", sites=", f.n_sites, ", d=1, Laplace",
+          ", sites=", f.n_sites, ", d=1, ", f.marginal,
           ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
-function _mn_latent_groups(site::AbstractVector{<:Integer}, n::Integer)
+function _mn_latent_integer(x, name)
+    x isa Real && isinteger(x) && typemin(Int) <= x <= typemax(Int) ||
+        throw(ArgumentError("multinomial latent: $name must be a finite integer, got $x"))
+    return Int(x)
+end
+
+function _mn_latent_response(y, n_categories)
+    nc = isnothing(n_categories) ? nothing : _mn_latent_integer(n_categories, "n_categories")
+    return _multinomial_int_y(y, nc)
+end
+
+function _mn_latent_groups(site::AbstractVector, n::Integer)
     length(site) == n || throw(DimensionMismatch(
         "multinomial latent: site length $(length(site)) ≠ number of observations $n"))
     order = Int[]
     groups = Dict{Int, Vector{Int}}()
-    @inbounds for i in 1:n
-        s = Int(site[i])
+    for (i, id) in enumerate(site)
+        # Site IDs are labels, so zero and negative integers are valid.
+        s = _mn_latent_integer(id, "site")
         g = get(groups, s, nothing)
         if g === nothing
             g = Int[]
@@ -125,7 +167,7 @@ have length `K−1` (contrasts against category 1).
 """
 function multinomial_latent_marginal_loglik(y::AbstractVector, site::AbstractVector,
         β::AbstractVector, λ::AbstractVector; n_categories = nothing)
-    yi, K = _multinomial_int_y(y, n_categories)
+    yi, K = _mn_latent_response(y, n_categories)
     nfree = K - 1
     length(β) == nfree || throw(DimensionMismatch(
         "multinomial latent: β length $(length(β)) ≠ K-1 = $nfree"))
@@ -154,7 +196,7 @@ function _mn_latent_orient!(λ::AbstractVector)
 end
 
 """
-    fit_multinomial_gllvm_latent(y; site, n_categories=nothing, K=1, …) -> MultinomialLatentFit
+    fit_multinomial_gllvm_latent(y; site, n_categories=nothing, K=1, num_lv=nothing, d=nothing, …) -> MultinomialLatentFit
 
 EXPERIMENTAL. Fit one unordered categorical response (twin `multinomial()`,
 family id 16) with one latent factor, Laplace marginal.
@@ -172,7 +214,9 @@ gllvmTMB(y ~ 0 + trait + latent(0 + trait | unit, d = 1, unique = FALSE),
 
 with category 1 as the baseline (`η₁ ≡ 0`). Free parameters are the `K−1`
 intercepts and the `K−1` contrast loadings. No covariate slopes and no
-residual contrast variance in this slice. `K` / `num_lv` must be 1.
+residual contrast variance in this slice. `K`, `num_lv` and the R alias `d`
+specify latent rank and must be 1. Every category, including the baseline,
+must occur in the training data. Site labels can be any signed integers.
 
 The returned loadings are oriented so the first nonzero loading is ≥ 0.
 [`fit_multinomial_gllvm`](@ref) is unchanged and still refuses a latent dimension.
@@ -184,24 +228,31 @@ fit = fit_multinomial_gllvm_latent(y; site = site)
 ```
 """
 function fit_multinomial_gllvm_latent(y::AbstractVector; site::AbstractVector,
-        n_categories = nothing, K::Integer = 1, num_lv = nothing,
+        n_categories = nothing, K = 1, num_lv = nothing, d = nothing,
         link::Link = LogitLink(),
         g_tol::Real = 1e-8, iterations::Integer = 400)
-    if num_lv !== nothing && Int(K) != 1 && Int(num_lv) != Int(K)
-        throw(ArgumentError(
-            "fit_multinomial_gllvm_latent: K=$K and num_lv=$num_lv disagree; pass only one"))
+    rank = _mn_latent_integer(K, "K")
+    for (name, value) in (("num_lv", num_lv), ("d", d))
+        isnothing(value) && continue
+        requested = _mn_latent_integer(value, name)
+        rank != 1 && requested != rank && throw(ArgumentError(
+            "fit_multinomial_gllvm_latent: latent rank $rank and $name=$requested disagree"))
+        rank = requested
     end
-    d = num_lv === nothing ? Int(K) : Int(num_lv)
-    d == 1 || throw(ArgumentError(
-        "fit_multinomial_gllvm_latent: this slice is one latent factor (got K=$d)"))
+    rank == 1 || throw(ArgumentError(
+        "fit_multinomial_gllvm_latent: this slice is one latent factor (got K=$rank)"))
     link isa LogitLink || throw(ArgumentError(
         "fit_multinomial_gllvm_latent: only LogitLink is supported (twin multinomial)"))
-    yi, ncat = _multinomial_int_y(y, n_categories)
+    yi, ncat = _mn_latent_response(y, n_categories)
     nfree = ncat - 1
+    ncat <= length(yi) || throw(ArgumentError(
+        "fit_multinomial_gllvm_latent: more categories than observations"))
     counts = zeros(Int, ncat)
     for v in yi
         counts[v] += 1
     end
+    counts[1] > 0 || throw(ArgumentError(
+        "fit_multinomial_gllvm_latent: baseline category 1 is unobserved"))
     for k in 2:ncat
         counts[k] > 0 || throw(ArgumentError(
             "fit_multinomial_gllvm_latent: non-baseline category $k is unobserved"))
@@ -241,5 +292,5 @@ function fit_multinomial_gllvm_latent(y::AbstractVector; site::AbstractVector,
                                                         n_categories = ncat))
     end
     return MultinomialLatentFit(β̂, λ̂, ncat, length(groups), LogitLink(),
-                                ll, conv, iters, θ̂, :Laplace)
+                                ll, conv, iters, θ̂, :Laplace, length(yi))
 end
