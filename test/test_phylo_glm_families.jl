@@ -46,7 +46,7 @@ end
     # (2) Binomial with trial matrix; omitting N falls back to ones
     Ntr = fill(10, p, n)
     βb = 0.2 .* collect(range(-1, 1; length = p))
-    # a is shared across sites and beta is free per species, so beta-hat estimates
+    # beta-hat is the shared intercept plus the species' tree effect, so it estimates
     # beta + a; keep the simulated phylo variance small so beta-hat tracks beta.
     Yb = _pgf_sim(phy, Binomial(1, 0.5), βb, 0.02, n; N = Ntr, seed = 11)
     fb = fit_phylo_glm(Yb, phy; family = Binomial(1, 0.5), N = Ntr, iterations = 100)
@@ -67,31 +67,29 @@ end
     @test occursin("dispersion=", sprint(show, fnb))
     @test !occursin("dispersion=", sprint(show, fpo))
 
-    # (4) simulated sigma2_phy ordering
+    # (4) simulated sigma2_phy ordering (#980: the fit has one shared intercept, so
+    # sigma2_phy is identified)
     Yhi = _pgf_sim(phy, Poisson(), β, 0.5, n; seed = 31)
     Ylo = _pgf_sim(phy, Poisson(), β, 0.05, n; seed = 31)
     fhi = fit_phylo_glm(Yhi, phy; family = Poisson(), iterations = 100)
     flo = fit_phylo_glm(Ylo, phy; family = Poisson(), iterations = 100)
-    # KNOWN LIMITATION: the random effect is one value per species shared by all
-    # sites while beta is free per species, so sigma2_phy is not identified; the
-    # marginal loglik decreases in sigma2_phy at the fitted beta and the fit sits on
-    # the sigma2_phy -> 0 boundary for both data sets. Flip to @test when fixed.
-    # @test_skip, not @test_broken: at the boundary the ordering is decided by
-    # floating-point noise, so on some platforms (Julia 1 on CI) it passes and an
-    # unexpected pass is reported as an error.
-    @test_skip fhi.σ²_phy > flo.σ²_phy
+    @test fhi.σ²_phy > flo.σ²_phy
 
-    # (5) converged flag and show output.
-    # The per-species intercept absorbs the shared random effect, so this fit
-    # sits on σ²_phy → 0 (same limitation as (4)). #1645 reports that stall as
-    # a boundary, not as an interior optimum.
+    # (5) converged flag and show output
     Ye = _pgf_sim(phy, Poisson(), β, 0.3, n; seed = 41)
     fe = fit_phylo_glm(Ye, phy; family = Poisson(), iterations = 300)
-    @test !fe.converged
-    @test fe.convergence.status === :boundary
-    @test fe.convergence.boundary_params == ["σ²_phy"]
-    @test occursin("NOT CONVERGED", sprint(show, fe))
-    @test occursin("boundary", sprint(show, fe))
+    @test fe.converged
+    @test fe.convergence.status === :converged
+    @test !occursin("NOT CONVERGED", sprint(show, fe))
+    # Identical species rows: no variation between species, so σ²_phy ends at zero and
+    # #1645 reports a boundary, not an interior optimum.
+    Y0 = repeat(Ye[1:1, :], p, 1)
+    f0 = fit_phylo_glm(Y0, phy; family = Poisson(), iterations = 300)
+    @test !f0.converged
+    @test f0.convergence.status === :boundary
+    @test f0.convergence.boundary_params == ["σ²_phy"]
+    @test occursin("NOT CONVERGED", sprint(show, f0))
+    @test occursin("boundary", sprint(show, f0))
     f1 = fit_phylo_glm(Ye, phy; family = Poisson(), iterations = 1)
     @test !f1.converged
     @test occursin("NOT CONVERGED", sprint(show, f1))
@@ -103,9 +101,10 @@ end
 
     # (7) fit.loglik is the marginal at the fitted parameters
     Ntr1 = ones(Int, p, n)
-    ℓ = phylo_glm_marginal_loglik(Poisson(), Ye, Ntr1, fe.β, fe.σ²_phy, phy; link = fe.link)
+    ℓ = phylo_glm_marginal_loglik(Poisson(), Ye, Ntr1, fill(fe.α, p), fe.σ²_phy, phy;
+                                  link = fe.link)
     @test isapprox(fe.loglik, ℓ; atol = 1e-6)
     ℓnb = phylo_glm_marginal_loglik(NegativeBinomial(fnb.dispersion, 0.5), Yn, Ntr1,
-                                    fnb.β, fnb.σ²_phy, phy; link = fnb.link)
+                                    fill(fnb.α, p), fnb.σ²_phy, phy; link = fnb.link)
     @test isapprox(fnb.loglik, ℓnb; atol = 1e-6)
 end

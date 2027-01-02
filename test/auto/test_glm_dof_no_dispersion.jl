@@ -3,7 +3,7 @@ using Distributions: Poisson, Binomial, NegativeBinomial, Normal
 
 # dof of a PhyloGLMFit / CoevolutionGLMFit is the length of the parameter vector the fitter
 # optimises (loadings counted modulo rotation):
-#   fit_phylo_glm:       [β (p); log σ²_phy; dispersion (Normal and NB2 only)]
+#   fit_phylo_glm:       [α; γ (q, with X); log σ²_phy; dispersion (Normal and NB2 only)]
 #   fit_coevolution_glm: [β (T); vec(Λ) (T×d); dispersion (Normal and NB2 only)], σ²_phy held at 1
 # A Poisson or binomial fit has no dispersion (`fit.dispersion` is NaN). dof counted one
 # anyway, and for the coevolution fit also the σ²_phy that is not estimated.
@@ -19,7 +19,7 @@ using Distributions: Poisson, Binomial, NegativeBinomial, Normal
                                 (NegativeBinomial(2.0, 0.5), Y, 1), (Normal(), float.(Y), 1))
             fit = fit_phylo_glm(y, phy; family = fam, iterations = 3)
             @test isnan(fit.dispersion) == (ndisp == 0)
-            k = p + 1 + ndisp
+            k = 2 + ndisp
             @test dof(fit) == k
             # aic and bic follow (the fit is not run to convergence: silence that warning)
             ll = fit.loglik
