@@ -165,8 +165,8 @@ end
     build_AnB_sparse(Λ_B, σ_eps, σ_phy, phy, n; σ²_phy=1.0, chol_cache=nothing) -> AnBSparseSolver
 
 Factorise the augmented-state representation of `(A + n B)` for the
-phylo_unique model. `phy::AugmentedPhy` supplies the sparse Σ_phy precision;
-`σ²_phy` scales it (Σ_phy = σ²_phy · S Q_cond⁻¹ S').
+`phylo_unique` model. `phy::AugmentedPhy` supplies the sparse `Σ_phy` precision;
+`σ²_phy` scales it (`Σ_phy` = `σ²_phy` · S `Q_cond⁻¹` S').
 
 `chol_cache`, when a `Base.RefValue` (see `_em_phylo_cached_cholesky!` above),
 lets `chol_Q_eff` reuse a prior call's CHOLMOD symbolic analysis when the
@@ -275,7 +275,7 @@ end
 
 Ancestral-state BLUP of the phylo random effect on the data scale,
 `μ_z = n B (A + n B)⁻¹ m` with `m = mean_s(y_s)`, computed via the sparse
-augmented-state solve (no dense Σ_phy). `B v = Λ_φ Σ_phy Λ_φ v` is applied
+augmented-state solve (no dense `Σ_phy`). `B v = Λ_φ Σ_phy Λ_φ v` is applied
 through the same augmented machinery.
 """
 function blup_phylo_sparse(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_eps::Real,
@@ -776,6 +776,10 @@ Result of `em_fit_phylo`. Fields:
 * `sigma_eps_boundary` – `true` iff an M-step replaced `σ_eps²` with the
                  data-relative floor `1e-8 * mean(y.^2)` (rank-K or
                  over-specified `K_B` data). `converged` is then false.
+* `sigma_phy_boundary` – `true` iff the fit stalled with every `|σ_phy[t]|`
+                 below `1e-6` and a log-likelihood equal to the no-phylogeny
+                 submodel at the same `(Λ_B, σ_eps)` (refs #1179).
+                 `converged` is then false.
 """
 struct EMPhyloFit
     Λ_B::Matrix{Float64}
@@ -789,13 +793,16 @@ struct EMPhyloFit
     blup_phi::Vector{Float64}
     fallback_used::Bool
     sigma_eps_boundary::Bool
+    sigma_phy_boundary::Bool
     # Defaults keep existing 9- and 10-argument positional constructions
     # (this file, em_squarem.jl, and the tests) unchanged.
     function EMPhyloFit(Λ_B, σ_eps, σ_phy, logLik, n_iter, converged,
                         loglik_trace, blup_phy, blup_phi,
-                        fallback_used = false, sigma_eps_boundary = false)
+                        fallback_used = false, sigma_eps_boundary = false,
+                        sigma_phy_boundary = false)
         new(Λ_B, σ_eps, σ_phy, logLik, n_iter, converged,
-            loglik_trace, blup_phy, blup_phi, fallback_used, sigma_eps_boundary)
+            loglik_trace, blup_phy, blup_phi, fallback_used, sigma_eps_boundary,
+            sigma_phy_boundary)
     end
 end
 
@@ -811,24 +818,91 @@ end
 # the signature rather than the signature itself.
 const EM_DEFAULT_TOL = 1e-9
 
+# `em_fit_phylo(...; phy = phy)` fits the tree's own tip covariance
+# `S Q_cond⁻¹ S'` (= `sigma_phy_dense(phy)`), not the Σ_phy argument. Compare
+# the two through three fixed probe vectors: O(p²) for the dense products on a
+# matrix the caller already holds, O(p) for the tree side, so the sparse path
+# keeps its cost. A relative gap above `_EM_PHYLO_SIGMA_MATCH_RTOL` refuses. The
+# limit is loose on purpose: a Σ_phy rounded to 4 decimals, one with 1e-6 added to
+# the diagonal, and the tree's own `sigma_phy_dense(phy)` when tip branches are near
+# 1e-9 (a badly conditioned dense inverse) are all still that tree's covariance.
+const _EM_PHYLO_SIGMA_MATCH_RTOL = 1e-3
+
+function _em_phylo_check_sigma_matches_tree(Σ_phy::AbstractMatrix,
+                                            phy::GLLVModels.AugmentedPhy{Float64})
+    p = phy.n_leaves
+    Q_cond, leaf_pos = _phylo_qcond(phy)
+    chol_Qcond = cholesky(Symmetric(Q_cond))
+    rhs = zeros(Float64, size(Q_cond, 1))
+    probes = (ones(Float64, p),
+              Float64[cos(t) for t in 1:p],
+              Float64[(isodd(t) ? 1.0 : -1.0) * t / p for t in 1:p])
+    for v in probes
+        fill!(rhs, 0.0)
+        @inbounds for t in 1:p
+            rhs[leaf_pos[t]] = v[t]
+        end
+        sol = chol_Qcond \ rhs
+        tree_v = Float64[sol[leaf_pos[t]] for t in 1:p]
+        given_v = Σ_phy * v
+        gap = norm(given_v .- tree_v)
+        scale = max(norm(tree_v), norm(given_v))
+        (isfinite(gap) && gap <= _EM_PHYLO_SIGMA_MATCH_RTOL * scale) ||
+            throw(ArgumentError(
+                "em_fit_phylo: Σ_phy is not the tip covariance of `phy` (relative " *
+                "difference $(round(gap / scale; sigdigits = 3))). With `phy` supplied the " *
+                "E-step and the log-likelihood use the tree and Σ_phy would be ignored. " *
+                "Pass Σ_phy = sigma_phy_dense(phy), or set force_dense_estep = true " *
+                "(or drop `phy`) to fit with the Σ_phy given."))
+    end
+    return nothing
+end
+
+# Check a caller's `σ_phy_init` (shared with `em_fit_phylo_squarem`). σ_phy = 0 is an
+# exact fixed point of the EM map (the phylogenetic E-step moments and the M-step
+# right-hand side are all zero there), so the fit stopped at once with converged = true
+# on the model without a phylogenetic term. The same holds inside each group of tips
+# that `Σ_phy` links (a daughter clade of the root, for a tree): if the whole group
+# starts at zero it stays there. That start is admitted, with a warning.
+function _em_phylo_check_sigma_phy_init(fname::AbstractString, σ_phy::AbstractVector)
+    all(isfinite, σ_phy) || throw(ArgumentError(
+        "$fname: σ_phy_init must be finite; got $(σ_phy)"))
+    all(iszero, σ_phy) && throw(ArgumentError(
+        "$fname: σ_phy_init must not be all zeros: σ_phy = 0 is a fixed point " *
+        "of the EM map, so the phylogenetic term could never enter the fit. " *
+        "Leave σ_phy_init unset for the data-scaled default."))
+    any(iszero, σ_phy) && @warn(
+        "$fname: σ_phy_init has zero entries. If all tips of a clade below the root start " *
+        "at zero they stay at zero, and the fit can stop at a lower log-likelihood with " *
+        "converged = true. Use non-zero starts, or leave σ_phy_init unset.")
+    return nothing
+end
+
 """
     em_fit_phylo(y, K_B, Σ_phy;
                  λ_init=nothing, σ_eps_init=nothing, σ_phy_init=nothing,
                  tol=1e-9, max_iter=1000, assert_monotone=true,
-                 phy=nothing, force_dense_estep=false) -> EMPhyloFit
+                 phy=nothing, force_dense_estep=false,
+                 phy_unique_boundary_restart=true) -> EMPhyloFit
 
 Gradient-free EM fit of the Gaussian phylogenetic row-model GLLVM (signed
-σ_phy): `K_B` site latent factors plus one per-trait phylogenetic random
+`σ_phy`): `K_B` site latent factors plus one per-trait phylogenetic random
 effect with covariance `(σ_phy σ_phy') ∘ Σ_phy`. Matches
 `fit_gaussian_gllvm(y; K = K_B, has_phy_unique = true, Σ_phy = Σ_phy)`.
 
-`y` is (p, n_sites). `Σ_phy` is the fixed (p × p) tree-derived species
+`y` is (p, `n_sites`). `Σ_phy` is the fixed (p × p) tree-derived species
 covariance. Warm-started from PPCA (`ppca_init`) unless `λ_init`/`σ_eps_init`
 are supplied. Returns an `EMPhyloFit` including the ancestral-state BLUPs
 from the final E-step. If an M-step clamps `σ_eps²` to
 `1e-8 * mean(y.^2)`, the fit records `sigma_eps_boundary = true` and
 `converged` is false. The fraction matches `fit_branch_re`'s variance
 floor so rescaling `y` cannot flip the flags.
+
+When the fit stalls with `σ_phy` at the origin and `phy_unique_boundary_restart`
+is `true` (default), EM restarts once from a `Σ_phy`-scaled value of `σ_phy` and
+keeps that fit if it has a higher log-likelihood and a non-collapsed `σ_phy`.
+If the fit remains stalled, `sigma_phy_boundary` is `true` and `converged` is
+false (refs #1179).
 
 When `assert_monotone` (default), a log-lik DECREASE beyond `1e-7` triggers an
 error — a monotone non-decrease is an EM invariant, so a decrease is a bug.
@@ -848,7 +922,12 @@ cost differs. Set `force_dense_estep = true` to use the dense E-step even when
 `phy` is supplied (the dense path's BLAS is competitive at small p, and it is
 the only option when `phy` is omitted, since an `AugmentedPhy` cannot be
 recovered from the dense `Σ_phy` alone). When `phy === nothing` the dense path
-is always used regardless of `force_dense_estep`.
+is always used regardless of `force_dense_estep`. On the sparse path the
+covariance is read from `phy`, so `Σ_phy` must be that tree's tip covariance
+(`sigma_phy_dense(phy)`); a `Σ_phy` that differs by more than a relative 1e-3
+raises an `ArgumentError` rather than being ignored. A smaller difference, such as
+rounding to 4 decimals, is accepted, and the tree's own covariance is used.
+`λ_init` must be `p × K_B`.
 
 Note on `σ_phy` (#136; see the gllvmTMB parity page): here `σ_phy` is the
 signed row-model parameter of `fit_gaussian_gllvm` with no `Λ_phy` columns,
@@ -872,8 +951,9 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
                       σ_phy_init = nothing,
                       tol = EM_DEFAULT_TOL, max_iter = 1000, assert_monotone = true,
                       phy::Union{Nothing,GLLVModels.AugmentedPhy{Float64}} = nothing,
-                      force_dense_estep::Bool = false)
-    _refuse_na_response("em_fit_phylo", y)
+                      force_dense_estep::Bool = false,
+                      phy_unique_boundary_restart::Bool = true)
+    _refuse_na_response("em_fit_phylo", y; nan = true)
     p, n = size(y)
     K_B ≥ 1 || throw(ArgumentError("K_B must be ≥ 1"))
     K_B < p || throw(ArgumentError("EM requires K_B < p; got K_B=$K_B, p=$p"))
@@ -883,12 +963,27 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
         phy.n_leaves == p ||
             throw(ArgumentError("phy.n_leaves ($(phy.n_leaves)) must equal p ($p)"))
     end
+    # A start with the wrong number of columns used to replace K_B silently
+    # (the fit came back with size(Λ_B, 2) != K_B).
+    if λ_init !== nothing
+        size(λ_init) == (p, K_B) || throw(ArgumentError(
+            "λ_init must be p × K_B = $p × $K_B; got size $(size(λ_init))"))
+    end
+    if σ_eps_init !== nothing
+        (σ_eps_init isa Real && isfinite(σ_eps_init) && σ_eps_init != 0) ||
+            throw(ArgumentError(
+                "σ_eps_init must be a finite, non-zero number; got $(σ_eps_init)"))
+    end
 
     yf = Matrix{Float64}(y)
     # Sparse Takahashi E-step is the DEFAULT whenever the tree is available;
     # fall back to the dense E-step when `phy` is omitted (no AugmentedPhy to
     # build from the dense Σ_phy) or when `force_dense_estep` is requested.
     use_sparse = phy !== nothing && !force_dense_estep
+    # The sparse E-step and its log-lik read the covariance from `phy` and never
+    # look at Σ_phy, so a Σ_phy that is not the tree's covariance was ignored
+    # without a word. Refuse the mismatch instead of fitting a different model.
+    use_sparse && _em_phylo_check_sigma_matches_tree(Σ_phy, phy)
     # S7 item 4: ONE cache, shared across every E-step call of this fit, so
     # `chol_Q_eff`'s CHOLMOD symbolic analysis is done once (iteration 1) and
     # reused via `cholesky!` thereafter — the sparsity pattern is fit-invariant
@@ -936,6 +1031,7 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
     else
         Vector{Float64}(σ_phy_init)
     end
+    σ_phy_init === nothing || _em_phylo_check_sigma_phy_init("em_fit_phylo", σ_phy)
 
     loglik_trace = Float64[]
     loglik_prev  = -Inf
@@ -1010,9 +1106,28 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
     if σ_eps^2 <= _sigma_eps2_data_floor(yf)
         sigma_eps_boundary = true
     end
-    converged = converged && !sigma_eps_boundary
+    sigma_phy_boundary = false
+    if !sigma_eps_boundary &&
+            _phy_unique_stalled_at_origin(σ_phy, ll_final, yf, Λ_B, σ_eps)
+        if phy_unique_boundary_restart
+            # The sparse path fits the tree's covariance, so its restart is scaled
+            # from the tree too; a rounded Σ_phy then still gives the tree fit exactly.
+            s0 = _scaled_sigma_phy_init(use_sparse ? phy : Σ_phy)
+            alt = em_fit_phylo(yf, K_B, Σ_phy;
+                               λ_init = Λ_B, σ_eps_init = σ_eps,
+                               σ_phy_init = fill(s0, p),
+                               tol, max_iter, assert_monotone, phy,
+                               force_dense_estep, phy_unique_boundary_restart = false)
+            if alt.logLik > ll_final + 1e-8 && !_sigma_phy_collapsed(alt.σ_phy)
+                return alt
+            end
+        end
+        sigma_phy_boundary = true
+    end
+    converged = converged && !sigma_eps_boundary && !sigma_phy_boundary
     return EMPhyloFit(Λ_B, σ_eps, σ_phy, ll_final, iters_run, converged,
-                      loglik_trace, blup_phy, blup_phi, false, sigma_eps_boundary)
+                      loglik_trace, blup_phy, blup_phi, false, sigma_eps_boundary,
+                      sigma_phy_boundary)
 end
 
 # Internal PD check for SEM I_obs (comment only; a docstring would trip missing_docs).
@@ -1045,8 +1160,8 @@ For `K_B = 1` this matches the strict-lower-triangular packing that
 `gaussian_nll_packed` / `confint` uses, so the standard errors returned
 here are directly comparable to `confint(fit; y = …)`.
 
-CURRENTLY RESTRICTED TO K_B = 1. For K_B > 1 the strict-upper triangle of
-Λ_B is not enforced by EM (the M-step is rotation-equivariant); SEM on the
+CURRENTLY RESTRICTED TO `K_B` = 1. For `K_B` > 1 the strict-upper triangle of
+`Λ_B` is not enforced by EM (the M-step is rotation-equivariant); SEM on the
 raw `vec(Λ_B)` parameterisation gives a singular `I_obs` along the
 rotation directions. A QR-rotation onto the lower-triangular orbit before
 packing would generalise this; postponed.

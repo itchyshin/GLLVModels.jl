@@ -50,10 +50,11 @@ end
 
 Resolve `id`, `sire`, and `dam` columns MCMCglmm-style (by name, else positional).
 """
-function _pedigree_column_vectors(pedigree)
+function _pedigree_column_vectors(pedigree; require_ids::Bool = false)
     Tables.istable(pedigree) || throw(ArgumentError(
         "pedigree must be a Tables.jl-compatible table (e.g. a DataFrame or NamedTuple)"))
-    cnames = Tables.columnnames(pedigree)
+    columns = Tables.columns(pedigree)
+    cnames = Tables.columnnames(columns)
     names = string.(collect(cnames))
     length(names) < 3 && throw(ArgumentError(
         "pedigree must be a table with at least 3 columns (id, sire, dam); got: $(join(names, ", "))"))
@@ -66,12 +67,14 @@ function _pedigree_column_vectors(pedigree)
         id_col, sire_col, dam_col = 1, 2, 3
         used_positional = true
     end
-    ids = [string(x) for x in Tables.getcolumn(pedigree, cnames[id_col])]
-    sires = [_normalize_pedigree_parent(x) for x in Tables.getcolumn(pedigree, cnames[sire_col])]
-    dams = [_normalize_pedigree_parent(x) for x in Tables.getcolumn(pedigree, cnames[dam_col])]
-    length(ids) == length(sires) == length(dams) || throw(ArgumentError("pedigree columns must have equal length"))
+    raw_ids = Tables.getcolumn(columns, cnames[id_col])
+    require_ids && any(ismissing, raw_ids) && throw(ArgumentError(
+        "pedigree id values must be non-missing labels"))
     # Spell the ids as the parents are spelt (`_pedigree_label`), so 3 and 3.0 are one animal.
-    ids = String[_pedigree_label(x) for x in Tables.getcolumn(Tables.columns(pedigree), cnames[id_col])]
+    ids = String[_pedigree_label(x) for x in raw_ids]
+    sires = [_normalize_pedigree_parent(x) for x in Tables.getcolumn(columns, cnames[sire_col])]
+    dams = [_normalize_pedigree_parent(x) for x in Tables.getcolumn(columns, cnames[dam_col])]
+    length(ids) == length(sires) == length(dams) || throw(ArgumentError("pedigree columns must have equal length"))
     return ids, sires, dams, used_positional
 end
 
@@ -143,7 +146,7 @@ EXPERIMENTAL: dense numerator-relationship matrix **A** from a three-column pedi
 matching gllvmTMB [`pedigree_to_A`](https://github.com/itchyshin/gllvmTMB).
 
 Unknown parents may be `missing`, `""`, or `"0"`. Rows must be ordered so every parent
-appears at or before its offspring (founders first). Parents referenced but absent from
+appears before its offspring (founders first). Parents referenced but absent from
 `id` are treated as unrelated founders (with a one-time warning).
 
 Returns an `n × n` matrix with `rownames`/`colnames` semantics via `dimnames` stored only
@@ -162,6 +165,17 @@ function pedigree_to_A(pedigree)
     for i in 1:n
         si = s_idx[i]
         di = d_idx[i]
+        # A parent must appear strictly before the offspring. `si == i` is a
+        # self-parent cycle: the old `si > i` check missed it, treated the
+        # individual as a founder, and returned a fabricated A.
+        if si !== missing && !ismissing(si) && si == i
+            throw(ArgumentError(
+                "pedigree must not contain parent-offspring cycles; individual $(ids[i]) is its own sire"))
+        end
+        if di !== missing && !ismissing(di) && di == i
+            throw(ArgumentError(
+                "pedigree must not contain parent-offspring cycles; individual $(ids[i]) is its own dam"))
+        end
         if si !== missing && !ismissing(si) && si > i
             throw(ArgumentError(
                 "Pedigree is not in topological order at row $i (id $(ids[i]): sire $(sires[i]) appears after offspring)"))
@@ -370,7 +384,7 @@ in the `id` column (unlike [`pedigree_to_A`](@ref), which warns and treats absen
 parents as founders).
 """
 function pedigree_to_Ainv_sparse(pedigree)
-    ids, sires, dams, _ = _pedigree_column_vectors(pedigree)
+    ids, sires, dams, _ = _pedigree_column_vectors(pedigree; require_ids = true)
   # Normalise string parents for standardize (already normalized in column extract)
     s_str = Vector{Union{Missing,String}}(undef, length(sires))
     d_str = Vector{Union{Missing,String}}(undef, length(dams))

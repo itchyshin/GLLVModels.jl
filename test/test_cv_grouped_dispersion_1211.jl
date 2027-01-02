@@ -81,7 +81,7 @@ end
     fams = Dict(:nb => NegativeBinomial(), :gamma => Distributions.Gamma(), :beta => Distributions.Beta())
     layouts = [
         ("NB2 shared",             :nb,    fill(3.0, p),                      (;), 80),
-        ("NB2 per-species",        :nb,    [0.4, 0.8, 1.5, 3, 2, 4, 0.5, 3],   (; disp_group = :species), 300),
+        ("NB2 per-species",        :nb,    [0.4, 0.8, 1.5, 3, 1.0, 4, 0.5, 3], (; disp_group = :species), 300),
         ("NB2 grouped (3 groups)", :nb,    [0.5, 0.5, 0.5, 0.5, 2, 2, 4, 4],   (; disp_group = coarse), 200),
         ("Gamma shared",           :gamma, fill(2.0, p),                      (;), 80),
         ("Gamma per-species",      :gamma, [0.5, 1, 2, 4, 8, 16, 0.7, 30],    (; disp_group = :species), 80),

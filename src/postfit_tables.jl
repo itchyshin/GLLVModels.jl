@@ -215,8 +215,9 @@ Predicted values at the MASKED (unobserved) cells only. Mirrors
 
 `mask` is a `p × n` `Bool` matrix (`true` = observed, `false` = masked —
 `GLLVModels.jl`'s existing mask convention, `src/families/laplace.jl:96-133`);
-`mask = nothing` (default) means every cell is observed, giving a zero-row
-result (R's complete-data behaviour). `type` is forwarded to `predict`
+`mask = nothing` (default) takes the unobserved cells from the `missing` entries
+of `Y`; a complete `Y` then gives a zero-row result (R's complete-data
+behaviour). `type` is forwarded to `predict`
 (`:link` or `:response`; `src/postfit.jl:174-242`). `fit` (and hence
 `predict`) must support the `mask` keyword for the masked call to succeed —
 currently the AGHQ Gaussian route and the dense-Laplace non-Gaussian
@@ -233,22 +234,348 @@ mask)` at that cell.
 Deviation from R: the `ordinal_probit` `type = "response"` expected-category
 replacement (`methods-gllvmTMB.R:4076-4083`) and the experimental `se=`
 routes are not currently available.
+
+A `fit_gaussian_mi_fiml` result is not a response fit. The conditional law of
+its modelled missing predictor is the `predict_missing(fit, x; y)` method.
 """
 function predict_missing(fit, Y::AbstractMatrix;
                          mask::Union{Nothing, AbstractMatrix{Bool}} = nothing,
                          type::Symbol = :link)
+    if fit isa NamedTuple
+        throw(ArgumentError(
+            "predict_missing(fit, Y) predicts masked response cells and needs a fit " *
+            "with a predict method. For a fit_gaussian_mi_fiml result, call " *
+            "predict_missing(fit, x; y = Y) with the site-level predictor x."))
+    end
     p, n = size(Y)
-    m = mask === nothing ? trues(p, n) : mask
-    size(m) == (p, n) ||
-        throw(ArgumentError("mask must be p×n = $(p)×$(n); got $(size(m))."))
+    mask === nothing || size(mask) == (p, n) ||
+        throw(ArgumentError("mask must be p×n = $(p)×$(n); got $(size(mask))."))
+    # The unobserved cells are those the mask marks `false` and, as in the fitters and in
+    # `predict`, the `missing` cells of `Y`. With no `mask` keyword the `missing` cells used to
+    # be ignored here, so a fit made from a `Y` with `missing` returned zero rows.
+    m = _resolve_obs_mask_cells(mask, Y)
 
-    est_full = predict(fit, Y; type = type, mask = mask)
+    est_full = predict(fit, Y; type = type, mask = m)
 
-    idx = findall(!, m)
+    idx = m === nothing ? CartesianIndex{2}[] : findall(!, m)
     row = [I[1] for I in idx]
     col = [I[2] for I in idx]
     est = [est_full[I] for I in idx]
     return (row = row, col = col, est = est)
+end
+
+# Plug-in conditional Gaussian law of a site-level missing predictor.
+# (y_s, x_s) is jointly normal under fit_gaussian_mi_fiml, so
+#   E[x_s | y_s] = m_s + b_x σ_x² 1ᵀ Σ_oo⁻¹ (y_o − a_o − b_x m_s)
+#   Var(x_s | y_s) = σ_x² − (b_x σ_x²)² 1ᵀ Σ_oo⁻¹ 1
+# with m_s = μ_x + Z_s·γ, Σ_oo = Λ_o Λ_oᵀ + σ_eps² I + b_x² σ_x² 11ᵀ, and o the
+# traits observed at the site. An observed x is the data (point mass). A site
+# with no observed response keeps the covariate-model marginal N(m_s, σ_x²).
+_mi_entry_missing(v) = ismissing(v) || (v isa Real && isnan(v))
+
+function _site_gaussian_mi(fit)
+    fit isa NamedTuple || return false
+    for name in (:eblup_x, :a, :b_x, :μ_x, :γ, :σ_x, :σ_eps, :Λ)
+        hasproperty(fit, name) || return false
+    end
+    return fit.a isa AbstractVector && fit.γ isa AbstractVector &&
+           fit.eblup_x isa AbstractVector && fit.Λ isa AbstractMatrix
+end
+
+function _gaussian_mi_conditional(fit, y::AbstractMatrix, x::AbstractVector,
+                                  Z::Union{Nothing, AbstractMatrix}, level::Real)
+    _site_gaussian_mi(fit) || throw(ArgumentError(
+        "predict_missing(fit, x; y) is the plug-in conditional Gaussian law of a " *
+        "site-level missing predictor from fit_gaussian_mi_fiml (fields eblup_x, a, " *
+        "b_x, μ_x, γ, σ_x, σ_eps, Λ). Got $(typeof(fit))."))
+    (isfinite(level) && 0 < level < 1) || throw(ArgumentError(
+        "level must be a finite probability strictly between 0 and 1; got $level."))
+    p, n = size(y)
+    length(x) == n || throw(ArgumentError(
+        "length(x) = $(length(x)) must equal the number of sites n = $n."))
+    length(fit.eblup_x) == n || throw(ArgumentError(
+        "length(fit.eblup_x) = $(length(fit.eblup_x)) must equal n = $n. " *
+        "Pass y and x on the sites the fit retained."))
+    length(fit.a) == p || throw(ArgumentError(
+        "length(fit.a) = $(length(fit.a)) must equal the number of traits p = $p."))
+    size(fit.Λ, 1) == p || throw(ArgumentError(
+        "fit.Λ must have p = $p rows; got $(size(fit.Λ))."))
+    q = length(fit.γ)
+    if q == 0
+        Z === nothing || throw(ArgumentError(
+            "this fit has an intercept-only covariate model (γ is empty); pass Z = nothing."))
+    else
+        Z === nothing && throw(ArgumentError(
+            "this fit has $q covariate coefficient(s) in γ; pass Z with $q column(s) " *
+            "and no intercept column."))
+        size(Z, 1) == n || throw(ArgumentError(
+            "Z must have n = $n rows; got $(size(Z, 1))."))
+        size(Z, 2) == q || throw(ArgumentError(
+            "Z has $(size(Z, 2)) columns; γ has length $q."))
+        bad = findfirst(!isfinite, Z)
+        bad === nothing || throw(ArgumentError("Z[$bad] = $(Z[bad]) is not finite."))
+    end
+    params_ok = all(isfinite, fit.a) && isfinite(fit.b_x) && isfinite(fit.μ_x) &&
+                all(isfinite, fit.γ) && isfinite(fit.σ_x) && fit.σ_x >= 0 &&
+                isfinite(fit.σ_eps) && fit.σ_eps >= 0 && all(isfinite, fit.Λ)
+    params_ok || throw(ArgumentError(
+        "fit parameters must be finite, with σ_x ≥ 0 and σ_eps ≥ 0."))
+
+    b = Float64(fit.b_x)
+    σx2 = Float64(fit.σ_x)^2
+    σe2 = Float64(fit.σ_eps)^2
+    Λ = Matrix{Float64}(fit.Λ)
+    a = Vector{Float64}(fit.a)
+    μ = Float64(fit.μ_x)
+    γ = Vector{Float64}(fit.γ)
+
+    estimate = Vector{Float64}(undef, n)
+    variance = Vector{Float64}(undef, n)
+    observed = Vector{Bool}(undef, n)
+    for s in 1:n
+        m = q == 0 ? μ : μ + dot(view(Z, s, :), γ)
+        xi = x[s]
+        if !_mi_entry_missing(xi)
+            isfinite(xi) || throw(ArgumentError(
+                "x[$s] = $xi is not finite; mark a missing predictor value as `missing` or NaN."))
+            observed[s] = true
+            estimate[s] = Float64(xi)
+            variance[s] = 0.0
+            continue
+        end
+        observed[s] = false
+        o = Int[]
+        for t in 1:p
+            yt = y[t, s]
+            if !_mi_entry_missing(yt)
+                isfinite(yt) || throw(ArgumentError(
+                    "y[$t, $s] = $yt is not finite; mark a missing response as `missing` or NaN."))
+                push!(o, t)
+            end
+        end
+        if isempty(o)
+            estimate[s] = m
+            variance[s] = σx2
+            continue
+        end
+        no = length(o)
+        Λo = Λ[o, :]
+        # Σ_oo = Λ_o Λ_oᵀ + σ_eps² I + b_x² σ_x² 11ᵀ
+        S = Λo * Λo' + σe2 * I(no) + (b^2 * σx2) * ones(no, no)
+        r = Vector{Float64}(undef, no)
+        @inbounds for (k, t) in pairs(o)
+            r[k] = Float64(y[t, s]) - (a[t] + b * m)
+        end
+        SymS = Symmetric(S)
+        # σ_eps = 0 is a valid answer of a fit with as many factors as traits. A Λ of lower rank
+        # can make Σ_oo singular there, which the solve below can miss through rounding. Each squared
+        # pivot is compared with its own variance, so the units of a trait do not matter.
+        if σe2 == 0
+            C = cholesky(SymS; check = false)
+            (issuccess(C) && all(k -> abs2(C.U[k, k]) > 10 * no * eps() * S[k, k], 1:no)) ||
+                throw(ArgumentError(
+                    "conditional covariance of y at site $s is not positive definite."))
+        end
+        w = try
+            SymS \ r
+        catch e
+            (e isa SingularException || e isa PosDefException) || rethrow()
+            throw(ArgumentError(
+                "conditional covariance of y at site $s is not positive definite."))
+        end
+        vones = try
+            SymS \ ones(no)
+        catch e
+            (e isa SingularException || e isa PosDefException) || rethrow()
+            throw(ArgumentError(
+                "conditional covariance of y at site $s is not positive definite."))
+        end
+        estimate[s] = m + (b * σx2) * sum(w)
+        v = σx2 - (b * σx2)^2 * sum(vones)
+        v < -1e-8 * max(σx2, 1.0) && throw(ArgumentError(
+            "conditional variance of x at site $s is $v; the site covariance of y is not positive definite."))
+        variance[s] = max(v, 0.0)
+    end
+    # The fit stores no data. Another x, or another y or Z at a site with a missing
+    # x, gives other conditional means, so the supplied ones must give back the
+    # fit's own (fit.eblup_x). The tolerance is in units of σ_x, so it does not
+    # depend on the units of x.
+    for s in 1:n
+        e = Float64(fit.eblup_x[s])
+        abs(estimate[s] - e) <= 1e-6 * sqrt(σx2) + 1e-12 * abs(e) || throw(ArgumentError(
+            "x, y and Z do not reproduce this fit: they give $(estimate[s]) at site $s " *
+            "and the fit stores eblup_x[$s] = $e. Pass the x, y and Z the fit was run " *
+            "on (the retained sites, in the same order)."))
+    end
+    return estimate, variance, observed
+end
+
+# E[x_s | y_s; θ] as a function of fit_gaussian_mi_fiml's parameter vector
+# θ = [a, b_x, μ_x, γ, log σ_x, log σ_eps, vec(Λ)], for the derivative below.
+# `ys` are the site's observed responses, `o` their trait indices, `zs` its Z row.
+function _mi_conditional_mean(θ::AbstractVector, ys::AbstractVector, o::Vector{Int},
+                              zs, p::Int, q::Int, K::Int)
+    b = θ[p + 1]
+    m = q == 0 ? θ[p + 2] : θ[p + 2] + dot(zs, view(θ, (p + 3):(p + 2 + q)))
+    isempty(o) && return m
+    base = p + 2 + q
+    σx2 = exp(2 * θ[base + 1])
+    σe2 = exp(2 * θ[base + 2])
+    Λo = reshape(view(θ, (base + 3):(base + 2 + p * K)), p, K)[o, :]
+    S = Λo * Λo' + σe2 * I + (b^2 * σx2) * ones(length(o), length(o))
+    return m + b * σx2 * sum(S \ (ys .- view(θ, o) .- b * m))
+end
+
+# Parameter part of the standard error of an imputed predictor value: g_sᵀ V g_s
+# at each site with a missing x (0 where x is observed), with
+# g_s = ∂E[x_s | y_s; θ]/∂θ at θ̂ and V the inverse observed information of the
+# FIML log-likelihood. gllvmTMB reads the total, Var(x_s | y_s; θ̂) + g_sᵀ V g_s,
+# from sdreport's diag.cov.random; the derivation is in
+# docs/dev-log/after-task/2026-12-22-imputed-se-parameter-part.md.
+# For K ≥ 2 the likelihood and E[x_s | y_s; θ] depend on Λ only through Λ Λᵀ, so
+# the information is zero along the K(K−1)/2 rotation directions of Λ and the
+# quadratic form is taken on their orthogonal complement. All entries at missing
+# sites are NaN when the information there is not positive definite.
+# A residual SD of exactly 0 (D-388, item 24) has no log, and the data then settle
+# Ω = Λ Λᵀ + σ_eps² I only. With Ω positive definite the information is taken at an
+# equal point, with σ_eps > 0 small enough that Ω − σ_eps² I is still positive
+# definite and Λ its p × p factor, and that σ_eps is held: Λ then carries all of Ω.
+# With a singular Ω the entries are NaN.
+function _gaussian_mi_parameter_variance(fit, y::AbstractMatrix, x::AbstractVector,
+                                         Z::Union{Nothing, AbstractMatrix})
+    p, n = size(y)
+    q = length(fit.γ)
+    K = size(fit.Λ, 2)
+    yobs = [!_mi_entry_missing(v) for v in y]
+    y0 = [yobs[t, s] ? Float64(y[t, s]) : 0.0 for t in 1:p, s in 1:n]
+    oidx = [findall(view(yobs, :, s)) for s in 1:n]
+    isobs = [!_mi_entry_missing(xi) for xi in x]
+    xobs = [isobs[s] ? Float64(x[s]) : 0.0 for s in 1:n]
+    Zf = q == 0 ? nothing : Matrix{Float64}(Z)
+    Λ = Matrix{Float64}(fit.Λ)
+    σ_eps = Float64(fit.σ_eps)
+    hold_sd = σ_eps == 0
+    if hold_sd
+        # Through the correlation matrix R of Ω, so that the units of a trait do not matter.
+        Ω = Λ * Λ'
+        sd = sqrt.(diag(Ω))
+        R = Symmetric(Ω ./ (sd * sd'))
+        λmin = all(>(0), sd) ? eigmin(R) : 0.0
+        λmin > 10 * p * eps() || return [isobs[s] ? 0.0 : NaN for s in 1:n]
+        σ_eps = sqrt(λmin / 2) * minimum(sd)
+        Λ = sd .* Matrix(cholesky(Symmetric(R - Diagonal((σ_eps ./ sd) .^ 2))).L)
+        K = p
+    end
+    θ = vcat(Vector{Float64}(fit.a), Float64(fit.b_x), Float64(fit.μ_x),
+             Vector{Float64}(fit.γ), log(Float64(fit.σ_x)), log(σ_eps), vec(Λ))
+    nll(t) = _mi_fiml_nll(t, y0, xobs, isobs, Zf, p, n, K, q, oidx)
+
+    # The information is that of the supplied data, so they must be the fitted
+    # data at every site: the log-likelihood at θ̂ has to be the fit's.
+    hasproperty(fit, :logLik) || throw(ArgumentError(
+        "the standard error of an imputed value needs the fit's logLik field."))
+    ll = -nll(θ)
+    (isfinite(ll) && abs(ll - fit.logLik) <= 1e-6 * max(1.0, abs(fit.logLik))) ||
+        throw(ArgumentError(
+            "x, y and Z do not reproduce this fit: they give log-likelihood $ll at the " *
+            "fitted parameters and the fit stores logLik = $(fit.logLik). Pass the x, y " *
+            "and Z the fit was run on (the retained sites, in the same order)."))
+
+    d = length(θ)
+    T = Matrix{Float64}(I, d, d)
+    nrot = (K * (K - 1)) ÷ 2
+    if nrot > 0 || hold_sd
+        # d/dt of Λ exp(tG) at t = 0 for each elementary skew G: Λ[:, k] into
+        # column j and −Λ[:, j] into column k.
+        base = p + 4 + q          # the position of log σ_eps; Λ follows it
+        N = zeros(d, nrot + hold_sd)
+        c = 0
+        for j in 1:(K - 1), k in (j + 1):K
+            c += 1
+            N[(base + (j - 1) * p + 1):(base + j * p), c] .= view(Λ, :, k)
+            N[(base + (k - 1) * p + 1):(base + k * p), c] .= .-view(Λ, :, j)
+        end
+        hold_sd && (N[base, end] = 1.0)
+        T = nullspace(Matrix(N'))
+    end
+    H = ForwardDiff.hessian(nll, θ)
+    F = all(isfinite, H) ? cholesky(Symmetric(T' * H * T); check = false) : nothing
+    usable = F !== nothing && issuccess(F)
+
+    out = zeros(n)
+    for s in 1:n
+        isobs[s] && continue
+        if !usable
+            out[s] = NaN
+            continue
+        end
+        o = oidx[s]
+        zs = q == 0 ? nothing : Zf[s, :]
+        ys = y0[o, s]
+        g = ForwardDiff.gradient(t -> _mi_conditional_mean(t, ys, o, zs, p, q, K), θ)
+        w = T' * g
+        out[s] = dot(w, F \ w)
+    end
+    return out
+end
+
+"""
+    predict_missing(fit, x::AbstractVector; y, Z=nothing, level=0.95) -> NamedTuple
+
+Plug-in conditional law of a site-level missing predictor from a
+[`fit_gaussian_mi_fiml`](@ref) result.
+
+`x` and `y` (`p × n`) are the predictor and response on the sites the fit
+retained (`length(fit.eblup_x)`). `Z` is the same auxiliary covariate matrix
+passed to the fit (`nothing` when `γ` is empty), with no intercept column.
+
+At a site where `x` is observed, `estimate` is that value and `se` is 0 (the
+predictor is data, not a latent draw). Where `x` is `missing` or `NaN`,
+`estimate` is `E[x_s | y_s, θ̂]` and `se` is the square root of
+`Var(x_s | y_s, θ̂)` under the fitted Gaussian joint of `(y_s, x_s)`. A site
+with no observed response uses the covariate-model marginal `N(μ_x + Z_s·γ, σ_x²)`.
+`lower` and `upper` are the equal-tailed normal interval of that conditional
+law at `level` (a plug-in posterior interval, not a joint `sdreport` standard
+error and not `gllvmTMB`'s experimental `predict_missing(se=)` routes). `se`
+leaves out the uncertainty in `θ̂`; [`imputed`](@ref) with `y` adds it.
+
+The fit stores no data, so `x`, `y` and `Z` must be the ones it was run on, at
+the retained sites (`fit.kept_sites`). An `ArgumentError` is raised when they do
+not give back `fit.eblup_x`. A changed `y` or `Z` at a site where `x` is observed
+is not detected here, because it changes none of the returned values.
+
+A residual SD `σ_eps` of exactly 0 is accepted when the covariance of the observed
+responses of each site is still positive definite, as it can be with as many factors
+as traits (`K = p`). With `K = p` the data settle only the sum
+`Λ Λᵀ + σ_eps² I`, not how it splits between the loadings and `σ_eps`; the law of
+`x` uses that sum, so it does not depend on the split.
+
+Returns `(index, estimate, se, lower, upper, variance, observed)` with one
+entry per site, in input order. `observed` is `true` where `x` was recorded.
+"""
+function predict_missing(fitmi::NamedTuple, x::AbstractVector;
+                         y::Union{Nothing, AbstractMatrix} = nothing,
+                         Z::Union{Nothing, AbstractMatrix} = nothing,
+                         level::Real = 0.95)
+    y === nothing && throw(ArgumentError(
+        "predict_missing(fit, x) for a modelled missing predictor needs y, the " *
+        "p × n response matrix from the fit."))
+    estimate, variance, observed = _gaussian_mi_conditional(fitmi, y, x, Z, level)
+    z = quantile(Normal(), 0.5 + level / 2)
+    se = sqrt.(variance)
+    return (index = collect(1:length(x)), estimate = estimate, se = se,
+            lower = estimate .- z .* se, upper = estimate .+ z .* se,
+            variance = variance, observed = observed)
+end
+
+function predict_missing(fit, x::AbstractVector;
+                         y::Union{Nothing, AbstractMatrix} = nothing,
+                         Z::Union{Nothing, AbstractMatrix} = nothing,
+                         level::Real = 0.95)
+    throw(ArgumentError(
+        "predict_missing(fit, x::AbstractVector) predicts a modelled missing predictor " *
+        "and requires a fit_gaussian_mi_fiml result. For masked response cells, call " *
+        "predict_missing(fit, Y; mask). Got $(typeof(fit))."))
 end
 
 # ---------------------------------------------------------------------------
@@ -283,6 +610,8 @@ measurement-error term, so `σ²_eps` is folded into `ψ_W`, matching R's own
 
 `Lambda_B`/`Lambda_W` default to `0.7 .* randn(rng, n_traits, K_B)` /
 `0.5 .* randn(rng, n_traits, K_W)` when not supplied.
+`psi_B` and `psi_W` are variances: an entry that is negative or not finite throws
+an `ArgumentError`.
 
 Output uses a matrix and `NamedTuple` rather than R's long-format
 `(data, truth)` data frame:
@@ -341,6 +670,10 @@ function simulate_unit_trait(rng::Random.AbstractRNG = Random.default_rng();
     length(psi_B) == n_traits && length(psi_W) == n_traits ||
         throw(ArgumentError("psi_B and psi_W must have length n_traits = $n_traits."))
     sigma2_eps >= 0 || throw(ArgumentError("sigma2_eps must be ≥ 0."))
+    # A negative variance was drawn as 0 (the square-root factor clamps it) while `truth`
+    # reported the negative value, so the data did not have the covariance `truth` gave.
+    all(v -> isfinite(v) && v >= 0, psi_B) && all(v -> isfinite(v) && v >= 0, psi_W) ||
+        throw(ArgumentError("psi_B and psi_W are variances: every entry must be finite and ≥ 0."))
 
     ΛB = Lambda_B === nothing ? 0.7 .* randn(rng, n_traits, K_B) : Matrix{Float64}(Lambda_B)
     ΛW = Lambda_W === nothing ? 0.5 .* randn(rng, n_traits, K_W) : Matrix{Float64}(Lambda_W)
@@ -379,8 +712,8 @@ function _simulate_unit_trait_r(rng, U, O, T, K_B, K_W, alpha, Lambda_B, Lambda_
     recycle(::Nothing) = nothing
     function recycle(psi)                                       # R's rep_len(psi, n_traits)
         v = collect(Float64, psi isa Real ? [psi] : psi)
-        !isempty(v) && all(>=(0), v) ||
-            throw(ArgumentError("psi_B and psi_W must be non-empty and ≥ 0."))
+        !isempty(v) && all(x -> isfinite(x) && x >= 0, v) ||
+            throw(ArgumentError("psi_B and psi_W must be non-empty, finite and ≥ 0."))
         return [v[mod1(t, length(v))] for t in 1:T]
     end
     function loadings(L, K, nm)
@@ -569,9 +902,10 @@ end
 # ---------------------------------------------------------------------------
 
 # Fits that `rotate_loadings` / `extract_rotated_loadings_table` accept: the Gaussian
-# `GllvmFit` and the one-part non-Gaussian fits (the six that have `sigma_y_site(fit, Y)`
-# in src/link_residual.jl). Their loadings and `getLV` scores need nothing family-specific.
-const _RotatableFit = Union{GllvmFit, PoissonFit, NBFit, BinomialFit, GammaFit, BetaFit, OrdinalFit}
+# `GllvmFit` and the one-part non-Gaussian fits that have `sigma_y_site(fit, Y)` in
+# src/link_residual.jl (`GammaGroupedFit` among them, #2332). Their loadings and `getLV` scores need nothing family-specific.
+const _RotatableFit = Union{GllvmFit, PoissonFit, NBFit, BinomialFit, GammaFit, GammaGroupedFit,
+                            BetaFit, OrdinalFit}
 
 # What the scores need besides `Y`, as keywords for this fit's `getLV`: only those the
 # caller gave, and by name when the fit has no use for one, so nothing is dropped silently.
@@ -657,7 +991,7 @@ skips sign-fixing. Permutation and sign are folded into the returned `T` so
 (`scores ≈ getLV(fit, Y) * inv(T)'` for the oblique `:promax` case).
 
 Current scope: `fit` is a `GllvmFit` or a one-part non-Gaussian fit (`PoissonFit`,
-`NBFit`, `BinomialFit`, `GammaFit`, `BetaFit`, `OrdinalFit`), at `level = :unit` only — the
+`NBFit`, `BinomialFit`, `GammaFit`, `GammaGroupedFit`, `BetaFit`, `OrdinalFit`), at `level = :unit` only — the
 R contract's `TwoLevelFit`-level mapping (`:unit`/`:unit_obs`) is not built.
 `Y` must match what was passed to the fit (as everywhere else in
 `GLLVModels.jl` — the fit does not store its data). For a fit made with fixed
@@ -884,7 +1218,10 @@ coevolution fit. `row_traits`/`col_traits` are 1-based positional index
 vectors into `Sigma_shared` selecting the host/partner sub-blocks:
 `Σ_row = Sigma_shared[row_traits, row_traits]`,
 `Σ_col = Sigma_shared[col_traits, col_traits]`,
-`Γ = Sigma_shared[row_traits, col_traits]`.
+`Γ = Sigma_shared[row_traits, col_traits]`. `Sigma_shared` must be square, and
+finite and symmetric over the traits named (an asymmetry up to `1e-5` of the
+largest entry is accepted as rounding); each index vector must be non-empty and
+within `1:size(Sigma_shared, 1)` (`ArgumentError` otherwise).
 
 `Σ_row^(-1/2)`/`Σ_col^(-1/2)` use a symmetric pseudo-inverse-square-root
 (`eps` floors near-zero eigenvalues out of the pseudo-inverse); throws
@@ -905,6 +1242,25 @@ function extract_coevolution_modules(Sigma_shared::AbstractMatrix;
                                      row_traits::AbstractVector{<:Integer},
                                      col_traits::AbstractVector{<:Integer},
                                      eps::Real = 1e-8)
+    p = size(Sigma_shared, 1)
+    size(Sigma_shared, 2) == p || throw(ArgumentError(
+        "Sigma_shared must be a square matrix; got $(size(Sigma_shared, 1))×$(size(Sigma_shared, 2))."))
+    for (name, idx) in (("row_traits", row_traits), ("col_traits", col_traits))
+        isempty(idx) && throw(ArgumentError("$name must name at least one trait."))
+        all(t -> 1 <= t <= p, idx) || throw(ArgumentError(
+            "$name must index 1:$p (the rows of Sigma_shared); got $(collect(idx))."))
+    end
+    # The blocks Σ_row and Σ_col are symmetrised below but Γ is read as given, so a matrix
+    # that is not symmetric (not a covariance) gave an R with singular values above 1.
+    # Only the rows and columns of the named traits are read, so only they are checked.
+    used = union(row_traits, col_traits)
+    S = Sigma_shared[used, used]
+    all(isfinite, S) || throw(ArgumentError(
+        "Sigma_shared must be finite over the traits in row_traits and col_traits."))
+    asym = maximum(abs, S .- S')
+    asym <= 1e-5 * maximum(abs, S) || throw(ArgumentError(
+        "Sigma_shared must be symmetric (a covariance matrix) over the traits in row_traits " *
+        "and col_traits; largest |Σ[i,j] - Σ[j,i]| is $asym."))
     Σ_row = Sigma_shared[row_traits, row_traits]
     Σ_col = Sigma_shared[col_traits, col_traits]
     Γ = Sigma_shared[row_traits, col_traits]
@@ -957,7 +1313,7 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    imputed(fitmi, x::AbstractVector) -> NamedTuple
+    imputed(fitmi, x::AbstractVector; y=nothing, Z=nothing, level=0.95) -> NamedTuple
 
 Table of imputed/observed values for the missing site-level predictor `x` of
 a [`fit_gaussian_mi_fiml`](@ref) result, mirroring `gllvmTMB::imputed`
@@ -965,37 +1321,67 @@ a [`fit_gaussian_mi_fiml`](@ref) result, mirroring `gllvmTMB::imputed`
 
 `fitmi` is the `NamedTuple` returned by `fit_gaussian_mi_fiml` (must carry an
 `eblup_x` field — a `GllvmFit` or any other fit type throws `ArgumentError`).
-`x` is the SAME predictor vector passed to `fit_gaussian_mi_fiml` (the fit
-does not store it): `estimate` is `fitmi.eblup_x` (the observed value where
+`x` is the SAME predictor vector passed to `fit_gaussian_mi_fiml`, at the sites
+the fit retained (`fitmi.kept_sites`; the fit does not store it): `estimate` is `fitmi.eblup_x` (the observed value where
 `x` is observed, the Gaussian conditional mode `E[x_s | y_s]` given the site's
 observed responses where it is `missing`/`NaN`, or the covariate-model mean
 `μ_x + Z_s·γ` at a site with no observed response — free from the fit,
 `fit_gaussian_mi_fiml` already computes it), and `observed` flags exactly the
 non-missing entries of `x`.
 
-Current scope: conditional standard
-errors (`gll_imputed_missing_predictor_se`, `:2731-2755`, an extra
-per-site Hessian-block computation over the augmented latent) are NOT
-computed — every row reports `std_error = NaN`, `status = :se_not_computed`,
-honestly, rather than a stub SE. `fit_gllvm_mi` (non-Gaussian response,
-`missing_predictor_poisson.jl:380-386`) returns no imputed values in R
-either — out of scope here.
+Omit `y` and conditional standard errors are not computed — every row reports
+`std_error = NaN`, `status = :se_not_computed` (the fit stores neither the data
+nor an information matrix). Pass `y`, the response matrix from the fit, to fill
+`estimate` from [`predict_missing`](@ref) and `std_error` with gllvmTMB's
+`imputed()` standard error (`gll_imputed_missing_predictor_se`, the `x_mis`
+entries of `sdreport`'s `diag.cov.random`): the square root of
+`Var(x_s | y_s, θ̂) + gᵀ V g`, where the first term is the plug-in conditional
+variance `predict_missing` reports, `g` is the gradient of `E[x_s | y_s, θ]` at
+`θ̂`, and `V` is the inverse observed information of the fitted log-likelihood
+(for two or more latent axes, on the complement of the rotations of `Λ`).
+A fit with `σ_eps` exactly 0 is taken with the residual SD held at 0: the second
+term then covers the other parameters, with `Λ Λᵀ` as the whole residual
+covariance, which must be positive definite (otherwise `:information_not_pd`).
+The second term is the uncertainty in `θ̂`, so `std_error` is larger than
+`predict_missing(...).se` at a missing entry. `std_error` is 0 where `x` is
+observed (gllvmTMB reports `NA` there); `status` is `:observed` or
+`:conditional`. If the observed information is not positive definite, missing
+entries get `std_error = NaN` and `status = :information_not_pd`. `Z` is
+forwarded; `level` is checked when `y` is given but changes nothing in this
+table. `x`, `y` and `Z` must be the ones the fit was run on, at the retained
+sites: an `ArgumentError` is raised when they do not give back
+`fitmi.eblup_x` and `fitmi.logLik`. `fit_gllvm_mi`
+(non-Gaussian response) returns no imputed values — out of scope here, and
+this method raises `ArgumentError` rather than a `MethodError`.
 
 Returns `(variable, level, estimate, observed, std_error, status)` —
-`variable` is `:x` on every row (one predictor is currently supported);
+`variable` is `:x` on every row (one predictor is currently supported; the
+formula's left-hand side is not stored on the fit);
 `level` is the 1-based site index.
 """
-function imputed(fitmi, x::AbstractVector)
+function imputed(fitmi, x::AbstractVector;
+                 y::Union{Nothing, AbstractMatrix} = nothing,
+                 Z::Union{Nothing, AbstractMatrix} = nothing,
+                 level::Real = 0.95)
     hasproperty(fitmi, :eblup_x) || throw(ArgumentError(
         "imputed() requires a fit_gaussian_mi_fiml() result (a NamedTuple with an " *
         "`eblup_x` field); got $(typeof(fitmi))."))
     n = length(fitmi.eblup_x)
     length(x) == n || throw(ArgumentError("length(x) = $(length(x)) must equal the fit's n_sites = $n."))
 
-    isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
-    return (variable = fill(:x, n), level = collect(1:n),
-            estimate = collect(Float64, fitmi.eblup_x), observed = isobs,
-            std_error = fill(NaN, n), status = fill(:se_not_computed, n))
+    if y === nothing
+        isobs = [!_mi_entry_missing(xi) for xi in x]
+        return (variable = fill(:x, n), level = collect(1:n),
+                estimate = collect(Float64, fitmi.eblup_x), observed = isobs,
+                std_error = fill(NaN, n), status = fill(:se_not_computed, n))
+    end
+    pred = predict_missing(fitmi, x; y = y, Z = Z, level = level)
+    std_error = sqrt.(pred.variance .+ _gaussian_mi_parameter_variance(fitmi, y, x, Z))
+    status = [pred.observed[i] ? :observed :
+              isnan(std_error[i]) ? :information_not_pd : :conditional for i in 1:n]
+    return (variable = fill(:x, n), level = pred.index,
+            estimate = pred.estimate, observed = pred.observed,
+            std_error = std_error, status = status)
 end
 
 # ---------------------------------------------------------------------------
@@ -1022,9 +1408,23 @@ function _tidy_rows_from_coef_table(ct::GllvmCoefTable, effect::Symbol, link;
             conf_high = conf_int ? ct.upper[i] : NaN) for i in 1:n]
 end
 
+# `coef_table` refuses a fit that did not converge (refs #1608). The estimates do not need
+# the Wald covariance, so their rows stay, with `NaN` standard errors and bounds. An `X_lv`
+# fit gets no rows, as on a converged fit.
+function _tidy_rows_unconverged(fit::GllvmFit, parm::AbstractString, effect::Symbol, link)
+    _has_lv_predictor(fit) && return NamedTuple[]
+    terms, kinds = _confint_all_term_names(fit)
+    θ̂ = fit.pars.θ_packed
+    return [(effect = effect, term = terms[i],
+            estimate = Float64(kinds[i] === :log_sd ? exp(θ̂[i]) : θ̂[i]),
+            std_error = NaN, link = link, conf_low = NaN, conf_high = NaN)
+            for i in _confint_select_indices(parm, terms)]
+end
+
 function _tidy_fixed_rows(fit::GllvmFit, Y::AbstractMatrix;
                           conf_int::Bool, conf_level::Real,
                           X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing)
+    fit.converged || return _tidy_rows_unconverged(fit, "beta", :fixed, :identity)
     try
         ct = coef_table(fit, Y; parm = "beta", level = conf_level, X = X)
         return _tidy_rows_from_coef_table(ct, :fixed, :identity; conf_int = conf_int)
@@ -1040,6 +1440,10 @@ function _tidy_ran_pars_rows(fit::GllvmFit, Y::AbstractMatrix;
     fit.model.has_diag || return NamedTuple[]
     rows = NamedTuple[]
     for parm in ("sigma_B", "sigma_W")
+        if !fit.converged
+            append!(rows, _tidy_rows_unconverged(fit, parm, :ran_pars, missing))
+            continue
+        end
         try
             ct = coef_table(fit, Y; parm = parm, level = conf_level, X = X)
             append!(rows, _tidy_rows_from_coef_table(ct, :ran_pars, missing; conf_int = conf_int))
@@ -1060,7 +1464,8 @@ Tidy inference table over one or more parameter TIERS, mirroring
 :ran_pars, :cutpoint)`.
 
 - `:fixed` — the fixed-effect coefficients (`coef_table(fit, Y; parm =
-  "beta")`); empty when the fit has no `X`/no free coefficients.
+  "beta")`); empty when the fit has no `X`/no free coefficients. `term` is
+  `beta[1]` and so on, or the coefficient name for a fit made with `gllvm(@formula...)`.
 - `:ran_pars` — per-trait diagonal random-effect SDs (`sigma_B[t]`,
   `sigma_W[t]`, `coef_table(fit, Y; parm = "sigma_B"/"sigma_W")`); empty
   when the fit has no diagonal-RE tier (`has_diag = false`).
@@ -1078,6 +1483,9 @@ passed to `fit_gaussian_gllvm`) whenever the fit has fixed effects, since
 `GllvmFit` does not store its own design (as everywhere else in
 `GLLVModels.jl`); omitting it silently mismatches the Hessian reconstruction and
 returns `NaN` standard errors for the `:fixed` tier.
+
+When `fit.converged` is `false`, the rows carry the estimates with `NaN` standard
+errors and bounds, because [`confint`](@ref) refuses Wald intervals on such a fit.
 
 Returns a `Vector{NamedTuple}`, ROW-UNIFIED across tiers: `(effect, term,
 estimate, std_error, link, conf_low, conf_high)`.
@@ -1178,7 +1586,8 @@ function _gllvm_se_status(fit::GllvmFit, Y::AbstractMatrix;
     try
         ci = confint(fit, Y; method = :wald, X = X)
         return _gllvm_se_status_from_se(collect(Float64, ci.se))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return :sdreport_error   # analogue of R's sd_report being NULL
     end
 end
@@ -1197,7 +1606,7 @@ see [`tidy`](@ref)'s equivalent note; omitting it silently degrades
 
 `se_status` is the three-way classification R's `.gllvmTMB_se_status`
 computes: `:sdreport_error` when the Wald machinery itself fails (the
-analogue of R's `sd_report` being `NULL`); `:sdreport_nonfinite` when EVERY
+analogue of R's `sd_report` being `NULL`) or the fit did not converge; `:sdreport_nonfinite` when EVERY
 standard error is non-finite (R's non-PD-Hessian signature — one `NaN`
 among otherwise-finite SEs does NOT trip this); `:ok` otherwise.
 """

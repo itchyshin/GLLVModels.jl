@@ -41,6 +41,12 @@ function _mi_phylo_precompute(A::AbstractMatrix, obs::AbstractVector{<:Integer},
         Amm = A[mis, mis]
         Creg = Amo * AooInv
         Acond = Matrix(Symmetric(Amm - Creg * Aom))
+        # Amm - Amo*inv(Aoo)*Aom is PSD in exact arithmetic but can lose that in
+        # floating point when A is ill-conditioned (#2057); clip negative eigenvalues.
+        Ea = eigen(Symmetric(Acond))
+        if minimum(Ea.values) < 0
+            Acond = Matrix(Symmetric(Ea.vectors * Diagonal(max.(Ea.values, 0)) * Ea.vectors'))
+        end
     end
     return (AooInv = AooInv, logdetAoo = logdetAoo, Creg = Creg, Acond = Acond)
 end
@@ -73,8 +79,11 @@ function _mi_phylo_nll(params, y, xo, obs, mis, pc, p::Int, n::Int, K::Int)
     Σ_R = Λ * Λ' + (σe2 + 1e-8) * I   # tiny floor guards cholesky if σ_eps underflows
     R = y .- mean_s
     rbar = vec(sum(R, dims = 2)) ./ n
-    cholA = cholesky(Symmetric(Σ_R))
-    cholAnB = cholesky(Symmetric(Σ_R .+ n .* B))
+    # A line-search step can still land on an indefinite Σ_R + nB; report it as an
+    # infinite objective (rejected step) rather than a raw PosDefException.
+    cholA = cholesky(Symmetric(Σ_R); check = false)
+    cholAnB = cholesky(Symmetric(Σ_R .+ n .* B); check = false)
+    (issuccess(cholA) && issuccess(cholAnB)) || return T(Inf)
     logdetC = (n - 1) * logdet(cholA) + logdet(cholAnB)
 
     quad = zero(T)
@@ -136,6 +145,15 @@ function fit_gaussian_mi_phylo(y::AbstractMatrix, x::AbstractVector,
     obs = findall(isobs)
     mis = findall(!, isobs)
     length(obs) ≥ 1 || throw(ArgumentError("x has no observed values."))
+    _check_mi_x_values("fit_gaussian_mi_phylo", x, t -> "x[$t]")
+    bady = findfirst(v -> !(v isa Real && isfinite(v)), y)
+    bady === nothing || throw(ArgumentError(
+        "fit_gaussian_mi_phylo: y[$(bady[1]), $(bady[2])] = $(y[bady]) is missing or not finite; " *
+        "this fitter has no response mask, so pass a complete y."))
+    Af = Float64.(A)
+    # an asymmetry up to 1e-5 of the largest entry is accepted as rounding
+    maximum(abs, Af .- Af') <= 1e-5 * maximum(abs, Af) || throw(ArgumentError(
+        "fit_gaussian_mi_phylo: A must be symmetric (a phylogenetic correlation matrix)."))
     xo = Float64[Float64(x[i]) for i in obs]
     pc = _mi_phylo_precompute(Float64.(A), obs, mis)
 

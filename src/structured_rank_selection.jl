@@ -70,6 +70,17 @@ function _normalize_rank_search(raw_sources, ranks, ntraits, max_candidates)
                      for (i, values) in entries
                      if fixed_only || i in marked || !(values isa Integer && values == sources[i].rank))
     end
+    if ranks isa AbstractDict && any(k -> k isa AbstractString, keys(ranks))
+        named = Dict{Symbol,Any}()
+        for (key, values) in ranks
+            key isa Union{Symbol,AbstractString} ||
+                throw(ArgumentError("unrecognized structured rank term: $key"))
+            name = Symbol(key)
+            haskey(named, name) && throw(ArgumentError("duplicate structured rank term: $name"))
+            named[name] = values
+        end
+        ranks = named
+    end
     for (name, candidates) in pairs(ranks)
         name isa Symbol && any(s -> s.name == name, sources) ||
             throw(ArgumentError("unrecognized structured rank term: $name"))
@@ -160,7 +171,7 @@ function _select_structured_ranks(fit_candidate, sources, ranks;
                                   check_fit=Returns(nothing))
     criterion in (:aic, :bic, :bic_sites) ||
         throw(ArgumentError("criterion must be :aic, :bic or :bic_sites"))
-    isfinite(tie_atol) && tie_atol >= 0 ||
+    tie_atol isa Real && !(tie_atol isa Bool) && isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     selected, grid = _structured_rank_grid(sources, ranks, ntraits)
     attempts = map(grid) do candidate
@@ -439,12 +450,29 @@ end
 
 _valid_structured_group_label(label) = !ismissing(label) && !(label isa AbstractFloat && isnan(label))
 
+function _structured_rank_criterion(value)
+    choices = (:aic, :bic, :bic_sites, :blocked_cv)
+    if value isa Union{Symbol,AbstractString}
+        key = lowercase(String(value))
+        # As in R's match.arg, exact "bic" wins over the longer "bic_sites".
+        for choice in choices
+            String(choice) == key && return choice
+        end
+        matches = filter(choice -> startswith(String(choice), key), choices)
+        length(matches) == 1 && return only(matches)
+    end
+    throw(ArgumentError("criterion must be :aic, :bic, :bic_sites or :blocked_cv (or an unambiguous prefix)"))
+end
+
 """
     select_lv(Y, sources; ranks=nothing, criterion=:bic, family=Normal(), N=nothing,
               folds=nothing, site_groups=nothing, tie_atol=1e-8, kwargs...)
 
 Compare independent ranks for covariance sources. Rows of `Y` are traits
-and columns are measurement units.
+and columns are measurement units. Supply the criterion as a symbol or
+string, ignoring case. Unique prefixes work too, for example "block" for
+`:blocked_cv`. Dictionary keys may be strings or symbols and must name
+distinct sources.
 Set `ranks` to a named collection
 such as `(phy=0:1, tip=1:2)`. Sources omitted from `ranks` keep their
 existing ranks. Alternatively pass a tuple with one entry per rank-bearing
@@ -479,6 +507,20 @@ fold diagnostics. If no start qualifies for a required fold, the selector
 withholds its winner.
 `nb1_restarts=true` is the NB1-only form of `count_restarts=true`; supply only
 one of the two.
+
+For a masked `DeltaGamma` `:blocked_cv` grid, `delta_restarts=true` adds one
+training-only restart to the rank (1, 0) candidate (`phy` rank one, `tip` rank
+zero), where the default fit can stop short of its optimum. Pass the
+relatedness kernel first and the identity kernel second, ranks zero or one for
+both, explicit `folds`, at least one missing response cell, the default
+optimizer and at least 500 iterations. In each training fold the default fit
+competes with two fits started from the rank (0, 0) and rank (0, 1) training
+fits. The fit with the highest eligible training likelihood is kept, and a
+restart must improve it by more than `1e-8`. The full-data refit is not
+restarted. The result includes `restart_attempts`, one row per fold and start
+(`:native`, `Symbol("transferred_0.7")` and `:transferred_1`) with the budget,
+iterations, log likelihood and status. The default is `false`, which leaves
+every score unchanged.
 
 Use `:aic`, `:bic` (measured cells), or `:bic_sites`. By default the
 sample size for `:bic_sites` is the number of columns in `Y`. Supply
@@ -877,8 +919,9 @@ Measured fold rows include cell, group and zero counts. Positive held log
 densities are valid. A failed required fold withholds the winner.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:_RankSourceSpec};
-                   ranks=nothing, criterion::Symbol=:bic, max_candidates=nothing,
+                   ranks=nothing, criterion=:bic, max_candidates=nothing,
                    site_groups=nothing, kwargs...)
+    criterion = _structured_rank_criterion(criterion)
     new_interface = ranks === nothing || ranks isa Tuple || ranks isa AbstractVector ||
         any(s -> s isa _AutoRankSource, sources)
     resolved, ranks = _normalize_rank_search(sources, ranks, size(Y, 1),
@@ -906,12 +949,13 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
                              iterations=_DefaultStructuredRankIterations(),
                              optimizer=nothing, link=nothing, predictor=nothing,
                              power=nothing, power_group=nothing, gaussian_restarts::Bool=false,
-                             nb1_restarts::Bool=false, count_restarts::Bool=false)
+                             nb1_restarts::Bool=false, count_restarts::Bool=false,
+                             delta_restarts::Bool=false)
     default_iterations = iterations isa _DefaultStructuredRankIterations
     default_iterations && (iterations = family isa COMPoisson ? 110 : 500)
     size(Y, 1) > 0 && size(Y, 2) >= 2 ||
         throw(ArgumentError("structured rank selection requires traits and at least two sites"))
-    isfinite(tie_atol) && tie_atol >= 0 ||
+    tie_atol isa Real && !(tie_atol isa Bool) && isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
     if gaussian_restarts
@@ -933,12 +977,21 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
             _check_structured_rank_coordinates(source, source.rank, p)
         end
     end
+    delta_restarts && (nb1_restarts || count_restarts || gaussian_restarts) &&
+        throw(ArgumentError("supply only one of delta_restarts and the other restart options"))
+    if delta_restarts
+        family isa DeltaGamma ||
+            throw(ArgumentError("delta_restarts requires the DeltaGamma response family"))
+        _check_delta_gamma_restarts(sources, ranks, criterion, mask, Y, optimizer, iterations, folds, site_groups)
+    end
     nb1_restarts && count_restarts && throw(ArgumentError("supply either count_restarts or nb1_restarts, not both"))
     nb1_restarts && !(family isa NB1) && throw(ArgumentError("nb1_restarts requires the NB1 response family"))
     count_restarts && !(family isa Union{NB1,ZiNbinom2}) &&
         throw(ArgumentError("count_restarts requires the NB1 or zero-inflated NB2 response family"))
     nb1_restarts = nb1_restarts || (count_restarts && family isa NB1)
     zinb2_restarts = count_restarts && family isa ZiNbinom2
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "select_lv")
     if family isa COMPoisson
         return _select_compoisson_ranks(Y, sources; ranks, criterion, site_groups, folds, mask, tie_atol,
             X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,
@@ -954,7 +1007,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
     if family isa _DeltaRankFamily
         return _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol,
             mask, X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,
-            predictor, folds)
+            predictor, folds, delta_restarts)
     end
     predictor === nothing ||
         throw(ArgumentError("predictor is available for structured Delta rank selection"))
@@ -1414,10 +1467,11 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
 end
 
 """
-    fit_gllvm(Y, sources; ranks, criterion, kwargs...)
+    fit_gllvm(Y, sources; ranks=nothing, criterion=:bic, return_selection=false, kwargs...)
 
 Choose ranks for the named covariance sources with [`select_lv`](@ref) and
-return the selected fit. `ranks` and `criterion` are required. If selection
+return the selected fit. Supply `ranks` or mark sources with `auto_rank`.
+Set `return_selection=true` to return both the fit and selection. If selection
 finds no eligible rank combination or the full-data refit fails, return
 `nothing`. The information log includes the full selector result under
 `selection`, including failed attempts and provisional status.
@@ -1425,6 +1479,7 @@ finds no eligible rank combination or the full-data refit fails, return
 function fit_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:_RankSourceSpec};
                    ranks=nothing, criterion=:bic, return_selection::Bool=false, kwargs...)
     selection = select_lv(Y, sources; ranks, criterion, kwargs...)
+    criterion = selection.criterion
     best = selection.best
     message = if best === nothing
         "fit_gllvm: no eligible structured rank combination by $criterion."
