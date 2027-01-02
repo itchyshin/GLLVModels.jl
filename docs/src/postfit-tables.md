@@ -28,7 +28,7 @@ statistic, defined across the full family surface.
 `rotate_loadings(fit, Y; X = nothing)` (varimax/promax) and its tidy wrapper
 `extract_rotated_loadings_table(fit, Y; X = nothing, loading_scale = :raw | :standardized)`
 accept `GllvmFit` and the one-part non-Gaussian fits (`PoissonFit`, `NBFit`,
-`BinomialFit`, `GammaFit`, `BetaFit`, `OrdinalFit`) at `level = :unit`. They do not
+`BinomialFit`, `GammaFit`, `GammaGroupedFit`, `BetaFit`, `OrdinalFit`) at `level = :unit`. They do not
 accept `TwoLevelFit`. For a `GllvmFit` made with fixed effects, pass the same `X` you
 gave `fit_gaussian_gllvm`; the non-Gaussian fits take no `X`. Pass `X_lv`, `mask` and a
 binomial fit's trial counts `N` in the same way. For the non-Gaussian fits

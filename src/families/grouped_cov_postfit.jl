@@ -5,7 +5,8 @@
 # is population-level at the latent prior mean z = 0, as for GllvmCovFit.
 
 const _GROUPED_COV_NEED_X =
-    "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"
+    "this fit estimated fixed effects β; provide the same X, as in getLV(fit, Y, X), " *
+    "predict(fit, Y, X) or fitted(fit, Y, X)"
 
 function _grouped_cov_check_predict_type(type::Symbol)
     type in (:response, :mean, :link) ||
@@ -89,7 +90,8 @@ end
 
 Keyword form of [`predict(fit, Y, X)`](@ref). Omitting `X` (or passing
 `X = nothing`) throws `ArgumentError`: this fit estimated fixed effects β;
-provide the same `X` to `getLV`, `predict`, `fitted`, or `residuals`.
+provide the same `X`, as in `getLV(fit, Y, X)`, `predict(fit, Y, X)` or
+`fitted(fit, Y, X)`.
 """
 function predict(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}; X = nothing, kwargs...)
     return predict(fit, Y, _grouped_cov_require_X(X); kwargs...)
@@ -188,7 +190,8 @@ end
 
 Keyword form of [`predict(fit, Y, X)`](@ref). Omitting `X` (or passing
 `X = nothing`) throws `ArgumentError`: this fit estimated fixed effects β;
-provide the same `X` to `getLV`, `predict`, `fitted`, or `residuals`.
+provide the same `X`, as in `getLV(fit, Y, X)`, `predict(fit, Y, X)` or
+`fitted(fit, Y, X)`.
 """
 function predict(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix; X = nothing, kwargs...)
     return predict(fit, Y, _grouped_cov_require_X(X); kwargs...)
