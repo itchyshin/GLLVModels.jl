@@ -217,6 +217,7 @@ include("confint_derived_wald.jl")       # transformed-Wald CIs for bounded deri
 include("link_residual.jl")
 include("extractors.jl")                # extract_*/get* post-fit extractor family (core070 Cluster 1)
 include("plot_data.jl")                # plot_Sigma_table / plot_Sigma_heatmap / plot_correlations: plot-ready data twins of gllvmTMB (no plotting dependency). AFTER extractors.jl (extract_Sigma, extract_correlations).
+include("ordination_plot_data.jl")    # latent score / loading / biplot plot data and figure stubs (ext/GLLVMMakieExt.jl). AFTER ordination.jl.
 include("families/nb_grouped_postfit.jl") # predict/fitted/residuals/getResidualCor for NBGroupedFit + NBGroupedCovFit (#555). AFTER extractors.jl (getResidualCor, _canonical_level) and link_residual.jl (_latent_correlation).
 include("families/grouped_cov_postfit.jl") # predict/fitted for Beta/Gamma/Ordinal grouped cov fits (#1529).
 include("families/beta_binomial_postfit.jl") # residuals for the beta-binomial fits (#1149). AFTER nb_grouped_postfit.jl (_nb_grouped_check_residual_type) and postfit.jl (_ds_z).
@@ -466,6 +467,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        exponential_marginal_loglik_va, fit_exponential_gllvm_va,
        getLV, getLoadings, rotation, ordination, ordiplot, ordination_uncertainty,
        plot_Sigma_table, plot_Sigma_heatmap, plot_correlations,
+       latent_scores_plot_data, loadings_plot_data, biplot_plot_data,
+       latent_scores_figure, loadings_figure, biplot_figure,
        extract_lv_effects, lv_effects, predict_spatial, extract_latent_scores,
        coef_table, GllvmCoefTable, select_lv, LVSelection,
        column_coef, phylo_coef, animal_coef, kernel_coef, spatial_coef,
