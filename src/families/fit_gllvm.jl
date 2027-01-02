@@ -583,7 +583,10 @@ times), and a constant weight does **not** scale `loglik` by that constant. The 
 maximises this weighted objective; the fit's `loglik` field holds it. `loglikelihood`, `aic` and `bic` refuse a fit with weights other than 0 and 1, because that
 objective is not a log-likelihood. With weights that are all exactly 0 or 1 they return
 values, and `bic(fit, Y)` counts the weight-1 cells only. `confint` and `latent_score_sd`
-refuse every weighted fit. Accepted:
+refuse every weighted fit. For a weighted Poisson fit, `bic(fit, Y; weights = fit.weights)` scores
+the weighted objective.
+
+Accepted:
 
 - `nothing` (the default): unweighted, bit-identical to a call without the keyword;
 - a real scalar, applied to every cell;

@@ -50,7 +50,8 @@ holds the maximised weighted objective (gllvmTMB's `-fit\$opt\$objective`); as g
 `logLik()` does for non-unit weights, `loglikelihood`, `aic` and `bic` refuse such a fit, since
 a weighted objective is not an ordinary likelihood. The exception is a fit whose weights are
 all exactly 0 or 1: they only choose which cells enter, so these three return values, and
-`bic(fit, Y)` counts the weight-1 cells only. [`nobs`](@ref) still counts every observed cell.
+`bic(fit, Y)` counts the weight-1 cells only. [`nobs`](@ref) without the `weights` keyword still counts every
+observed cell. To score the weighted objective of any weighted fit, use `bic(fit, Y; weights = fit.weights)`.
 `confint` and `latent_score_sd` refuse every weighted fit. [`getLV`](@ref) and
 [`predict`](@ref) use the weighted modes on the training data.
 `trait_mean_response` is the length-p vector of mean fitted counts at the training data (over

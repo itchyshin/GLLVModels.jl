@@ -78,6 +78,18 @@ means two responses tend to vary together under this model. A high value of
 other responses. Do not attach a biological name to one individual latent axis
 before considering rotation and the study design.
 
+## After fitting Poisson counts
+
+For an unweighted Laplace fit, use `vcov(fit, Y)` and `stderror(fit, Y)`.
+For a covariate fit, also supply the original design, as in
+`vcov(fit, Y; X = X)` and `stderror(fit, Y; X = X)`.
+
+For a weighted Poisson fit, pass the matrix stored in `fit.weights` to
+`nobs(fit, Y; weights = fit.weights)` and `bic(fit, Y; weights = fit.weights)`.
+Each observed cell with positive weight counts once. A weight of 0.5 and a
+weight of 2 both count as one cell. The score uses the fitted weighted
+objective, so compare models only with the same data and weights.
+
 ## Where next?
 
 - Have a site-by-species count matrix? Try the [community abundance vignette](vignettes/community-abundance.md).

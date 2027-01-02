@@ -4677,6 +4677,11 @@ confint(fit, Y; method = :bootstrap, n_boot = 500, parallel = true)
 """
 confint(fit::_CIFit; kwargs...) = _family_inference_requires_y("confint", kwargs)
 StatsAPI.vcov(fit::_CIFit; kwargs...) = _family_inference_requires_y("vcov", kwargs)
+StatsAPI.stderror(fit::_CIFit; kwargs...) = _family_inference_requires_y("stderror", kwargs)
+# `stderror(fit, Y)` has no `QuadraticFit` method, so point to `vcov(fit, Y)`.
+StatsAPI.stderror(fit::QuadraticFit; kwargs...) = throw(ArgumentError(
+    "stderror is not available for QuadraticFit: use vcov(fit, Y) and take the square roots " *
+    "of its diagonal."))
 StatsAPI.coeftable(fit::_CIFit; kwargs...) = _family_inference_requires_y("coeftable", kwargs)
 
 function confint(fit::_CIFit, Y::AbstractMatrix;
