@@ -1534,6 +1534,8 @@ end
 # standard error of 0 here (`vcov` does the same for pinned loadings).
 function StatsAPI.stderror(fit::GllvmCovFit, Y::AbstractMatrix; kwargs...)
     _stderror_wald_only(kwargs)
+    # With every `γ` held fixed and no `parm`, no design is needed (all zeros).
+    (haskey(kwargs, :parm) || !all(fit.γ_fixed)) && _require_design(fit, kwargs, "stderror")
     haskey(kwargs, :parm) && return copy(confint(fit, Y; kwargs..., method = :wald).se)
     se = zeros(Float64, length(fit.γ))
     free = findall(!, fit.γ_fixed)
@@ -1542,6 +1544,7 @@ function StatsAPI.stderror(fit::GllvmCovFit, Y::AbstractMatrix; kwargs...)
 end
 
 function StatsAPI.stderror(fit::AnyGllvmFit, Y::AbstractMatrix; kwargs...)
+    _require_design(fit, kwargs, "stderror")
     ci = confint(fit, Y; method = :wald, kwargs...)
     return copy(ci.se)
 end
@@ -1564,7 +1567,17 @@ end
 
 Return a tidy coefficient table for `fit` at response matrix `Y`.
 """
-StatsAPI.coeftable(fit::AnyGllvmFit, Y::AbstractMatrix; kwargs...) = coef_table(fit, Y; kwargs...)
+function StatsAPI.coeftable(fit::AnyGllvmFit, Y::AbstractMatrix; kwargs...)
+    _require_design(fit, kwargs, "coeftable")
+    return coef_table(fit, Y; kwargs...)
+end
+
+# Without this the shared CI adapter refuses the call with a message that names `confint`.
+function _require_design(fit, kwargs, caller)
+    get(kwargs, :X, nothing) === nothing && fit isa _DesignCIFit && throw(ArgumentError(
+        "$caller: a $(nameof(typeof(fit))) needs the design `X` it was fitted with: $caller(fit, Y; X=X)"))
+    return nothing
+end
 
 _summary_not_converged_suffix(fit) =
     hasproperty(fit, :converged) && !fit.converged ? ", NOT CONVERGED" : ""
