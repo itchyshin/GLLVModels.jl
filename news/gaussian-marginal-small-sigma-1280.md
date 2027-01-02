@@ -1,2 +1,3 @@
 - **`gaussian_marginal_loglik` and `gaussian_reml_loglik`: stable quadratic form when the residual SD is tiny beside the loadings (refs #1280, refs #1281).**
   The marginal evaluator formed `r' Σ⁻¹ r` by subtracting two nearly equal terms, which could underestimate the quadratic form by more than one log-likelihood unit at residual SD 1e-8. It now uses weighted conditional residual squares plus latent score squares at the conditional mode. Fixed-parameter checks agree with dense BigFloat integration and base R within 1e-9 at four scales on the wave fixture.
+  Fits at an ordinary residual SD are unchanged to rounding.
