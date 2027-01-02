@@ -247,7 +247,12 @@ struct NB1Fit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (9 positional args).
+NB1Fit(β, Λ, φ, link, loglik, converged, iterations, hessian, offset) =
+    NB1Fit(β, Λ, φ, link, loglik, converged, iterations, hessian, offset, nothing)
 
 # Pre-offset compat tier (8 positional args): no stored training offset.
 NB1Fit(β, Λ, φ, link, loglik, converged, iterations, hessian) =
@@ -377,5 +382,5 @@ function fit_nb1_gllvm(Y::AbstractMatrix; K::Integer,
     ll, conv, iters = _fit_verdict(Optim.minimum(res),
         Optim.converged(res) && _nb1_grouped_g_met(res, g_tol), Optim.iterations(res))
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_nb1_gllvm")
-    return NB1Fit(β̂, Λ̂, φ̂, link, ll, conv, iters, hessian, _stored_offset(offset))
+    return _with_n_sites(NB1Fit(β̂, Λ̂, φ̂, link, ll, conv, iters, hessian, _stored_offset(offset)), Y; mask=mask)
 end

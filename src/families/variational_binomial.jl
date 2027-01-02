@@ -367,10 +367,10 @@ function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     base = BinomialFit(β̂, Λ̂, link, _fit_verdict(res)...)
-    return _mark_variational(BinomialFit(base.β, base.Λ, base.link, base.loglik, base.converged,
+    return _with_n_sites(_mark_variational(BinomialFit(base.β, base.Λ, base.link, base.loglik, base.converged,
         base.iterations, base.alpha_lv, base.theta_packed, base.hessian,
         base.saturation, base.integration, base.loading_ridge, base.offset,
-        Matrix{Int}(Nm), _fit_gradient_norm(res)))
+        Matrix{Int}(Nm), _fit_gradient_norm(res))), Y; mask = mask)
 end
 
 function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

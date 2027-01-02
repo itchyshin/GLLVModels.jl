@@ -118,12 +118,16 @@ struct ExponentialFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
     variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
 # Before the `variational` field (8 positional args): not a variational fit.
 ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset) =
-    ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, false)
+    ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, nothing, false)
 
+# The full positional form from before `n_sites` was added.
+ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, variational::Bool) =
+    ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, nothing, variational)
 # Pre-offset compat tier (7 positional args): no stored training offset.
 ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian) =
     ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, nothing)
@@ -234,5 +238,5 @@ function fit_exponential_gllvm(Y::AbstractMatrix; K::Integer,
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     loglik, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_exponential_gllvm")
-    return ExponentialFit(β̂, Λ̂, link, loglik, conv, iters, hessian, _stored_offset(offset))
+    return _with_n_sites(ExponentialFit(β̂, Λ̂, link, loglik, conv, iters, hessian, _stored_offset(offset)), Y; mask=mask)
 end

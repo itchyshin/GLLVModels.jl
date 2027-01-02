@@ -257,7 +257,11 @@ const _I1290_SHORT_40x25 = _i1290_literal("""
 @testset "issue 1290 public ordinal structs stay backwards compatible" begin
     @test fieldnames(OrdinalFit) ==
         (:Λ, :τ, :C, :link, :loglik, :converged, :iterations, :alpha_lv, :theta_packed,
-         :gradient_norm)
+         :gradient_norm, :n_sites)   # n_sites: #1479, appended last
+    # The positional form from before `n_sites` still builds a fit.
+    old = OrdinalFit(zeros(1, 1), [0.0], 2, GLLVModels.LogitLink(), -1.0, true, 3,
+                     nothing, Float64[], 0.5)
+    @test old.gradient_norm == 0.5 && old.n_sites === nothing
     @test fieldnames(OrdinalPerTraitCovFit) ==
         (:β, :γ, :γ_fixed, :Λ, :τ, :C, :link, :loglik, :converged, :iterations,
          :gradient_norm, :coefficient_names, :species_names)

@@ -120,12 +120,16 @@ struct GammaFit
     theta_packed::Vector{Float64}
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
     variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
-# Before the `variational` field (11 positional args): not a variational fit.
+# Before the `variational` field (12 positional args): not a variational fit.
 GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
-    GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, false)
+    GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing, false)
 
+# The full positional form from before `n_sites` was added.
+GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, variational::Bool) =
+    GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing, variational)
 # Pre-offset compat tier (10 positional args): no stored training offset.
 GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian) =
     GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, nothing)
@@ -402,7 +406,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
                                 mask = msk, caller = "fit_gamma_gllvm")
         fit = GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters,
                        alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset))
-        return _gamma_shared_limit(fit, _shape_limit)
+        return _gamma_shared_limit(_with_n_sites(fit, Y; mask = mask), _shape_limit)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
@@ -411,6 +415,6 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm")
         fit = GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters, nothing, Float64[], hessian,
                        _stored_offset(offset))
-        return _gamma_shared_limit(fit, _shape_limit)
+        return _gamma_shared_limit(_with_n_sites(fit, Y; mask = mask), _shape_limit)
     end
 end

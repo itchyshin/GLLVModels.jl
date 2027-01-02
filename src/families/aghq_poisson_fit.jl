@@ -73,7 +73,7 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
             get(kwargs,:X_lv,nothing)===nothing && fit.weights===nothing && 1<=K<=3 && fit.link isa LogLink ?
                 aghq_poisson_problem(Y,K;k=9,mask=get(kwargs,:mask,nothing),offset=fit.offset) : nothing
         end
-        return fit
+        return _with_n_sites(fit, Y; mask = get(kwargs, :mask, nothing))
     end
     get(kwargs,:weights,nothing)===nothing || _refuse_weights("fit_poisson_gllvm","AGHQ integration (aghq)")
     c=_aghq_controls(merge(c,(mode_maxiter=get(kwargs,:newton_maxiter,c.mode_maxiter),mode_tol=get(kwargs,:newton_tol,c.mode_tol))))
@@ -89,7 +89,7 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
         reason===:laplace_rule || @warn "AGHQ request retained Laplace" reason=reason requested=request
         info=AGHQFitInfo(request,:laplace,1,k,1,reason,false,Inf,c,base_controls,nothing,
             AGHQAdaptation[],nothing,"",NaN)
-        return _poisson_with_integration(base,info)
+        return _with_n_sites(_poisson_with_integration(base,info), Y; mask=get(kwargs,:mask,nothing))
     end
     get(kwargs,:hessian,:observed)===:observed || throw(ArgumentError("AGHQ uses observed curvature; omit hessian or set hessian=:observed"))
     problem=aghq_poisson_problem(Y,K;k=k,mask=get(kwargs,:mask,nothing),offset=get(kwargs,:offset,nothing),
@@ -108,7 +108,7 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
         @warn "AGHQ failed; retained Laplace" requested=request
         info=AGHQFitInfo(request,:laplace,1,k,1,:adaptation_failed,false,Inf,c,base_controls,result,
             AGHQAdaptation[],nothing,"",NaN)
-        return _poisson_with_integration(base,info)
+        return _with_n_sites(_poisson_with_integration(base,info), Y; mask=get(kwargs,:mask,nothing))
     end
     selected=result.selected;t=selected.parameters
     # Unmoved and unconverged: no AGHQ estimate exists; retain Laplace and record the
@@ -117,7 +117,7 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
         @warn "AGHQ did not move from its start and did not converge; retained Laplace" requested=request reason=selected.stop_reason
         info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
             AGHQAdaptation[],nothing,"",NaN)
-        return _poisson_with_integration(base,info)
+        return _with_n_sites(_poisson_with_integration(base,info), Y; mask=get(kwargs,:mask,nothing))
     end
     # Moved but stopped on a failure before converging: retain a converged Laplace fit
     # (rule 2 in aghq_outer.jl, _aghq_failure_stop).
@@ -125,7 +125,7 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
         @warn "AGHQ stopped on a failure before converging; retained Laplace" requested=request reason=selected.stop_reason aghq_loglik=-selected.objective laplace_loglik=base.loglik
         info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
             AGHQAdaptation[],nothing,"",NaN)
-        return _poisson_with_integration(base,info)
+        return _with_n_sites(_poisson_with_integration(base,info), Y; mask=get(kwargs,:mask,nothing))
     end
     prediction_offset=copy(problem.data.offset)
     raw_offset=get(kwargs,:offset,nothing)
@@ -142,9 +142,9 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
     selected.parameter_shift==0 && @warn "AGHQ returned its warm start without parameter movement" reason=selected.stop_reason
     # Keep the training offset on the fit, as the Laplace fit does: post-fit code with no AGHQ
     # branch (link_residual) reads `fit.offset`, and `nothing` there means "fitted without an offset".
-    return PoissonFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,-selected.objective,
+    return _with_n_sites(PoissonFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,-selected.objective,
         _poisson_degenerate_converged(selected.converged,problem.data.responses,problem.data.mask),selected.passes,nothing,copy(t),:observed,info,
-        raw_offset===nothing ? nothing : copy(prediction_offset),nothing)
+        raw_offset===nothing ? nothing : copy(prediction_offset),nothing), Y; mask=get(kwargs,:mask,nothing))
 end
 # Best of `n_init` Laplace fits (#915). Start 1 is the unchanged default call; the extra
 # starts replace `Λ_init` with a seeded lower-triangular draw. Converged fits rank before
@@ -170,7 +170,8 @@ function _poisson_best_of_starts(Y,K,n_init,kwargs)
     return best
 end
 _poisson_with_integration(f::PoissonFit,i)=PoissonFit(f.β,f.Λ,f.link,f.loglik,f.converged,
-    f.iterations,f.alpha_lv,f.theta_packed,f.hessian,i,f.offset,f.weights,f.optimizer_info,f.obs_mask)
+    f.iterations,f.alpha_lv,f.theta_packed,f.hessian,i,f.offset,f.weights,f.optimizer_info,f.obs_mask,
+    f.trait_mean_response,f.n_sites,f.variational)
 _is_poisson_aghq(f)=f isa PoissonFit && f.integration!==nothing && f.integration.actual===:aghq
 
 function _poisson_aghq_problem(fit::PoissonFit,Y;mask=nothing,offset=nothing,require_identity=false)

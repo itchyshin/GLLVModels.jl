@@ -432,7 +432,14 @@ struct StudentTFit
     # ESTIMATED ν reached the ν→∞ boundary (any ν > 1e6, the same rule the
     # parity fixture diagnoses). Additive; `converged` semantics unchanged.
     nu_boundary::Bool
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (12 positional args).
+StudentTFit(β, Λ, ν, σ, link, loglik, converged, iterations, hessian::Symbol,
+            disp_group::Symbol, estimated_nu::Bool, nu_boundary::Bool) =
+    StudentTFit(β, Λ, ν, σ, link, loglik, converged, iterations, hessian,
+                disp_group, estimated_nu, nu_boundary, nothing)
 
 _studentt_nu_boundary(estimated::Bool, ν) =
     estimated && any(>(1e6), ν isa Real ? (ν,) : ν)
@@ -801,8 +808,8 @@ function _fit_studentt_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K:
         @warn "fit_studentt_gllvm: the search did not settle at a maximum of the likelihood in the scale $(disp_group === :shared ? "σ = $(σ̂)" : "σ = $(σ̂[collapse.trait]) of trait $(collapse.trait)"): $(collapse.reason). With one site, or with many exactly equal responses in a trait, the likelihood can rise without limit as σ goes to zero, and then it has no maximum and the search can stop at any σ. With many equal responses, a larger fixed nu, such as nu = 4, can give it one. Otherwise the search stopped too early; refitting with β_init and Λ_init from this fit and σ_init at half its σ can help. The fit is reported as not converged."
         conv = false
     end
-    return StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
-                       disp_group, estimated, boundary)
+    return _with_n_sites(StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
+                       disp_group, estimated, boundary), Y; mask=mask)
 end
 
 # Is the fit below a higher point at smaller σ, or on its way to σ = 0? Returns `nothing`, or the

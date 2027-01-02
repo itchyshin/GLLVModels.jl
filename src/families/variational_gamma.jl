@@ -256,7 +256,7 @@ function fit_gamma_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     loglik, conv, its = _fit_verdict(res)
     conv = _va_shape_bound_verdict(conv, θ̂[p + rr + 1], logαlo, logαhi;
                                    caller = "fit_gamma_gllvm_va")
-    return _mark_variational(GammaFit(β̂, Λ̂, α̂, link, loglik, conv, its))
+    return _with_n_sites(_mark_variational(GammaFit(β̂, Λ̂, α̂, link, loglik, conv, its)), Y; mask = mask)
 end
 
 function fit_gamma_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Real}};

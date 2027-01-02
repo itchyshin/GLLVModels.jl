@@ -177,14 +177,17 @@ you need masked post-fit behaviour on integration routes.
 
 ```julia
 aic(fit)            # 2k − 2·logLik
-bic(fit, Y)         # k·log(n) − 2·logLik, n = nobs(fit, Y): observed response cells
+bic(fit)            # complete-data fits: k·log(nobs(fit)) − 2·logLik  (p·n cells)
+bic(fit, Y)         # same count, inferred from Y; use this (or a mask) when Y is incomplete
 bic(fit, n)         # the same with your own count n, for example the number of sites
 ```
 
 [`nobs`](@ref) counts the observed cells of `Y`, so `p × sites` for complete data, as
 gllvmTMB does. A binomial cell is one observation however many trials it has: the number
-of trials `N` does not enter `nobs` or `bic`, and neither function takes `N`. The two
-forms of `bic` have different penalties, so use the same one for every fit you compare.
+of trials `N` does not enter `nobs` or `bic`, and neither function takes `N`.
+`bic(fit)` uses the training count when the fit records it (Gaussian and complete-data
+Laplace scalar-μ fits). Masked or incomplete data need `bic(fit, Y)` (or `bic(fit, n)`).
+The forms of `bic` have different penalties, so use the same one for every fit you compare.
 
 `k` is the free-parameter count (loadings counted modulo the `K(K−1)/2` rotational
 identifiability). Lower is better — compare fits with different `K` (or different

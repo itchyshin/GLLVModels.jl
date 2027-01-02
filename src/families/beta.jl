@@ -122,12 +122,16 @@ struct BetaFit
     theta_packed::Vector{Float64}
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
     variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
 # Before the `variational` field (11 positional args): not a variational fit.
 BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
-    BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, false)
+    BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing, false)
 
+# The full positional form from before `n_sites` was added.
+BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, variational::Bool) =
+    BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing, variational)
 # Pre-offset compat tier (10 positional args): no stored training offset.
 BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian) =
     BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, nothing)
@@ -373,15 +377,15 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
         φ̂ = exp(θ̂[cursor + 1])
         ll, conv, iters = _fit_verdict(res)
         conv = _disp_bound_verdict(conv, "fit_beta_gllvm", "precision φ", φ̂, 1e12, φ̂ > 1e12)
-        return BetaFit(β̂, Λ̂, φ̂, link, ll, conv, iters,
-                       alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset))
+        return _with_n_sites(BetaFit(β̂, Λ̂, φ̂, link, ll, conv, iters,
+                       alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset)), Y; mask = msk)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         φ̂ = exp(θ̂[p + rr + 1])
         ll, conv, iters = _fit_verdict(res)
         conv = _disp_bound_verdict(conv, "fit_beta_gllvm", "precision φ", φ̂, 1e12, φ̂ > 1e12)
-        return BetaFit(β̂, Λ̂, φ̂, link, ll, conv, iters, nothing, Float64[], hessian,
-                       _stored_offset(offset))
+        return _with_n_sites(BetaFit(β̂, Λ̂, φ̂, link, ll, conv, iters, nothing, Float64[], hessian,
+                       _stored_offset(offset)), Y; mask = msk)
     end
 end

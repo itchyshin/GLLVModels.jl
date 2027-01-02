@@ -271,6 +271,7 @@ struct BinomialFit
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     trials::Union{Nothing,Matrix{Int}}   # training trials N (p×n); `nothing` = not retained
     gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
     variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
 
@@ -306,16 +307,19 @@ function _binomial_trials(fit::BinomialFit, n::Integer, N, caller::AbstractStrin
         "known. Pass them as `N`, a $(p)×$(n) matrix."))
 end
 
-# Compat tiers. Positional order: ..., offset, trials, gradient_norm, variational
+# Compat tiers. Positional order: ..., offset, trials, gradient_norm, n_sites, variational
 # (`variational` stays last: `_mark_variational` relies on it).
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset)=
-    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,NaN,false)
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,NaN,nothing,false)
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials::Union{Nothing,AbstractMatrix{<:Integer}})=
-    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,NaN,false)
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,NaN,nothing,false)
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,gradient_norm::Float64)=
-    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,gradient_norm,false)
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,gradient_norm,nothing,false)
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,gradient_norm)=
-    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,gradient_norm,false)
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,gradient_norm,nothing,false)
+# The full positional form from before `n_sites` was added.
+BinomialFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, saturation, integration, loading_ridge, offset, trials, gradient_norm, variational::Bool) =
+    BinomialFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, saturation, integration, loading_ridge, offset, trials, gradient_norm, nothing, variational)
 # Pre-offset compat tier (12 positional args): no stored training offset.
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge)=
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,nothing)
