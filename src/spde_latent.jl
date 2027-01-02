@@ -269,8 +269,9 @@ end
 
 Result of [`fit_spde_latent_gllvm`](@ref): intercepts `β` (length p), loadings `Λ`
 (p×K), the Matérn inverse-range `κ` and precision-scale `τ`, the estimated
-`dispersion` (σ² for Gaussian, `r` for negative binomial; `NaN` for the
-no-dispersion families), the `link` and `family`, the maximised joint-Laplace
+`dispersion` (σ² for Gaussian, `r` for negative binomial, Gamma shape `α`,
+Beta precision `φ`; `NaN` for the no-dispersion families), the `link` and
+`family`, the maximised joint-Laplace
 `loglik`, the optimiser `converged` flag and `iterations`, the mesh (`nodes`,
 `tris`) the model was fit on, the trial-count matrix `N` used at fit time
 (ones for families without trials), and the SPDE order `α` (1 or 2) the
@@ -331,13 +332,15 @@ rebuilds the sparse precision `Q = spde_precision(Cdiag, G, exp(logκ), exp(log�
 
 The parameter vector is `θ = [β; pack_lambda(Λ); log κ; log τ; <log-dispersion>]`.
 The trailing dispersion block has length 0 for families with no free nuisance
-(Poisson, Bernoulli/Binomial, Gamma, Beta, and the other Laplace families
-admitted here): the shape or precision carried by the `family` argument is
-**fixed for the fit** (unlike `fit_gllvm`, which estimates Gamma shape and Beta
-precision). Only `Normal` (one shared `log σ²`) and `NegativeBinomial` (one
-shared `log r`) append a jointly estimated dispersion scalar. Supply trial
-counts `N` (p×M) for Binomial. Warm start: empirical link-scale intercepts + an
-SVD loadings init;
+(Poisson, Bernoulli/Binomial, and the other Laplace families admitted here
+without a shared dispersion). `Normal` appends one shared `log σ²`,
+`NegativeBinomial` one shared `log r`, `Gamma` one shared log-shape `log α`,
+and `Beta` one shared log-precision `log φ`. Those scalars are jointly
+estimated; the shape or precision on the `family` marker is a tag and is not
+held fixed. One shared Gamma shape or Beta precision is used here, whereas
+gllvmTMB estimates one per trait, so spatial log-likelihoods need not match R
+exactly. Supply trial counts `N` (p×M) for Binomial. Warm start: empirical
+link-scale intercepts + an SVD loadings init;
 `κ`, `τ` from `κ_init`, `τ_init`; a family-appropriate dispersion init. When not
 given, `κ` starts at `1 / extent` and `τ` at `extent^(α - 1)`, where `extent` is the
 largest side of the box around the mesh nodes and `locs`, so the fit does not depend on
@@ -393,17 +396,17 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(M))
     end
 
-    nd = _spde_disp_len(family)
+    nd = _spde_latent_disp_len(family)
     dbase = p + rr + 2                                # index of the last (logτ) slot
     θ0 = vcat(β0, pack_lambda(Λ0), log(κ0), log(τ0),
-              _spde_disp_init(family, Y))
+              _spde_latent_disp_init(family, Y))
 
     function negll(θ)
         β = θ[1:p]
         Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K)
         κ = exp(θ[p + rr + 1])
         τ = exp(θ[p + rr + 2])
-        fam = _spde_make_family(family, view(θ, (dbase + 1):(dbase + nd)))
+        fam = _spde_latent_make_family(family, view(θ, (dbase + 1):(dbase + nd)))
         (isfinite(κ) && isfinite(τ) && κ > 0 && τ > 0) || return 1e12
         v = try
             Q = spde_precision(Cdiag, G, κ, τ; α = α)
@@ -426,7 +429,7 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     κ̂ = exp(θ̂[p + rr + 1])
     τ̂ = exp(θ̂[p + rr + 2])
-    disp = _spde_disp_value(family, θ̂[(dbase + 1):(dbase + nd)])
+    disp = _spde_latent_disp_value(family, θ̂[(dbase + 1):(dbase + nd)])
 
     return SPDELatentFit(β̂, Λ̂, κ̂, τ̂, disp, link, family,
                          _spde_kappa_ridge_verdict(res, θ0, κ̂, nodes, tris, "fit_spde_latent_gllvm")...,
@@ -464,9 +467,11 @@ _ws_mean(::Binomial, y, n) = clamp((float(y) + 0.5) / (float(n) + 1.0), 1e-4, 1 
 _ws_mean(::Normal, y, n) = float(y)
 _ws_mean(f, y, n) = float(y)
 
-# Dispersion plumbing: how many log-scale dispersion params a family carries, how
-# to rebuild the family marker from them, an init, and the reported value (σ² for
-# Gaussian, r for NB). No-dispersion families fall through to the zero-param case.
+# Dispersion plumbing shared by fit_phylo_glm and fit_coevolution_glm: how many
+# log-scale dispersion params a family carries, how to rebuild the family marker
+# from them, an init, and the reported value (σ² for Gaussian, r for NB).
+# No-dispersion families, including Gamma and Beta, fall through to the
+# zero-param case so those routes keep the family-marker payload fixed.
 _spde_disp_len(::Normal) = 1
 _spde_disp_len(::NegativeBinomial) = 1
 _spde_disp_len(f) = 0
@@ -482,3 +487,22 @@ _spde_disp_init(f, Y) = Float64[]
 _spde_disp_value(::Normal, θd) = exp(θd[1])                              # σ²
 _spde_disp_value(::NegativeBinomial, θd) = exp(θd[1])                    # r
 _spde_disp_value(f, θd) = NaN
+
+# SPDE-latent route only: Gamma shape α and Beta precision φ are jointly
+# estimated, matching Normal/NB on this route. Phylo and coevolution GLM keep
+# the shared helpers above, so their Gamma/Beta marker payload stays fixed.
+_spde_latent_disp_len(::Gamma) = 1
+_spde_latent_disp_len(::Beta) = 1
+_spde_latent_disp_len(f) = _spde_disp_len(f)
+
+_spde_latent_make_family(::Gamma, θd) = Gamma(exp(θd[1]), 1.0)           # θd = log α; only α is read
+_spde_latent_make_family(::Beta, θd) = Beta(exp(θd[1]), 1.0)             # θd = log φ; only α (= φ) is read
+_spde_latent_make_family(f, θd) = _spde_make_family(f, θd)
+
+_spde_latent_disp_init(::Gamma, Y) = [log(2.0)]                          # matches fit_gamma_gllvm
+_spde_latent_disp_init(::Beta, Y) = [log(10.0)]                          # matches fit_beta_gllvm
+_spde_latent_disp_init(f, Y) = _spde_disp_init(f, Y)
+
+_spde_latent_disp_value(::Gamma, θd) = exp(θd[1])                        # shape α
+_spde_latent_disp_value(::Beta, θd) = exp(θd[1])                         # precision φ
+_spde_latent_disp_value(f, θd) = _spde_disp_value(f, θd)
