@@ -27,14 +27,16 @@ What changes, recorded in each output's `regeneration_log`:
   * postfit-policy only: the four `source_pins` sha256 are recomputed from the
     P1 bytes (`git -C $GLLVMTMB_DIR show <P1>:<path>`), because the runner
     checks them against the R source tree before it fits anything;
+  * postfit-policy only: the R/methods-gllvmTMB.R line numbers inside each case's r_call
+    are moved to P1 (P1_LINES), because that file grew between the two pins;
   * postfit-1 only: `executable_batch.r_source_sha256_at_p1` is added next to
     the P0 `r_source_sha256_at_readback`, which is kept (history);
   * every contract gains `p0_to_p1_accessor_diff`: for each R accessor its
     cases call, whether the function body is byte-identical at P0 and P1.
     This is a record, not a gate; a changed body is not itself a failure.
 
-Carried verbatim: status, cases (r_call, quantity, tolerance, check,
-comparand), deferred rows, rejection cases, negative controls, fixtures,
+Carried verbatim: status, cases (r_call apart from the line numbers above,
+quantity, tolerance, check, comparand), deferred rows, rejection cases, negative controls, fixtures,
 runner blocks. No case, expectation or tolerance is edited; a P1 mismatch is
 recorded by the batch as a failure, never absorbed here.
 
@@ -101,6 +103,22 @@ ACCESSORS = {
 }
 
 
+# postfit-policy r_call citations of R/methods-gllvmTMB.R: P0 lines -> P1 lines of the same code (issue #830).
+# The citations of the other three R files name the same lines at both pins. build() compares the first line of each
+# range at the two commits.
+P1_LINES = {
+    "1026-1063": "1109-1146", "1064-1066": "1147-1149", "1114": "1197", "1133-1147": "1216-1231",
+    "1138-1146": "1221-1229", "1371-1381": "1454-1464", "2158-2163": "2503-2508", "2421-2429": "2786-2794",
+    "2454-2461": "2826-2833", "2837-2839": "3330-3332",
+}
+
+
+def lines_at_p1(r_call):
+    """r_call with every R/methods-gllvmTMB.R line citation moved from P0 to P1."""
+    return re.sub(r"(R/methods-gllvmTMB\.R:)([0-9, -]*[0-9])",
+                  lambda m: m[1] + re.sub(r"\d+(-\d+)?", lambda c: P1_LINES[c[0]], m[2]), r_call)
+
+
 def git(repo, *argv):
     env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
     return subprocess.run(["git", "-C", str(repo), *argv], check=True, capture_output=True, env=env).stdout
@@ -151,6 +169,15 @@ def build(repo, name):
             new[rel] = hashlib.sha256(git(repo, "show", f"{p1['reference_commit']}:{rel}")).hexdigest()
             log.append({"field": f"source_pins[{rel}]", "p0": old, "p1": new[rel], "changed": old != new[rel]})
         contract["source_pins"] = new
+    if name == "postfit-policy":
+        old, new = (git(repo, "show", f"{p['reference_commit']}:R/methods-gllvmTMB.R").decode().split("\n")
+                    for p in (p0, p1))
+        for a, b in P1_LINES.items():
+            if old[int(a.split("-")[0]) - 1] != new[int(b.split("-")[0]) - 1]:
+                raise SystemExit(f"P1_LINES: {a} at P0 and {b} at P1 do not start with the same line")
+        for case in contract["cases"]:
+            case["r_call"] = lines_at_p1(case["r_call"])
+        log.append({"field": "cases[].r_call, line numbers of R/methods-gllvmTMB.R", "p0_to_p1": P1_LINES})
     if name == "postfit-1":
         eb = contract["executable_batch"]
         eb["r_source_sha256_at_p1"] = hashlib.sha256(
@@ -165,7 +192,8 @@ def build(repo, name):
     contract["regeneration_log"] = {
         "generator": GENERATOR,
         "changes": log,
-        "carried_verbatim": "status, cases (r_call, quantity, tolerance, check, comparand), deferred, "
+        "carried_verbatim": "status, cases (r_call" + (" apart from its line numbers" if name == "postfit-policy" else "")
+                            + ", quantity, tolerance, check, comparand), deferred, "
                             "rejection_cases, negative_controls, fixtures, runner. No case, expectation or "
                             "tolerance was edited; a P1 mismatch is recorded by the batch as a failure.",
     }

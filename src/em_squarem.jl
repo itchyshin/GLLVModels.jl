@@ -108,7 +108,8 @@ end
                          tol=1e-9, max_iter=1000, max_backtrack=20,
                          assert_monotone=true,
                          safety_check=true, safety_polish_iters=50,
-                         safety_tol=1e-3) -> EMPhyloFit
+                         safety_tol=1e-3,
+                         phy_unique_boundary_restart=true) -> EMPhyloFit
 
 SQUAREM-accelerated version of `em_fit_phylo` (`em_phylo.jl`). Identical model,
 identical warm start, identical convergence criterion (|Δ log-lik| < `tol`) and
@@ -155,6 +156,11 @@ moved halfway toward −1, and α = −1 makes θ' = θ2 (two EM steps) exactly.
 per-cycle monotonicity does NOT rule out the global path-dependence above, which
 is what the safety check guards.
 
+As in `em_fit_phylo`, a fit that stalls with `σ_phy` at the origin is restarted once
+from a `Σ_phy`-scaled value when `phy_unique_boundary_restart` is `true` (default).
+If it remains stalled, `sigma_phy_boundary` is `true` and `converged` is false
+(refs #1179).
+
 Note on `σ_phy` (#136; see the gllvmTMB parity page): here `σ_phy` is the
 signed row-model parameter of `fit_gaussian_gllvm` with no `Λ_phy` columns,
 so it enters the likelihood only through `B = (σ_phy * σ_phy') .* Σ_phy`.
@@ -179,7 +185,8 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
                               tol = 1e-9, max_iter = 1000, max_backtrack = 20,
                               assert_monotone = true,
                               safety_check = true, safety_polish_iters = 50,
-                              safety_tol = 1e-3, safety_warmstart = true)
+                              safety_tol = 1e-3, safety_warmstart = true,
+                              phy_unique_boundary_restart::Bool = true)
     _refuse_na_response("em_fit_phylo_squarem", y; nan = true)
     p, n = size(y)
     K_B ≥ 1 || throw(ArgumentError("K_B must be ≥ 1"))
@@ -356,26 +363,30 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
                               λ_init = Λ_B_warm, σ_eps_init = σ_eps_warm,
                               σ_phy_init = σ_phy_init === nothing ? nothing : σ_phy_warm,
                               tol = tol, max_iter = max_iter,
-                              assert_monotone = assert_monotone)
+                              assert_monotone = assert_monotone,
+                              phy_unique_boundary_restart = phy_unique_boundary_restart)
             if isfinite(fb.logLik) && fb.logLik > ll_sq + safety_tol
                 return EMPhyloFit(fb.Λ_B, fb.σ_eps, fb.σ_phy, fb.logLik,
                                   fb.n_iter, fb.converged, fb.loglik_trace,
                                   fb.blup_phy, fb.blup_phi, true,
-                                  fb.sigma_eps_boundary)
+                                  fb.sigma_eps_boundary,
+                                  fb.sigma_phy_boundary)
             end
         elseif needs_fallback
             fb = em_fit_phylo(yf, K_B, Σ_phy;
                               λ_init = Λ_B_warm, σ_eps_init = σ_eps_warm,
                               σ_phy_init = σ_phy_init === nothing ? nothing : σ_phy_warm,
                               tol = tol, max_iter = max_iter,
-                              assert_monotone = assert_monotone)
+                              assert_monotone = assert_monotone,
+                              phy_unique_boundary_restart = phy_unique_boundary_restart)
             # The polish proved θ_sq is not a maximum; return the best of
             # {θ_polish, plain-EM-from-warm-start}, never the known-worse θ_sq (#146).
             if isfinite(fb.logLik) && fb.logLik > ll_polish
                 return EMPhyloFit(fb.Λ_B, fb.σ_eps, fb.σ_phy, fb.logLik,
                                   fb.n_iter, fb.converged, fb.loglik_trace,
                                   fb.blup_phy, fb.blup_phi, true,
-                                  fb.sigma_eps_boundary)
+                                  fb.sigma_eps_boundary,
+                                  fb.sigma_phy_boundary)
             end
             # θ_polish is the best candidate: fall through to the common tail,
             # which recomputes BLUPs and log-lik at θ.
@@ -411,9 +422,28 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
         sigma_eps_boundary = true
     end
     converged = converged && !sigma_eps_boundary
+    sigma_phy_boundary = false
+    if !sigma_eps_boundary &&
+            _phy_unique_stalled_at_origin(σ_phy, ll_final, yf, Λ_B, σ_eps)
+        if phy_unique_boundary_restart
+            s0 = _scaled_sigma_phy_init(Σ_phy)
+            alt = em_fit_phylo(yf, K_B, Σ_phy;
+                               λ_init = Λ_B, σ_eps_init = σ_eps,
+                               σ_phy_init = fill(s0, p),
+                               tol = tol, max_iter = max_iter,
+                               assert_monotone = assert_monotone,
+                               phy_unique_boundary_restart = false)
+            if alt.logLik > ll_final + 1e-8 && !_sigma_phy_collapsed(alt.σ_phy)
+                return alt
+            end
+        end
+        sigma_phy_boundary = true
+    end
+    converged = converged && !sigma_phy_boundary
     return EMPhyloFit(Matrix{Float64}(Λ_B), σ_eps, Vector{Float64}(σ_phy),
                       ll_final, cycles_run, converged, loglik_trace,
-                      blup_phy, blup_phi, fallback_used, sigma_eps_boundary)
+                      blup_phy, blup_phi, fallback_used, sigma_eps_boundary,
+                      sigma_phy_boundary)
 end
 
 """

@@ -513,6 +513,9 @@ function boundaryContext(row) {
 // the rows that already bind). Copied in tools/true_parity_assemble.py (convergence_parity_problem).
 const CONVERGENCE_GRADIENT_BOUND = 1e-5;
 const CONVERGENCE_POINTS = new Set(['returned', 'newton_polished']);
+// Issue #829: these two C3 rows never bind without the block (their first receipts compared points where an engine had
+// stopped early). Copied in tools/true_parity_assemble.py (CONVERGENCE_REQUIRED_ROWS).
+const CONVERGENCE_REQUIRED_ROWS = new Set(['family/ORDINAL-LOGIT-RSZ', 'isdm/ISDM-HEADLINE-RSZ']);
 function convergenceParityProblem(cp, p) {
   const why = (m) => `convergence parity (maintainer ruling 2026-10-05 (D-319), N9): ${m} in ${p}`;
   if (!isPlainObject(cp)) return why('convergence_parity is not an object');
@@ -637,6 +640,8 @@ function numericReceiptStatus(row) {
     } else if (declaresPolishedPoint(j)) {
       // Hardening (issue #829): a receipt built from polished numbers cannot leave the N9 block out.
       return { ok: false, reason: `convergence parity (maintainer ruling 2026-10-05 (D-319), N9): the receipt declares compared_point newton_polished but has no convergence_parity block in ${p}` };
+    } else if (CONVERGENCE_REQUIRED_ROWS.has(row.source_id) && j.comparison !== undefined) {
+      return { ok: false, reason: `convergence parity (maintainer ruling 2026-10-05 (D-319), N9): ${row.source_id} needs a convergence_parity block, and there is none in ${p}` };
     }
     if (notPassed === null) notPassed = receiptNotPassed(j, p);
     if (j.comparison === undefined) continue;

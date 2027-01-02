@@ -56,7 +56,9 @@ using Statistics
     # the default (τ₀ = 1 / (κ_init sqrt(2π var(y)))), and an integer start the same fit as
     # its Float64 value. Every loglik is finite.
     f0 = fit_spde_gaussian(y, nodes, tris, locs)
-    f1 = fit_spde_gaussian(y, nodes, tris, locs; κ_init = 1, τ_init = 1 / sqrt(2π * var(y)))
+    κ0 = GLLVModels._spde_default_start(nodes, locs, 2, nothing, nothing)[1]
+    f1 = fit_spde_gaussian(y, nodes, tris, locs; κ_init = κ0,
+                           τ_init = GLLVModels._spde_tau_start(nothing, κ0, var(y)))
     @test isfinite(f0.loglik) && f1.loglik == f0.loglik
     e0 = fit_spde_gaussian(y, nodes, tris, locs; κ_init = 1.0, τ_init = 1.0)
     e1 = fit_spde_gaussian(y, nodes, tris, locs; κ_init = 1, τ_init = 1)

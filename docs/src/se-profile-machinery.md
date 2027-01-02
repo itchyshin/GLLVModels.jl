@@ -28,6 +28,13 @@ Two regimes:
 - **Binomial, Poisson, Negative Binomial, Gamma, and Beta** use a Laplace
   approximation with the same per-site curvature assembled for the marginal
   likelihood's log-determinant term.
+  A Gamma fit with one shape per trait or group (`GammaGroupedFit`) is covered:
+  each trait enters with its own shape.
+
+Every method takes `rotate` (default `true`, as `getLV`): the SDs are for the
+canonical SVD-rotated scores, `sqrt.(diag(R' Cov R))` with `R = rotation(fit)`.
+Pass `rotate = false` to pair them with `getLV(fit, Y; rotate = false)`. For
+`K = 1` the two agree.
 
 AGHQ-integrated fits use a different conditional covariance object, so this
 function raises `ArgumentError` when `aghq > 0`. Ordinal and other unsupported
