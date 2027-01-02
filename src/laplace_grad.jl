@@ -583,6 +583,9 @@ end
 # AD-friendly logit-Binomial log-pmf kernel (the binomial-coefficient term is a
 # constant in θ ⇒ zero gradient, so it is dropped). μ = logistic(η).
 _binom_logker(μ, n, y) = y * log(μ) + (n - y) * log(one(μ) - μ)
+# In the upper tail 1 − μ has few digits (see families/binomial.jl), so use η.
+_binom_logker(μ, n, y, η) = _logit_upper_tail(η) ?
+    -y * log1p(exp(-η)) - (n - y) * log1p(exp(η)) : _binom_logker(μ, n, y)
 
 # `mask` (length-p Bool, or `nothing` = all observed) drops unobserved responses,
 # matching the core's masking (zero score, zero weight, skipped log-pmf).
@@ -613,7 +616,7 @@ function _binomial_site_diffable(y::AbstractVector, nt::AbstractVector,
     ℓ = zero(eltype(z))
     @inbounds for t in 1:p
         (mask === nothing || mask[t]) || continue
-        ℓ += _binom_logker(μz[t], nt[t], y[t])
+        ℓ += _binom_logker(μz[t], nt[t], y[t], ηz[t])
     end
     return ℓ - 0.5 * dot(z, z) - 0.5 * logdet(Az)
 end
