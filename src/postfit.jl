@@ -1411,9 +1411,41 @@ function StatsAPI.nobs(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing)
 end
 
 """
-    coef(fit) -> Vector{Float64}
+    coef(fit)
 
-Return the estimated regression coefficients (fixed effects or primary parameter vector) of `fit`.
+Return the estimated regression coefficients (fixed effects or primary
+parameter vector) of `fit`. The returned array carries no coefficient names
+(`StatsModels.coefnames` is not defined on `GLLVModels` fits), and what it
+contains depends on the fit type:
+
+- `GllvmFit` (`Normal()`), `GaussianPerVarFit`, `GaussianSourcesFit`,
+  `GroupedGaussianFit`, `GroupedNonGaussianFit`, `PrecisionMultivariateFit`,
+  `JointPhyloGroupedGaussianFit`: the full fixed-effect vector (`β` / `beta`),
+  including trait intercepts when fitted (`Float64[]` for a zero-mean
+  `GllvmFit`). On a `Normal()` [`gllvm`](@ref) formula with `p` traits and `q`
+  covariate columns (`y ~ 1 + ...`), `coef(fit)` has length `p + q` (or `1 + q`
+  with `Σ_phy` on `GllvmFit`): intercepts first, then shared slopes.
+- Non-Gaussian covariate fits (`GllvmCovFit`, `NBGroupedCovFit`,
+  `BetaGroupedCovFit`, `GammaGroupedCovFit`, `NB1GroupedCovFit`,
+  `BetaBinomialGroupedCovFit`, `OrdinalPerTraitCovFit`): only the `q` shared
+  covariate slopes `fit.γ`; per-species intercepts stay in `fit.β`.
+- Zero-inflated covariate fits (`ZIPCovFit`, `ZINBCovFit`, `ZIBCovFit`):
+  `vcat(fit.γz, fit.γc)` (length `2q`); per-species intercepts stay in
+  `fit.βz` and `fit.βc`.
+- One-part non-Gaussian fits without covariates (`PoissonFit`, `BinomialFit`,
+  `NBFit`, `NBGroupedFit`, `BetaFit`, `BetaGroupedFit`, `GammaFit`,
+  `GammaGroupedFit`, `OrdinalPerTraitFit`, and the other single-part fits):
+  the `p` per-species intercepts `fit.β`. (The shared-cutpoint matrix fit
+  `OrdinalFit` from `fit_ordinal_gllvm` returns its cutpoints `fit.τ`.)
+- Two-part, zero-inflated, and hurdle fits without covariates (`ZIPFit`,
+  `ZINBFit`, `ZIBFit`, `DeltaLogNormalFit`, `DeltaGammaFit`,
+  `HurdlePoissonFit`, `HurdleNBFit`, `BetaHurdleFit`): `vcat(fit.βz, fit.βc)`
+  (length `2p`).
+- `MultinomialFit`: returns `fit.γ` (a `(K_cat - 1) × q` matrix, empty with
+  0 columns when no covariates were supplied); category intercepts stay in
+  `fit.β`.
+- Matrix-valued covariate / ordination fits (`GllvmSpeciesCovFit`, `RRRFit`,
+  `ConstrainedOrdinationFit`, `FourthCornerFit`): returns `fit.B` or `fit.C`.
 """
 StatsAPI.coef(fit::GllvmFit) = fit.pars.β === nothing ? Float64[] : copy(fit.pars.β)
 StatsAPI.coef(fit::GllvmCovFit) = copy(fit.γ)

@@ -715,6 +715,57 @@ For this decomposition, AGHQ requests retain exact Gaussian/Laplace and report
 why unique effects are ineligible; `aghq=1` is quiet. The R bridge and intervals
 remain under development.
 
+### Formula coefficient names and `coef(fit)`
+
+`gllvm(@formula(...), ...)` builds its site-covariate matrix with `StatsModels`,
+which knows the covariate and contrast-level names (for example `"x1"`,
+`"g3: b"`, `"g3: c"`). Most formula routes do **not** keep those names on the
+returned fit, and `coef(fit)` does not return the same slice of parameters
+across families:
+
+- **No `coefnames` or `species_names`.** `GLLVModels` does not define
+  `StatsModels.coefnames` on any fit type, and no fit struct stores
+  `species_names`. On wide calls, species follow the row order of `Y`; on
+  long calls (`gllvm(formula, long_data; species, site)`), species and sites
+  are sorted by key without recording those labels on the fit.
+- **Routes without `coefficient_names`.** `Normal()` (`GllvmFit`),
+  `pervar = true` (`GaussianPerVarFit`), and every non-Gaussian no-covariate
+  and covariate formula fit (`GllvmCovFit`, `*GroupedCovFit`,
+  `OrdinalPerTraitCovFit`, `ZIPCovFit`, `ZINBCovFit`, and the no-covariate
+  family fits) discard the `StatsModels` column names. `coef_table` and
+  `confint` therefore label parameters positionally (`beta[1]`, …, `gamma[1]`,
+  …) and still require passing `X` explicitly when the formula included
+  covariates (`(p, n, q0 + q)` with intercept columns first for `GllvmFit`;
+  `(p, n, q)` for `GllvmCovFit`). The only exception is `fit.prior_metadata`
+  when `priors` (or `loading_ridge`) is supplied on the supported `Binomial()`
+  or intercept-only `K = 0` `Normal()` prior routes.
+- **Routes with `coefficient_names`.** Explicit `sources = [...]`
+  (`GaussianSourcesFit`), explicit `grouping = [...]` (`GroupedGaussianFit`,
+  `GroupedNonGaussianFit`), and explicit `phylo = PrecisionPhy(...)`
+  (`PrecisionMultivariateFit`, `JointPhyloGroupedGaussianFit`) store
+  `fit.coefficient_names` (`trait_1`, …, `trait_p` when an intercept is
+  included, followed by the `StatsModels` covariate and contrast-level names).
+- **Rebuilding contrasts on new data.** Because `GllvmCovFit` does not retain
+  the training contrast schema, building a new `(p, n_new, q)` design from a
+  subset table that omits a training factor level can silently shift dummy
+  columns. Keep the training level list and `contrasts` fixed when building
+  prediction designs by hand.
+
+| Formula route / family | Fit type(s) | `coefficient_names` kept? | What `coef(fit)` returns |
+| --- | --- | --- | --- |
+| `Normal()` (`y ~ 1 + ...`, default or `pervar = true`) | `GllvmFit`, `GaussianPerVarFit` | No | `p + q` vector: `p` trait intercepts (or 1 common intercept with `Σ_phy` on `GllvmFit`), then `q` shared slopes (`y ~ 0` returns `Float64[]`; `y ~ 0 + ...` returns the `q` slopes) |
+| `Normal()` with `sources`, `grouping`, or `phylo = PrecisionPhy(...)` | `GaussianSourcesFit`, `GroupedGaussianFit`, `PrecisionMultivariateFit`, `JointPhyloGroupedGaussianFit` | Yes (`fit.coefficient_names`) | Full fixed-effect vector `fit.beta` (matching `fit.coefficient_names`) |
+| `Poisson()`, `Binomial()`, `Beta()`, `NegativeBinomial()` with `grouping = [...]` | `GroupedNonGaussianFit` | Yes (`fit.coefficient_names`) | Full fixed-effect vector `fit.beta` (matching `fit.coefficient_names`) |
+| `Poisson()`, `Binomial()`, `Exponential()` with covariates (`q > 0`) | `GllvmCovFit` | No (only in `prior_metadata` on Binomial with `priors` / `loading_ridge`) | `q` shared covariate slopes `fit.γ` only; per-species intercepts stay in `fit.β` |
+| `NegativeBinomial()`, `Beta()`, `Gamma()`, `NB1()`, `BetaBinom()`, `Ordinal()` / `OrdinalLogit()` with covariates (`q > 0`) | `*GroupedCovFit`, `OrdinalPerTraitCovFit` | No | `q` shared covariate slopes `fit.γ` only; per-species intercepts stay in `fit.β` (cutpoints in `fit.τ`) |
+| `ZIPoisson()`, `ZINegBin()` with covariates (`q > 0`) | `ZIPCovFit`, `ZINBCovFit` | No | `2q` vector `vcat(fit.γz, fit.γc)` (zero-inflation slopes, then count slopes); intercepts stay in `fit.βz`, `fit.βc` |
+| One-part non-Gaussian without covariates (`y ~ 1`, `q = 0`) | `PoissonFit`, `BinomialFit`, `NBGroupedFit`, `BetaGroupedFit`, `GammaFit`, `ExponentialFit`, `NB1GroupedFit`, `BetaBinomialGroupedFit`, `OrdinalPerTraitFit`, `LognormalFit`, `TweedieFit`, `StudentTFit`, `GP1Fit`, `COMPoissonFit`, `OrderedBetaFit`, `Truncated*Fit`, `CensoredPoissonFit` | No | `p` per-species intercepts `fit.β` (on `Binomial()` with coefficient `priors`, returns `GllvmCovFit` with `coef(fit) = Float64[]` and intercepts in `fit.β`) |
+| Two-part, zero-inflated, and hurdle without covariates (`y ~ 1`, `q = 0`) | `ZIPFit`, `ZINBFit`, `ZIBFit`, `DeltaLogNormalFit`, `DeltaGammaFit`, `HurdlePoissonFit`, `HurdleNBFit`, `BetaHurdleFit` | No | `2p` vector `vcat(fit.βz, fit.βc)` (zero/occurrence intercepts, then count/positive intercepts) |
+| `Multinomial()` without covariates (`y ~ 1`, `K = 0`) | `MultinomialFit` | No | `(K_cat - 1) × 0` matrix `fit.γ`; category intercepts stay in `fit.β` |
+
+Other non-Gaussian families (including `ZIB`) do not have a covariate formula
+route and throw an `ArgumentError` when given covariates.
+
 ## 6. Structured latent fields
 
 The latent variables can themselves be given spatial or phylogenetic structure.

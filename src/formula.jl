@@ -420,6 +420,79 @@ experimental prior fields as [`fit_gllvm`](@ref). They are translated into
 the existing `priors` table before the formula is fitted. A Binomial formula
 may name a shared slope (`@formula(y ~ 1 + x)`). A Gaussian prior formula
 remains intercept-only with `K = 0`.
+
+### Coefficient names, contrast levels, and species labels
+
+`GLLVModels` does not define a `StatsModels.coefnames` method on any fit type,
+and none of the fit structs returned by `gllvm` store `species_names` (wide
+calls follow the row order of `Y`; long calls sort the unique `species` and
+`site` keys without attaching those labels to the fit).
+
+Whether `StatsModels` coefficient and factor-level names are retained depends
+on the route:
+
+- **Names not retained:** the default `Normal()` route (`GllvmFit`),
+  `pervar = true` (`GaussianPerVarFit`), and all non-Gaussian no-covariate and
+  covariate formula routes (`GllvmCovFit`, `NBGroupedCovFit`,
+  `BetaGroupedCovFit`, `GammaGroupedCovFit`, `NB1GroupedCovFit`,
+  `BetaBinomialGroupedCovFit`, `OrdinalPerTraitCovFit`, `ZIPCovFit`,
+  `ZINBCovFit`, and the no-covariate family fits) do not have a
+  `coefficient_names` field. [`coef_table`](@ref) and [`confint`](@ref) label
+  fixed effects positionally (`beta[1]`, …, `gamma[1]`, …) and, when covariates
+  are present, require passing the design array `X` explicitly (`(p, n, q0 + q)`
+  with intercept columns first for `GllvmFit`; `(p, n, q)` for `GllvmCovFit`
+  and the other covariate fitters). On the supported `Binomial()` or
+  intercept-only `K = 0` `Normal()` prior routes, resolved names appear inside
+  `fit.prior_metadata` when `priors` (or `loading_ridge`) is supplied.
+- **Names retained:** explicit `sources = [...]` (`GaussianSourcesFit`),
+  explicit `grouping = [...]` (`GroupedGaussianFit`, `GroupedNonGaussianFit`),
+  and explicit `phylo = PrecisionPhy(...)` (`PrecisionMultivariateFit`,
+  `JointPhyloGroupedGaussianFit`) store `fit.coefficient_names` (`trait_1`, …,
+  `trait_p` when an intercept is present, followed by `StatsModels` covariate
+  and contrast-level names).
+
+### What `coef(fit)` returns by family
+
+[`coef`](@ref) returns an unnamed parameter vector (or matrix for
+`MultinomialFit`) whose entries depend on the family and route:
+
+- `Normal()` (`GllvmFit`, `pervar = true` `GaussianPerVarFit`, and the
+  `sources`, `grouping`, and `phylo` Gaussian routes): the full fixed-effect
+  vector from the formula design — `p` per-trait intercepts (or 1 common
+  intercept when `Σ_phy` is supplied on `GllvmFit`) followed by `q` shared
+  covariate slopes (length `p + q`, or `1 + q` with `Σ_phy`); with `0` or `-1`
+  in the formula, only the `q` shared slopes (`Float64[]` for `y ~ 0`).
+- Non-Gaussian families **with covariates** (`q > 0`):
+  - `Poisson()`, `Binomial()`, `Exponential()` (`GllvmCovFit`) and
+    `NegativeBinomial()`, `Beta()`, `Gamma()`, `NB1()`, `BetaBinom()`,
+    `Ordinal()` / `OrdinalLogit()` (`*GroupedCovFit`, `OrdinalPerTraitCovFit`):
+    **only the `q` shared covariate slopes** (`fit.γ`, length `q`); per-species
+    intercepts remain in `fit.β` (and ordinal cutpoints in `fit.τ`).
+  - `ZIPoisson()` (`ZIPCovFit`) and `ZINegBin()` (`ZINBCovFit`):
+    `vcat(fit.γz, fit.γc)` (length `2q`: zero-inflation slopes followed by
+    count-part slopes); per-species intercepts remain in `fit.βz` and `fit.βc`.
+  - `grouping = [...]` with `Poisson()`, `Binomial()`, `Beta()`, or
+    `NegativeBinomial()` (`GroupedNonGaussianFit`): the full fixed-effect
+    vector `fit.beta`, matching `fit.coefficient_names`.
+  - Other non-Gaussian families (including `ZIB`) do not support covariates
+    through `@formula` and throw an `ArgumentError`.
+- Non-Gaussian families **without covariates** (`q == 0`, e.g. `@formula(y ~ 1)`):
+  - One-part families (`Poisson()`, `Binomial()`, `NegativeBinomial()`,
+    `NB1()`, `Beta()`, `BetaBinom()`, `Gamma()`, `Exponential()`,
+    `Lognormal()`, `TweedieED()`, `StudentTFamily(...)`,
+    `GeneralizedPoisson1()`, `COMPoisson()`, `OrderedBeta()`,
+    `TruncatedPoisson()`, `CensoredPoisson()`, `TruncatedNegBin1()`,
+    `TruncatedNegBin2()`, `Ordinal()` / `OrdinalLogit()`): the `p` per-species
+    intercepts (`fit.β`). On the `Binomial()` prior-table route with
+    coefficient priors, the fit is a `GllvmCovFit` whose `coef(fit)` is
+    `fit.γ = Float64[]` while intercepts stay in `fit.β`.
+  - Two-part, zero-inflated, and hurdle families (`ZIPoisson()`, `ZINegBin()`,
+    `ZIB(N)`, `DeltaLogNormal()`, `DeltaGamma()`, `HurdlePoisson()`,
+    `HurdleNB()`, `BetaHurdle()`): `vcat(fit.βz, fit.βc)` (length `2p`:
+    zero/occurrence intercepts followed by count/positive intercepts).
+  - `Multinomial()` (`MultinomialFit`, `K = 0` only): `fit.γ` (an empty
+    `(K_cat - 1) × 0` matrix on the no-covariate route); category intercepts
+    remain in `fit.β`.
 """
 function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                family = Normal(), K::Union{Integer, _FormulaKUnset} = _FORMULA_K_UNSET,
@@ -700,7 +773,9 @@ A fit that keeps `coefficient_names` also keeps the sorted species labels in
 `species_names`, so `species_names[t]` is the species of intercept `t`.
 For explicit Gaussian `sources`, source projection rows must correspond to this
 same sorted site order; the long route passes that order through to the wide
-source fitter unchanged.
+source fitter unchanged. The sorted `species` and `site` labels are not stored
+on the returned fit (except as `response_names` for resolving `priors`,
+`fixed_effect_priors`, or `control` on supported prior-table routes).
 """
 function gllvm(formula::FormulaTerm, long_data; family = Normal(),
                K::Union{Integer, _FormulaKUnset} = _FORMULA_K_UNSET,
