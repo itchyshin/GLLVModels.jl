@@ -63,12 +63,13 @@ function _formula_bare_symbols(term)
 end
 
 # A `Union{Missing,T}` column with no `missing` value is passed to StatsModels as `T` when
-# `T <: Number`, so a complete numeric column is read as continuous rather than categorical.
+# `T <: Real` (excluding `Bool`), so a complete numeric column is read as continuous rather
+# than categorical.
 function _narrow_union_missing_numeric(v)
     T = eltype(v)
     Missing <: T || return v
     U = Base.nonmissingtype(T)
-    U <: Number || return v
+    (U !== Union{} && U <: Real && !(U <: Bool)) || return v
     # A real `missing` cannot be stored in `Vector{U}`. Leave it: a bare term is
     # refused by `_formula_covariate_columns`, and a term used only inside a
     # function (e.g. `coalesce(x, 0.0)`) must still see the missing values.
