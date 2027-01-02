@@ -22,6 +22,12 @@
 # which keeps v ∈ (0, 1] (posterior variance ≤ the unit prior). As Λ→0 the solver
 # returns m=0, v=1 and the ELBO reduces EXACTLY to the independent-Poisson loglik.
 
+# The seven VA fitters return the fit types of the Laplace fitters. The last field of those
+# types, `variational`, records that `loglik` holds the ELBO; the display labels it and
+# `aic` / `bic` warn on it (refs #1193).
+_mark_variational(fit::T) where {T} =
+    T((getfield(fit, i) for i in 1:(fieldcount(T) - 1))..., true)
+
 """
     _gauss_hermite(G) -> (x, w)
 
@@ -78,6 +84,26 @@ function _va_check_fit_mask(mask, Y)
     _va_check_mask(mask, Y)
     _check_every_trait_observed(mask, Y)
     return mask
+end
+
+# Entry check of the starting-value keywords of the VA fitters that take them. `Λ_init` must be
+# p x K and `β_init` length p and finite. A wrong shape used to be packed anyway (a p x 2
+# `Λ_init` at K = 1 shifted the packed vector so a loading was read as log φ), and a NaN
+# `β_init` reached LAPACK. Each message names the keyword. The Beta `φ_init` is checked by
+# `_check_dispersion_init`.
+function _va_check_start(caller::AbstractString, p::Integer, K::Integer;
+        β_init = nothing, Λ_init = nothing)
+    if β_init !== nothing
+        length(β_init) == p || throw(DimensionMismatch(
+            "$caller: β_init has length $(length(β_init)); expected p = $p"))
+        all(isfinite, β_init) || throw(ArgumentError(
+            "$caller: β_init must be finite; got a non-finite entry"))
+    end
+    if Λ_init !== nothing
+        size(Λ_init) == (p, K) || throw(DimensionMismatch(
+            "$caller: Λ_init has size $(size(Λ_init)); expected (p, K) = ($p, $K)"))
+    end
+    return nothing
 end
 
 function _va_concrete_response(Y::AbstractMatrix, mask, placeholder)
@@ -290,8 +316,10 @@ Fit a Poisson GLLVM by maximising the **variational** lower bound
 counterpart of [`fit_poisson_gllvm`](@ref) (which maximises the Laplace marginal).
 Same warm start (empirical log-mean intercepts + SVD loadings) and finite-difference
 gradient. The returned `PoissonFit`'s `loglik` field holds the maximised ELBO (a
-lower bound on the true log-marginal), so it is directly comparable across VA fits
-but sits slightly below the Laplace `loglik` for the same data.
+lower bound on the true log-marginal), not the log-likelihood. Use it to compare
+fits of the same model to the same data (for example from different starts); it is
+usually a little below the Laplace `loglik`. [`aic`](@ref) and [`bic`](@ref) warn on
+such a fit.
 
 The posterior is a Gaussian with a diagonal covariance per site. R `gllvm`'s default
 (`control.va = list(Lambda.struc = "unstructured")`) is a full covariance, so with
@@ -303,6 +331,11 @@ A `Y` that contains `missing` is fitted, not rejected: the observation mask is
 derived from those cells (a one-time `@info`) and unobserved cells are dropped
 from the ELBO, the same NA rule as [`fit_poisson_gllvm`](@ref). Pass `mask` to
 drop additional cells. A `missing` cell cannot be marked observed.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds only real numbers is
+narrowed to its concrete type first. Such a matrix may not hold `missing`: the rule above needs the
+element type `Union{Missing,Int}` (or another integer type). Any other cell that is not a number (a
+`String`, `nothing`) is an `ArgumentError` naming the cell.
 """
 function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
         β_init = nothing, Λ_init = nothing,
@@ -311,6 +344,7 @@ function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
     p, n = size(Y)
     _va_check_fit_mask(mask, Y)
     _check_response_support(:count, Y, mask; caller = "fit_poisson_gllvm_va")
+    _va_check_start("fit_poisson_gllvm_va", p, K; β_init = β_init, Λ_init = Λ_init)
     rr = rr_theta_len(p, K)
     link = LogLink()
 
@@ -349,7 +383,7 @@ function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    return PoissonFit(β̂, Λ̂, link, _fit_verdict(res)...)
+    return _mark_variational(PoissonFit(β̂, Λ̂, link, _fit_verdict(res)...))
 end
 
 function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

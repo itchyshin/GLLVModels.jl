@@ -92,9 +92,17 @@ u0 = ordination_uncertainty(fit, Y; parm_uncertainty = false)
 does not match R: its standard errors are smaller than the ones gllvmTMB
 reports.
 
-`K = 0`, a within-unit tier, a phylogenetic block, and post-hoc rotations
-(`rotate = true`, `:varimax`, `:promax`) throw an `ArgumentError`. The
-bootstrap method above is unchanged.
+`K = 0`, a within-unit tier, and a phylogenetic block throw an `ArgumentError`.
+On the default closed-form route, post-hoc rotations (`rotate = true`,
+`:varimax`, `:promax`) also throw. Passing `n_boot` or `rng` uses the same
+conditional bootstrap as the non-Gaussian families and returns `lower` /
+`upper` score intervals:
+
+```julia
+ub = ordination_uncertainty(fit, Y; n_boot = 200, rng = MersenneTwister(11))
+ub.lower
+ub.upper
+```
 
 ## Predictions and fitted values
 
@@ -118,6 +126,8 @@ its prior mean (`z = 0`) or otherwise not estimated — are implemented only for
 
 - `GllvmCovFit`: `predict(fit, X; type = :link)` with trait-major design `X`
   `(p, n, q)` (`fit_gllvm_cov`, Poisson / Binomial / Gamma routes);
+- `BetaGroupedCovFit`, `GammaGroupedCovFit` and `OrdinalPerTraitCovFit`:
+  `predict(fit, X)` with the same trait-major `(p, n, q)` design;
 - `RRRFit`: `predict(fit, X)` with an `n×q` site-covariate matrix
   (`fit_rrr_gllvm`; axes are deterministic in `X`);
 - Destination-B grouped records: `GroupedGaussianFit`, `PrecisionMultivariateFit`,
@@ -128,8 +138,7 @@ These fit types do **not** implement `predict(fit, design)`. They raise an
 `ArgumentError` that names the supported types and, where one exists, the call for
 conditional in-sample predictions:
 
-- NB2, Beta, Gamma and beta-binomial grouped dispersion with `X`, per-trait ordinal
-  with `X`, species-specific `XB`, and constrained ordination: `predict(fit, Y, X)`;
+- NB2 and beta-binomial grouped dispersion with `X`, species-specific `XB`, and constrained ordination: `predict(fit, Y, X)`;
 - Gaussian `GllvmFit` and `GaussianPerVarFit`: `predict(fit, Y; X = X)`;
 - `FourthCornerFit`: `predict(fit, Y, Xenv, TR)`;
 - ZIP, ZINB and ZIB with covariates, and NB1 grouped dispersion with `X`: these have
@@ -151,6 +160,12 @@ rp = residuals(fit, Y; type = :pearson)
 
 A normal quantile–quantile plot of `r` is the usual goodness-of-fit check.
 
+For a Gaussian fit the residual is `(y − μ) / s`, with `s = sqrt(diag(Σ_y_site − ΛΛ'))`
+the SD of `y` given the latent scores that `predict` conditions on. It equals `σ_eps` on a
+plain fit; with `has_diag = true` or `K_W > 0` it is larger, because the unique and W-tier
+variances stay in the residual. gllvmTMB divides by `σ_eps` instead, after putting the
+unit-level effects into the fitted mean, so the two packages' residuals differ on those fits.
+
 For a Gaussian fit with missing cells, `fit_gaussian_gllvm` derives a mask from
 `missing` in `Y`. **By design**, [`fitted`](@ref) and [`predict`](@ref) still return
 finite conditional means at masked cells (the same in-sample predictor as at observed
@@ -162,8 +177,14 @@ you need masked post-fit behaviour on integration routes.
 
 ```julia
 aic(fit)            # 2k − 2·logLik
-bic(fit, n)         # k·log(n_sites) − 2·logLik   (n_sites passed explicitly)
+bic(fit, Y)         # k·log(n) − 2·logLik, n = nobs(fit, Y): observed response cells
+bic(fit, n)         # the same with your own count n, for example the number of sites
 ```
+
+[`nobs`](@ref) counts the observed cells of `Y`, so `p × sites` for complete data, as
+gllvmTMB does. A binomial cell is one observation however many trials it has: the number
+of trials `N` does not enter `nobs` or `bic`, and neither function takes `N`. The two
+forms of `bic` have different penalties, so use the same one for every fit you compare.
 
 `k` is the free-parameter count (loadings counted modulo the `K(K−1)/2` rotational
 identifiability). Lower is better — compare fits with different `K` (or different
@@ -182,9 +203,25 @@ model comparison. The direct fitter **does not centre** `Y`; if trait means are 
 relative to within-trait SD, you may see a once-per-session warning — prefer the
 `Normal()` route for strongly offset data.
 
+This applies to fits without a phylogenetic or animal block. With one, the species
+effect is constant across sites, so large trait means are part of the signal: there is
+no warning, and `fit_gllvm(Normal())` estimates one common intercept, not one per trait.
+
 For non-Gaussian fits with `K ≥ 2`, make sure each candidate is the best of several
 starts first; a fit stuck at a local optimum (still `converged = true`) distorts the
-comparison. Displaying the fit shows family, dimensions, the log-likelihood, AIC, and
+comparison.
+
+A fit from a variational fitter (`fit_poisson_gllvm_va` and the other `fit_*_gllvm_va`)
+reports the maximised ELBO, a lower bound on the log-likelihood. The display labels it, and
+`aic` and `bic` warn, because the distance to the log-likelihood differs between models and
+data sets. Use Laplace fits to compare models: `gllvm_anova` and
+`compare_fits_dep_vs_two_psi` stop with an error on a variational fit.
+
+A Poisson fit with observation `weights` has no log-likelihood, so `aic` and `bic` stop with
+an error. Weights that are all 0 or 1 are the exception: they only choose the cells that
+enter, and `bic(fit, Y)` then counts the weight-1 cells.
+
+Displaying the fit shows family, dimensions, the log-likelihood, AIC, and
 convergence:
 
 ```julia
