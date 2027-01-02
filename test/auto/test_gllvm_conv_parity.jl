@@ -10,20 +10,13 @@ using Test, GLLVModels, Distributions, LinearAlgebra, Random
 
 const _G3 = GLLVModels
 
-function _g3_sim_nb2_k2(rng; p = 5, n = 140)
-    β = collect(range(0.7, 1.3; length = p))
-    Λ = hcat(collect(range(0.8, 0.3; length = p)),
-             [0.0; collect(range(-0.5, 0.5; length = p - 1))])
-    r_true = [1.5, 2.0, 2.5, 3.0, 3.5][1:p]
-    Z = randn(rng, 2, n)
-    η = β .+ Λ * Z
-    Y = Matrix{Int}(undef, p, n)
-    for t in 1:p, i in 1:n
-        μ = exp(η[t, i])
-        r = r_true[t]
-        Y[t, i] = rand(rng, NegativeBinomial(r, r / (r + μ)))
-    end
-    return Y
+# NB2 K = 2 counts (p = 5 species by n = 140 sites), stored because
+# `rand(NegativeBinomial(...))` gives different draws on Julia 1.10 and 1.13 from
+# the same seed. Drawn on Julia 1.13 with MersenneTwister(25701), β in 0.7:1.3,
+# r = (1.5, 2.0, 2.5, 3.0, 3.5).
+function _g3_nb2_k2_counts()
+    path = joinpath(@__DIR__, "..", "fixtures", "g3_nb2_k2_counts.csv")
+    return permutedims(reduce(hcat, [parse.(Int, split(l, ',')) for l in eachline(path)]))
 end
 
 function _g3_sim_ordinal_logit(rng; p = 5, n = 140)
@@ -58,8 +51,7 @@ end
 
 @testset "GLLVM convergence optimality parity (NB2 K=2, Ordinal Logit, Binomial+X)" begin
     @testset "NB2 K=2 per-species dispersion (fam_nbinom2_k2 route)" begin
-        rng = MersenneTwister(25701)
-        Y = _g3_sim_nb2_k2(rng)
+        Y = _g3_nb2_k2_counts()
         p, n = size(Y)
         K = 2
         rr = _G3.rr_theta_len(p, K)
