@@ -1,0 +1,2 @@
+- **`fit_gaussian_sources`: finite likelihood when source projection rows repeat (refs #1280).**
+  Repeated identical source projections used to treat replicate units as one source term, which could return `-Inf` where base R gives a finite value. The likelihood now factors the covariance of normalized group means and adds independent within-group contrasts directly. Base R gives 62.45 where the old evaluator returned `-Inf` on the wave near-zero-noise fixture; pinned gllvmTMB ML and REML values match within 1e-8.
