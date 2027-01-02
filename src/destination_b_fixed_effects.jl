@@ -13,16 +13,37 @@ struct DestinationBFixedEffectSummary
     stopping_reason::Symbol
 end
 
+function _destination_b_fixed_covariance_block(covariance::AbstractMatrix, q::Integer,
+        parameter_count::Integer)
+    size(covariance) == (parameter_count, parameter_count) || throw(ArgumentError(
+        "observed-marginal covariance dimensions must match the parameter count"))
+    block = Matrix(covariance[1:q, 1:q])
+    all(isfinite, block) || throw(ArgumentError(
+        "fixed-effect observed-marginal covariance must be finite"))
+    all(i -> block[i, i] > 0, 1:q) || throw(ArgumentError(
+        "fixed-effect observed-marginal variances must be positive"))
+    return block
+end
+
 function _destination_b_fixed_effect_information(objective::Function,
         theta::AbstractVector, q::Integer; converged::Bool,
         structural_redundancy::Bool = false, gradient_tolerance::Real = 1e-4)
-    0 < q <= length(theta) || throw(ArgumentError("fixed-effect coordinate count is invalid"))
+    !(q isa Bool) && 0 < q <= length(theta) || throw(ArgumentError(
+        "fixed-effect coordinate count is invalid"))
+    !(gradient_tolerance isa Bool) && isfinite(gradient_tolerance) &&
+        gradient_tolerance > 0 || throw(ArgumentError(
+            "gradient_tolerance must be finite and positive"))
+    if converged && !structural_redundancy
+        all(x -> x isa Real && isfinite(x), theta) || throw(ArgumentError(
+            "fixed-effect inference requires finite real parameter values"))
+    end
     marginal = _marginal_target_intervals(objective, theta, NamedTuple[];
         converged = converged, structural_redundancy = structural_redundancy,
         gradient_tolerance = gradient_tolerance)
     marginal.status === :available || return (status = marginal.status,
         covariance = nothing, gradient_norm = marginal.gradient_norm)
-    return (status = :available, covariance = Matrix(marginal.covariance[1:q, 1:q]),
+    block = _destination_b_fixed_covariance_block(marginal.covariance, q, length(theta))
+    return (status = :available, covariance = block,
         gradient_norm = marginal.gradient_norm)
 end
 
@@ -82,15 +103,21 @@ StatsAPI.stderror(fit::Union{GroupedGaussianFit,GroupedNonGaussianFit,PrecisionM
     sqrt.(diag(StatsAPI.vcov(fit)))
 
 function _destination_b_fixed_labels(fit::Union{GroupedGaussianFit,GroupedNonGaussianFit})
+    length(fit.parameter_labels) >= length(fit.beta) || throw(ArgumentError(
+        "parameter labels must include every fixed-effect coefficient"))
     return String.(fit.parameter_labels[1:length(fit.beta)])
 end
-_destination_b_fixed_labels(fit::PrecisionMultivariateFit) = String.(fit.coefficient_names)
+function _destination_b_fixed_labels(fit::PrecisionMultivariateFit)
+    length(fit.coefficient_names) == length(fit.beta) || throw(ArgumentError(
+        "coefficient names must match the fixed-effect coefficient count"))
+    return String.(fit.coefficient_names)
+end
 
 function _destination_b_fixed_summary(fit, Y::AbstractMatrix)
     size(Y) == fit.response_shape && Matrix{Float64}(Y) == fit.response ||
         throw(ArgumentError("Y must exactly match the response retained by this fit"))
-    result = _destination_b_fixed_effect_information(fit)
     labels, estimates = _destination_b_fixed_labels(fit), fit.beta
+    result = _destination_b_fixed_effect_information(fit)
     rows = NamedTuple[]
     if result.status === :available
         se = sqrt.(diag(result.covariance))

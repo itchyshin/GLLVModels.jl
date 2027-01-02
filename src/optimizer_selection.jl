@@ -67,9 +67,16 @@ function _optimizer_method(requested, default; route::AbstractString)
                         "Optim.LBFGS(), or Optim.BFGS(); got $(typeof(requested))"))
 end
 
+function _check_optimizer_instance(method)
+    (method === nothing || method === missing || method isa Type) &&
+        throw(ArgumentError("an optimizer receipt requires a method instance, not $method"))
+    return method
+end
+
 function _optimizer_stage!(stages::Vector{OptimizerStage}, name::Symbol, method,
                            derivative::Symbol, controls::NamedTuple, result;
                            accepted::Bool = true)
+    _check_optimizer_instance(method)
     push!(stages, OptimizerStage(name, method, derivative, controls, result, accepted))
     return result
 end
@@ -84,6 +91,7 @@ function _optimizer_record(requested, stages::Vector{OptimizerStage};
         end
     end
     chosen === nothing && throw(ArgumentError("cannot record an optimizer before an outer solve"))
+    _check_optimizer_instance(chosen)
     return OptimizerRecord(requested, typeof(chosen).name.wrapper, Tuple(stages), controls, derivative)
 end
 
