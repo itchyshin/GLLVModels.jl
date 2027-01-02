@@ -178,7 +178,8 @@ _laplace_mode_should_backtrack(::TruncatedNegBin2) = true
 # eigenvalue of 8e-6 to 1.3e-4 and a Laplace value 40 to 139 units above the exact
 # marginal (4001-point quadrature). On one draw the breakdown point was the global
 # maximum of the Laplace objective (-1663.1 vs -1686.3 at the healthy optimum, whose
-# exact marginal is 55 units higher).
+# exact marginal is 55 units higher). Those figures predate `_truncnb2_site_mode` (#503);
+# that point now evaluates to -1677.05 (-1681.9 at fully converged modes).
 #
 # Floor = 0.1, as on the zi_* route. Healthy truncated-NB2 optima measured 0.79 to
 # 9.6 (audit) and the sweep in docs/dev-log/decisions/
@@ -464,17 +465,68 @@ end
 # pack [β; pack(Λ); log r_1 … log r_p], length p+rr+p
 # ---------------------------------------------------------------------------
 
+# Site mode for zero-truncated NB2 with per-trait `r` (#503). The Fisher-scoring search of
+# `_grouped_laplace_mode` can use all its steps away from the mode, where the Fisher weight is
+# far below the observed curvature, and the site value there is finite but wrong. Such a point
+# gets a damped Newton search with the observed curvature (the Fisher weight where that is not
+# positive), from the better of it and zero. The new point is kept only if its log posterior is
+# higher; sites already at the mode are returned unchanged.
+function _truncnb2_site_mode(fams::AbstractVector, y::AbstractVector, n::AbstractVector,
+        Λ::AbstractMatrix, β::AbstractVector, link::Link;
+        mask = nothing, offset = nothing, maxiter::Integer = 100, tol::Real = 1e-9)
+    z = _grouped_laplace_mode(fams, y, n, Λ, β, link;
+                              mask = mask, offset = offset, maxiter = maxiter, tol = tol)
+    (isempty(z) || !(link isa LogLink)) && return z
+    grad(x) = _grouped_laplace_mode_grad(fams, y, n, Λ, β, link, x; mask = mask, offset = offset)
+    logpost(x) = _grouped_laplace_mode_logpost(fams, y, n, Λ, β, link, x;
+                                               mask = mask, offset = offset)
+    g = grad(z)
+    maximum(abs, g) <= 1e-6 && return z
+    off = offset === nothing ? false : offset
+    q = logpost(z)
+    x = zeros(length(z))
+    qx = logpost(x)
+    if !(qx > q) && isfinite(q)
+        x, qx = copy(z), q
+    end
+    isfinite(qx) || return z
+    for _ in 1:maxiter
+        η  = _clamp_eta.(β .+ off .+ Λ * x)
+        μ  = _clamp_mu.(fams, linkinv.(Ref(link), η))
+        me = mu_eta.(Ref(link), η)
+        W  = _truncnb2_observed_weight.(fams, μ, y, Ref(link))
+        W  = ifelse.(W .> 0, W, _glm_weight.(fams, μ, n, me))
+        mask === nothing || (W = ifelse.(mask, W, 0.0))
+        Δ = _safe_solve(Symmetric(Λ' * (W .* Λ) + I), grad(x))
+        (Δ === nothing || !all(isfinite, Δ)) && break
+        step, moved = 1.0, false
+        for _half in 1:40
+            trial = x .+ step .* Δ
+            qt = logpost(trial)
+            if isfinite(qt) && qt >= qx
+                x, qx, moved = trial, qt, true
+                break
+            end
+            step /= 2
+        end
+        (!moved || step * maximum(abs, Δ) < tol) && break
+    end
+    return qx > q || !isfinite(q) ? x : z
+end
+
+_grouped_site_mode(fams::AbstractVector{<:TruncatedNegBin2}, a...; kw...) =
+    (_truncnb2_site_mode(fams, a...; kw...), true)
+
 function _truncnb2_pertrait_loglik_site(fams::AbstractVector, y::AbstractVector,
         n::AbstractVector, Λ::AbstractMatrix, β::AbstractVector, link::Link;
         mask = nothing, offset = nothing, hessian::Symbol = :observed,
         eigmin_floor::Real = -Inf, maxiter::Integer = 100, tol::Real = 1e-9)
     p, K = size(Λ)
     off = offset === nothing ? false : offset
-    # NOTE: the mode solve stays on the Fisher weight (`_grouped_laplace_mode`), which
-    # is a Fisher-scoring iteration. That affects only HOW the mode is found, not the
-    # objective — the log-det below is what defines the Laplace approximation, and it
-    # is the term that must carry TMB's observed curvature.
-    z = _grouped_laplace_mode(fams, y, n, Λ, β, link;
+    # NOTE: the mode solve is Fisher-scored first (`_truncnb2_site_mode`). That affects only
+    # HOW the mode is found, not the objective — the log-det below is what defines the Laplace
+    # approximation, and it is the term that must carry TMB's observed curvature.
+    z = _truncnb2_site_mode(fams, y, n, Λ, β, link;
                               mask = mask, offset = offset, maxiter = maxiter, tol = tol)
     η  = _clamp_eta.(β .+ off .+ Λ * z)
     μ  = _clamp_mu.(fams, linkinv.(Ref(link), η))
@@ -511,8 +563,8 @@ function _truncnb2_min_site_eigen(Y::AbstractMatrix, Λ::AbstractMatrix,
         mi = mask   === nothing ? nothing : view(mask, :, i)
         oi = offset === nothing ? nothing : view(offset, :, i)
         y = view(Y, :, i)
-        z = _grouped_laplace_mode(fams, y, n1, Λ, β, link;
-                                  mask = mi, offset = oi, maxiter = maxiter, tol = tol)
+        z = _truncnb2_site_mode(fams, y, n1, Λ, β, link;
+                                mask = mi, offset = oi, maxiter = maxiter, tol = tol)
         η  = _clamp_eta.(β .+ (oi === nothing ? false : oi) .+ Λ * z)
         μ  = _clamp_mu.(fams, linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
@@ -530,7 +582,7 @@ Laplace log-marginal for a zero-truncated NB2 GLLVM with **per-trait**
 dispersion `rvec` (length p; `r_t` ≡ twin `φ_t = exp(log_phi_truncnb2[t])`).
 Equal `r_t` reduces to the shared-`r` [`truncated_nbinom2_marginal_loglik_laplace`](@ref).
 `Y` must be integer counts with every observed cell `≥ 1`. Mode-finding reuses
-`_grouped_laplace_mode` with `fams = TruncatedNegBin2.(rvec)`.
+`_truncnb2_site_mode` with `fams = TruncatedNegBin2.(rvec)`.
 """
 function truncated_nbinom2_pertrait_marginal_loglik_laplace(Y::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, rvec::AbstractVector;

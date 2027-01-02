@@ -30,8 +30,9 @@ using GLLVModels
         ),
         (
             family = "gamma",
-            y = [0.8 1.0 1.4 1.7 2.2 2.6 3.0 3.4 3.9 4.3
-                 4.2 3.7 3.2 2.8 2.4 2.0 1.6 1.3 1.1 0.9],
+            y = [0.8 1.6 1.1 2.0 1.9 3.1 2.4 3.9 3.2 4.8
+                 1.0 1.2 1.9 1.6 2.9 2.2 3.6 2.8 4.4 3.7
+                 1.4 0.9 1.3 2.4 1.7 2.1 3.5 3.0 3.1 4.6],
             parameter = "alpha",
             engine = "mu^2 / alpha",
             public = "1 / sqrt(alpha)",
@@ -74,6 +75,17 @@ using GLLVModels
                 @test br_ci.ci_estimate[j] ≈ br_ci.dispersion_group[g]
             end
         end
+    end
+
+    @testset "gamma shape past 1e8: not converged, Wald refused" begin
+        # Two mirrored traits with K = 1: the latent variable fits one of them exactly.
+        Y = [0.8 1.0 1.4 1.7 2.2 2.6 3.0 3.4 3.9 4.3
+             4.2 3.7 3.2 2.8 2.4 2.0 1.6 1.3 1.1 0.9]
+        br = bridge_fit(; y = Y, family = "gamma", d = K)
+        @test maximum(br.dispersion) >= 1e8
+        @test !br.converged
+        @test_throws "did not converge" bridge_fit(; y = Y, family = "gamma", d = K,
+                                                   options = Dict("ci_method" => "wald"))
     end
 
     @testset "masked no-X Gamma bridge fits one shape per trait (Q-F16B-1)" begin
