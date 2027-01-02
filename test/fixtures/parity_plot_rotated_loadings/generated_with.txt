@@ -1,0 +1,5 @@
+gllvmTMB 0.9.3
+gllvmTMB_sha aeb816c19
+TMB 1.9.27
+R version 4.3.3 (2024-02-29)
+logLik -761.914128597272
