@@ -75,6 +75,7 @@ coef_table(fit, Y; parm = "beta", level = 0.90)
 ```
 """
 function coef_table(fit, Y::AbstractMatrix; level::Real = 0.95, kwargs...)
+    _require_design(fit, kwargs, "coef_table")
     ci = confint(fit, Y; method = :wald, level = level, kwargs...)
     return _coef_table_from_ci(merge(ci, (term = _formula_terms(fit, ci.term),)))
 end
