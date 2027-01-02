@@ -19,7 +19,7 @@
 """
     GllvmModel(p, K; K_W=0, has_diag=false, K_phy=0, has_phy_unique=false)
 
-Immutable spec describing a Gaussian GLLVM. `p` traits, `K` (= K_B)
+Immutable spec describing a Gaussian GLLVM. `p` traits, `K` (= `K_B`)
 unit-tier latent factors, plus optional W tier (`K_W`), per-trait
 diagonal random effects (`has_diag`), and phylogenetic block
 (`K_phy` axes of `Λ_phy` and/or per-trait `σ_phy` when
@@ -61,7 +61,14 @@ struct GllvmFit
     integration::Union{Nothing,AbstractIntegrationInfo}
     optimizer_info::Union{Nothing,OptimizerRecord}
     convergence::FitConvergence
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime, integration,
+         optimizer_info, convergence) =
+    GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime, integration,
+             optimizer_info, convergence, String[], String[])
 GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime,
         integration, optimizer_info) =
     GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime,
@@ -106,6 +113,86 @@ function _warn_unidentified_once(key::Symbol, msg::AbstractString)
 end
 
 _reset_unidentified_warnings!() = (lock(() -> empty!(_UNIDENTIFIED_WARNED), _UNIDENTIFIED_LOCK); nothing)
+
+# Zero-mean route (`X = nothing`, no phylogenetic or animal block): warn when per-trait
+# means are large relative to within-trait SD so users know to use `fit_gllvm(Normal())` or an intercept design.
+const _ZERO_MEAN_MEAN_SD_RATIO = 3.0
+
+# Only observed cells count, and a supplied offset is part of the mean, so it is subtracted first.
+function _warn_zero_mean_large_trait_means!(y::AbstractMatrix, mask = nothing, offset = nothing)
+    p, n = size(y)
+    max_ratio = 0.0
+    worst = 0
+    @inbounds for t in 1:p
+        μ = 0.0
+        m2 = 0.0
+        cnt = 0
+        for s in 1:n
+            (mask === nothing || mask[t, s]) || continue
+            v = offset === nothing ? y[t, s] : y[t, s] - offset[t, s]
+            (v isa Real && isfinite(v)) || continue
+            cnt += 1
+            δ = v - μ
+            μ += δ / cnt
+            m2 += δ * (v - μ)
+        end
+        cnt < 2 && continue
+        σ = sqrt(m2 / (cnt - 1))
+        σ = max(σ, eps(Float64))
+        r = abs(μ) / σ
+        if r > max_ratio
+            max_ratio = r
+            worst = t
+        end
+    end
+    max_ratio > _ZERO_MEAN_MEAN_SD_RATIO || return nothing
+    _warn_unidentified_once(:zero_mean_large_trait_mean,
+        "fit_gaussian_gllvm with X = nothing fits a zero-mean Gaussian GLLVM: per-trait " *
+        "intercepts are not estimated, and dof/aic/bic omit those p parameters (unlike " *
+        "fit_gllvm(Y; family = Normal(), K), which matches gllvmTMB's 0 + trait latent block). " *
+        "Large trait means relative to within-trait SD (largest |mean|/sd ≈ " *
+        "$(round(max_ratio, sigdigits = 4)) on trait $worst) can make the optimiser stop at a " *
+        "spurious optimum while converged = true; the fitter does not centre Y. For per-trait " *
+        "intercepts and comparable model comparison to gllvmTMB, use fit_gllvm(Y; family = " *
+        "Normal(), K) or pass an explicit trait-intercept X design. Issued once per Julia session.")
+    return nothing
+end
+
+# A trait whose observed cells are all equal (all zero, for example) shows nothing about how the traits vary
+# together (#1568). If the model can fit the value (it is 0, or the trait has an intercept), the trait pulls a
+# residual variance towards zero; if not, the value goes into the loadings and the residual SD. The fit still
+# runs, so this is a warning; `consequence` says what the calling fitter does with such a trait. An offset is
+# subtracted first, as it is part of the mean.
+function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; caller::AbstractString,
+                                consequence::AbstractString)
+    p, n = size(y)
+    constant = Int[]
+    for t in 1:p
+        first_value = nothing
+        cnt = 0
+        varies = false
+        for s in 1:n
+            (mask === nothing || mask[t, s]) || continue
+            v = offset === nothing ? y[t, s] : y[t, s] - offset[t, s]
+            cnt += 1
+            if first_value === nothing
+                first_value = v
+            elseif v != first_value
+                varies = true
+                break
+            end
+        end
+        cnt > 1 && !varies && push!(constant, t)
+    end
+    isempty(constant) && return nothing
+    shown = join(first(constant, 5), ", ") * (length(constant) > 5 ? ", ..." : "")
+    _warn_unidentified_once(key,
+        "$caller: $(length(constant)) trait(s) have the same value in every observed cell (row(s) $shown of Y" *
+        (offset === nothing ? "" : ", after the offset is taken off") * "). " *
+        consequence * " Check these rows, or leave them out of Y. The fit is not changed by this warning. " *
+        "Issued once per Julia session.")
+    return nothing
+end
 
 # Log-likelihood still to gain at a stopping point `x` of the objective `nll`, as the
 # local quadratic model predicts it: g' |H|^-1 g / 2 (the Newton decrement when H is
@@ -154,7 +241,8 @@ function _gaussian_stop_curvature(nll, x::AbstractVector)
         e[i] = 1.0
         h = try
             ForwardDiff.derivative(t -> ForwardDiff.derivative(u -> nll(x0 .+ u .* e), t), 0.0)
-        catch
+        catch err
+            err isa InterruptException && rethrow()
             NaN
         end
         e[i] = 0.0
@@ -214,14 +302,28 @@ _gaussian_judging_coords(x::AbstractVector, blocks) =
 _gaussian_fit_coords(z::AbstractVector, blocks) =
     (x = collect(z); for (r, _, Rinv) in blocks; x[r] = Rinv * z[r]; end; x)
 
+# One extra solve (a continuation of `_gaussian_judge_stop!`, or the closed-form restart of a
+# `has_phy_unique` fit): `nothing` when a trial point has a covariance that cannot be factorised.
+function _gaussian_continue(solve)
+    try
+        return solve()
+    catch e
+        e isa PosDefException || rethrow()
+        return nothing
+    end
+end
+
 # Verdict on the stop `res` of the objective `nll`, and continuation of a stop that does not
 # pass (#1632); see the call in `_fit_gaussian_gllvm_exact` for the sequence. `blocks` are
 # the coefficient blocks of `_gaussian_judging_coords`, or `nothing` when a design is
 # rank-deficient at working precision: such a stop cannot be judged and is not converged.
 # With `continue_stop = false` a stop that does not pass is left where it is.
+# The continuation must not lose the fit in hand: when a solve reaches a covariance that
+# cannot be factorised, the fit before that solve is returned, not converged.
 # Returns the accepted result, its minimizer, the verdict and the iterations of all solves.
 function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
-                               g_tol, iterations, continue_stop::Bool = true)
+                               g_tol, iterations, continue_stop::Bool = true,
+                               require_gradient::Bool = false)
     params_hat = Optim.minimizer(res)
     n_iter_total = Optim.iterations(res)
     (Optim.converged(res) && blocks !== nothing) ||
@@ -230,6 +332,8 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
     stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks);
                                        diagonal_tol = continue_stop ? _GAUSSIAN_STOP_GAIN_FAST :
                                                       _GAUSSIAN_STOP_GAIN_TOL)
+    # The phylogenetic verdict also requires the fit-coordinate gradient test.
+    stop_ok &= !require_gradient || _masked_gaussian_g_met(res, g_tol)
     (stop_ok || !continue_stop) && return res, params_hat, stop_ok, n_iter_total
     polish_opts = Optim.Options(iterations = iterations, g_tol = g_tol,
                                 x_abstol = 0.0, f_reltol = 0.0, show_trace = false)
@@ -238,8 +342,10 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
     polished = false
     for _ in 1:_MASKED_GAUSSIAN_POLISH_RESTARTS
         _masked_gaussian_g_met(res, g_tol) && break
-        nxt = Optim.optimize(nll, Optim.minimizer(res), outer_optimizer, polish_opts;
-                             autodiff = :forward)
+        start = Optim.minimizer(res)
+        nxt = _gaussian_continue(() -> Optim.optimize(nll, start, outer_optimizer,
+                                                      polish_opts; autodiff = :forward))
+        nxt === nothing && break
         better = Optim.minimum(nxt) <= Optim.minimum(res)
         _optimizer_stage!(stages, :gradient_polish, outer_optimizer, :forwarddiff,
                           polish_controls, nxt; accepted = better)
@@ -249,8 +355,10 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
         params_hat = Optim.minimizer(res)
         polished = true
     end
-    polished && ((stop_ok, scale) =
-        _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks)))
+    if polished
+        stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks))
+        stop_ok &= !require_gradient || _masked_gaussian_g_met(res, g_tol)
+    end
     # In scaled coordinates a gradient of at most sqrt(2 FAST / n) in every parameter puts
     # the diagonal gain at or below `_GAUSSIAN_STOP_GAIN_FAST`.
     scaled_g_tol = min(g_tol, sqrt(2 * _GAUSSIAN_STOP_GAIN_FAST / max(length(params_hat), 1)))
@@ -263,20 +371,49 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
     for _ in 1:_GAUSSIAN_SCALED_POLISH_RESTARTS
         stop_ok && break
         unit = scale
-        nxt = Optim.optimize(z -> nll_z(unit .* z),
-                             _gaussian_judging_coords(params_hat, blocks) ./ unit,
-                             outer_optimizer, scaled_opts; autodiff = :forward)
-        better = Optim.minimum(nxt) < Optim.minimum(res)
+        start = _gaussian_judging_coords(params_hat, blocks) ./ unit
+        nxt = _gaussian_continue(() -> Optim.optimize(z -> nll_z(unit .* z), start,
+                                                      outer_optimizer, scaled_opts;
+                                                      autodiff = :forward))
+        nxt === nothing && break
+        x = _gaussian_fit_coords(unit .* Optim.minimizer(nxt), blocks)
+        point = Optim.minimum(nxt) < Optim.minimum(res) ?
+            _gaussian_continue(() -> Optim.optimize(nll, x, outer_optimizer, point_opts;
+                                                    autodiff = :forward)) : nothing
+        better = point !== nothing
         _optimizer_stage!(stages, :scaled_polish, outer_optimizer, :forwarddiff,
                           scaled_controls, nxt; accepted = better)
         n_iter_total += Optim.iterations(nxt)
         better || break
-        params_hat = _gaussian_fit_coords(unit .* Optim.minimizer(nxt), blocks)
-        res = Optim.optimize(nll, params_hat, outer_optimizer, point_opts;
-                             autodiff = :forward)
+        params_hat, res = x, point
         stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks))
+        stop_ok &= !require_gradient || _masked_gaussian_g_met(res, g_tol)
     end
     return res, params_hat, stop_ok, n_iter_total
+end
+
+# Scale of one phylogenetic draw, for the restart start of a `has_phy_unique`
+# fit. With u = σ_phy .* φ and φ ~ N(0, Σ_phy) observed once, and no negative
+# entry in Σ_phy, the likelihood of u is maximised at σ_phy = u ./ v, where v > 0
+# solves v .* (Σ_phy \ v) = 1 (v = sqrt.(diag(Σ_phy)) when Σ_phy is diagonal,
+# larger when the rows are positively correlated). With negative entries v still
+# gives the best σ_phy among those with the signs of u. Written for w = 1 ./ v the
+# equation is w .* (Σ_phy * w) = 1, the minimum of the convex
+# w'Σ_phy w / 2 - sum(log, w). Coordinate descent has a closed-form positive root
+# in each coordinate, needs no inverse, and converges fast at high positive
+# correlation. It is slow when Σ_phy is nearly singular with negative entries; v
+# is then approximate, which is enough for a start that is tested before use.
+# A row with zero variance gets v = 0.
+function _phy_unique_mean_scale(Σ_phy::AbstractMatrix)
+    p = size(Σ_phy, 1)
+    S = Matrix{Float64}(Σ_phy)
+    w = [S[t, t] > 0 ? 1 / sqrt(S[t, t]) : 0.0 for t in 1:p]
+    for _ in 1:100, t in 1:p
+        S[t, t] > 0 || continue
+        c = dot(view(S, :, t), w) - S[t, t] * w[t]
+        w[t] = (sqrt(c^2 + 4 * S[t, t]) - c) / (2 * S[t, t])
+    end
+    return [w[t] > 0 ? 1 / w[t] : 0.0 for t in 1:p]
 end
 
 """
@@ -339,8 +476,8 @@ of others either stops the fit with a `SingularException` at the starting values
 rounding hides the exact singularity, gives `converged = false`. More columns in `X` than
 observations give `converged = false`.
 
-Not covered by the verdict: a fit with a finite `loading_ridge` keeps the optimizer's
-own flag; a fit resting on a saddle or another local optimum, where the gradient is near
+Not covered by the verdict: the stop of a fit with a finite `loading_ridge` is judged by the
+optimizer's own flag (such a fit is still checked for a Heywood case); a fit resting on a saddle or another local optimum, where the gradient is near
 zero, predicts no gain and passes; and with `X_lv`, an offset in a latent covariate
 acts on the trait means only through the loadings, so its near-collinearity with trait
 intercepts in `X` is not removed by the change of coordinates.
@@ -353,9 +490,29 @@ J1 behaviour (`K_W = 0`, `has_diag = false`, `X = nothing`,
 `K_phy = 0`, `has_phy_unique = false`, `Σ_phy = nothing`) is preserved
 unchanged.
 
+Zero-mean contract (`X = nothing`, no phylogenetic or animal block): this route
+estimates a **zero-mean** Gaussian GLLVM — per-trait intercepts are not in the likelihood and
+[`dof`](@ref) / [`aic`](@ref) / [`bic`](@ref) omit the `p` intercept
+parameters that [`fit_gllvm`](@ref) with `family = Normal()` includes
+(gllvmTMB's default `value ~ 0 + trait + latent(...)` unless you use
+`y ~ 0` or supply fixed effects). Do not compare AIC/BIC to that route or
+to gllvmTMB without accounting for the `p`-parameter gap. When any trait's
+`|mean|/sd` exceeds $(_ZERO_MEAN_MEAN_SD_RATIO) the fitter warns once per
+session (large means can hurt numerics on this path; Y is never centred
+automatically). For estimated intercepts use `fit_gllvm(Y; family = Normal(), K)`.
+With a phylogenetic or animal block (`K_phy > 0` or `has_phy_unique`) the mean is
+zero too, but the species effect is constant across sites, so large trait means
+are part of the signal: there is no warning, and one intercept per trait would
+absorb that effect. `fit_gllvm` with `Σ_phy` estimates one common intercept instead.
+
+`K` may be at most `p`. At `K = p` the loadings and the residual SD `σ_eps` are not
+separately identified: `σ_eps` can be anywhere from 0 to the square root of the smallest
+eigenvalue of `Λ Λᵀ + σ_eps² I` with the same log-likelihood (refs #2326). `K = p - 1`
+already fits any positive-definite covariance.
+
 Optional extensions:
 - J2-A-WD: `K_W::Integer = 0` (W-tier rank), `has_diag::Bool = false`
-  (per-trait diagonal RE σ²_B, σ²_W). The W-tier scores are shared by all
+  (per-trait diagonal RE `σ²_B`, `σ²_W`). The W-tier scores are shared by all
   traits of a unit, so `Λ_W` adds the full `Λ_W Λ_Wᵀ` block to the per-unit
   covariance, as in gllvmTMB. With one unit per column of `y`, only
   `Λ Λᵀ + Λ_W Λ_Wᵀ` is identified, not the split between the two tiers
@@ -369,8 +526,8 @@ Optional extensions:
   the same session is silent). To separate between-unit from
   within-unit variation, use `fit_twolevel_gaussian` on repeated
   observations per unit.
-- J3 phylogenetic: `K_phy::Integer = 0` (Λ_phy rank),
-  `has_phy_unique::Bool = false` (per-trait σ_phy), and
+- J3 phylogenetic: `K_phy::Integer = 0` (`Λ_phy` rank),
+  `has_phy_unique::Bool = false` (per-trait `σ_phy`), and
   `Σ_phy::AbstractMatrix` (p × p species covariance, required when
   `K_phy > 0` or `has_phy_unique`).
 
@@ -396,6 +553,15 @@ Optional predictor-informed latent-score mean (C1, ordinary Gaussian unit tier):
   effects `X` with `X_lv` are point-estimate only for now:
   `confint_lv_effects` currently rejects them until a separate interval
   derivation lands.
+
+With `K_phy > 0`, a fit from the default start that ends with the phylogenetic
+loadings `Λ_phy` at zero is restarted four times from lower-triangular loadings
+(two of them built from the trait means), and a
+restart is kept only if its log-likelihood is higher. An explicit `λ_phy_init`,
+`has_phy_unique = true`, `X_lv` and `iterations = 0` are not restarted. The
+restarts do not search every point: a fit, restarted or not, can be a local
+optimum and still report `converged = true`. Compare a few `λ_phy_init` values
+when the phylogenetic loadings matter.
 
 The fit's `pars` NamedTuple always contains
 `(σ_eps, Λ, β, β_fixed, alpha_lv, Λ_W, σ²_B, σ²_W, Λ_phy, σ_phy, θ_packed, n_sites)` where
@@ -426,7 +592,7 @@ sign pattern that is not the best one. gllvmTMB's `phylo_unique` term (now
 spelled `phylo_indep()` on its own, or `phylo_latent(..., unique = TRUE)`
 when paired with a latent term) is a different model term: an independent
 phylogenetic field for each trait with its own scale
-(`exp(log_sd_phy_diag[t])` in the phylo_diag block of gllvmTMB's
+(`exp(log_sd_phy_diag[t])` in the `phylo_diag` block of gllvmTMB's
 `src/gllvmTMB.cpp`, for the paired form). Compare the fitted models
 (log-likelihood, implied covariance), not these parameters, and do not expect
 them to agree, even in absolute value. The Julia counterparts of those
@@ -459,7 +625,8 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                             g_tol = 1e-6,
                             iterations = 500,
                             optimizer = nothing,
-                            _sufficient_stat::Bool = false)
+                            _sufficient_stat::Bool = false,
+                            _flag_limits::Bool = true)
     p, n = size(y)
     τ_ridge = Float64(loading_ridge)
     (isfinite(τ_ridge) && τ_ridge > 0) || isinf(τ_ridge) ||
@@ -794,31 +961,39 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         # admitted.
         θ_packed_lv = collect(Float64, params_hat)
 
+        model_lv = GllvmModel(Int(p), Int(K), 0, false, Int(K_phy), has_phy_unique)
+        pars_lv = (σ_eps = σ_eps_hat,
+                   Λ = Λ_hat,
+                   β = β_full,
+                   β_fixed = collect(Bool, β_fixed_mask),
+                   alpha_lv = alpha_hat,
+                   Λ_W = nothing,
+                   σ²_B = nothing,
+                   σ²_W = nothing,
+                   Λ_phy = Λ_phy_hat,
+                   σ_phy = σ_phy_hat,
+                   Σ_phy = Σ_phy,
+                   θ_packed = θ_packed_lv,
+                   n_sites = n)
+        # screened verdict (2026-08-28): a run stranded on the PosDef
+        # sentinel plateau must not report converged=true.
+        loglik_lv, stop_ok, _ = _fit_verdict(Optim.minimum(res), stop_ok, n_iter_lv)
+        # then the limits of the model (`_gaussian_limit_verdict`)
+        conv_lv, convergence_lv = _gaussian_limit_verdict(model_lv, pars_lv, loglik_lv, res,
+            stop_ok, Σ_phy, y, X, g_tol; nll_lv = nll, flag_limits = _flag_limits)
+
         return GllvmFit(
-            GllvmModel(Int(p), Int(K), 0, false, Int(K_phy), has_phy_unique),
-            (σ_eps = σ_eps_hat,
-             Λ = Λ_hat,
-             β = β_full,
-             β_fixed = collect(Bool, β_fixed_mask),
-             alpha_lv = alpha_hat,
-             Λ_W = nothing,
-             σ²_B = nothing,
-             σ²_W = nothing,
-             Λ_phy = Λ_phy_hat,
-             σ_phy = σ_phy_hat,
-             Σ_phy = Σ_phy,
-             θ_packed = θ_packed_lv,
-             n_sites = n),
-            # screened verdict (2026-08-28): a run stranded on the PosDef
-            # sentinel plateau must not report converged=true.
-            _fit_verdict(res)[1],
+            model_lv,
+            pars_lv,
+            loglik_lv,
             n_iter_lv,
-            _fit_verdict(Optim.minimum(res), stop_ok, n_iter_lv)[2],
+            conv_lv,
             res,
             t1 - t0,
             nothing,
             _optimizer_record(optimizer, stages; controls = controls, derivative = :forwarddiff,
                               actual = outer_optimizer),
+            convergence_lv,
         )
     end
 
@@ -846,15 +1021,18 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         logLik = gaussian_marginal_loglik(y, Λ_hat, σ_eps_hat)
         θ_packed = collect(Float64, params_hat)
         _, converged, n_iter = _fit_verdict(res)
-        return GllvmFit(
+        fit_ridge = GllvmFit(
             GllvmModel(Int(p), Int(K), 0, false, 0, false),
             (σ_eps = σ_eps_hat, Λ = Λ_hat, β = Float64[], β_fixed = Bool[],
              alpha_lv = nothing, Λ_W = nothing, σ²_B = nothing, σ²_W = nothing,
-             Λ_phy = nothing, σ_phy = nothing, θ_packed = θ_packed, n_sites = n),
+             Λ_phy = nothing, σ_phy = nothing, θ_packed = θ_packed, n_sites = n,
+             loading_ridge = τ_ridge),
             logLik, n_iter, converged, res, t1 - t0, nothing,
             _optimizer_record(optimizer, stages; controls = controls,
                 derivative = :forwarddiff, actual = outer_optimizer),
         )
+        return _flag_limits ? _gaussian_heywood_screen(fit_ridge;
+            log_prior = -0.5 * sum(abs2, Λ_hat) / τ_ridge^2) : fit_ridge
     end
 
     # τ_B, τ_W on log-SD scale: log_τ = 0.5 * log(σ²_init / σ²_eps_init)
@@ -951,35 +1129,135 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                 params_hat = Optim.minimizer(res)
             end
         end
-        max_flip_iters = p + 2  # safety cap
-        for _ in 1:max_flip_iters
-            nll_current = nll(params_hat)
-            best_drop = 0.0
-            best_idx  = 0
-            for t in 1:p
-                trial = copy(params_hat)
-                trial[ρ_range[t]] = -trial[ρ_range[t]]
-                drop = nll_current - nll(trial)
-                if drop > best_drop + 1e-8
-                    best_drop = drop
-                    best_idx  = t
+        # The restart above needs every ρ_phy at ~0 and starts from the raw trait
+        # means. It passes by a partial collapse (the PPCA start on the uncentred
+        # y - Xβ₀ puts the trait means into Λ_B, and ρ_phy ends small but not
+        # zero), and a sign pattern that the single flips below cannot reach.
+        # So after the flips build one more start in closed form, once: take
+        # the trait means of y - Xβ₀ out, fit Λ_B and σ_eps to what is left
+        # (PPCA), and give the means to ρ_phy, scaled for one draw with
+        # covariance Σ_phy. Restart from it only when its NLL is already below
+        # the optimum in hand. A fit that needs no restart pays one NLL
+        # evaluation and is returned unchanged; an accepted restart is followed
+        # by the flips again.
+        # The last stage is the mode search (src/phy_unique_modes.jl). With the
+        # site covariance held at the fit, the best ρ_phy and β are searched for
+        # in closed-form sign patterns by exact coordinate moves, on p × p
+        # matrices. A point found below the optimum in hand starts one more run,
+        # which is kept only when it ends lower, and the flips and the search
+        # are then repeated, at most 5 times. When the search finds nothing at
+        # the fitted site covariance it is run once more with the loadings taken
+        # from the within-site scatter alone, which the fitted mode does not
+        # bend. A fit for which the search finds nothing is returned unchanged.
+        phy_patterns = _phy_unique_sign_patterns(Σ_phy)
+        closed_form_tried = false
+        within_tried = false
+        mode_restarts = 0
+        # The search is optional and must not lose the fit in hand. When a covariance
+        # cannot be factorised from there on (data with almost no noise, a Σ_phy that
+        # is not positive definite after rounding), the fit in hand is returned.
+        searching = false
+        try
+            while true
+                max_flip_iters = p + 2  # safety cap
+                for _ in 1:max_flip_iters
+                    nll_current = nll(params_hat)
+                    best_drop = 0.0
+                    best_idx  = 0
+                    for t in 1:p
+                        trial = copy(params_hat)
+                        trial[ρ_range[t]] = -trial[ρ_range[t]]
+                        drop = nll_current - nll(trial)
+                        if drop > best_drop + 1e-8
+                            best_drop = drop
+                            best_idx  = t
+                        end
+                    end
+                    best_idx == 0 && break
+                    # Restart LBFGS from the best single-flipped point.
+                    params_seed = copy(params_hat)
+                    params_seed[ρ_range[best_idx]] = -params_seed[ρ_range[best_idx]]
+                    res_flip = Optim.optimize(nll, params_seed, outer_optimizer, opts;
+                                               autodiff = :forward)
+                    accepted_flip = Optim.minimum(res_flip) < Optim.minimum(res) - 1e-8
+                    _optimizer_stage!(stages, :sign_flip, outer_optimizer, :forwarddiff, controls,
+                                      res_flip; accepted = accepted_flip)
+                    if accepted_flip
+                        res = res_flip
+                        params_hat = Optim.minimizer(res)
+                    else
+                        break
+                    end
                 end
-            end
-            best_idx == 0 && break
-            # Restart LBFGS from the best single-flipped point.
-            params_seed = copy(params_hat)
-            params_seed[ρ_range[best_idx]] = -params_seed[ρ_range[best_idx]]
-            res_flip = Optim.optimize(nll, params_seed, outer_optimizer, opts;
-                                       autodiff = :forward)
-            accepted_flip = Optim.minimum(res_flip) < Optim.minimum(res) - 1e-8
-            _optimizer_stage!(stages, :sign_flip, outer_optimizer, :forwarddiff, controls,
-                              res_flip; accepted = accepted_flip)
-            if accepted_flip
-                res = res_flip
+                if !closed_form_tried
+                    closed_form_tried = true
+                    searching = true
+                    # Means of y - Xβ₀, not of y, so that this start does not move with
+                    # a constant added to y when X carries an intercept.
+                    resid = Matrix{Float64}(y)
+                    if q > 0
+                        @inbounds for k in 1:q, s in 1:n, t in 1:p
+                            resid[t, s] -= X_fit[t, s, k] * β₀[k]
+                        end
+                    end
+                    resid_means = vec(mean(resid, dims = 2))
+                    params_cf = copy(params₀)
+                    σ_cf = max(σ_e₀, 1e-3)
+                    if rr_B > 0
+                        b_range = (q_in_params + diag_count + 1):(q_in_params + diag_count + rr_B)
+                        if K < p
+                            Λ_cf, σ_ppca_cf = ppca_init(resid .- resid_means, K)
+                            σ_cf = max(σ_ppca_cf, 1e-3)
+                            params_cf[b_range] .= pack_lambda(Λ_cf ./ σ_cf)
+                        else
+                            params_cf[b_range] .*= 0.1
+                        end
+                    end
+                    v_cf = phy_patterns[1][2]
+                    for t in 1:p
+                        params_cf[ρ_range[t]] = v_cf[t] > 0 ? resid_means[t] / (σ_cf * v_cf[t]) : 0.0
+                    end
+                    if nll(params_cf) < Optim.minimum(res) - 1e-8
+                        res_cf = Optim.optimize(nll, params_cf, outer_optimizer, opts;
+                                                autodiff = :forward)
+                        accepted_cf = Optim.minimum(res_cf) < Optim.minimum(res) - 1e-8
+                        _optimizer_stage!(stages, :phy_saddle_escape, outer_optimizer, :forwarddiff,
+                                          controls, res_cf; accepted = accepted_cf)
+                        if accepted_cf
+                            res = res_cf
+                            params_hat = Optim.minimizer(res)
+                            continue
+                        end
+                    end
+                end
+                mode_restarts < 5 || break
+                params_ms = _phy_unique_mode_candidate(params_hat, y, X_fit, spec, Σ_phy,
+                                                       1:q_in_params, ρ_range, phy_patterns)
+                if (params_ms === nothing || !(nll(params_ms) < Optim.minimum(res) - 1e-8)) &&
+                   !within_tried && rr_B > 0 && K < p
+                    within_tried = true
+                    params_w = _phy_unique_within_params(
+                        params_hat, y, X_fit, K, 1:q_in_params,
+                        (q_in_params + diag_count + 1):(q_in_params + diag_count + rr_B))
+                    params_ms = _phy_unique_mode_candidate(params_w, y, X_fit, spec, Σ_phy,
+                                                           1:q_in_params, ρ_range, phy_patterns)
+                end
+                (params_ms !== nothing && nll(params_ms) < Optim.minimum(res) - 1e-8) || break
+                res_ms = Optim.optimize(nll, params_ms, outer_optimizer, opts;
+                                        autodiff = :forward)
+                # The optimiser works with dual numbers. Keep a point only when the plain
+                # likelihood can be computed there too.
+                accepted_ms = Optim.minimum(res_ms) < Optim.minimum(res) - 1e-8 &&
+                              isfinite(nll(Optim.minimizer(res_ms)))
+                _optimizer_stage!(stages, :phy_mode_search, outer_optimizer, :forwarddiff,
+                                  controls, res_ms; accepted = accepted_ms)
+                accepted_ms || break
+                res = res_ms
                 params_hat = Optim.minimizer(res)
-            else
-                break
+                mode_restarts += 1
             end
+        catch e
+            (searching && e isa PosDefException) || rethrow()
         end
         t1 = time()  # account for sign-exploration time in cputime
     end
@@ -1009,9 +1287,50 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     # converged, not continued.
     R_X = β_in_params ? _gaussian_design_triangle(reshape(X_fit, p * n, q)) : nothing
     blocks = !β_in_params ? () : R_X === nothing ? nothing : ((1:q, R_X, inv(R_X)),)
+
+    # #1163: the default start can walk to Λ_phy = 0, a stationary point of the
+    # objective, far below a point with nonzero loadings. Restart from four sets
+    # of lower-triangular loadings in σ_eps units (the scale of θ, so the starts
+    # do not move with the units of y): all 1; all 0.5; 2 with each trait's sign
+    # taken from its mean over sites; and half the trait means in the first
+    # column (0.3 in the others). The last two use the means of y - Xβ₀. The
+    # higher optima often need loadings of mixed sign, which the first two miss.
+    # Keep a restart only when it is higher and finite. An explicit λ_phy_init
+    # is left as the caller set it.
+    n_iter_dropped = 0   # runs not kept; `_gaussian_judge_stop!` counts the kept one
+    if K_phy > 0 && !has_phy_unique && isnothing(λ_phy_init) && iterations > 0
+        at = profile_recover(Optim.minimizer(res), y; spec = spec, X = X_fit,
+                             Σ_phy = Σ_phy, profile_beta = do_profile_beta)
+        if _gaussian_lambda_phy_at_boundary((Λ = at.Λ_B, Λ_phy = at.Λ_phy, σ_eps = at.σ_eps))
+            tril1 = [Float64(i >= k) for i in 1:p, k in 1:K_phy]
+            resid_means = [mean(view(y, t, :)) for t in 1:p]
+            for k in 1:q
+                resid_means .-= vec(mean(view(X_fit, :, :, k), dims = 2)) .* β₀[k]
+            end
+            signed = [resid_means[i] < 0 ? -2.0 : 2.0 for i in 1:p] .* tril1
+            from_means = 0.3 .* tril1
+            from_means[:, 1] .= 0.5 .* resid_means ./ σ_e₀
+            for loadings in (tril1, 0.5 .* tril1, signed, from_means)
+                start = copy(params₀)
+                start[(end - rr_phy + 1):end] .= pack_lambda(loadings)
+                alt = _gaussian_continue(() -> Optim.optimize(nll, start, outer_optimizer,
+                                                              opts; autodiff = :forward))
+                alt === nothing && continue
+                better = Optim.minimum(alt) < Optim.minimum(res) - 1e-6 &&
+                         isfinite(nll(Optim.minimizer(alt)))
+                _optimizer_stage!(stages, :phy_boundary_restart, outer_optimizer,
+                                  :forwarddiff, controls, alt; accepted = better)
+                n_iter_dropped += Optim.iterations(better ? res : alt)
+                better && (res = alt)
+            end
+            params_hat = Optim.minimizer(res)
+        end
+    end
+
     res, params_hat, stop_ok, n_iter_total =
         _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
-                              g_tol = g_tol, iterations = iterations)
+                              g_tol = g_tol, iterations = iterations, require_gradient = K_phy > 0)
+    n_iter_total += n_iter_dropped
     t1 = time()
 
     # Recover user-facing parameters
@@ -1071,32 +1390,40 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     end
     θ_packed_legacy = reduce(vcat, legacy_pieces)
 
+    model = GllvmModel(Int(p), Int(K), Int(K_W), has_diag,
+                       Int(K_phy), has_phy_unique)
+    pars = (σ_eps = rec.σ_eps,
+            Λ = rec.Λ_B,
+            β = β_full,
+            β_fixed = collect(Bool, β_fixed_mask),
+            alpha_lv = nothing,
+            Λ_W = rec.Λ_W,
+            σ²_B = rec.σ²_B,
+            σ²_W = rec.σ²_W,
+            Λ_phy = rec.Λ_phy,
+            σ_phy = rec.σ_phy,
+            θ_packed = θ_packed_legacy,
+            n_sites = n)
+    # screened (2026-08-28), defensively: this legacy path's objective
+    # (gaussian_profile_nll) has no catch/sentinel return today, so the
+    # screen only guards against a future one; logLik stays the
+    # recomputed closed-form value.
+    stop_ok = _fit_verdict(Optim.minimum(res), stop_ok, n_iter_total)[2]
+    # then the limits of the model (`_gaussian_limit_verdict`)
+    conv, convergence = _gaussian_limit_verdict(model, pars, rec.logLik, res, stop_ok, Σ_phy,
+        y, X, g_tol; flag_limits = _flag_limits)
+
     return GllvmFit(
-        GllvmModel(Int(p), Int(K), Int(K_W), has_diag,
-                   Int(K_phy), has_phy_unique),
-        (σ_eps = rec.σ_eps,
-         Λ = rec.Λ_B,
-         β = β_full,
-         β_fixed = collect(Bool, β_fixed_mask),
-         alpha_lv = nothing,
-         Λ_W = rec.Λ_W,
-         σ²_B = rec.σ²_B,
-         σ²_W = rec.σ²_W,
-         Λ_phy = rec.Λ_phy,
-         σ_phy = rec.σ_phy,
-         θ_packed = θ_packed_legacy,
-         n_sites = n),
+        model,
+        pars,
         rec.logLik,
         n_iter_total,
-        # screened (2026-08-28), defensively: this legacy path's objective
-        # (gaussian_profile_nll) has no catch/sentinel return today, so the
-        # screen only guards against a future one; logLik stays the
-        # recomputed closed-form value.
-        (_fit_verdict(Optim.minimum(res), stop_ok, n_iter_total)[2]),
+        conv,
         res,
         t1 - t0,
         nothing,
         _optimizer_record(optimizer, stages; controls = controls, derivative = :forwarddiff,
                           actual = outer_optimizer),
+        convergence,
     )
 end

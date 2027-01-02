@@ -34,13 +34,14 @@
 # a fitted family + dispersion via `_sim_family` (Poisson, NB, Beta, Gamma,
 # Exponential) or are `BinomialFit`. This is the headline ordination point cloud.
 #
-# Gaussian `GllvmFit` does not use that bootstrap. Its latent scores are exactly
-# Gaussian given the fitted parameters, so `ordination_uncertainty(::GllvmFit)`
-# returns the conditional posterior covariance `(I + Λ' Σ_ε^{-1} Λ)^{-1}` in the
-# native unrotated (`rotate = :none`) orientation. The default
-# `parm_uncertainty = true` adds a delta-method term for uncertainty in the
-# fitted parameters, as gllvmTMB always does. That path does not resample and
-# does not apply a post-hoc rotation.
+# Gaussian `GllvmFit` has two routes. The default call returns the closed-form
+# conditional posterior covariance `(I + Λ' Σ_ε^{-1} Λ)^{-1}` in the native
+# unrotated (`rotate = :none`) orientation. The default `parm_uncertainty = true`
+# adds a delta-method term for uncertainty in the fitted parameters, as gllvmTMB
+# always does. That path does not resample and does not apply a post-hoc
+# rotation. Passing bootstrap keywords (`n_boot` and/or `rng`) uses the same
+# conditional parametric bootstrap as the non-Gaussian families, resampling
+# Normal noise at the fitted means with the fitted residual SDs.
 
 using Random: AbstractRNG, default_rng
 
@@ -73,6 +74,17 @@ function _resample_at_mean(fit::_ScalarMuFit, μ̂::AbstractMatrix, rng::Abstrac
     return Y
 end
 
+# Grouped-shape Gamma: trait t is redrawn with its own shape α[group[t]].
+function _resample_at_mean(fit::GammaGroupedFit, μ̂::AbstractMatrix, rng::AbstractRNG)
+    fams = [Gamma(fit.α[g], 1.0) for g in fit.group]
+    p, n = size(μ̂)
+    Y = Matrix{Float64}(undef, p, n)
+    @inbounds for s in 1:n, t in 1:p
+        Y[t, s] = _cov_sample(fams[t], μ̂[t, s], 1, rng)
+    end
+    return Y
+end
+
 function _resample_at_mean(fit::BinomialFit, μ̂::AbstractMatrix, Nm::AbstractMatrix,
                            rng::AbstractRNG)
     p, n = size(μ̂)
@@ -83,27 +95,17 @@ function _resample_at_mean(fit::BinomialFit, μ̂::AbstractMatrix, Nm::AbstractM
     return Y
 end
 
-function _ou_check_response(Y, p, name)
-    Y isa AbstractMatrix || throw(ArgumentError(
-        "ordination_uncertainty: $name must be a traits × sites matrix."))
-    size(Y, 1) == p || throw(ArgumentError(
-        "ordination_uncertainty: $name has $(size(Y, 1)) traits; the fit has p = $p."))
-    size(Y, 2) > 0 || throw(ArgumentError("ordination_uncertainty: $name has no sites."))
-    all(v -> v isa Real && isfinite(v), Y) || throw(ArgumentError(
-        "ordination_uncertainty: $name must contain only finite real responses."))
-end
-
-function _ou_trials(Y, N)
-    if N !== nothing
-        N isa AbstractMatrix && size(N) == size(Y) || throw(ArgumentError(
-            "ordination_uncertainty: N must be a matrix with the same size as Y ($(size(Y)))."))
-        _check_binomial_trials(N, Y, nothing; caller = "ordination_uncertainty")
-        all(v -> v <= typemax(Int), N) || throw(ArgumentError(
-            "ordination_uncertainty: N trial counts must fit in Int."))
+# Gaussian conditional resampler: y*_{ts} ~ N(μ̂_{ts}, ψ_t) at the fitted means,
+# with ψ_t the residual variance of trait t (σ²_eps, plus σ²_B + σ²_W when
+# has_diag). Fitted parameters stay frozen, matching the non-Gaussian bootstrap.
+function _resample_at_mean(fit::GllvmFit, μ̂::AbstractMatrix, rng::AbstractRNG)
+    ψ = _gaussian_ou_residual_variances(fit)
+    p, n = size(μ̂)
+    Y = Matrix{Float64}(undef, p, n)
+    @inbounds for s in 1:n, t in 1:p
+        Y[t, s] = μ̂[t, s] + sqrt(ψ[t]) * randn(rng)
     end
-    _check_response_support(:binomial, Y, nothing; caller = "ordination_uncertainty", N = N)
-    N === nothing && return ones(Int, size(Y))
-    return N isa AbstractMatrix{Int} ? N : Int.(N)
+    return Y
 end
 
 """
@@ -126,8 +128,7 @@ store the data. `rotate=true` (default) reports the scores and intervals in the
 canonical principal orientation (the same orientation as `getLV(fit, Y)` /
 `ordination(fit, Y).sites`): the one rotation fixed by the fitted loadings is
 applied to every replicate. `rotate=false` keeps the native loading frame.
-`Y` must be finite. For Binomial fits, `N` supplies nonnegative whole trial
-counts with the same shape as `Y` (default all ones). Returns a `NamedTuple`:
+`N` supplies Binomial trial counts (default: those of the fit, see [`getLV`](@ref)). Returns a `NamedTuple`:
 
 - `scores` — `n×K` reference site scores (`getLV(fit, Y; rotate)`).
 - `se`     — `n×K` bootstrap standard error per site/axis.
@@ -137,7 +138,9 @@ counts with the same shape as `Y` (default all ones). Returns a `NamedTuple`:
 - `n_boot` — the number of successful bootstrap replicates used.
 
 Supported fits: the single-`Y` ordination fits — `PoissonFit`, `NBFit`,
-`BetaFit`, `GammaFit`, `ExponentialFit`, and `BinomialFit`.
+`BetaFit`, `GammaFit`, `GammaGroupedFit`, `ExponentialFit`, and `BinomialFit`. A Gaussian
+`GllvmFit` uses this same bootstrap when `n_boot` or `rng` is supplied; the
+default Gaussian call is the closed-form method documented below.
 
 ```julia
 fit = fit_poisson_gllvm(Y; K = 2)
@@ -145,25 +148,30 @@ u   = ordination_uncertainty(fit, Y; n_boot = 200)
 # u.scores[s, :]  -> site s point;  u.lower/u.upper[s, :] -> its CI box per axis
 ```
 """
-function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
-        Y; n_boot::Integer = 200, level = 0.95,
+function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit, GammaGroupedFit},
+        Y::AbstractMatrix; n_boot::Integer = 200, level::Real = 0.95,
         rotate::Bool = true, rng::AbstractRNG = default_rng(),
-        N = nothing, kw...)
+        N::Union{Nothing, AbstractMatrix} = nothing, kw...)
     haskey(kw, :seed) && throw(ArgumentError(
         "ordination_uncertainty does not accept `seed`; pass `rng = Random.MersenneTwister(seed)` " *
         "for reproducible bootstrap replicates."))
     isempty(kw) || throw(ArgumentError(
         "ordination_uncertainty does not accept unknown keyword(s) " *
         join(("`" * String(k) * "`" for k in sort(collect(keys(kw)))), ", ")))
-    level isa Real && isfinite(level) && 0 < level < 1 || throw(ArgumentError(
-        "level must be in (0, 1) and finite; got $(repr(level))"))
+    0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     n_boot ≥ 2 || throw(ArgumentError("n_boot must be ≥ 2; got $n_boot"))
 
+    # The replicates are resampled as a complete `Y`, which would understate the spread of a site
+    # with unobserved cells. `getLV` takes `missing` for these two Laplace fits, so refuse it here.
+    # An AGHQ fit keeps its training mask and applies it to every replicate of the training size.
+    (fit isa Union{GammaFit, GammaGroupedFit} ||
+     (fit isa BinomialFit && !_is_binomial_aghq(fit))) &&
+        any(ismissing, Y) && throw(ArgumentError(
+        "ordination_uncertainty: `Y` has `missing` cells, which the bootstrap for " *
+        "$(nameof(typeof(fit))) does not take"))
+
     isbin = fit isa BinomialFit
-    _ou_check_response(Y, size(fit.Λ, 1), "Y")
-    isbin || N === nothing || throw(ArgumentError(
-        "ordination_uncertainty: N is only used for Binomial fits."))
-    Nm = isbin ? _ou_trials(Y, N) : nothing
+    Nm = isbin ? _binomial_trials(fit, size(Y, 2), N, "ordination_uncertainty") : nothing
 
     # Reference scores (the point cloud) and fitted means (the resampling targets).
     S0 = isbin ? getLV(fit, Y; N = Nm, rotate = rotate) : getLV(fit, Y; rotate = rotate)
@@ -180,7 +188,8 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
         Sb = try
             isbin ? getLV(fit, Yb; N = Nm, rotate = rotate) :
                     getLV(fit, Yb; rotate = rotate)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             continue
         end
         (Sb === nothing || !all(isfinite, Sb)) && continue
@@ -406,9 +415,9 @@ function _gaussian_ou_parm_cov(fit::GllvmFit, y::AbstractMatrix,
 end
 
 """
-    ordination_uncertainty(fit::GllvmFit, y; X=nothing, rotate=:none,
-                           level=:unit, parm_uncertainty=true, n_boot=nothing)
-        -> NamedTuple
+    ordination_uncertainty(fit::GllvmFit, y; X=nothing, rotate=nothing,
+                           level=nothing, parm_uncertainty=true, n_boot=nothing,
+                           rng=nothing) -> NamedTuple
 
 Conditional (posterior) uncertainty of the per-site latent scores of a
 Gaussian [`GllvmFit`](@ref), in the native `rotate = :none` orientation.
@@ -441,9 +450,8 @@ warning. A fit that did not converge gets no message here either, so check
 `fit.converged`. In a `has_diag` fit only the sum
 ``\\sigma^2_\\varepsilon + \\sigma^2_B + \\sigma^2_W`` is identified, so the
 information is taken in the mean coefficients, the log of that sum and the
-loadings. A fit made with a finite `loading_ridge` does not record the
-ridge, so the information leaves the ridge out and the standard errors do not
-match gllvmTMB's for such a fit. This is not a bootstrap and it does not
+loadings. A fit made with a finite `loading_ridge` is a penalised estimate, and
+the parameter-uncertainty part throws an `ArgumentError` for it. This is not a bootstrap and it does not
 rebuild a TMB joint-precision factorisation.
 
 `parm_uncertainty = false` holds the fitted parameters fixed and returns the
@@ -454,38 +462,58 @@ than R's.
 
 `scores` are the conditional posterior means, identical to
 `getLV(fit, y; X, rotate = false)`. `se[s, k] = sqrt(cov[k, k, s])`.
-`level` is the random-effect tier, always returned as `:unit` for both
-`:unit` and its R alias `:B` (also accepted as strings).
+`level` is the random-effect tier, `:unit`.
 
-`y` is the finite `p × n` response matrix passed to the fitter (the fit does not
-store it). Pass the same finite `p × n × length(β)` design `X` for fixed effects. A
+`y` is the `p × n` response matrix passed to the fitter (the fit does not
+store it). Pass the same `X` when the fit estimated fixed effects. A
 `fit_gllvm(..., family = Normal())` intercept-only fit supplies its own
 intercept design when `X` is omitted.
 
-Throws `ArgumentError` for `K = 0`, `rotate` other than `:none` / `"none"` /
-`false`, an unsupported `level`, a `K_W` tier, a phylogenetic
-block, a masked/offset/AGHQ Gaussian-record fit, a predictor-informed
-(`X_lv`) fit, or a supplied `n_boot` (this method is not a bootstrap).
+The default call is the closed-form covariance above. Passing `n_boot` or
+`rng` switches to the same conditional bootstrap used by the non-Gaussian
+families and returns `(scores, se, lower, upper, level, n_boot)`. On that
+bootstrap route, omitted `rotate` / `level` use the non-Gaussian defaults
+(`rotate = true`, `level = 0.95`), `n_boot` defaults to 200 when only `rng`
+is supplied, and `parm_uncertainty` is ignored because the fitted parameters
+stay fixed.
+
+Throws `ArgumentError` for `K = 0`, a `K_W` tier, a phylogenetic block, a
+masked/offset/AGHQ Gaussian-record fit, or a predictor-informed (`X_lv`) fit.
+The closed-form route also throws for `rotate` other than `:none` / `"none"` /
+`false` and `level` other than `:unit` / `"unit"` (or gllvmTMB's older name `:B` / `"B"`,
+which is returned as `:unit`). The bootstrap route throws
+for `n_boot < 2`, `level` outside `(0, 1)`, `seed=`, or unknown keywords.
+
+`rng` is accepted so that a call written for the bootstrap method of the other families
+also runs here. It is not used: the result is a formula and nothing is drawn, so it is the
+same for every `rng`.
 
 ```julia
 fit = fit_gaussian_gllvm(Y; K = 2)
 u = ordination_uncertainty(fit, Y)
 u.cov[:, :, 1]   # covariance of site 1's score
+ub = ordination_uncertainty(fit, Y; n_boot = 200, rng = Random.MersenneTwister(1))
+ub.lower         # n×K bootstrap lower score interval
 ```
 """
-function ordination_uncertainty(fit::GllvmFit, y;
-        X = nothing,
-        rotate = :none,
-        level = :unit,
+function ordination_uncertainty(fit::GllvmFit, y::AbstractMatrix;
+        X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
+        rotate = nothing,
+        level = nothing,
         parm_uncertainty::Bool = true,
-        n_boot::Union{Nothing, Integer} = nothing)
-    _gaussian_ou_rotate(rotate)
-    level_out = _gaussian_ou_level(level)
-    n_boot === nothing || throw(ArgumentError(
-        "ordination_uncertainty(::GllvmFit) does not take n_boot. Gaussian score " *
-        "uncertainty is the closed-form conditional covariance, not a bootstrap. " *
-        "parm_uncertainty = true (the default) propagates uncertainty in the " *
-        "fitted parameters; parm_uncertainty = false holds them fixed."))
+        n_boot::Union{Nothing, Integer} = nothing,
+        rng::Union{Nothing, AbstractRNG} = nothing,
+        N = nothing,
+        kw...)
+    haskey(kw, :seed) && throw(ArgumentError(
+        "ordination_uncertainty does not accept `seed`; pass `rng = Random.MersenneTwister(seed)` " *
+        "for reproducible bootstrap replicates."))
+    isempty(kw) || throw(ArgumentError(
+        "ordination_uncertainty does not accept unknown keyword(s) " *
+        join(("`" * String(k) * "`" for k in sort(collect(keys(kw)))), ", ")))
+    N === nothing || throw(ArgumentError(
+        "ordination_uncertainty(::GllvmFit) does not take N; trial counts apply to Binomial fits."))
+
     fit.model.K == 0 && throw(ArgumentError(
         "ordination_uncertainty requires K ≥ 1 latent axis; this Gaussian fit has K = 0."))
     fit.model.K_W > 0 && throw(ArgumentError(
@@ -501,15 +529,23 @@ function ordination_uncertainty(fit::GllvmFit, y;
     _has_lv_predictor(fit) && throw(ArgumentError(
         "ordination_uncertainty is not implemented for predictor-informed (X_lv) Gaussian " *
         "fits; uncertainty in the latent-mean coefficients is not propagated."))
-    _ou_check_response(y, fit.model.p, "y")
-    if X !== nothing
-        q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
-        expected = (size(y)..., q)
-        X isa AbstractArray{<:Real, 3} && size(X) == expected || throw(ArgumentError(
-            "ordination_uncertainty: X must be a real design array of size $expected."))
-        all(isfinite, X) || throw(ArgumentError(
-            "ordination_uncertainty: X must contain only finite values."))
+    size(y, 1) == fit.model.p || throw(ArgumentError(
+        "ordination_uncertainty: y has $(size(y, 1)) traits; the fit has p = $(fit.model.p)."))
+    size(y, 2) > 0 || throw(ArgumentError("ordination_uncertainty: y has no sites."))
+
+    want_boot = n_boot !== nothing || rng !== nothing
+    if want_boot
+        rotate_b = rotate === nothing ? true : rotate
+        level_b = level === nothing ? 0.95 : level
+        return _gaussian_ou_bootstrap(fit, y; X = X, rotate = rotate_b, level = level_b,
+                                      n_boot = n_boot === nothing ? 200 : n_boot,
+                                      rng = rng === nothing ? default_rng() : rng)
     end
+
+    rotate_cf = rotate === nothing ? :none : rotate
+    level_cf = level === nothing ? :unit : level
+    _gaussian_ou_rotate(rotate_cf)
+    level_out = _gaussian_ou_level(level_cf)
 
     scores = getLV(fit, y; X = X, rotate = false)
     Vcond = _gaussian_ou_conditional_cov(fit.pars.Λ, _gaussian_ou_residual_variances(fit))
@@ -524,4 +560,68 @@ function ordination_uncertainty(fit::GllvmFit, y;
     end
     return (scores = scores, se = _gaussian_ou_se(cov), cov = cov,
             level = level_out, parm_uncertainty = parm_uncertainty)
+end
+
+function _gaussian_ou_boot_rotate(rotate)
+    rotate === true && return true
+    rotate === false && return false
+    (rotate === :none || rotate == "none") && return false
+    throw(ArgumentError(
+        "ordination_uncertainty(::GllvmFit) bootstrap rotate must be true, false, " *
+        ":none, or \"none\"; got rotate = $(repr(rotate))."))
+end
+
+# (coverage probability for quantiles, value returned in the named tuple)
+function _gaussian_ou_boot_level(level)
+    if level isa Real && !(level isa Bool)
+        0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+        l = float(level)
+        return (l, l)
+    end
+    (level === :unit || level == "unit") && return (0.95, :unit)
+    throw(ArgumentError(
+        "ordination_uncertainty(::GllvmFit) bootstrap level must be a coverage " *
+        "probability in (0, 1) or :unit / \"unit\"; got level = $(repr(level))."))
+end
+
+function _gaussian_ou_bootstrap(fit::GllvmFit, y::AbstractMatrix;
+        X, rotate, level, n_boot::Integer, rng::AbstractRNG)
+    n_boot ≥ 2 || throw(ArgumentError("n_boot must be ≥ 2; got $n_boot"))
+    rotate_b = _gaussian_ou_boot_rotate(rotate)
+    level_prob, level_out = _gaussian_ou_boot_level(level)
+
+    S0 = getLV(fit, y; X = X, rotate = rotate_b)
+    μ̂ = predict(fit, y; X = X, type = :response)
+    n, K = size(S0)
+
+    boots = Array{Float64}(undef, n, K, n_boot)
+    nok = 0
+    for _ in 1:n_boot
+        Yb = _resample_at_mean(fit, μ̂, rng)
+        Sb = try
+            getLV(fit, Yb; X = X, rotate = rotate_b)
+        catch e
+            e isa InterruptException && rethrow()
+            continue
+        end
+        (Sb === nothing || !all(isfinite, Sb)) && continue
+        nok += 1
+        boots[:, :, nok] = Sb
+    end
+    nok ≥ 2 || error("ordination_uncertainty: fewer than 2 usable bootstrap replicates")
+
+    se    = Matrix{Float64}(undef, n, K)
+    lower = Matrix{Float64}(undef, n, K)
+    upper = Matrix{Float64}(undef, n, K)
+    αlo = (1 - level_prob) / 2
+    αhi = 1 - αlo
+    @inbounds for k in 1:K, s in 1:n
+        col = @view boots[s, k, 1:nok]
+        se[s, k]    = std(col)
+        lower[s, k] = quantile(col, αlo)
+        upper[s, k] = quantile(col, αhi)
+    end
+
+    return (scores = S0, se = se, lower = lower, upper = upper,
+            level = level_out, n_boot = nok)
 end

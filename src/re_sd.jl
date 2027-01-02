@@ -145,7 +145,7 @@ function _laplace_re_precision_site(family, y::AbstractVector, n::AbstractVector
     K = size(Λ, 2)
     off = offset === nothing ? false : offset
     Λz = Λ * z
-    η  = _clamp_eta.(β .+ off .+ Λz)
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λz)
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     W  = if hessian === :fisher || _glm_weight_matches_observed(family, link)
@@ -173,9 +173,11 @@ end
 # aborting the whole call).
 function _laplace_re_sd(family, Y::AbstractMatrix, N::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, link::Link;
-        mask = nothing, offset = nothing, hessian::Symbol = _default_hessian(family, link))
+        mask = nothing, offset = nothing, hessian::Symbol = _default_hessian(family, link),
+        rotate::Bool = false)
     p, n = size(Y)
     K = size(Λ, 2)
+    R = rotate ? _svd_rotation(Λ) : nothing    # same basis as getLV(...; rotate = true)
     out = Matrix{Float64}(undef, n, K)
     @inbounds for s in 1:n
         yi = view(Y, :, s)
@@ -187,9 +189,11 @@ function _laplace_re_sd(family, Y::AbstractMatrix, N::AbstractMatrix,
                                        mask = mi, offset = oi, hessian = hessian)
         Ainv = try
             inv(A)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             fill(NaN, K, K)
         end
+        R === nothing || (Ainv = R' * Ainv * R)
         d = diag(Ainv)
         for k in 1:K
             out[s, k] = (isfinite(d[k]) && d[k] > 0) ? sqrt(d[k]) : NaN
@@ -222,7 +226,7 @@ _latent_score_sd_offset(fit, Y::AbstractMatrix, offset, mask) =
     _laplace_prediction_offset(fit.offset, Y, offset, mask, "latent_score_sd")
 
 """
-    latent_score_sd(fit::BinomialFit, Y; N=nothing, mask=nothing, offset=nothing) -> Matrix{Float64}
+    latent_score_sd(fit::BinomialFit, Y; N=nothing, mask=nothing, offset=nothing, rotate=true) -> Matrix{Float64}
 
 Laplace-approximate conditional SDs of the per-site latent scores at the
 fitted mode `ẑ_s`: `sqrt(diag((Λ' W_s Λ + I)⁻¹))`, with `W_s` the SAME
@@ -234,10 +238,17 @@ docstring in src/re_sd.jl.
 `offset` follows [`getLV`](@ref): with `offset = nothing` a fit made with an offset uses
 its stored training offset when `Y` has the training size, and refuses a `Y` of another
 size (pass the offset for those units).
+
+`rotate` (default `true`) MATCHES `getLV`'s own default: the SDs are reported
+for the canonical SVD-rotated scores, `sqrt.(diag(R' A_s⁻¹ R))` with
+`R = `[`rotation`](@ref)`(fit)`, as for the Gaussian method. Pass
+`rotate = false` for the unrotated `sqrt.(diag(A_s⁻¹))`, paired with
+`getLV(fit, Y; rotate = false)`. For `K = 1` the two agree. The same keyword
+applies to the Poisson, NB2, Gamma and Beta methods below.
 """
 function latent_score_sd(fit::BinomialFit, Y::AbstractMatrix;
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
-                 mask = nothing, offset = nothing)
+                 N::Union{Nothing, AbstractMatrix} = nothing,
+                 mask = nothing, offset = nothing, rotate::Bool = true)
     _is_binomial_aghq(fit) && throw(ArgumentError(
         "latent_score_sd is not implemented for AGHQ-integrated binomial fits"))
     _has_lv_predictor(fit) && throw(ArgumentError(
@@ -246,21 +257,22 @@ function latent_score_sd(fit::BinomialFit, Y::AbstractMatrix;
         "Λ·(X_lv·α_lv)' threaded through, which this method does not do"))
     eltype(Y) <: Integer || throw(ArgumentError("latent_score_sd requires integer responses"))
     p, n = size(Y)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = _binomial_trials(fit, n,
+        N === nothing ? nothing : _whole_trials(N, Y, mask; caller = "latent_score_sd"), "latent_score_sd")
     return _laplace_re_sd(Binomial(), Y, Nm, fit.Λ, fit.β, fit.link;
                           mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
-                          hessian = fit.hessian)
+                          hessian = fit.hessian, rotate = rotate)
 end
 
 """
-    latent_score_sd(fit::PoissonFit, Y; N=nothing, mask=nothing, offset=nothing) -> Matrix{Float64}
+    latent_score_sd(fit::PoissonFit, Y; N=nothing, mask=nothing, offset=nothing, rotate=true) -> Matrix{Float64}
 
 Laplace-approximate conditional SDs of the per-site latent scores; see
 [`latent_score_sd(::BinomialFit, ::AbstractMatrix)`](@ref).
 """
 function latent_score_sd(fit::PoissonFit, Y::AbstractMatrix;
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
-                 mask = nothing, offset = nothing)
+                 N::Union{Nothing, AbstractMatrix} = nothing,
+                 mask = nothing, offset = nothing, rotate::Bool = true)
     _is_poisson_aghq(fit) && throw(ArgumentError(
         "latent_score_sd is not implemented for AGHQ-integrated Poisson fits"))
     fit.weights === nothing || throw(ArgumentError(
@@ -274,18 +286,18 @@ function latent_score_sd(fit::PoissonFit, Y::AbstractMatrix;
     Nm = N === nothing ? fill(1, p, n) : N
     return _laplace_re_sd(Poisson(), Y, Nm, fit.Λ, fit.β, fit.link;
                           mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
-                          hessian = fit.hessian)
+                          hessian = fit.hessian, rotate = rotate)
 end
 
 """
-    latent_score_sd(fit::NBFit, Y; N=nothing, mask=nothing, offset=nothing) -> Matrix{Float64}
+    latent_score_sd(fit::NBFit, Y; N=nothing, mask=nothing, offset=nothing, rotate=true) -> Matrix{Float64}
 
 Laplace-approximate conditional SDs of the per-site latent scores at the
 fitted dispersion `r`; see [`latent_score_sd(::BinomialFit, ::AbstractMatrix)`](@ref).
 """
 function latent_score_sd(fit::NBFit, Y::AbstractMatrix{<:Integer};
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
-                 mask = nothing, offset = nothing)
+                 N::Union{Nothing, AbstractMatrix} = nothing,
+                 mask = nothing, offset = nothing, rotate::Bool = true)
     _has_lv_predictor(fit) && throw(ArgumentError(
         "latent_score_sd is not implemented for predictor-informed (X_lv) fits: " *
         "the mode/curvature at each site needs the latent-mean offset " *
@@ -294,11 +306,11 @@ function latent_score_sd(fit::NBFit, Y::AbstractMatrix{<:Integer};
     Nm = N === nothing ? fill(1, p, n) : N
     return _laplace_re_sd(NegativeBinomial(fit.r, 0.5), Y, Nm, fit.Λ, fit.β, fit.link;
                           mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
-                          hessian = fit.hessian)
+                          hessian = fit.hessian, rotate = rotate)
 end
 
 """
-    latent_score_sd(fit::GammaFit, Y; mask=nothing, offset=nothing) -> Matrix{Float64}
+    latent_score_sd(fit::GammaFit, Y; mask=nothing, offset=nothing, rotate=true) -> Matrix{Float64}
 
 Laplace-approximate conditional SDs of the per-site latent scores at the
 fitted shape `α`; see [`latent_score_sd(::BinomialFit, ::AbstractMatrix)`](@ref).
@@ -308,7 +320,7 @@ uses the observed curvature by default too — the SD matches whatever
 curvature `fit.hessian` actually recorded.
 """
 function latent_score_sd(fit::GammaFit, Y::AbstractMatrix{<:Real};
-                 mask = nothing, offset = nothing)
+                 mask = nothing, offset = nothing, rotate::Bool = true)
     _has_lv_predictor(fit) && throw(ArgumentError(
         "latent_score_sd is not implemented for predictor-informed (X_lv) fits: " *
         "the mode/curvature at each site needs the latent-mean offset " *
@@ -317,17 +329,55 @@ function latent_score_sd(fit::GammaFit, Y::AbstractMatrix{<:Real};
     N1 = ones(Int, p, n)
     return _laplace_re_sd(Gamma(fit.α, 1.0), Y, N1, fit.Λ, fit.β, fit.link;
                           mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
-                          hessian = fit.hessian)
+                          hessian = fit.hessian, rotate = rotate)
 end
 
 """
-    latent_score_sd(fit::BetaFit, Y; mask=nothing, offset=nothing) -> Matrix{Float64}
+    latent_score_sd(fit::GammaGroupedFit, Y; mask=nothing, offset=nothing, rotate=true) -> Matrix{Float64}
+
+As [`latent_score_sd(::BinomialFit, ::AbstractMatrix)`](@ref), for a grouped-shape Gamma fit:
+trait `t` enters with its own shape `α[group[t]]`, at the same per-site modes as
+[`getLV`](@ref) and with the curvature `fit.hessian` records.
+"""
+function latent_score_sd(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real};
+                 mask = nothing, offset = nothing, rotate::Bool = true)
+    p = _grouped_fit_rows(fit, Y, "latent_score_sd")
+    off = _grouped_prediction_offset(fit, Y, offset, mask, "latent_score_sd")
+    _check_grouped_shapes("latent_score_sd", Y, fit.Λ, fit.β; mask = mask, offset = off)
+    n, K = size(Y, 2), size(fit.Λ, 2)
+    fams = [Gamma(fit.α[g], 1.0) for g in fit.group]
+    N1 = ones(Int, p, n)
+    R = rotate ? _svd_rotation(fit.Λ) : nothing
+    out = Matrix{Float64}(undef, n, K)
+    @inbounds for s in 1:n
+        y = view(Y, :, s)
+        mi = mask === nothing ? nothing : view(mask, :, s)
+        oi = off === nothing ? nothing : view(off, :, s)
+        z = _grouped_getLV_mode(fams, y, view(N1, :, s), fit.Λ, fit.β, fit.link;
+                                mask = mi, offset = oi)
+        η = _clamp_eta.(fit.β .+ (oi === nothing ? false : oi) .+ fit.Λ * z)
+        μ = _clamp_mu.(fams, linkinv.(Ref(fit.link), η))
+        me = mu_eta.(Ref(fit.link), η)
+        W = _gamma_grouped_laplace_weight.(Ref(fit.hessian), fams, μ, me, y, Ref(fit.link))
+        mi === nothing || (W = ifelse.(mi, W, 0.0))
+        Ainv = inv(Symmetric(fit.Λ' * (W .* fit.Λ) + I))
+        R === nothing || (Ainv = R' * Ainv * R)
+        for k in 1:K
+            d = Ainv[k, k]
+            out[s, k] = (isfinite(d) && d > 0) ? sqrt(d) : NaN
+        end
+    end
+    return out
+end
+
+"""
+    latent_score_sd(fit::BetaFit, Y; mask=nothing, offset=nothing, rotate=true) -> Matrix{Float64}
 
 Laplace-approximate conditional SDs of the per-site latent scores at the
 fitted precision `φ`; see [`latent_score_sd(::BinomialFit, ::AbstractMatrix)`](@ref).
 """
 function latent_score_sd(fit::BetaFit, Y::AbstractMatrix{<:Real};
-                 mask = nothing, offset = nothing)
+                 mask = nothing, offset = nothing, rotate::Bool = true)
     _has_lv_predictor(fit) && throw(ArgumentError(
         "latent_score_sd is not implemented for predictor-informed (X_lv) fits: " *
         "the mode/curvature at each site needs the latent-mean offset " *
@@ -336,7 +386,7 @@ function latent_score_sd(fit::BetaFit, Y::AbstractMatrix{<:Real};
     N1 = ones(Int, p, n)
     return _laplace_re_sd(Beta(fit.φ, 1.0), Y, N1, fit.Λ, fit.β, fit.link;
                           mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
-                          hessian = fit.hessian)
+                          hessian = fit.hessian, rotate = rotate)
 end
 
 # ---------------------------------------------------------------------------

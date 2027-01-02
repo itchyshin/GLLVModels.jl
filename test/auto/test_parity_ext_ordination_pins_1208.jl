@@ -112,12 +112,17 @@ const _PIN1208_CASES = (
 
             @testset "ext_getREsd" begin
                 Rsd = _pin_mat(c.id * "_cond_sd.csv")           # n x K
-                s = gaussian ? latent_score_sd(fit, Y; rotate = false) : latent_score_sd(fit, Yd)
+                # R reports the scores of the fitted, unrotated loadings.
+                s = latent_score_sd(fit, gaussian ? Y : Yd; rotate = false)
                 @test size(s) == (n, c.K) == size(Rsd)
                 @test _pin_close(s, Rsd)
-                old = gaussian ? (@test_deprecated getREsd(fit, Y; rotate = false)) :
-                                 (@test_deprecated getREsd(fit, Yd))
+                old = @test_deprecated getREsd(fit, gaussian ? Y : Yd; rotate = false)
                 @test old == s
+                # The default is the rotated basis of `getLV` (#1974): with one factor the same SDs,
+                # with two factors other SDs per axis and the same total variance per unit.
+                r = latent_score_sd(fit, gaussian ? Y : Yd)
+                @test sum(abs2, r; dims = 2) ≈ sum(abs2, s; dims = 2)
+                @test (r ≈ s) == (c.K == 1)
                 if gaussian                                     # one conditional covariance for every unit
                     @test all(s .== s[1:1, :])
                     @test maximum(abs.(Rsd .- Rsd[1:1, :])) < 1e-8
