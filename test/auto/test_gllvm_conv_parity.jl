@@ -4,6 +4,8 @@
 # Verifies that Julia's `converged == true` is backed by a stationary point
 # (small gradient norm), strictly positive-definite Hessian, no boundary hits,
 # and stability under a tightened g_tol.
+# The data are simulated here, not the scorecard's, and R is not run: these checks
+# are about the Julia fits only and do not show why R stopped.
 using Test, GLLVModels, Distributions, LinearAlgebra, Random
 
 const _G3 = GLLVModels
