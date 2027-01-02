@@ -229,9 +229,10 @@ function _gaussian_ou_rotate(rotate)
 end
 
 function _gaussian_ou_level(level)
-    (level === :unit || level == "unit") && return :unit
+    (level === :unit || level === :B ||
+        (level isa AbstractString && level in ("unit", "B"))) && return :unit
     throw(ArgumentError(
-        "ordination_uncertainty(::GllvmFit) supports level = :unit only " *
+        "ordination_uncertainty(::GllvmFit) supports level = :unit (alias :B) only " *
         "(between-unit latent scores); got level = $(repr(level))."))
 end
 
@@ -479,7 +480,8 @@ stay fixed.
 Throws `ArgumentError` for `K = 0`, a `K_W` tier, a phylogenetic block, a
 masked/offset/AGHQ Gaussian-record fit, or a predictor-informed (`X_lv`) fit.
 The closed-form route also throws for `rotate` other than `:none` / `"none"` /
-`false` and `level` other than `:unit` / `"unit"`. The bootstrap route throws
+`false` and `level` other than `:unit` / `"unit"` (or gllvmTMB's older name `:B` / `"B"`,
+which is returned as `:unit`). The bootstrap route throws
 for `n_boot < 2`, `level` outside `(0, 1)`, `seed=`, or unknown keywords.
 
 `rng` is accepted so that a call written for the bootstrap method of the other families

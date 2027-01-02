@@ -11,9 +11,14 @@
 # constant, so it carries no derivative); the series over that window is then evaluated
 # in the caller's number type, i.e. the derivative is the exact derivative of the same
 # truncated sum whose value `tweedie_logpdf` reports (terms beyond the window are
-# >= 37 nats below the maximum).
+# >= 37 nats below the maximum). For large width s0 = sqrt((p-1)*j*) >= 100 it uses the
+# same fixed-grid Stirling quadrature as `_tweedie_logA` (#1177).
 function _tweedie_logA_ad(y::Float64, φ::Real, p::Real)
-    φv = Float64(ForwardDiff.value(φ)); pv = Float64(ForwardDiff.value(p))
+    φv = _tweedie_primal_f64(φ); pv = _tweedie_primal_f64(p)
+    if _tweedie_use_quad(y, φv, pv)
+        N, rem = _tweedie_logA_quad_parts(y, φ, p)
+        return N + rem
+    end
     αv = (2.0 - pv) / (1.0 - pv)
     av = -αv * log(y) + αv * log(pv - 1.0) - (1.0 - αv) * log(φv) - log(2.0 - pv)
     logWv(j) = j * av - loggamma(j + 1.0) - loggamma(-j * αv)
