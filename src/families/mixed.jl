@@ -243,7 +243,7 @@ function _mixed_logpost(families::AbstractVector, links::AbstractVector,
     q = -0.5 * dot(z, z)
     @inbounds for t in 1:p
         ismissing(y[t]) && continue
-        ηt = _clamp_eta(_mixed_eta(β, η, offset, t))
+        ηt = _clamp_eta(links[t], _mixed_eta(β, η, offset, t))
         μt = _clamp_mu(families[t], linkinv(links[t], ηt))
         q += _glm_logpdf(families[t], μt, n[t], y[t])
     end
@@ -308,7 +308,7 @@ function _mixed_laplace_mode(families::AbstractVector, links::AbstractVector,
             if ismissing(y[t])                  # NA-aware FIML: drop the missing cell
                 s[t] = zero(T); W[t] = zero(T)  # 0 score/weight ⇒ leaves A SPD, off the mode
             else
-                ηt = _clamp_eta(_mixed_eta(β, η, offset, t))
+                ηt = _clamp_eta(links[t], _mixed_eta(β, η, offset, t))
                 μt = _clamp_mu(families[t], linkinv(links[t], ηt))
                 met = mu_eta(links[t], ηt)
                 s[t] = _glm_score(families[t], μt, n[t], met, y[t])
@@ -404,7 +404,7 @@ function _mixed_loglik_site(families::AbstractVector, links::AbstractVector,
         if ismissing(y[t])                      # NA-aware FIML: drop the missing cell
             W[t] = zero(T)                      # 0 weight (off A); skipped in the ℓ sum
         else
-            ηt = _clamp_eta(_mixed_eta(β, η, offset, t))
+            ηt = _clamp_eta(links[t], _mixed_eta(β, η, offset, t))
             μt = _clamp_mu(families[t], linkinv(links[t], ηt))
             met = mu_eta(links[t], ηt)
             # Per-trait log-det curvature. Each trait takes ITS OWN family's
@@ -657,6 +657,10 @@ The L-BFGS gradient is a DIRECT ForwardDiff gradient of the pure-value mixed
 marginal (correctness-first v1; analytic per-trait kernels are future performance
 work). FD-verified ≤ 1e-6. Warm start: family-aware link-scale pseudodata rows +
 one shared SVD (PPCA-style) + per-family default dispersions.
+
+A `NegativeBinomial()` trait whose fitted size r ends above 1e6 is at the Poisson limit;
+the fit warns and names the trait (read the size from `fit.dispersion`). `converged` is
+the optimizer verdict and is not changed by this.
 """
 function fit_mixed_gllvm(Y::AbstractMatrix; mask = nothing, families::AbstractVector, K::Integer,
         links::Union{Nothing, AbstractVector} = nothing,
@@ -745,6 +749,8 @@ function fit_mixed_gllvm(Y::AbstractMatrix; mask = nothing, families::AbstractVe
     @inbounds for t in 1:p
         disp_index[t] > 0 && (dispersion[t] = _positive_from_log(θ̂[p + rr + disp_index[t]]))
     end
+    nb_limit = [t for t in 1:p if families_bare[t] isa NegativeBinomial && dispersion[t] > 1e6]
+    isempty(nb_limit) || @warn "Mixed-family fit has NB2 size r above 1e6 for trait(s) $(nb_limit); those traits' dispersion is at the Poisson limit (no overdispersion left to estimate). converged is not affected by this, but the other estimates are not guaranteed to be unaffected. Inspect fit.dispersion before interpreting the shared covariance." maxlog=1
     return MixedFamilyFit(β̂, Λ̂, families_bare, links_v, dispersion, disp_index,
                           n_disp, links_v[1], _fit_verdict(res)..., _stored_offset(offset),
                           _mixed_stored_trials(N))
@@ -932,7 +938,7 @@ StatsAPI.bic(fit::_IcExtraFit, n::Integer) =
 StatsAPI.bic(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 function StatsAPI.nobs(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing)
-    mask !== nothing && return count(mask)
+    mask !== nothing && return _count_mask(mask, Y)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
 end

@@ -94,7 +94,8 @@ Returns `NaN` when `y ≤ 0`, `μ ≤ 0`, `σ ≤ 0`, or the mean does not exist
 Scalar inputs. Broadcast for a vector.
 """
 function gengamma_logpdf(y::Real, mean::Real, sigma::Real, Q::Real)
-    T = promote_type(typeof(y), typeof(mean), typeof(sigma), typeof(Q))
+    y, mean, sigma, Q = map(float, promote(y, mean, sigma, Q))
+    T = typeof(y)
     (y > 0 && mean > 0 && sigma > 0) || return T(NaN)
     v = one(T) + sigma * Q
     v > 0 || return T(NaN)
@@ -108,7 +109,9 @@ function gengamma_logpdf(y::Real, mean::Real, sigma::Real, Q::Real)
     log_theta = log(mean) - loggamma(k + sigma / Q) + loggamma(k)
     location = log_theta + log(k) * (sigma / Q)
     qw = Q * (log(y) - location) / sigma
-    return -log(sigma * y) + log(abs(Q)) * (one(T) - 2 * k) +
+    sigma_y = sigma * y
+    log_sigma_y = isfinite(sigma_y) && sigma_y > 0 ? log(sigma_y) : log(sigma) + log(y)
+    return -log_sigma_y + log(abs(Q)) * (one(T) - 2 * k) +
            k * (qw - exp(qw)) - loggamma(k)
 end
 

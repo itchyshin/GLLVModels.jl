@@ -9,6 +9,8 @@ validator checks `n_aug`/`n_leaves` and sparse-Q shape, 1-based unique tip
 map, non-empty aligned labels, finite entries and metadata, positive scale,
 explicit sparse symmetry, sparse positive definiteness, and the independent
 `logdet(Q)` checksum using the existing `1e-8` transport tolerance.
+Since 25 December 2026 (D-388, item 22; issue 1218) a larger difference is accepted
+when rounding explains it: `2 * eps * sum(Q_ii * inv(Q)_ii)`, never above `1e-4`.
 
 Sparse symmetry is checked before wrapping Q in `Symmetric`; this prevents a
 single supplied triangle from disguising an asymmetric input. Q itself—not a

@@ -65,6 +65,11 @@ const _PL_SHORT_TIP_NEWICK =
     "sp12:0.105187883180433):0.0430941805952179):1.04233745387511):" *
     "0.668781034182757);"
 
+# Issue 1218: at 1e-10 the log-det differs by more than 1e-8, but by no more than rounding
+# explains, so the fit is admitted; at 1e-13 the rounding error itself is too large.
+const _PL_SHORT_TIP_1E10_NEWICK = replace(_PL_SHORT_TIP_NEWICK, "1e-08" => "1e-10")
+const _PL_SHORT_TIP_1E13_NEWICK = replace(_PL_SHORT_TIP_NEWICK, "1e-08" => "1e-13")
+
 @testset "phylo_latent twin (gllvmTMB P1)" begin
     newick50 = _pl_coalescent_newick(50, StableRNG(7))
     Y50, sp50, C50, tips50 = _pl_simulate(newick50, 4, 1, [0.7 0.0; 0.3 0.5; -0.4 0.2; 0.5 -0.3]; seed = 7)
@@ -140,6 +145,38 @@ const _PL_SHORT_TIP_NEWICK =
         Y = randn(rng, 4, 24)
         fit = fit_phylo_latent_gllvm(Y, sp; d = 1, tree = _PL_SHORT_TIP_NEWICK)
         @test isfinite(fit.loglik)
+        # Admitted since D-388, item 22: the difference is rounding (details in
+        # test/auto/test_tree_logdet_limit_1218.jl). Moving the pair from 1e-8 to 1e-10 hardly
+        # changes the model, so the log-likelihoods agree.
+        phy10, _ = GLLVModels._phylo_latent_tree_precision(_PL_SHORT_TIP_1E10_NEWICK)
+        @test precision_logdet_check(phy10)[3] > 1e-8
+        fit10 = fit_phylo_latent_gllvm(Y, sp; d = 1, tree = _PL_SHORT_TIP_1E10_NEWICK)
+        @test fit10.loglik ≈ fit.loglik atol = 1e-2
+    end
+
+    @testset "issue 1218: extreme short tips refuse with Float64 precision message" begin
+        # The shared builder does not refuse: the Poisson fitter uses it too.
+        phy, _ = GLLVModels._phylo_latent_tree_precision(_PL_SHORT_TIP_1E13_NEWICK)
+        @test precision_logdet_check(phy)[3] > 1e-4
+        sp = repeat(["sp$i" for i in 1:12], inner = 2)
+        Y = randn(MersenneTwister(1), 4, 24)
+        err = try
+            fit_phylo_latent_gllvm(Y, sp; d = 1, tree = _PL_SHORT_TIP_1E13_NEWICK)
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64", err.msg)
+        @test occursin("shortest branch length is 1.0e-13", err.msg)
+        @test occursin("cannot be stored in Float64", err.msg)
+        @test occursin("within 0.0001", err.msg)
+        @test occursin("ill-conditioned but not singular", err.msg)
+        @test occursin("correlation-kernel route", err.msg)
+        @test !occursin("vcv", err.msg)
+        @test !occursin("GJL-GATE-PRECISION-FIT-LOGDET", err.msg)
+        Yp = rand(MersenneTwister(2), 0:4, 4, 24)
+        fp = fit_phylo_latent_poisson_gllvm(Yp, sp; d = 1, tree = _PL_SHORT_TIP_1E13_NEWICK)
+        @test isfinite(fp.loglik)
     end
 
     @testset "test-phylo-tree-precision.R:42 species-to-node map by label" begin
