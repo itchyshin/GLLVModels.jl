@@ -1,7 +1,7 @@
 # Deprecated gllvmTMB formula keywords and legacy extractors (parity lane miss_VP_gr).
 #
 # Mirrors gllvmTMB's scan_for_deprecated / deprecated_map (R/brms-sugar.R).
-# `gr`, `spde`, and `VP` stay unexported (bare generic names). `spatial_indep`
+# `gr` and `spde` stay unexported (bare generic names); `VP` is exported. `spatial_indep`
 # is not defined here; #1674 owns that fitter. Markers warn once per session;
 # fit wrappers call the canonical fitters.
 
@@ -155,6 +155,63 @@ function _variance_share_matrix(p::Int, components::Vector{Pair{String, Vector{F
 end
 
 """
+    VP(fit::GllvmFit) -> Matrix{Float64}
+
+Variance-partition matrix for a fitted Gaussian GLLVM ([`GllvmFit`](@ref)),
+mirroring `gllvmTMB::VP()`. Returns a `p × n_components` matrix of per-trait
+variance shares in R `gllvmTMB::VP()`'s component order over whichever
+components are active in the fit:
+
+  1. `rr_B` — unit-tier reduced-rank variance `diag(Λ Λᵀ)` when `fit.model.K > 0`.
+  2. `diag_B` — unit-tier diagonal variance `σ²_B` when `fit.model.has_diag`.
+  3. `rr_W` — within-unit reduced-rank variance `diag(Λ_W Λ_Wᵀ)` when `fit.model.K_W > 0`.
+  4. `diag_W` — within-unit diagonal variance `σ²_W` when `fit.model.has_diag` and `σ²_W` is stored.
+  5. `phylo_rr` — phylogenetic reduced-rank variance `diag(Λ_phy Λ_phyᵀ)` when `fit.model.K_phy > 0`.
+  6. `phylo_diag` — phylogenetic unique variance `σ_phy .^ 2` when `fit.model.has_phy_unique`.
+  7. `residual` — shared Gaussian observation variance `σ_eps^2` when `σ_eps^2 > 0`.
+
+Each row sums to `1` over the active components; any trait row whose total
+variance is non-positive or non-finite is filled with `NaN`. Throws an
+`ArgumentError` if no variance components are active.
+
+With `has_diag = true`, [`fit_gaussian_gllvm`](@ref) fits both `σ²_B` and `σ²_W`;
+including both `diag_B` and `diag_W` keeps the total denominator equal to
+`diag(sigma_y_site(fit))` on non-phylogenetic fits so that the `rr_B` column
+matches [`extract_proportions`](@ref). See also [`extract_proportions`](@ref)
+and [`VP(::TwoLevelFit)`](@ref).
+"""
+function VP(fit::GllvmFit)
+    m = fit.model
+    p = m.p
+    pars = fit.pars
+    components = Pair{String, Vector{Float64}}[]
+    if m.K > 0 && pars.Λ !== nothing && size(pars.Λ, 2) > 0
+        push!(components, "rr_B" => Float64.(vec(sum(abs2, pars.Λ; dims = 2))))
+    end
+    if m.has_diag && pars.σ²_B !== nothing
+        push!(components, "diag_B" => Vector{Float64}(pars.σ²_B))
+    end
+    if m.K_W > 0 && pars.Λ_W !== nothing && size(pars.Λ_W, 2) > 0
+        push!(components, "rr_W" => Float64.(vec(sum(abs2, pars.Λ_W; dims = 2))))
+    end
+    if m.has_diag && pars.σ²_W !== nothing
+        push!(components, "diag_W" => Vector{Float64}(pars.σ²_W))
+    end
+    if m.K_phy > 0 && pars.Λ_phy !== nothing && size(pars.Λ_phy, 2) > 0
+        push!(components, "phylo_rr" => Float64.(vec(sum(abs2, pars.Λ_phy; dims = 2))))
+    end
+    if m.has_phy_unique && pars.σ_phy !== nothing
+        push!(components, "phylo_diag" => abs2.(Vector{Float64}(pars.σ_phy)))
+    end
+    σ²_eps = Float64(pars.σ_eps)^2
+    if σ²_eps > 0
+        push!(components, "residual" => fill(σ²_eps, p))
+    end
+    isempty(components) && throw(ArgumentError("VP(): no identifiable variance components in this fit."))
+    return _variance_share_matrix(p, components)
+end
+
+"""
     VP(fit::TwoLevelFit) -> Matrix{Float64}
 
 Legacy variance-partition matrix for a two-level Gaussian fit, mirroring
@@ -182,6 +239,6 @@ end
 
 function VP(fit)
     throw(ArgumentError(
-        "VP() is implemented for TwoLevelFit in this slice; got $(typeof(fit)). " *
+        "VP() is implemented for GllvmFit and TwoLevelFit; got $(typeof(fit)). " *
         "Use extract_proportions(fit) for proportion tables on other fit types."))
 end
