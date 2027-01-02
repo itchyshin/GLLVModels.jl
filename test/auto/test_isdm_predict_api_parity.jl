@@ -19,7 +19,7 @@ include(joinpath(@__DIR__, "..", "fixtures", "isdm", "isdm_fixture_io.jl"))
     rows = randperm(Random.Xoshiro(1226), length(data.value))[1:12]
     subset = map(col -> col[rows], data)
     full_forms = (:all, "all", "~.", Expr(:call, :~, Symbol(".")))
-    zero_forms = (:zero, "zero", "~0", "NA", :(~0), nothing, missing, 0, 0.0)
+    zero_forms = (:zero, "zero", "~0", "NA", :(~0), nothing, missing, 0, 0.0, false)
     for (zero, forms) in ((false, full_forms), (true, zero_forms))
         canonical = zero ? :zero : :all
         for form in forms
@@ -39,7 +39,7 @@ include(joinpath(@__DIR__, "..", "fixtures", "isdm", "isdm_fixture_io.jl"))
         @test_throws ArgumentError predict(fit; type = bad)
         @test_throws ArgumentError fitted(fit; type = bad)
     end
-    for bad in (false, true, :intercept, "other", "~1", 1, :(~1), :(~false), :(x ~ 0), Expr(:call))
+    for bad in (true, :intercept, "other", "~1", 1, :(~1), :(~false), :(x ~ 0), Expr(:call))
         @test_throws ArgumentError GLLVModels._isdm_re_form_zero(bad)
         @test_throws ArgumentError predict(fit; re_form = bad)
         @test_throws ArgumentError fitted(fit; re_form = bad)

@@ -15,7 +15,7 @@ function _isdm_re_form_zero(re_form)
         operand = re_form.args[2]
         operand === Symbol(".") && return false
         operand === 0 && return true
-    elseif re_form isa Real && !(re_form isa Bool) && iszero(re_form)
+    elseif re_form isa Real && iszero(re_form)   # includes `false`, as before
         return true
     end
     throw(ArgumentError(
