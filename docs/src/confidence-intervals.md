@@ -6,6 +6,23 @@ admitted non-Gaussian CI rows. They quantify different approximations to
 uncertainty; none by itself guarantees calibrated coverage for a particular fit
 or data set.
 
+## Interval availability summary
+
+The table below summarises current method availability across the Gaussian
+engine and selected non-Gaussian routes. Availability means a route is
+implemented and callable; none of the methods guarantees calibrated coverage
+for a specific fit or data set.
+
+| Family or route | Wald (`:wald`) | Profile (`:profile`) | Bootstrap (`:bootstrap`) | Key notes and limits |
+|---|---|---|---|---|
+| Gaussian (`GllvmFit`, packed parameters) | Available (`confint`, observed info) | Available (`confint` or `profile_ci`) | Available (`confint` or `bootstrap_ci`) | Applies to unpenalised, unpinned fits; `lambda_constraint` pins allow `:wald` only (free loadings via `loading_profile`); non-PD Hessian returns all `NaN`. |
+| Gaussian (`GllvmFit`, derived targets) | Available (`communality`, `icc`, `rho`, `proportion`, `phylo_signal`) | `phylo_signal` only; others withdrawn (refused) | Available (`bootstrap_ci_derived`) | Matches `confint` derived `parm` rules; `calibrated_confset` is experimental and opt-in. |
+| Gaussian per-response (`GaussianPerVarFit`) | Unavailable | Unavailable | Unavailable | Not in the `confint` dispatch; no public interval method. |
+| Standard non-Gaussian (Poisson, Binomial, NB2/NB1, Gamma, Beta, Exponential, Ordinal) | Available (`confint(fit, Y)`) | Available (`confint(fit, Y)`) | Available (`confint(fit, Y)`) | Uses the Laplace marginal likelihood; Wald refuses unconverged fits (`ArgumentError`); grouped NB2/NB1/Beta/Gamma condition out boundary dispersions. |
+| Tweedie (`TweedieFit`, `TweedieGroupedFit`, `TweediePerTraitPowerFit`) | Partial (power `p` held fixed) | Partial (power `p` held fixed) | Available (re-estimates `p` unless fixed) | No interval for power `p`; Wald and profile intervals can be narrower than `gllvmTMB` when `p` is estimated. |
+| Student-t (`StudentTFit`) | Available (pinned `nu`; `nu` excluded when estimated) | Available for pinned `nu`; unavailable when `nu` estimated | Available for pinned `nu`; unavailable when `nu` estimated | Estimated `nu` has no reported interval; `nu > 1e6` (`nu_boundary`) is conditioned out of the Wald Hessian. |
+| Restricted routes (`CensoredPoissonFit`, `QuadraticFit`, `RowEffectFit`, `X_lv` effects) | Available (`CensoredPoissonFit` requires `LogLink`) | Available | Unavailable for `CensoredPoissonFit`, `QuadraticFit`, `RowEffectFit`; diagnostic for admitted `X_lv` fits | `confint_lv_effects` admits ordinary Gaussian, Poisson, Binomial, NB2, Gamma, Beta, and shared-cutpoint Ordinal fits; its bootstrap refuses `offset`. |
+
 ## Experimental calibrated confidence sets
 
 Use [`calibrated_confset`](@ref) for a complete Gaussian response matrix `Y`
