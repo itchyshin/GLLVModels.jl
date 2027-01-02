@@ -56,6 +56,15 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         @test occursin("rows", msg(() -> GLLVModels.profile_ci_derived(fit, fc; y = collect(transpose(y)), bounds = (0, 1))))
     end
 
+    @testset "a fit with no fixed effects ignores X" begin
+        plain = GLLVModels.profile_ci_derived(fit, fc; y = y, bounds = (0, 1))
+        for X in (randn(MersenneTwister(3), p, n, 4), zeros(2, 3, 1))
+            r = @test_logs min_level = Logging.Warn GLLVModels.profile_ci_derived(
+                fit, fc; y = y, X = X, bounds = (0, 1))
+            @test (r.lower, r.upper, r.method) == (plain.lower, plain.upper, plain.method)
+        end
+    end
+
     @testset "data that score above the fit are left to the negative-deviance warning" begin
         @test_logs (:warn, r"profile_ci_derived: .*not the maximum") match_mode = :any begin
             GLLVModels.profile_ci_derived(fit, fc; y = y[:, 1:40], bounds = (0, 1))
@@ -75,6 +84,11 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         @test occursin("covariate slices", msg(() -> GLLVModels.profile_ci_derived(fx, fxc; y = yx, X = X[:, :, 1:1], bounds = (0, 1))))
         Xbad = copy(X); Xbad[:, :, 2] .= reverse(X[:, :, 2]; dims = 2)
         @test_logs (:warn, r"below the") match_mode = :any GLLVModels.profile_ci_derived(fx, fxc; y = yx, X = Xbad, bounds = (0, 1))
+        # slices past the fit's are ignored, as `confint` does
+        extra = cat(X, randn(MersenneTwister(2), p, n, 1); dims = 3)
+        oke = @test_logs min_level = Logging.Warn GLLVModels.profile_ci_derived(
+            fx, fxc; y = yx, X = extra, bounds = (0, 1))
+        @test (oke.lower, oke.upper, oke.method) == (okx.lower, okx.upper, okx.method)
         # a fit with a coefficient held at zero profiles on its own data
         ff = fit_gaussian_gllvm(yx; K = 1, X = X, β_fixed = [false, true])
         ffc = GLLVModels._make_communality_closure(GLLVModels._derived_spec(ff), 1)

@@ -1406,12 +1406,13 @@ function _derived_check_data(fit::GllvmFit, y::AbstractMatrix,
         "data matrix the fit was made on (traits in rows, sites in columns)"))
     q_full = fit.pars.β === nothing ? 0 : length(fit.pars.β)
     # An omitted `X` is refused by `_confint_mean_X` before this, unless every
-    # coefficient was held at zero, and then the fit needs none.
-    if X !== nothing
+    # coefficient was held at zero, and then the fit needs none. A fit with no
+    # coefficients ignores `X`, and slices past the fit's are ignored, as in `confint`.
+    if X !== nothing && q_full > 0
         (size(X, 1), size(X, 2)) == size(y) || throw(ArgumentError(
             "$caller: `X` is $(size(X, 1)) × $(size(X, 2)) × $(size(X, 3)) but `y` is " *
             "$(size(y, 1)) × $(size(y, 2)); pass the `X` the fit was made with"))
-        size(X, 3) == q_full || throw(ArgumentError(
+        size(X, 3) >= q_full || throw(ArgumentError(
             "$caller: `X` has $(size(X, 3)) covariate slices but the fit has q = $q_full " *
             "fixed effects; pass the `X` the fit was made with"))
     end
