@@ -252,6 +252,19 @@ function extract_Sigma(fit::_NonGaussianLatentFit, Y::AbstractMatrix;
 end
 
 """
+    extract_Sigma(fit::GammaGroupedFit, Y; level=:unit, part=:total, mask=nothing) -> NamedTuple
+
+The same for a grouped-shape Gamma fit: trait `t` takes the link residual of its own shape
+`α[group[t]]` (see [`link_residual`](@ref)).
+"""
+function extract_Sigma(fit::GammaGroupedFit, Y::AbstractMatrix;
+        level::Symbol = :unit, part::Symbol = :total, mask = nothing)
+    return _nongaussian_latent_sigma_parts(fit.Λ, level, part) do
+        link_residual(fit, Y; mask = mask)
+    end
+end
+
+"""
     extract_Sigma(fit::PoissonFit, [Y]; level=:unit, part=:total, mask=nothing) -> NamedTuple
 
 The Poisson form of the method above. `Y` may be left out: the fit then uses the mean fitted
