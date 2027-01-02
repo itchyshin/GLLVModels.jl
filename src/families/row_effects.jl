@@ -32,13 +32,13 @@ end
     RowEffectFit
 
 Result of [`fit_roweffect_gllvm`](@ref): a GLLVM fit with a community row effect
-(per-site intercept). Fields: `family` (the Distributions marker), per-species
-intercepts `β` (length p), site/row effects `ρ` (length n, with the reference
+(per-site intercept). Fields: `family` (the `Distributions` marker or [`NB1`](@ref)),
+per-species intercepts `β` (length p), site/row effects `ρ` (length n, with the reference
 `ρ[1] = 0`), loadings `Λ` (p×K), `dispersion` (`r`/`φ`/`α`, or `NaN` when the family
 has none), `link`, the maximised Laplace `loglik`, `converged`, and `iterations`.
 """
 struct RowEffectFit
-    family::Distribution
+    family::Union{Distribution, NB1}
     β::Vector{Float64}
     ρ::Vector{Float64}
     Λ::Matrix{Float64}
@@ -161,9 +161,9 @@ function Base.show(io::IO, f::RowEffectFit)
 end
 
 function _refuse_row_route_family(family, caller::AbstractString)
-    family isa Union{Poisson, NegativeBinomial, Binomial, Beta, Gamma} && return nothing
+    family isa Union{Poisson, NegativeBinomial, NB1, Binomial, Beta, Gamma} && return nothing
     throw(ArgumentError(
-        "$caller: family must be Poisson(), NegativeBinomial(), Binomial(), Beta(), or " *
+        "$caller: family must be Poisson(), NegativeBinomial(), NB1(), Binomial(), Beta(), or " *
         "Gamma(); got $(typeof(family))"))
 end
 
@@ -197,11 +197,11 @@ only the `n−1` free entries `ρ_2..ρ_n` are estimated; the returned `ρ` has 
 with `ρ[1] = 0`. The offset surface is `O[t,s] = ρ_s`, constant across species.
 
 `family` is a `Distributions` marker — `Poisson()`, `NegativeBinomial()`,
-`Binomial()`, `Beta()`, or `Gamma()` — and dispatches the marginal (the dispersion,
-where present, is jointly estimated). `Y` is `p × n`; `N` supplies Binomial trial
-counts (default all-ones). Finite-difference gradient. Warm start: per-species
-empirical link-scale means for `β`, zeros for the free row effects, and an SVD
-(PPCA-style) loadings init.
+`Binomial()`, `Beta()`, or `Gamma()` — or [`NB1()`](@ref), and dispatches the marginal
+(the dispersion, where present, is jointly estimated). `Y` is `p × n`; `N` supplies
+Binomial trial counts (default all-ones). Finite-difference gradient. Warm start:
+per-species empirical link-scale means for `β`, zeros for the free row effects, and an
+SVD (PPCA-style) loadings init.
 
 An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
 is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
@@ -237,8 +237,7 @@ function fit_roweffect_gllvm(Y::AbstractMatrix; family,
     # NA handling: derive the observation mask and a sanitized response matrix.
     msk = _resolve_obs_mask(mask, Y)
     # Support first: an out-of-support cell must still name Y[t, i] (#730).
-    # NB1 and other families outside the row-route set are refused after that,
-    # before any fit (#1238).
+    # Families outside the row-route set are refused after that, before any fit (#1238).
     _refuse_identity_link("fit_roweffect_gllvm", family, link)
     _check_every_site_observed(msk; caller = "fit_roweffect_gllvm")
     _check_family_response_support(family, Y, msk; caller = "fit_roweffect_gllvm", N = N)

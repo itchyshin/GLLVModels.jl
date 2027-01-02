@@ -23,6 +23,11 @@
 # mode-finder (for the BLUPs), and the `_cov_*` dispersion / link / warm-start helpers
 # (src/families/covariates.jl). Only the Λ̃ augmentation and the σ_row parameter differ.
 
+# NB1 has no `default_link` method on purpose: with one, `fit_phylo_glm` and
+# `fit_coevolution_glm` accept `NB1()` by default and return `β = -Inf` as converged.
+_row_marginal_default_link(family) = default_link(family)
+_row_marginal_default_link(::NB1) = LogLink()
+
 """
     row_random_marginal_loglik_laplace(family, Y, N, Λ, β, σ_row; link=default_link(family),
                                        maxiter=100, tol=1e-9, mask=nothing, offset=nothing) -> Float64
@@ -43,7 +48,7 @@ N, Λ, β, link)`.
 """
 function row_random_marginal_loglik_laplace(family, Y::AbstractMatrix, N::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, σ_row::Real;
-        link::Link = default_link(family), maxiter::Integer = 100, tol::Real = 1e-9,
+        link::Link = _row_marginal_default_link(family), maxiter::Integer = 100, tol::Real = 1e-9,
         mask = nothing, offset = nothing)
     p = size(Λ, 1)
     Λ̃ = hcat(Λ, fill(float(σ_row), p))          # p×(K+1); σ_row == 0 ⇒ zero last column
@@ -59,13 +64,14 @@ end
     RowRandomFit
 
 Result of [`fit_row_random_gllvm`](@ref): a GLLVM fit with a **random row effect**
-(per-site random intercept). Fields: `family` (the Distributions marker), per-species
-intercepts `β` (length p), the ordination loadings `Λ` (p×K, WITHOUT the row column),
-the row-effect SD `σ_row` (≥ 0), `dispersion` (`r`/`φ`/`α`, or `NaN` when the family
-has none), `link`, the maximised Laplace `loglik`, `converged`, and `iterations`.
+(per-site random intercept). Fields: `family` (the `Distributions` marker or
+[`NB1`](@ref)), per-species intercepts `β` (length p), the ordination loadings `Λ`
+(p×K, WITHOUT the row column), the row-effect SD `σ_row` (≥ 0), `dispersion`
+(`r`/`φ`/`α`, or `NaN` when the family has none), `link`, the maximised Laplace
+`loglik`, `converged`, and `iterations`.
 """
 struct RowRandomFit
-    family::Distribution
+    family::Union{Distribution, NB1}
     β::Vector{Float64}
     Λ::Matrix{Float64}
     σ_row::Float64
@@ -114,10 +120,10 @@ Internally the marginal is the generic (K+1)-latent marginal at the augmented lo
 machinery is needed. `σ_row` is on the log scale during optimisation, so it stays ≥ 0.
 
 `family` is a `Distributions` marker — `Poisson()`, `Binomial()`, `NegativeBinomial()`,
-`Beta()`, or `Gamma()` — and dispatches the marginal (the dispersion, where present, is
-jointly estimated). `Y` is `p × n`; `N` supplies Binomial trial counts (default
-all-ones). Finite-difference gradient. Warm start: per-species empirical link-scale
-means for `β`, an SVD (PPCA-style) loadings init, and `σ_row = σ_row_init`.
+`Beta()`, or `Gamma()` — or [`NB1()`](@ref), and dispatches the marginal (the dispersion,
+where present, is jointly estimated). `Y` is `p × n`; `N` supplies Binomial trial counts
+(default all-ones). Finite-difference gradient. Warm start: per-species empirical
+link-scale means for `β`, an SVD (PPCA-style) loadings init, and `σ_row = σ_row_init`.
 
 This fitter takes no `mask` and no `missing` responses: either one throws an `ArgumentError`
 (every cell enters the likelihood).
@@ -148,8 +154,8 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family 
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
-    # Support first so a bad cell still names Y[t, i] (#730); then refuse NB1
-    # and the other families this route does not fit (#1238).
+    # Support first so a bad cell still names Y[t, i] (#730); then refuse families
+    # outside the row-route set before any fit (#1238).
     _refuse_identity_link("fit_row_random_gllvm", family, link; every_family = true)
     _check_family_response_support(family, Y, nothing; caller = "fit_row_random_gllvm", N = N)
     _refuse_row_route_family(family, "fit_row_random_gllvm")
@@ -173,8 +179,8 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family 
         Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K)
         σ_row = exp(θ[p + rr + 1])
         disp = has_disp ? exp(θ[p + rr + 2]) : NaN
-        fam = _cov_family(family, disp)
         v = try
+            fam = _cov_family(family, disp)
             -row_random_marginal_loglik_laplace(fam, Y, Nm, Λ, β, σ_row; link = lk,
                                                 maxiter = newton_maxiter, tol = newton_tol)
         catch e
