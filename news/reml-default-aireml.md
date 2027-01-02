@@ -1,3 +1,0 @@
-- **`fit_gaussian_reml` now searches by AI-REML by default (refs #2172).** The model and the REML criterion are unchanged; only the search differs. Ask for the earlier search with `algorithm = :lbfgs`.
-  The bridge's Gaussian `reml = true` route uses the new default too. `g_tol` now matters only when L-BFGS has to finish a fit, and the reported `iterations` counts AI-REML steps plus any L-BFGS steps (0 when the answer has a closed form).
-  Data with no REML maximum (two identical traits and many axes, for example) give `converged = false`, sometimes with `reml_loglik = -Inf` and `NaN` coefficients; L-BFGS often stopped with an error there.

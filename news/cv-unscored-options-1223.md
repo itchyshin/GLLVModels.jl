@@ -1,1 +1,0 @@
-- **`cv_gllvm` refuses `X_lv` and `row_eff`.** The fold fits used them but the held-out scoring left them out, so the score did not describe the fitted model; `row_eff = :none` and `X_lv = nothing` are still accepted. For the Gaussian family `pervar = true` and `disp_group` are refused too. Calls that used to return a result now raise `ArgumentError`.

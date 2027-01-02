@@ -1,1 +1,0 @@
-- **`phylo_signal` and its intervals need a `p×p` `Σ_phy`.** A matrix with more rows than traits was read by its first `p` diagonal entries, which was right only if those happened to be the traits in order; it now raises `ArgumentError`, as does a smaller one. From a full tree matrix, pass the rows and columns of the traits in trait order, `Σ_phy[idx, idx]`.

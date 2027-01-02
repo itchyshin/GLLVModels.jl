@@ -1,1 +1,0 @@
-- **`spatial_latent` checks its inputs before fitting.** Empty or non-finite `Y`, `nodes` or `locs`, wrong shapes, an unknown keyword and `rho` outside [0, 1] are an `ArgumentError`. In the quoted term, `d` may be a whole-numbered real (`d = 2.0`) and semicolon keywords are read; a flag the term omits is taken from the keyword of the same name.

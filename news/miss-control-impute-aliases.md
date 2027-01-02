@@ -1,2 +1,0 @@
-- **`miss_control` and `impute_model` accept symbols and Gaussian aliases.** `miss_control(predictor = :model)` works like the string form, and `impute_model` accepts `family = Normal`, `:gaussian` or `"gaussian"` as well as `Normal()`.
-- **`impute_model` refuses formulas it cannot fit.** It now throws an `ArgumentError` when the missing predictor appears on the right-hand side, when a covariate is repeated (in a hand-built `FormulaTerm`), or when the right-hand side is empty (`x ~ 0`).

@@ -1,1 +1,0 @@
-- **Structured ordinal rank fits have `coefnames`, `isconverged`, a compact printed summary and `extract_cutpoints`.** The rank selector also takes the optimizer as a string, and refuses a non-Boolean or mis-shaped mask, Boolean numeric controls and a missing measured response with an `ArgumentError`.

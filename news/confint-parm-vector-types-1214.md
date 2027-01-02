@@ -1,1 +1,0 @@
-- **`confint`: a `parm` vector whose entries are not names raises `ArgumentError`.** `confint(fit, y; parm = [1, 2])` reached `String(::Int)` and raised `MethodError`. The shared selector now says that entries must be term names (String or Symbol) and points to `confint(fit, y).term`.
