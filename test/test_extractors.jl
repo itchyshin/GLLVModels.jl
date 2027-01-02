@@ -576,15 +576,15 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test Matrix(extract_Sigma(fit; level = :unit, part = :shared).Sigma) +
               Diagonal(un.s) ≈ tot.Sigma atol = 1e-10
 
-        # Quantities that combine the two tiers keep the fitted split, so
-        # σ²_W + σ²_eps is not counted twice: the ICC is v_B / diag(Σ_y), and
-        # Omega at :total is Σ_y, the same as :auto.
+        # Omega at :total keeps the fitted split, so σ²_W + σ²_eps is not counted
+        # twice: it is Σ_y, the same as :auto. The ICC needs that split itself,
+        # which this fit does not identify, so no ICC is reported (refs #1990).
         vB = diag(LL) .+ fit.pars.σ²_B
-        @test extract_ICC_site(fit) ≈ vB ./ diag(Σ) atol = 1e-10
+        @test all(isnan, extract_ICC_site(fit))
         @test extract_Omega(fit; level = :total) ≈ Σ atol = 1e-10
         @test extract_Omega(fit; level = :total) ≈ extract_Omega(fit) atol = 1e-10
         s = summary(fit, Y)
-        @test s.ICC ≈ vB ./ diag(Σ) atol = 1e-10
+        @test all(isnan, s.ICC)
         @test s.Sigma_B .+ s.Sigma_W ≈ Σ atol = 1e-10
 
         # Only extract_Sigma moved to the identified total. The other tier readouts
@@ -608,9 +608,10 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         stdz = extract_rotated_loadings_table(fit, Y; loading_scale = :standardized)
         @test stdz.loading ≈ raw.loading ./ sqrt.(diag(Σ_B)[raw.trait]) atol = 1e-10
 
-        # The interval code reports the same ICC as the extractor.
+        # The packed form behind the interval code keeps the fitted split; `confint`
+        # refuses icc[t] on this fit before it gets there.
         @test GLLVModels._icc_packed(fit.pars.θ_packed, GLLVModels._derived_spec(fit), 3) ≈
-              extract_ICC_site(fit)[3] atol = 1e-10
+              (vB ./ diag(Σ))[3] atol = 1e-10
     end
 
     @testset "extract_communality(level = :unit_obs) needs a W-tier loading block" begin
@@ -650,5 +651,36 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         sW = diag(fitW.pars.Λ_W * fitW.pars.Λ_W')
         @test cWW ≈ sW ./ (sW .+ fitW.pars.σ²_W) atol = 1e-10
         @test all(isfinite, cWW)
+    end
+
+    @testset "extract_ICC_site: NaN without a separate within-unit tier (has_diag, K_W = 0)" begin
+        # With has_diag = true and K_W = 0 the data identify only sigma2_B + sigma2_W +
+        # sigma2_eps, so the unit / within-unit split behind the ICC is the starting
+        # split. gllvmTMB returns NULL for a fit without a within-unit tier.
+        Random.seed!(99)
+        p, n = 4, 300
+        Λ0 = [0.9, 0.7, 0.4, 0.6]
+        Y = Λ0 * randn(1, n) .+ sqrt.([0.1, 0.4, 1.5, 0.7]) .* randn(p, n)
+        Y .-= sum(Y; dims = 2) ./ n
+        fit = fit_gaussian_gllvm(Y; K = 1, has_diag = true)
+        @test fit.model.K_W == 0 && fit.model.has_diag
+        @test !GLLVModels._r_tier_present(fit, :unit_obs)
+        icc = extract_ICC_site(fit)
+        @test icc isa Vector{Float64} && length(icc) == p
+        @test all(isnan, icc)
+        s = summary(fit, Y)
+        @test all(isnan, s.ICC) && length(s.ICC) == p
+        @test all(isfinite, s.communality)   # the other summary fields still carry numbers
+
+        # K_W = 0 without a diagonal: identified, left as it is
+        fit0 = fit_gaussian_gllvm(Y; K = 1)
+        icc0 = extract_ICC_site(fit0)
+        @test all(isfinite, icc0)
+        ΛΛ = diag(fit0.pars.Λ * fit0.pars.Λ')
+        @test icc0 ≈ ΛΛ ./ (ΛΛ .+ fit0.pars.σ_eps^2) atol = 1e-8
+
+        # a genuine W loading block keeps its numbers
+        fitW = fit_gaussian_gllvm(Y; K = 1, K_W = 1, has_diag = true)
+        @test all(isfinite, extract_ICC_site(fitW))
     end
 end

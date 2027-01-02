@@ -66,11 +66,14 @@ the source-only `extract_communality` denominator at that level.
 On a `has_diag = true`, `K_W == 0` fit, `extract_Sigma(fit; level = :unit)` is
 the identified total `sigma_y_site(fit)`, like the `:unit` extractors above.
 Do not add its `:unit_obs` result to it: that variance is already inside.
-`extract_ICC_site`, `summary`, `extract_Sigma_table`, `extract_residual_cov`,
+`extract_Sigma_table`, `extract_residual_cov`,
 `extract_residual_cor`, `getResidualCov`, `getResidualCor`, `plot_Sigma_table`,
 `plot_Sigma_heatmap`, `extract_rotated_loadings_table` with
 `loading_scale = :standardized`, and `extract_Sigma` at `level = :unit_obs` still
 report the fitted split of the diagonal, which is not identified on such a fit.
+`extract_ICC_site` returns `NaN` for every trait on such a fit (there is no
+separate within-unit tier, as in gllvmTMB, which returns `NULL`), and
+`summary` shows those `NaN`s.
 `extract_Sigma(fit; level = :site)` returns `sigma_y_site(fit)`.
 For R compatibility, `extract_Sigma_B` and `extract_Sigma_W` wrap
 `extract_Sigma` at `level = :unit` and `level = :unit_obs` with
