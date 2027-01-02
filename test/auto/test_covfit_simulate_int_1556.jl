@@ -22,6 +22,11 @@ using Test, Random, GLLVModels, Distributions
         @test occursin("(p, n, q)", msg)
     end
 
+    # predictive_check has no way to pass X, so it keeps its own message.
+    err = try predictive_check(fit, Y; nsim = 5); nothing catch e; e end
+    @test err isa ArgumentError
+    @test occursin("predictive_check has no simulate", sprint(showerror, err))
+
     # The X method still works and takes n from size(X, 2).
     Ys = simulate(fit, X; rng = MersenneTwister(2))
     @test size(Ys) == (p, n)
