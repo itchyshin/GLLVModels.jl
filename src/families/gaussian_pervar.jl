@@ -371,6 +371,96 @@ function _nparams(fit::GaussianPerVarFit)
     return length(fit.β) + rr_theta_len(p, K) + p
 end
 
+# Log-likelihood of the centred data `Yc` under N(0, ΛΛ' + diag(ψ²)), from the QR factor of
+# [Λ'; diag(ψ)], so ΛΛ' + diag(ψ²) is never formed. As a unique variance tends to 0, both the
+# Woodbury form of `em_fa` and the Cholesky form of `gaussian_pervar_marginal_loglik` can break
+# down and report a huge positive number; this form keeps about half the digits more.
+function _pervar_stable_loglik(Yc, Λ, ψ²)
+    p, n = size(Yc)
+    R = UpperTriangular(qr(vcat(Matrix{Float64}(Λ)', Matrix(Diagonal(sqrt.(ψ²))))).R)
+    all(!iszero, diag(R)) || return -Inf
+    ll = -(n * p * log(2π) + 2n * sum(log ∘ abs, diag(R)) + sum(abs2, R' \ Yc)) / 2
+    return isfinite(ll) ? ll : -Inf
+end
+
+# The factor-analysis likelihood can have several optima (#736). From the one PPCA start the
+# search can stop at a lower one, with a unique variance at zero (30 log-likelihood units below
+# the best optimum on MASS::biopsy, K = 2). When the fit ends unconverged or with a unique
+# variance at zero, try EM from a few seeded random starts. A restart replaces the fit only if
+# `_pervar_stable_loglik` agrees with its log-likelihood and is higher than for the fit. A
+# constant trait is left alone: its likelihood has no upper limit. An error in one start (other
+# than an interrupt) skips that start, or its polish, so that the fit is never lost.
+const _PERVAR_RESTARTS = 5
+const _PERVAR_AGREE_TOL = 1e-4   # reported against recomputed log-likelihood
+
+function _pervar_restart(fit::GaussianPerVarFit, Yc, K; em_tol, g_tol, iterations)
+    fit.converged && isempty(_pervar_zero_variance_traits(fit)) && return fit
+    p, n = size(Yc)
+    v = vec(sum(abs2, Yc; dims = 2)) ./ n
+    all(>(0), v) || return fit
+    starts = Any[]
+    for s in 1:_PERVAR_RESTARTS
+        start = randn(Random.Xoshiro(736 + s), p, K) .* sqrt.(v ./ K)
+        em = try
+            em_fa(Yc, K; λ_init = start, ψ_init = v ./ 2, tol = em_tol,
+                  max_iter = max(Int(iterations), 2000))
+        catch err
+            err isa InterruptException && rethrow()
+            continue                   # a failed start must not lose the fit
+        end
+        push!(starts, (stable = _pervar_stable_loglik(Yc, em[1], em[2]), em = em))
+    end
+    floor_ll = _pervar_stable_loglik(Yc, fit.Λ, fit.ψ²) + 1e-6
+    accept(Λ, ψ², ll) = begin
+        stable = _pervar_stable_loglik(Yc, Λ, ψ²)
+        stable > floor_ll && abs(ll - stable) <= _PERVAR_AGREE_TOL
+    end
+    # Best recomputed value first; a start that fails the check gives way to the next.
+    for (stable, em) in sort!(starts; by = x -> x.stable, rev = true)
+        stable > floor_ll || break
+        Λ, ψ², ll, iters, conv = em
+        if !conv                       # the same L-BFGS polish as for the first start
+            # The line search can throw (#736); the EM point of this start is then kept.
+            try
+                rrlen = rr_theta_len(p, K)
+                function nll(θ)
+                    L = unpack_lambda(θ[1:rrlen], p, K)
+                    d = exp.(θ[(rrlen + 1):end])
+                    all(x -> isfinite(x) && x > 0, d) || return oftype(first(θ), Inf)
+                    try
+                        return -gaussian_pervar_marginal_loglik(Yc, L, d)
+                    catch err
+                        err isa PosDefException || rethrow()
+                        return oftype(first(θ), Inf)
+                    end
+                end
+                R = Matrix{Float64}(qr(Matrix{Float64}(Λ)').R')
+                θ0 = vcat(pack_lambda(R), log.(max.(ψ², eps())))
+                if isfinite(nll(θ0))
+                    res = Optim.optimize(nll, θ0, Optim.LBFGS(),
+                        Optim.Options(g_tol = g_tol, iterations = Int(iterations));
+                        autodiff = :forward)
+                    θ = Optim.minimizer(res)
+                    Λp = unpack_lambda(θ[1:rrlen], p, K)
+                    ψp = exp.(θ[(rrlen + 1):end])
+                    llp = -nll(θ)
+                    if llp >= ll && accept(Λp, ψp, llp)
+                        Λ, ψ², ll = Λp, ψp, llp
+                        _, conv, polish_iters = _fit_verdict(res)
+                        iters += polish_iters
+                    end
+                end
+            catch err
+                err isa InterruptException && rethrow()
+            end
+        end
+        accept(Λ, ψ², ll) || continue
+        return GaussianPerVarFit(fit.β, Matrix{Float64}(Λ), collect(Float64, ψ²), Float64(ll),
+            conv, iters, collect(Float64, ψ²), 0.0, nothing, false, nothing, fit.n)
+    end
+    return fit
+end
+
 """
     fit_gaussian_pervar_gllvm(Y; K, X=nothing, mask=nothing, fixed_residual_sd=0.0,
                              aghq=false, aghq_control=(;), g_tol=1e-5, iterations=1000)
@@ -404,6 +494,12 @@ dropped from the marginal (the observed subvector at each site). Intercepts or
 the raw row means, and the fit uses L-BFGS even when `method=:em` (EM needs
 complete data). A `missing` cell marked observed is an `ArgumentError`. Every
 trait needs at least one observed response.
+
+On that EM route, a fit that ends unconverged or with a unique variance at zero is also
+started from 5 random points with fixed seeds. A restart replaces the fit only when a numerically
+stable recomputation of its log-likelihood agrees with it and is higher than for the fit. A start
+that fails is skipped, and one whose L-BFGS polish fails is judged at its EM point. Such a
+fit can still be a local optimum, and the log-likelihood of the first start is not rechecked.
 
 `method=:em` (default) uses EM only for the intercept-only `K < p` case;
 explicit designs use L-BFGS, as does `method=:lbfgs`. This is ML profiling,
@@ -586,13 +682,15 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
             nothing,
             n,
         )
-        conv_em && return _pervar_finish(fit, request, integration_controls, Yf, Xf, nothing)
+        restart = f -> _pervar_restart(f, Yc, K; em_tol = em_tol, g_tol = g_tol,
+                                       iterations = iterations)
+        conv_em && return _pervar_finish(restart(fit), request, integration_controls, Yf, Xf, nothing)
         # EM converges only linearly as a unique variance tends to 0 (a Heywood
         # case), so it can exhaust its budget short of the optimum (#736). Polish
         # from the EM point with L-BFGS on the log-variance scale, where the
         # gradient vanishes at the ψ² → 0 boundary; keep the EM fit if the polish
         # cannot start or does not improve it.
-        em_polish = (fit = fit, iterations = nit_em, ll = Float64(ll_em))
+        em_polish = (fit = fit, iterations = nit_em, ll = Float64(ll_em), restart = restart)
         Q = qr(Matrix{Float64}(Λ_em)')
         params0 = vcat(pack_lambda(Matrix{Float64}(Q.R') ),
                        log.(max.(collect(Float64, φ²_em), eps())))
@@ -657,7 +755,8 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     if em_polish !== nothing
         iters += em_polish.iterations
         if !(ll >= em_polish.ll)   # the polish must not lose ground (also catches NaN)
-            return _pervar_finish(em_polish.fit, request, integration_controls, Yf, Xf, nothing)
+            return _pervar_finish(em_polish.restart(em_polish.fit), request,
+                                  integration_controls, Yf, Xf, nothing)
         end
     end
     conv = conv && isfinite(ll)
@@ -679,6 +778,7 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
         _pervar_store_X(X),
         n,
     )
+    em_polish === nothing || (fit = em_polish.restart(fit))
     return _pervar_finish(fit, request, integration_controls, Yf, Xf, nothing)
 end
 
