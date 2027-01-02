@@ -89,5 +89,8 @@ function precision_logdet_check(phy::PrecisionPhy{Float64})
     fast[3] <= _PRECISION_FIT_LOGDET_TOL && return fast
     recomputed = _phylo_forest_logdet(phy.Q)
     recomputed === nothing && return fast
+    # Use the recomputation only when it is closer to the shipped value, so this
+    # can admit a matrix but never refuse one the sparse Cholesky would admit.
+    abs(recomputed - fast[2]) < fast[3] || return fast
     return recomputed, fast[2], abs(recomputed - fast[2])
 end
