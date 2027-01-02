@@ -109,8 +109,8 @@ end
                 # These two fits can stop on "no change" short of the optimum, and where they stop
                 # depends on the platform (log-likelihood 1063.77 on Linux and 934.92 on macOS for the
                 # first, with the optimum at 1063.96). `converged` is then false because of the stop. It
-                # must not be false because of the size of the shape.
-                @test fit.converged == _gbub_gamma_at_optimum(fx, c, fit)
+                # is also false from a shape of 1e8, the limit gllvmTMB uses.
+                @test fit.converged == (_gbub_gamma_at_optimum(fx, c, fit) && maximum(est) < 1e8)
             else
                 @test fit.converged
             end

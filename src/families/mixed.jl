@@ -658,6 +658,10 @@ marginal (correctness-first v1; analytic per-trait kernels are future performanc
 work). FD-verified ≤ 1e-6. Warm start: family-aware link-scale pseudodata rows +
 one shared SVD (PPCA-style) + per-family default dispersions.
 
+A `NegativeBinomial()` trait whose fitted size r ends above 1e6 is at the Poisson limit;
+the fit warns and names the trait (read the size from `fit.dispersion`). `converged` is
+the optimizer verdict and is not changed by this.
+
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
 fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
 converged fits, with the same seeding and selection as `n_init` in [`fit_nb_gllvm`](@ref)
@@ -758,6 +762,8 @@ function _fit_mixed_gllvm_start(Y::AbstractMatrix; mask = nothing, families::Abs
     @inbounds for t in 1:p
         disp_index[t] > 0 && (dispersion[t] = _positive_from_log(θ̂[p + rr + disp_index[t]]))
     end
+    nb_limit = [t for t in 1:p if families_bare[t] isa NegativeBinomial && dispersion[t] > 1e6]
+    isempty(nb_limit) || @warn "Mixed-family fit has NB2 size r above 1e6 for trait(s) $(nb_limit); those traits' dispersion is at the Poisson limit (no overdispersion left to estimate). converged is not affected by this, but the other estimates are not guaranteed to be unaffected. Inspect fit.dispersion before interpreting the shared covariance." maxlog=1
     return MixedFamilyFit(β̂, Λ̂, families_bare, links_v, dispersion, disp_index,
                           n_disp, links_v[1], _fit_verdict(res)..., _stored_offset(offset),
                           _mixed_stored_trials(N))

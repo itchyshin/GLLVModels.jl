@@ -505,6 +505,11 @@ zero too, but the species effect is constant across sites, so large trait means
 are part of the signal: there is no warning, and one intercept per trait would
 absorb that effect. `fit_gllvm` with `Σ_phy` estimates one common intercept instead.
 
+`K` may be at most `p`. At `K = p` the loadings and the residual SD `σ_eps` are not
+separately identified: `σ_eps` can be anywhere from 0 to the square root of the smallest
+eigenvalue of `Λ Λᵀ + σ_eps² I` with the same log-likelihood (refs #2326). `K = p - 1`
+already fits any positive-definite covariance.
+
 Optional extensions:
 - J2-A-WD: `K_W::Integer = 0` (W-tier rank), `has_diag::Bool = false`
   (per-trait diagonal RE `σ²_B`, `σ²_W`). The W-tier scores are shared by all
@@ -548,6 +553,15 @@ Optional predictor-informed latent-score mean (C1, ordinary Gaussian unit tier):
   effects `X` with `X_lv` are point-estimate only for now:
   `confint_lv_effects` currently rejects them until a separate interval
   derivation lands.
+
+With `K_phy > 0`, a fit from the default start that ends with the phylogenetic
+loadings `Λ_phy` at zero is restarted four times from lower-triangular loadings
+(two of them built from the trait means), and a
+restart is kept only if its log-likelihood is higher. An explicit `λ_phy_init`,
+`has_phy_unique = true`, `X_lv` and `iterations = 0` are not restarted. The
+restarts do not search every point: a fit, restarted or not, can be a local
+optimum and still report `converged = true`. Compare a few `λ_phy_init` values
+when the phylogenetic loadings matter.
 
 The fit's `pars` NamedTuple always contains
 `(σ_eps, Λ, β, β_fixed, alpha_lv, Λ_W, σ²_B, σ²_W, Λ_phy, σ_phy, θ_packed, n_sites)` where
@@ -1273,9 +1287,50 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     # converged, not continued.
     R_X = β_in_params ? _gaussian_design_triangle(reshape(X_fit, p * n, q)) : nothing
     blocks = !β_in_params ? () : R_X === nothing ? nothing : ((1:q, R_X, inv(R_X)),)
+
+    # #1163: the default start can walk to Λ_phy = 0, a stationary point of the
+    # objective, far below a point with nonzero loadings. Restart from four sets
+    # of lower-triangular loadings in σ_eps units (the scale of θ, so the starts
+    # do not move with the units of y): all 1; all 0.5; 2 with each trait's sign
+    # taken from its mean over sites; and half the trait means in the first
+    # column (0.3 in the others). The last two use the means of y - Xβ₀. The
+    # higher optima often need loadings of mixed sign, which the first two miss.
+    # Keep a restart only when it is higher and finite. An explicit λ_phy_init
+    # is left as the caller set it.
+    n_iter_dropped = 0   # runs not kept; `_gaussian_judge_stop!` counts the kept one
+    if K_phy > 0 && !has_phy_unique && isnothing(λ_phy_init) && iterations > 0
+        at = profile_recover(Optim.minimizer(res), y; spec = spec, X = X_fit,
+                             Σ_phy = Σ_phy, profile_beta = do_profile_beta)
+        if _gaussian_lambda_phy_at_boundary((Λ = at.Λ_B, Λ_phy = at.Λ_phy, σ_eps = at.σ_eps))
+            tril1 = [Float64(i >= k) for i in 1:p, k in 1:K_phy]
+            resid_means = [mean(view(y, t, :)) for t in 1:p]
+            for k in 1:q
+                resid_means .-= vec(mean(view(X_fit, :, :, k), dims = 2)) .* β₀[k]
+            end
+            signed = [resid_means[i] < 0 ? -2.0 : 2.0 for i in 1:p] .* tril1
+            from_means = 0.3 .* tril1
+            from_means[:, 1] .= 0.5 .* resid_means ./ σ_e₀
+            for loadings in (tril1, 0.5 .* tril1, signed, from_means)
+                start = copy(params₀)
+                start[(end - rr_phy + 1):end] .= pack_lambda(loadings)
+                alt = _gaussian_continue(() -> Optim.optimize(nll, start, outer_optimizer,
+                                                              opts; autodiff = :forward))
+                alt === nothing && continue
+                better = Optim.minimum(alt) < Optim.minimum(res) - 1e-6 &&
+                         isfinite(nll(Optim.minimizer(alt)))
+                _optimizer_stage!(stages, :phy_boundary_restart, outer_optimizer,
+                                  :forwarddiff, controls, alt; accepted = better)
+                n_iter_dropped += Optim.iterations(better ? res : alt)
+                better && (res = alt)
+            end
+            params_hat = Optim.minimizer(res)
+        end
+    end
+
     res, params_hat, stop_ok, n_iter_total =
         _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
                               g_tol = g_tol, iterations = iterations, require_gradient = K_phy > 0)
+    n_iter_total += n_iter_dropped
     t1 = time()
 
     # Recover user-facing parameters

@@ -70,13 +70,15 @@ function _laplace_mode_off_pass(family, y::AbstractVector, n::AbstractVector,
         if norm(Δ) <= 1e-3 * (1 + norm(z))
             z = z .+ Δ
         else
-            q0 = _laplace_mode_logpost(family, y, n, Λ, η0, link, z; mask = mask)
+            q0 = _laplace_mode_logpost(family, y, n, Λ, η0, link, z; mask = mask,
+                                       link_clamp = false)
             if isfinite(q0)
                 accepted = false
                 step = 1.0
                 for _half in 1:30
                     ztrial = z .+ step .* Δ
-                    q1 = _laplace_mode_logpost(family, y, n, Λ, η0, link, ztrial; mask = mask)
+                    q1 = _laplace_mode_logpost(family, y, n, Λ, η0, link, ztrial; mask = mask,
+                                               link_clamp = false)
                     if isfinite(q1) && q1 >= q0
                         z = ztrial
                         accepted = true
@@ -762,6 +764,8 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
     q = size(X_fit, 3)
     rr = rr_theta_len(p, K)
     lk = link === nothing ? _cov_default_link(family) : link
+    N === nothing || size(N) == (p, n) || throw(DimensionMismatch(
+        "N must be (p, n) = ($p, $n), the shape of Y; got $(size(N))"))
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
 

@@ -288,27 +288,85 @@ function _aireml_search(θ0::Vector{Float64}, d::_AIREMLProblem; max_steps::Inte
     return (; θ = st.θ, f = st.f, steps, status = :failed)
 end
 
-# REML has a closed form when every trait has its own coefficients for the same n×r site
-# design: GLS is then OLS, and the optimum is the PPCA solution with divisor n − r. Returns r,
-# or 0 when X does not have that form (each column must belong to one trait).
-function _common_site_design_rank(X::AbstractArray{<:Real, 3})
+# Collect a common site-design QR and, for the exact shortcut, the log volume
+# of the stacked fixed-effect design. The loose check only screens candidate
+# designs. To use the shortcut, compare spans in orthonormal coordinates so
+# even a small, nearly collinear column cannot hide a different direction.
+function _common_site_design(X::AbstractArray{<:Real, 3}; exact::Bool)
     p, n, q = size(X)
-    (q > 0 && q % p == 0) || return 0
+    (q > 0 && q % p == 0) || return nothing
     r = q ÷ p
     owner = [Int[] for _ in 1:p]
     for j in 1:q
         t = findall(t -> any(!iszero, view(X, t, :, j)), 1:p)
-        length(t) == 1 || return 0
+        length(t) == 1 || return nothing
         push!(owner[t[1]], j)
     end
-    all(o -> length(o) == r, owner) || return 0
+    all(o -> length(o) == r, owner) || return nothing
     Z = Matrix{Float64}(X[1, :, owner[1]])
-    Q = Matrix(qr(Z).Q)
+    site_qr = qr(Z)
+    log_volume = sum(log ∘ abs, diag(site_qr.R))
+    first_volume = log_volume
     for t in 2:p
         Zt = Matrix{Float64}(X[t, :, owner[t]])
-        norm(Zt .- Q * (Q' * Zt)) <= 1e-10 * norm(Zt) || return 0
+        if Zt == Z
+            log_volume += first_volume
+        elseif exact
+            F = qr!(Zt)
+            Qt = Matrix(F.Q)
+            lmul!(site_qr.Q', Qt)
+            norm(view(Qt, (r + 1):n, :)) <= 32eps(Float64) * sqrt(r) || return nothing
+            log_volume += sum(log ∘ abs, diag(F.R))
+        else
+            lmul!(site_qr.Q', Zt)
+            norm(view(Zt, (r + 1):n, :)) <= 1e-10 * norm(Zt) || return nothing
+        end
     end
-    return r
+    return (; r, site_qr, log_volume)
+end
+
+function _common_site_design_rank(X::AbstractArray{<:Real, 3})
+    design = _common_site_design(X; exact = false)
+    return design === nothing ? 0 : design.r
+end
+
+# On a common site span, the ν = n - r orthogonal error contrasts are iid
+# N(0, Σ). The flat-prior REML criterion adds log_volume to their NLL for
+# the actual fixed-effect parameterisation, including different bases by trait.
+function _aireml_contrast_fit(y::Matrix{Float64}, X::AbstractArray{<:Real, 3},
+        K::Int, θ0::Vector{Float64})
+    p, n = size(y)
+    log_volume = 0.0
+    Y = y
+    if size(X, 3) > 0
+        design = _common_site_design(X; exact = true)
+        design === nothing && return nothing
+        Y = Matrix(transpose(view(design.site_qr.Q' * Matrix(y'), (design.r + 1):n, :)))
+        log_volume = design.log_volume
+    end
+    ν = size(Y, 2)
+    F = svd(Y)
+    # A rank at most K leaves no positive maximiser for σ². Ignore trailing
+    # singular values at the rounding scale of the original data projection.
+    resolution = max(p, n) * eps(Float64) * max(F.S[1], norm(y) / sqrt(p))
+    if ν <= K || F.S[K + 1] <= resolution
+        Λ0 = unpack_lambda(view(θ0, 1:(length(θ0) - 1)), p, K)
+        f = log_volume - gaussian_marginal_loglik(Y, Λ0, exp(θ0[end]))
+        return (; θ = θ0, f, steps = 0, algorithm = :closed_form, fallback_used = false,
+                converged = false)
+    end
+    # SVD of the contrasts avoids squaring their condition number. The
+    # unexplained eigenvalues include p - ν zeros when there are fewer sites
+    # than traits. At the optimum the quadratic term is ν * p.
+    σ² = sum(abs2, view(F.S, (K + 1):length(F.S))) / (ν * (p - K))
+    axes = max.(view(F.S, 1:K) .^ 2 ./ ν, σ²)
+    Λ = rotate_to_lower_triangular(view(F.U, :, 1:K) .* sqrt.(axes .- σ²)')
+    logdet_Σ = sum(log, axes) + (p - K) * log(σ²)
+    f = log_volume + 0.5ν * (p * (1 + log(2π)) + logdet_Σ)
+    isfinite(f) || return nothing
+    θ = vcat(pack_lambda(Λ), log(σ²) / 2)
+    return (; θ, f, steps = 0, algorithm = :closed_form, fallback_used = false,
+            converged = true)
 end
 
 # `y` and `θ0` are on the unit residual scale. Returns θ and what produced it.
@@ -317,16 +375,9 @@ function _aireml_fit(y::Matrix{Float64}, X::AbstractArray{<:Real, 3}, X_mat::Mat
         max_steps::Integer = 100, closed_form::Bool = true)
     p, n = size(y)
     q = size(X, 3)
-    r = closed_form ? _common_site_design_rank(X) : 0
-    if r > 0 && n - r > K
-        s = sqrt(n / (n - r))
-        θ = vcat(θ0[1:(end - 1)] .* s, θ0[end] + log(s))
-        g = similar(θ)
-        f = _gaussian_reml_fg!(0.0, g, θ, y, X_mat, p, K, q)
-        if isfinite(f) && maximum(abs, g) <= 1e-8 * n * p
-            return (; θ, f, steps = 0, algorithm = :closed_form, fallback_used = false,
-                    converged = true)
-        end
+    if closed_form
+        exact_fit = _aireml_contrast_fit(y, X, K, θ0)
+        exact_fit !== nothing && return exact_fit
     end
     d = _AIREMLProblem(y, X_mat, K, q)
     a = _aireml_search(θ0, d; max_steps = min(max_steps, iterations))

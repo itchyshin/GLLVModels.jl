@@ -195,6 +195,20 @@ function gamma_lv_nll_packed(params::AbstractVector, Y::AbstractMatrix,
                                           maxiter = maxiter, tol = tol)
 end
 
+# The runaway bound and the shape limit for the one shared shape. `shape_limit = false` (bootstrap
+# refits) leaves the 1e8 limit out. A fit that the limit alone turns to `false` is noted, so that
+# `select_lv` can still choose it.
+function _gamma_shared_limit(fit, shape_limit::Bool)
+    conv = _disp_bound_verdict(fit.converged, "fit_gamma_gllvm", "shape α", fit.α, 1e12,
+                               fit.α > 1e12)
+    if shape_limit
+        limited = _gamma_shape_limit_verdict(conv, "fit_gamma_gllvm", [fit.α])
+        limited == conv || _note_fit_at_limit()
+        conv = limited
+    end
+    return conv == fit.converged ? fit : _with_converged(fit, conv)
+end
+
 """
     fit_gamma_gllvm(Y; K, link=LogLink(), α_init=nothing, …) -> GammaFit
 
@@ -211,6 +225,11 @@ link-scale Y as loadings + `logα₀ = log(2.0)`.
 `:observed` joint — TMB's choice); the inner mode search is always
 Fisher-scored. Default: Gamma/log default `:observed` (2026-08-25 flip). Omitting it is exactly the pre-kwarg
 behaviour.
+
+A shape `α` of `1e8` or more (the limit gllvmTMB uses) is a boundary fit:
+`converged` is `false` and the estimates are kept. Only that verdict changes:
+[`select_lv`](@ref) can still choose such a fit, and bootstrap refits are not
+dropped for it.
 
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
 fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
@@ -233,7 +252,8 @@ function _fit_gamma_gllvm_start(Y::AbstractMatrix; K::Integer,
         X_lv::Union{Nothing, AbstractMatrix} = nothing,
         alpha_lv_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _shape_limit::Bool = true)
     Y = _ordinary_response(Y; caller = "fit_gamma_gllvm")
     _check_count_laplace_links(link, "fit_gamma_gllvm", "Gamma";
         allow_identity = true, allow_inverse = true)
@@ -393,17 +413,17 @@ function _fit_gamma_gllvm_start(Y::AbstractMatrix; K::Integer,
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
         conv = _eta_cap_verdict(conv, link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
                                 mask = msk, caller = "fit_gamma_gllvm")
-        conv = _disp_bound_verdict(conv, "fit_gamma_gllvm", "shape α", α̂, 1e12, α̂ > 1e12)
-        return GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters,
+        fit = GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters,
                        alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset))
+        return _gamma_shared_limit(fit, _shape_limit)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         α̂ = exp(θ̂[p + rr + 1])
         loglik, conv, iters = _fit_verdict(res)
         conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm")
-        conv = _disp_bound_verdict(conv, "fit_gamma_gllvm", "shape α", α̂, 1e12, α̂ > 1e12)
-        return GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters, nothing, Float64[], hessian,
-                        _stored_offset(offset))
+        fit = GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters, nothing, Float64[], hessian,
+                       _stored_offset(offset))
+        return _gamma_shared_limit(fit, _shape_limit)
     end
 end

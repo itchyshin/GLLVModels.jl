@@ -659,6 +659,7 @@ function _fit_beta_binomial_gllvm_start(Y::AbstractMatrix; K::Integer,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
         _warn_negative_weights::Bool = true)
     _check_response_support(:binomial, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm", N = N)
+    _check_betabinomial_link(link, "fit_beta_binomial_gllvm")
     _check_binomial_trials(N, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm")
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
@@ -875,6 +876,7 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:binomial, Y, msk; caller = "fit_beta_binomial_gllvm_grouped", N = Nm)
+    _check_betabinomial_link(link, "fit_beta_binomial_gllvm_grouped")
     Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
 
     Zemp = [linkfun(link, clamp((float(Yc[t, i]) + 0.5) / (float(Nm[t, i]) + 1),
@@ -1095,6 +1097,7 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_beta_binomial_gllvm_grouped_cov"; obs = msk)
     _check_response_support(:binomial, Y, msk; caller = "fit_beta_binomial_gllvm_grouped_cov", N = Nm)
+    _check_betabinomial_link(link, "fit_beta_binomial_gllvm_grouped_cov")
     Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
     Zemp = [linkfun(link, clamp((float(Yc[t, i]) + 0.5) / (float(Nm[t, i]) + 1),
                                 1e-4, 1 - 1e-4)) for t in 1:p, i in 1:n]
