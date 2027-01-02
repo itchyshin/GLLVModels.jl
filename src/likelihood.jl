@@ -207,18 +207,12 @@ function gaussian_marginal_loglik(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_ep
 
         logdet_Σ = sum(log, d_total) + logdet(cA)
 
-        # quadratic form Σ_s r_s' Σ_y⁻¹ r_s
-        #   D⁻¹ r              -> Dinv_r  (p × n)
-        #   Λ_U' D⁻¹ r         -> ΛtDr    (K × n)
-        #   (I + Λ_U' D⁻¹ Λ_U)⁻¹ Λ_U' D⁻¹ r -> z (K × n) via cA \
-        #   D⁻¹ Λ_U z          -> DinvΛz (p × n)
-        #   Σ⁻¹ r = D⁻¹ r - D⁻¹ Λ_U z
-        Dinv_r = d_inv .* resid                          # p × n
-        ΛtDr   = Λ_U' * Dinv_r                           # K × n
-        z      = _chol_solve(cA, ΛtDr)                    # K × n
-        DinvΛz = DinvΛ * z                               # p × n
-        Σinv_r = Dinv_r .- DinvΛz                        # p × n
-        quad   = sum(resid .* Σinv_r)
+        # At the conditional mode z, r'Σ⁻¹r = ‖D⁻¹/²(r − Λ_U z)‖² + ‖z‖².
+        # This avoids subtracting D⁻¹ r and D⁻¹ Λ_U z, which can be nearly
+        # equal when the residual variance is small beside the loadings.
+        z = _chol_solve(cA, Λ_U' * (d_inv .* resid))
+        conditional_resid = resid .- Λ_U * z
+        quad = sum(abs2, sqrt.(d_inv) .* conditional_resid) + sum(abs2, z)
 
         Tout = promote_type(T, Td)
         return -convert(Tout, 0.5) * (n * p * log(convert(Tout, 2π)) + n * logdet_Σ + quad)
