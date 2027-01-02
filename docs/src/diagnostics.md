@@ -104,12 +104,14 @@ quantile residuals `Φ⁻¹(u)` that are approximately `N(0, 1)` under a correct
 model:
 
 - **Continuous families (deterministic PIT, no RNG draw)**: `GllvmFit`
-  (Gaussian; `:dunnsmyth` and `:pearson` both equal `(y - μ) / σ_eps`),
+  (Gaussian; `:dunnsmyth` and `:pearson` both equal `(y - μ) / sd`, where `sd` is the
+  conditional standard deviation given the latent scores: `σ_eps` for a plain fit,
+  larger for a fit with a diagonal tier or a within-unit tier),
   `BetaFit`, `BetaGroupedFit`, `GammaFit`, `GammaGroupedFit`, `LognormalFit`,
   `ExponentialFit`, and `StudentTFit`.
 - **Discrete count and binomial families (randomized PIT, reproducible with a
   seeded `rng`)**: `PoissonFit`, `BinomialFit` (`type = :dunnsmyth` by default,
-  as for every family that accepts `type`; pass `N` when trial counts are not
+  as for every family that accepts `type` except `OrderedBetaFit`; pass `N` when trial counts are not
   stored on the fit — otherwise omitted `N` uses `fit.trials` or all-ones
   trials), `NBFit`, `NB1Fit`, `GP1Fit`, `NBGroupedFit`,
   `NB1GroupedFit`, `NBGroupedCovFit` (requires `X`), `BetaBinomialFit`,
