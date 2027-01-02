@@ -161,6 +161,12 @@ function _fit_masked_gaussian_rank(Y, mask, sources; X, coefficient_names, sigma
         Optim.iterations(result), reason, length(y), fixed_sd !== nothing, D, (p, n), names)
 end
 
+# gllvmTMB's Gaussian restart diagnostic applies even with a loose optimizer tolerance.
+function _gaussian_restart_eligible(fit)
+    return fit.converged && isfinite(fit.loglik) && isfinite(fit.gradient_norm) &&
+           fit.gradient_norm < 1e-2
+end
+
 function _fit_two_kernel_gaussian_restarts(Y, mask, sources; coefficient_names, sigma_eps_fixed, g_tol,
                                            iterations=500)
     length(sources) == 2 && all(s -> s.mode === :latent && s.rank > 0 && s.unique && !s.common, sources) ||
@@ -203,12 +209,16 @@ function _fit_two_kernel_gaussian_restarts(Y, mask, sources; coefficient_names, 
         catch err
             err isa Union{PosDefException,SingularException,DomainError,OverflowError} || rethrow()
             push!(attempts, (; name, budget=iterations, iterations=missing, loglik=missing,
-                             converged=false, message=sprint(showerror, err)))
+                         converged=false, gradient_norm=missing, eligible=false, message=sprint(showerror, err)))
             continue
         end
+        eligible = _gaussian_restart_eligible(fit)
+        message = fit.converged && !eligible && isfinite(fit.loglik) ?
+            "Gaussian kernel restart requires a finite maximum absolute gradient below 0.01" :
+            string(fit.stopping_reason)
         push!(attempts, (; name, budget=iterations, fit.iterations, fit.loglik, fit.converged,
-                         message=string(fit.stopping_reason)))
-        if fit.converged && isfinite(fit.loglik) && (best === nothing || fit.loglik > best.loglik)
+                         fit.gradient_norm, eligible, message))
+        if eligible && (best === nothing || fit.loglik > best.loglik)
             best = fit
             chosen_start = name
         end

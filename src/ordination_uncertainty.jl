@@ -74,6 +74,17 @@ function _resample_at_mean(fit::_ScalarMuFit, μ̂::AbstractMatrix, rng::Abstrac
     return Y
 end
 
+# Grouped-shape Gamma: trait t is redrawn with its own shape α[group[t]].
+function _resample_at_mean(fit::GammaGroupedFit, μ̂::AbstractMatrix, rng::AbstractRNG)
+    fams = [Gamma(fit.α[g], 1.0) for g in fit.group]
+    p, n = size(μ̂)
+    Y = Matrix{Float64}(undef, p, n)
+    @inbounds for s in 1:n, t in 1:p
+        Y[t, s] = _cov_sample(fams[t], μ̂[t, s], 1, rng)
+    end
+    return Y
+end
+
 function _resample_at_mean(fit::BinomialFit, μ̂::AbstractMatrix, Nm::AbstractMatrix,
                            rng::AbstractRNG)
     p, n = size(μ̂)
@@ -127,7 +138,7 @@ applied to every replicate. `rotate=false` keeps the native loading frame.
 - `n_boot` — the number of successful bootstrap replicates used.
 
 Supported fits: the single-`Y` ordination fits — `PoissonFit`, `NBFit`,
-`BetaFit`, `GammaFit`, `ExponentialFit`, and `BinomialFit`. A Gaussian
+`BetaFit`, `GammaFit`, `GammaGroupedFit`, `ExponentialFit`, and `BinomialFit`. A Gaussian
 `GllvmFit` uses this same bootstrap when `n_boot` or `rng` is supplied; the
 default Gaussian call is the closed-form method documented below.
 
@@ -137,7 +148,7 @@ u   = ordination_uncertainty(fit, Y; n_boot = 200)
 # u.scores[s, :]  -> site s point;  u.lower/u.upper[s, :] -> its CI box per axis
 ```
 """
-function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
+function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit, GammaGroupedFit},
         Y::AbstractMatrix; n_boot::Integer = 200, level::Real = 0.95,
         rotate::Bool = true, rng::AbstractRNG = default_rng(),
         N::Union{Nothing, AbstractMatrix} = nothing, kw...)
@@ -153,7 +164,8 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
     # The replicates are resampled as a complete `Y`, which would understate the spread of a site
     # with unobserved cells. `getLV` takes `missing` for these two Laplace fits, so refuse it here.
     # An AGHQ fit keeps its training mask and applies it to every replicate of the training size.
-    (fit isa GammaFit || (fit isa BinomialFit && !_is_binomial_aghq(fit))) &&
+    (fit isa Union{GammaFit, GammaGroupedFit} ||
+     (fit isa BinomialFit && !_is_binomial_aghq(fit))) &&
         any(ismissing, Y) && throw(ArgumentError(
         "ordination_uncertainty: `Y` has `missing` cells, which the bootstrap for " *
         "$(nameof(typeof(fit))) does not take"))
@@ -176,7 +188,8 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
         Sb = try
             isbin ? getLV(fit, Yb; N = Nm, rotate = rotate) :
                     getLV(fit, Yb; rotate = rotate)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             continue
         end
         (Sb === nothing || !all(isfinite, Sb)) && continue

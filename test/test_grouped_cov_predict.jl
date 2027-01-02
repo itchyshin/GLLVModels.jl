@@ -60,3 +60,51 @@ using GLLVModels, Test, Random, Distributions, StatsModels
   fitnb = gllvm(@formula(y ~ 1 + x), Ynb, data; family = NegativeBinomial(), K = 1, iterations = 400)
   @test size(predict(fitnb, Ynb, X)) == (p, n)
 end
+# Issue #2339: the missing-X text must name only calls that exist.
+@testset "#2339 grouped cov missing-X text names calls that run" begin
+  Random.seed!(2339)
+  p, n = 4, 30
+  x = collect(range(-1.0, 1.0; length = n))
+  data = (x = x,)
+  X = zeros(p, n, 1)
+  for s in 1:n, t in 1:p
+    X[t, s, 1] = x[s]
+  end
+
+  cases = (
+    (BetaGroupedCovFit, Beta(), [rand(Beta(2, 5)) for t in 1:p, s in 1:n]),
+    (GammaGroupedCovFit, Gamma(), [rand(Gamma(2, 2.0)) for t in 1:p, s in 1:n]),
+    (OrdinalPerTraitCovFit, Ordinal(), [rand(1:4) for t in 1:p, s in 1:n]),
+  )
+  docs = Base.Docs.meta(GLLVModels)[Base.Docs.Binding(GLLVModels, :predict)].docs
+
+  for (T, family, Y) in cases
+    fit = gllvm(@formula(y ~ 1 + x), Y, data; family = family, K = 1, iterations = 50)
+    @test fit isa T
+
+    for call in (() -> predict(fit, Y), () -> predict(fit, Y; X = nothing))
+      err = try
+        call()
+        nothing
+      catch e
+        e
+      end
+      @test err isa ArgumentError
+      msg = sprint(showerror, err)
+      @test !occursin("residuals", msg)
+      named = [String(m[1]) for m in eachmatch(r"(\w+)\(fit, Y, X\)", msg)]
+      @test named == ["getLV", "predict", "fitted"]
+      for name in named
+        f = getfield(GLLVModels, Symbol(name))
+        @test size(f(fit, Y, X), 1) > 0
+      end
+    end
+
+    # Keyword `predict(fit, Y; X = nothing)` docstring.
+    text = [join(d.text) for (sig, d) in docs
+            if sig <: Tuple{T, AbstractMatrix} && occursin("X = nothing", join(d.text))]
+    @test length(text) == 1
+    @test !occursin("residuals", only(text))
+    @test occursin("getLV(fit, Y, X)", only(text))
+  end
+end
