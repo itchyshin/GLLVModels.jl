@@ -192,16 +192,17 @@ families) to choose a model.
 
 ### Gaussian: zero-mean direct fit vs `fit_gllvm(Normal())`
 
-[`fit_gaussian_gllvm`](@ref) with no covariate design (`X = nothing`) is a **zero-mean**
+[`fit_gaussian_gllvm`](@ref) with no covariate design (`X = nothing`) — and
+`gllvm(@formula(y ~ 0), Y, data; family = Normal(), K)` — is a **zero-mean**
 factor model: per-trait intercepts are not estimated, and `dof` / `aic` / `bic` omit
 those `p` parameters. That differs from gllvmTMB's default `value ~ 0 + trait + latent(...)`
 and from [`fit_gllvm`](@ref) with `family = Normal()` (which estimates one intercept per
 trait and counts them in `k`). At matched log-likelihood, AIC on the zero-mean route is
-exactly `2p` below the trait-intercept route. Use `fit_gllvm(Y; family = Normal(), K)`,
-a trait one-hot `X`, or `@formula(y ~ 1)` when you want intercepts and twin-comparable
-model comparison. The direct fitter **does not centre** `Y`; if trait means are large
-relative to within-trait SD, you may see a once-per-session warning — prefer the
-`Normal()` route for strongly offset data.
+exactly `2p` below the trait-intercept route, and `bic(fit, n)` is `p·log(n)` below.
+Use `fit_gllvm(Y; family = Normal(), K)`, a trait one-hot `X`, or `@formula(y ~ 1)` when
+you want intercepts and twin-comparable model comparison. The direct fitter **does not
+centre** `Y`; if trait means are large relative to within-trait SD, you may see a
+once-per-session warning — prefer the `Normal()` route for strongly offset data.
 
 This applies to fits without a phylogenetic or animal block. With one, the species
 effect is constant across sites, so large trait means are part of the signal: there is

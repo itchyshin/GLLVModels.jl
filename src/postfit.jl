@@ -1131,6 +1131,15 @@ end
     dof(fit) -> Integer
 
 Return the degrees of freedom (number of free estimated parameters) of `fit`.
+
+For Gaussian fits without a phylogenetic or animal block,
+[`fit_gaussian_gllvm`](@ref) with `X = nothing` (and
+[`gllvm`](@ref)`(@formula(y ~ 0), ...; family = Normal())`) estimates a
+**zero-mean** factor model, so `dof` omits the `p` per-trait intercepts. By
+contrast, [`fit_gllvm`](@ref)`(Y; family = Normal(), K)`, an explicit one-hot
+trait `X`, and [`gllvm`](@ref)`(@formula(y ~ 1), ...; family = Normal())`
+estimate and count those `p` intercepts (matching gllvmTMB's default
+`value ~ 0 + trait + latent(...)`).
 """
 StatsAPI.dof(fit::AnyGllvmFit) = _nparams(fit)
 
@@ -1170,6 +1179,12 @@ end
 Akaike information criterion `2k − 2ℓ`: `k` the free-parameter count (`dof(fit)`),
 `ℓ` the maximised marginal log-likelihood (`loglikelihood(fit)`).
 
+For Gaussian fits, [`fit_gaussian_gllvm`](@ref) with `X = nothing` and no
+phylogenetic or animal block is a zero-mean model whose [`dof`](@ref) omits `p` trait intercepts; at matched
+log-likelihood its `aic` is exactly `2p` below [`fit_gllvm`](@ref)`(Y; family = Normal(), K)`
+and gllvmTMB's default `value ~ 0 + trait + latent(...)`. Compare `aic` only
+between fits sharing the same mean parameterisation.
+
 For a variational fit (`fit_*_gllvm_va`) `ℓ` is the maximised ELBO, a lower bound on the
 log-likelihood. How far below it lies differs between models and data sets, so `aic` and
 [`bic`](@ref) then warn (once per fit) that the value is not a safe basis for choosing
@@ -1192,6 +1207,12 @@ observation `weights` are all 0 or 1: there `bic(fit, Y)` counts the weight-1 ce
 
 For a variational fit `ℓ` is a lower bound on the log-likelihood and `bic` warns, as
 [`aic`](@ref) does.
+
+For Gaussian fits, [`fit_gaussian_gllvm`](@ref) with `X = nothing` and no
+phylogenetic or animal block is a zero-mean model whose [`dof`](@ref) omits `p`
+trait intercepts; at matched log-likelihood and the same `n` its `bic` is `p·log(n)` below [`fit_gllvm`](@ref)`(Y; family = Normal(), K)`
+and gllvmTMB's default `value ~ 0 + trait + latent(...)`. Compare `bic` only
+between fits sharing the same mean parameterisation.
 
 A `GllvmCovFit` does not store its observation count, so `bic(fit)` on one is an
 `ArgumentError` that asks for `Y` or `n`.
