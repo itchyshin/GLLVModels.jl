@@ -125,6 +125,9 @@ end
 ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset) =
     ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, nothing, false)
 
+# The full positional form from before `n_sites` was added.
+ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, variational::Bool) =
+    ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, nothing, variational)
 # Pre-offset compat tier (7 positional args): no stored training offset.
 ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian) =
     ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, nothing)

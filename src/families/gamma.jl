@@ -127,6 +127,9 @@ end
 GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
     GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing, false)
 
+# The full positional form from before `n_sites` was added.
+GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, variational::Bool) =
+    GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing, variational)
 # Pre-offset compat tier (10 positional args): no stored training offset.
 GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian) =
     GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, nothing)

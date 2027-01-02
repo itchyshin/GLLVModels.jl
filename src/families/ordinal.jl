@@ -748,6 +748,9 @@ struct OrdinalPerTraitFit
     gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
     n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+# Before `n_sites` (9 positional arguments): not recorded.
+OrdinalPerTraitFit(Λ, β, τ, C, link, loglik, converged, iterations, gradient_norm::Real) =
+    OrdinalPerTraitFit(Λ, β, τ, C, link, loglik, converged, iterations, gradient_norm, nothing)
 # Before `gradient_norm` and `n_sites` (8 positional arguments): not recorded.
 OrdinalPerTraitFit(Λ, β, τ, C, link, loglik, converged, iterations) =
     OrdinalPerTraitFit(Λ, β, τ, C, link, loglik, converged, iterations, NaN, nothing)

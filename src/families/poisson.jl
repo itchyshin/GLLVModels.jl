@@ -114,6 +114,10 @@ PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, 
     PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
            integration, offset, weights, optimizer_info, obs_mask, trait_mean_response, nothing, false)
 
+# The full positional form from before `n_sites` was added.
+PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, weights, optimizer_info, obs_mask, trait_mean_response, variational::Bool) =
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, weights, optimizer_info, obs_mask, trait_mean_response, nothing, variational)
+
 # Pre-obs_mask compat tier (12 positional args).
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
            integration, offset, weights) =

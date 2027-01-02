@@ -85,9 +85,12 @@ end
 NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, optimizer_info) =
     NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, optimizer_info, nothing, false)
 
+# The full positional form from before `n_sites` was added.
+NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, optimizer_info, variational::Bool) =
+    NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, optimizer_info, nothing, variational)
 # Pre-offset compat tier (11 positional args): no stored training offset.
 NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
-    NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing, nothing)
+    NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing, nothing, false)
 
 NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian) =
     NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, nothing, nothing)

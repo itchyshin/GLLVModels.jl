@@ -317,6 +317,9 @@ BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing,gradient_norm,nothing,false)
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,gradient_norm)=
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,trials,gradient_norm,nothing,false)
+# The full positional form from before `n_sites` was added.
+BinomialFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, saturation, integration, loading_ridge, offset, trials, gradient_norm, variational::Bool) =
+    BinomialFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, saturation, integration, loading_ridge, offset, trials, gradient_norm, nothing, variational)
 # Pre-offset compat tier (12 positional args): no stored training offset.
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge)=
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,nothing)
