@@ -2771,7 +2771,9 @@ _structural_ci_design(fn::AbstractString, what::AbstractString, got, need) =
 
 Wald CIs for the species-specific-covariate GLLVM. `X` is the p×n×q design used in the fit.
 An NB2 size above 1e6 (the Poisson limit) has `NaN` for its standard error and limits; the other
-terms are computed with the size held at its estimate.
+terms are computed with the size held at its estimate. For a `Normal` fit a `missing` cell of `Y`
+is left out of the likelihood; if the fit was made with a `mask`, pass `Y` with `missing` in the
+masked cells.
 """
 function confint_speciescov(fit::GllvmSpeciesCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real,3};
         level::Real = 0.95, parm = nothing, N::Union{Nothing,AbstractMatrix} = nothing,
@@ -2792,8 +2794,9 @@ function confint_speciescov(fit::GllvmSpeciesCovFit, Y::AbstractMatrix, X::Abstr
                                           exp(θv[p + pq + rr + 1])
         v = try
             gaussian ?
-            -sum(last(_gaussian_site(Λ, disp, view(Y, :, s) .- β .-
-                                     view(_build_offset_species(X, B), :, s), nothing))
+            -sum(last(_gaussian_site(Λ, disp, coalesce.(view(Y, :, s), 0.0) .- β .-
+                                     view(_build_offset_species(X, B), :, s),
+                                     .!ismissing.(view(Y, :, s))))
                  for s in 1:n) :
             -_marginal_loglik_offset(_cov_family(fam0, disp), Y, Nm, Λ, β,
                                      _build_offset_species(X, B), lk;

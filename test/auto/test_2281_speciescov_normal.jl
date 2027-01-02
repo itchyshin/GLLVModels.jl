@@ -108,6 +108,10 @@ end
         r = [d.Y[t, 1] - fm.β[t] - dot(view(d.X, t, 1, :), view(fm.B, t, :)) for t in o]
         Λo = fm.Λ[o, :]
         @test Z[1, :] ≈ (Λo' * Λo + fm.dispersion^2 * I) \ (Λo' * r)
+        # Intervals leave the missing cells out too.
+        ci = _G2281.confint_speciescov(fm, Ym, d.X)
+        H = -ForwardDiff.hessian(v -> _ll2281(v, d.Y, d.X, mask, 1), _θ2281(fm))
+        @test ci.se ≈ sqrt.(diag(inv(Symmetric(H)))) rtol = 1e-2
     end
 
     @testset "pervar = true: one residual SD per species" begin
