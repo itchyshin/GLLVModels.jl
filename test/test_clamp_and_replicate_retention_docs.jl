@@ -4,7 +4,8 @@ using GLLVModels, Test, Distributions, Random, StableRNGs
 # and docs/src/pitfalls.md. They pin CURRENT behaviour; no default is changed here.
 #   1. Gaussian `bootstrap_ci` keeps non-converged refits in `replicates`/`converged`
 #      (for inspection) but leaves them out of the percentile bounds.
-#   2. The Binomial Laplace path clamps mu to [1e-12, 1-1e-12] and eta to +-30.
+#   2. The Binomial Laplace path clamps eta to +-30. mu is clamped to [1e-12, 1-1e-12],
+#      except for the logit link in the shared Laplace core (#870).
 
 @testset "documented: bootstrap_ci replicate retention" begin
     rng = StableRNG(20261031)
@@ -36,6 +37,7 @@ end
 @testset "documented: Binomial Laplace mu/eta clamps" begin
     @test GLLVModels._clamp_mu(Binomial(), 0.0) == 1e-12
     @test GLLVModels._clamp_mu(Binomial(), 1.0) == 1 - 1e-12
+    @test GLLVModels._clamp_mu(Binomial(), 1.0, LogitLink()) == 1.0   # core, logit: no clamp
     @test GLLVModels._clamp_eta(100.0) == 30.0
     @test GLLVModels._clamp_eta(-100.0) == -30.0
 
@@ -44,9 +46,7 @@ end
     # the objective is flat beyond |eta| = 30 (the clamp)
     @test ll(60.0) == ll(30.0)
     @test ll(-60.0) == ll(-30.0)
-    # each saturated misfit cell floors at log(1e-12), not at its true value -eta
-    @test ll(30.0) ≈ log(1e-12) rtol = 1e-5          # one y = 0 cell at mu = 1 - 1e-12
-    @test ll(-30.0) ≈ 2 * log(1e-12) rtol = 1e-5     # two y = 1 cells at mu = 1e-12
-    # the unclamped log-likelihood would be -30 / -60 (clamp makes it less negative)
-    @test_broken ll(30.0) ≈ -30.0 atol = 1e-6
+    # each saturated misfit cell takes its value from eta, not the log(1e-12) floor
+    @test ll(30.0) ≈ -30.0 atol = 1e-6               # one y = 0 cell
+    @test ll(-30.0) ≈ -60.0 atol = 1e-6              # two y = 1 cells
 end
