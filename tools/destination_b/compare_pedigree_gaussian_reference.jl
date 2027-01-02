@@ -1,5 +1,6 @@
 using JSON3, SHA, LinearAlgebra, SparseArrays, GLLVModels
 include(joinpath(@__DIR__, "compare_phylo_gaussian_reference.jl"))
+include(joinpath(@__DIR__, "retained_dll_waiver.jl"))
 
 const _DB_PEDIGREE_PRECISION_SHA = "c428e369e6fb554cc4b9bb03f250418d0d51474ba86e01d1be9c7c7301e615ee"
 const _DB_PEDIGREE_DLL_SHA = "91bfa6d90fbf3e4f42e1f4160583f2607f51a7839bb54a02a209da6e31a59beb"
@@ -78,15 +79,15 @@ function compare_pedigree_gaussian_reference(path, precision_path, dll_path, rec
         "independent_julia_fit"=>false,"comparison_kind"=>"matched_and_r_fitted_cross_evaluation")
     try
         bytes2hex(sha256(read(precision_path))) == _DB_PEDIGREE_PRECISION_SHA || throw(ArgumentError("wrong precision file"))
-        bytes2hex(sha256(read(dll_path))) == _DB_PEDIGREE_DLL_SHA || throw(ArgumentError("wrong DLL file"))
         doc = JSON3.read(read(path,String),Dict{String,Any})
         reference = JSON3.read(read(precision_path,String),Dict{String,Any})
-        abspath(doc["dll_path"]) == abspath(dll_path) || throw(ArgumentError("DLL path mismatch"))
+        dll = _db_dll_verification(dll_path,_DB_PEDIGREE_DLL_SHA,doc["dll_path"])
         checked = _db_check_pedigree_gaussian(doc,reference)
         merge!(receipt,Dict("status"=>"pass","comparisons"=>checked.comparisons,
             "r_convergence"=>checked.r_convergence,"r_gradient_norm"=>checked.r_gradient_norm,
             "data_sha256"=>_db_y_hash(checked.Y),"reference_file_sha256"=>bytes2hex(sha256(read(path))),
-            "precision_file_sha256"=>_DB_PEDIGREE_PRECISION_SHA,"dll_sha256"=>_DB_PEDIGREE_DLL_SHA,
+            "precision_file_sha256"=>_DB_PEDIGREE_PRECISION_SHA,"dll_verification"=>dll,
+            "dll_sha256"=>dll["status"]=="verified" ? _DB_PEDIGREE_DLL_SHA : nothing,
             "checker_sha256"=>bytes2hex(sha256(read(@__FILE__))),"julia_version"=>string(VERSION),
             "source_pin"=>_DB_PHYLO_SOURCE_PIN,
             "precision_fit_sha256"=>_db_gllvm_source_hash("precision_multivariate_fit.jl"),

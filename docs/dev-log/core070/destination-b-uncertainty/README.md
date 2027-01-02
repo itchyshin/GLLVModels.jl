@@ -57,3 +57,20 @@ pedigree ebbe46e9f620f89b60bd6c3e44544d0c7abe5da40f39a2bbca9b4a0629f15e77.
 CLI seals all three input hashes and records the checker hash. Initial tree
 comparison01 predates that CLI sealing and remains in the ignored ledger;
 the durable tree comparison02 uses the final checker. No refit was needed.
+
+## Julia-only renewal, 2027-01-02
+
+`tree-comparison-03.json` and `pedigree-comparison-02.json` compare the renewed
+Julia fits (`independent-attempt-02.json`) with the same retained R exports. Both
+pass with unchanged tolerances. Tree and pedigree: matched covariance relative
+error 3.8902e-6 and 1.9935e-6 (limit 1e-4); own-optimum covariance 3.8657e-6 and
+2.0867e-6 (limit .01); largest link-endpoint error 7.8784e-6 and 4.5120e-6 of the
+R half-width (limit .05).
+
+The frozen DLL on disk was not verified; each receipt lists this under
+`dll_verification`, and the test reports it as Broken. The next renewal must pass
+the real DLL path to the fit tools, or needs a new owner decision.
+
+The dense case was not renewed. Its retained Julia fit is bound to the old source
+hash, and its test skips the comparison while the DLL is absent, so it will need
+a renewal as soon as the DLL is available.

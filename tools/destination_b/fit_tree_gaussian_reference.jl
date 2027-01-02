@@ -23,6 +23,8 @@ function fit_tree_gaussian_reference(path,precision_path,dll_path,receipt_path)
         receipt["reference_file_sha256"] == _DB_TREE_FIT_REFERENCE_SHA || throw(ArgumentError("wrong immutable R reference"))
         input = compare_tree_gaussian_reference(path,precision_path,dll_path,input_path)
         receipt["input_comparison"] = input
+        receipt["dll_verification"] = input["dll_verification"]
+        dll_path == _DB_DLL_WAIVER_TOKEN && (receipt["checked_dll_path"] = nothing)
         push!(receipt["attempt_stages"],"strict_input_comparison_passed")
         doc = JSON3.read(read(path,String),Dict{String,Any})
         precision = JSON3.read(read(precision_path,String),Dict{String,Any})

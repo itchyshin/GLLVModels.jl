@@ -40,3 +40,20 @@ SHA256 receipts (original bytes retained):
 
 External review still awaits scoped transmission approval. S3b/S4 admission,
 paired intervals, retained recovery and full/core suites remain incomplete.
+
+## Julia-only renewal, 2027-01-02
+
+`independent-attempt-02.json` is a new independent Julia tree fit on Julia 1.10.12
+(Totoro), after #2213 changed `src/precision_multivariate_fit.jl`. It was written
+by `tools/destination_b/fit_tree_gaussian_reference.jl` from the retained R record.
+SHA256: 037a0399fff438ce8f1da7da135a7182dfd04001687c1ae42fe27e70e61ae99d.
+It converges in 25 iterations; its NLL differs from the retained R value by -1.98e-12.
+
+Not verified: that the frozen gllvmTMB DLL exists on disk, that its bytes match
+the recorded SHA256, and that its path matches the R record. The DLL could not be
+found or rebuilt. No R code ran. The owner approved this skip once, on 2027-01-02;
+`retained_dll_waiver.jl` refuses it as soon as a covered Julia source changes.
+
+`independent-attempt-01.json` is kept unchanged. Its committed bytes have hash
+0100032a3ab38be245f0a38f18de2a39b8d138f3b977b4361423b3fa3df1e4de, not the SHA256
+listed above, and have done since the first commit (6c46873a); the cause is unknown.
