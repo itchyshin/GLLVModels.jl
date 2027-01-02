@@ -50,7 +50,8 @@ and `π²/6` between contrasts.
 
 Also throws `ArgumentError` when `R` is non-square, non-finite, or
 asymmetric beyond the shared symmetry tolerance, or when `block_idx` or
-`partner_idx` is empty, out of bounds, duplicated, or the two sets overlap.
+`partner_idx` is empty, contains Boolean indices, is out of bounds or
+duplicated, or the two sets overlap.
 
 Returns a `NamedTuple` with `pairs` and `table` (the same vector of
 `(partner, multiple_r, r_squared)` rows), `block_indices`,
@@ -64,6 +65,9 @@ function extract_cross_correlations(R::AbstractMatrix{<:Real},
     C = _correlation_from_cross_input(R, is_covariance)
     p = size(C, 1)
     block = _cross_column_indices(block_idx, p, "block_idx")
+    if partner_idx !== nothing && !(partner_idx isa AbstractVector{<:Integer})
+        throw(ArgumentError("partner_idx must be a vector of integer column indices"))
+    end
     partners = partner_idx === nothing ?
                Vector{Int}(setdiff(1:p, block)) :
                _cross_column_indices(partner_idx, p, "partner_idx")
@@ -73,7 +77,8 @@ function extract_cross_correlations(R::AbstractMatrix{<:Real},
     isempty(overlap) || throw(ArgumentError(
         "block_idx and partner_idx overlap at index $(first(overlap))"))
     if names !== nothing
-        names isa AbstractString && throw(ArgumentError(
+        (names isa AbstractString || !applicable(length, names) ||
+         !applicable(getindex, names, 1)) && throw(ArgumentError(
             "names must be a length-$p collection of labels"))
         length(names) == p || throw(ArgumentError(
             "names must have length $p; got $(length(names))"))
@@ -84,16 +89,20 @@ end
 function _correlation_from_cross_input(R::AbstractMatrix{<:Real}, is_covariance::Bool)
     size(R, 1) == size(R, 2) || throw(ArgumentError(
         "R must be square; got $(size(R, 1)) × $(size(R, 2))"))
+    isempty(R) && throw(ArgumentError("R must be a non-empty square matrix"))
     S = _symmetric_admit(R, "R")
     if !is_covariance
         off = findfirst(x -> !isapprox(x, 1; atol = 1e-8), diag(S))
         off === nothing || throw(ArgumentError(
             "R must have a unit diagonal when is_covariance = false; diagonal entry " *
             "$off is $(S[off, off]). Pass is_covariance = true for a covariance"))
-        return Matrix{Float64}(S)
+        C = Matrix{Float64}(S)
+        all(isfinite, C) || throw(ArgumentError(
+            "R must contain only finite entries on the Float64 correlation scale"))
+        return C
     end
     d = diag(S)
-    bad = findfirst(x -> !(x > 0), d)
+    bad = findfirst(x -> !(isfinite(x) && x > 0), d)
     if bad !== nothing
         throw(ArgumentError(
             "is_covariance = true requires a positive diagonal to standardize " *
@@ -112,6 +121,8 @@ function _cross_column_indices(idx::AbstractVector{<:Integer}, p::Int, what::Abs
     seen = Set{Int}()
     sizehint!(seen, length(idx))
     for (k, v) in enumerate(idx)
+        v isa Bool && throw(ArgumentError(
+            "$what must contain integer column indices, not Boolean values"))
         iv = try
             Int(v)
         catch err
@@ -127,35 +138,62 @@ function _cross_column_indices(idx::AbstractVector{<:Integer}, p::Int, what::Abs
     return out
 end
 
-# Squared multiple correlation r' * R_BB^+ * r, clamped to [0, 1].
-# Symmetric eigendecomposition: a clearly negative eigenvalue is refused;
-# a numerically zero eigenvalue is dropped (Moore-Penrose).
-function _multiple_r_squared(R_BB::AbstractMatrix{<:Real}, r::AbstractVector{<:Real})
-    F = eigen(Symmetric(Matrix{Float64}(R_BB)))
+# Factor the nominal block once, independently of the partner column.
+function _cross_block_eigen(R_BB::AbstractMatrix{<:Real})
+    (size(R_BB, 1) == size(R_BB, 2) && !isempty(R_BB)) || throw(ArgumentError(
+        "block correlation R_BB must be a non-empty square matrix"))
+    B = Matrix{Float64}(R_BB)
+    all(isfinite, B) || throw(ArgumentError(
+        "block correlation R_BB must contain only finite entries"))
+    F = eigen(Symmetric(B))
     λ = F.values
+    all(isfinite, λ) || throw(ArgumentError(
+        "block correlation R_BB has non-finite eigenvalues"))
     scale = max(1.0, maximum(abs, λ))
     tol = 1e-10 * scale
     λmin = minimum(λ)
     λmin < -tol && throw(ArgumentError(
         "block correlation R_BB is not positive semidefinite " *
         "(most negative eigenvalue $(λmin))"))
-    coords = F.vectors' * Vector{Float64}(r)
+    return F, tol
+end
+
+# Squared multiple correlation r' * R_BB^+ * r, clamped to [0, 1].
+# A numerically zero eigenvalue is dropped (Moore-Penrose).
+function _multiple_r_squared(R_BB::AbstractMatrix{<:Real}, r::AbstractVector{<:Real})
+    F, tol = _cross_block_eigen(R_BB)
+    return _cross_projected_r_squared(F, tol, r)
+end
+
+function _cross_projected_r_squared(F, tol, r::AbstractVector{<:Real})
+    λ = F.values
+    length(r) == length(λ) || throw(ArgumentError(
+        "partner correlation vector must have length $(length(λ)); got $(length(r))"))
+    v = Vector{Float64}(r)
+    all(isfinite, v) || throw(ArgumentError(
+        "partner correlation vector must contain only finite entries"))
+    coords = F.vectors' * v
+    all(isfinite, coords) || throw(ArgumentError(
+        "projected partner correlations contain non-finite entries"))
     q = 0.0
     @inbounds for i in eachindex(λ)
         if λ[i] > tol
             q += coords[i]^2 / λ[i]
         end
     end
+    isfinite(q) || throw(ArgumentError(
+        "squared multiple correlation is non-finite; check the correlation scale"))
     return clamp(q, 0.0, 1.0)
 end
 
 function _cross_block_result(C::AbstractMatrix{<:Real}, block::Vector{Int},
                              partners::Vector{Int}, names)
     R_BB = Matrix{Float64}(C[block, block])
+    F, tol = _cross_block_eigen(R_BB)
     labels = names === nothing ? partners : [names[j] for j in partners]
     rows = map(eachindex(partners)) do t
         j = partners[t]
-        q = _multiple_r_squared(R_BB, C[block, j])
+        q = _cross_projected_r_squared(F, tol, C[block, j])
         (partner = labels[t], multiple_r = sqrt(q), r_squared = q)
     end
     return (pairs = rows, table = rows, block_indices = block,
