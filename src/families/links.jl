@@ -29,8 +29,9 @@ Like `linkfun` and `mu_eta`, accept a link object or its lowercase R name
 as a string or symbol (logit, probit, cloglog, identity, log, inverse).
 """
 function linkinv(::LogitLink, η)
-    # Avoid overflowing exp(-η) while the probability is still representable.
-    if η isa Real && η < zero(η)
+    # When exp(-η) overflows, the probability can still be representable. Elsewhere keep
+    # the plain form: a different rounding here can change whether a fit converges.
+    if η isa Real && isinf(exp(-η))
         e = exp(η)
         return e / (one(e) + e)
     end
