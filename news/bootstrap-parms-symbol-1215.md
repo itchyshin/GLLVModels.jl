@@ -1,0 +1,2 @@
+- **`bootstrap_ci`: `parms` accepts a `Symbol` or a vector of `Symbol` and `String` (refs #1876).**
+  `bootstrap_ci(fit; parms = :sigma_eps)` was a `TypeError` from the keyword's type annotation; `confint` (`parm`) and `profile_ci` already took a `Symbol`. A `Symbol` now selects the same terms as the equal `String`, alone or in a vector, mixed or not. Anything that is not a `String`, `Symbol` or vector of those is an `ArgumentError` naming `parms`.

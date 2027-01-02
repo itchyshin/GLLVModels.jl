@@ -69,6 +69,7 @@ function loading_profile(fit::GllvmFit;
                           grid_extent::Real = 6.0,
                           conf_level::Real = 0.95,
                           y::AbstractMatrix)
+    _check_unpenalised_gaussian(fit, "loading_profile")
     if level in (:unit_obs, "unit_obs", :W, "W")
         throw(ArgumentError(
             "loading_profile does not support within-unit level $(repr(level))"))

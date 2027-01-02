@@ -4,6 +4,9 @@
 One small long-format CSV per grouping level (unit, unit_obs, cluster, cluster2),
 drawn from a documented Gaussian model with a pure-Python generator (a fixed
 64-bit LCG plus Box-Muller), so the bytes do not depend on R's or Julia's RNG.
+The log and cos come from the system maths library, so on another platform the
+last digit of a value can differ (Linux against macOS: 11 of 384 values, by at
+most 1.2e-16); the committed CSVs, bound by the manifest's hashes, are the data.
 The CSVs are committed; the receipts read them, never this generator. A
 manifest records each file's sha256, and both engine runners refuse a CSV
 whose hash differs from the manifest.
@@ -25,7 +28,8 @@ observation, i.e. one column of Julia's traits x observations matrix):
 
 Usage:
   python3 tools/core070_grouping_p1_fixtures.py          # (re)write fixtures + manifest
-  python3 tools/core070_grouping_p1_fixtures.py --check  # regenerate in memory, compare bytes
+  python3 tools/core070_grouping_p1_fixtures.py --check  # committed bytes match the manifest's hashes, and the
+                                                         # generator gives the same rows (values to 1e-15)
 """
 import hashlib
 import json
@@ -106,15 +110,33 @@ def manifest(blobs):
             "files": {f"{lvl}.csv": hashlib.sha256(b).hexdigest() for lvl, b in blobs.items()}}
 
 
+def same_rows(committed, generated):
+    """Same rows and labels exactly; values equal up to the rounding of the platform's log and cos."""
+    a, b = ([line.split(",") for line in x.decode().splitlines()] for x in (committed, generated))
+    return (len(a) == len(b) and a[0] == b[0] and [x[:-1] for x in a] == [x[:-1] for x in b]
+            and all(abs(float(x[-1]) - float(y[-1])) <= 1e-15 for x, y in zip(a[1:], b[1:])))
+
+
+def drift(on_disk, committed, generated):
+    """Names of what does not hold: a CSV against its recorded hash or the generator, or the manifest's other fields."""
+    expected = json.loads(json.dumps(manifest(generated)))
+    bad = [f"{lvl}.csv" for lvl in SEEDS
+           if hashlib.sha256(committed[lvl]).hexdigest() != on_disk["files"].get(f"{lvl}.csv")
+           or not same_rows(committed[lvl], generated[lvl])]
+    if {**on_disk, "files": sorted(on_disk["files"])} != {**expected, "files": sorted(expected["files"])}:
+        bad.append("manifest.json")
+    return bad
+
+
 def main():
     blobs = {lvl: render(lvl) for lvl in SEEDS}
     man = manifest(blobs)
     if "--check" in sys.argv:
-        bad = [f for f in man["files"] if not (OUT / f).is_file() or (OUT / f).read_bytes() != blobs[f[:-4]]]
         on_disk = json.loads((OUT / "manifest.json").read_text())
-        if bad or on_disk != json.loads(json.dumps(man)):
-            raise SystemExit(f"fixture drift: {bad or 'manifest.json'}")
-        print("fixtures OK:", ", ".join(f"{f} {h[:12]}" for f, h in man["files"].items()))
+        bad = drift(on_disk, {lvl: (OUT / f"{lvl}.csv").read_bytes() for lvl in SEEDS}, blobs)
+        if bad:
+            raise SystemExit(f"fixture drift: {bad}")
+        print("fixtures OK:", ", ".join(f"{f} {h[:12]}" for f, h in on_disk["files"].items()))
         return
     OUT.mkdir(parents=True, exist_ok=True)
     for lvl, b in blobs.items():

@@ -228,8 +228,8 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
     z = _laplace_mode(family, y, n, Λ, β, link;
                       mask = mask, offset = offset, maxiter = maxiter, tol = tol)
     Λz = Λ * z
-    η = _clamp_eta.(β .+ off .+ Λz)
-    μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+    η = _clamp_eta.(Ref(link), β .+ off .+ Λz)
+    μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
     me = mu_eta.(Ref(link), η)
     # Role separation (2026-08-25 contract, extended here): (a) the mode search
     # above stays Fisher-scored via `_laplace_mode`; (b) only this adaptation
@@ -268,12 +268,12 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
     @inbounds for j in 1:ngrid
         zj = z + (R \ view(grid.nodes, j, :))
         Λzj = Λ * zj
-        ηj = _clamp_eta.(β .+ off .+ Λzj)
-        μj = _clamp_mu.(Ref(family), linkinv.(Ref(link), ηj))
+        ηj = _clamp_eta.(Ref(link), β .+ off .+ Λzj)
+        μj = _clamp_mu.(Ref(family), linkinv.(Ref(link), ηj), Ref(link))
         ℓj = 0.0
         for t in 1:p
             (mask === nothing || mask[t]) || continue
-            ℓj += _glm_logpdf(family, μj[t], n[t], y[t])
+            ℓj += _glm_logpdf_eta(family, μj[t], n[t], y[t], link, ηj[t])
         end
         inner_ll = ℓj - 0.5 * dot(zj, zj) - half_log2π
         terms[j] = grid.logw[j] + inner_ll
