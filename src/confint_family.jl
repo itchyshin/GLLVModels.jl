@@ -4079,6 +4079,7 @@ function _family_wald(ad::_FamilyCI, sel::Vector{Int}, level::Real; hessian=noth
         end
     end
     result = (term = term, estimate = est, lower = lo, upper = hi, se = ses,
+              log_scale = [ad.kinds[i] === :log for i in sel],
               method = :wald, pd_hessian = pd, boundary_terms = boundary_terms)
     covariance || return result
     bad = findall(!isfinite, se)
@@ -4876,7 +4877,8 @@ function confint_spde_latent(fit::SPDELatentFit, Y::AbstractMatrix, locs::Abstra
     return (term = names[sel],
             estimate = [kinds[i] === :log ? exp(θ[i]) : θ[i] for i in sel],
             lower = [row(ci.lower, i) for i in sel], upper = [row(ci.upper, i) for i in sel],
-            se = [row(ci.se, i) for i in sel], method = :wald, pd_hessian = ci.pd_hessian,
+            se = [row(ci.se, i) for i in sel],
+            log_scale = [kinds[i] === :log for i in sel], method = :wald, pd_hessian = ci.pd_hessian,
             boundary_terms = ci.boundary_terms,
             first_error = ci.first_error)
 end

@@ -5,7 +5,7 @@
 # confint_family.jl). It augments the Wald NamedTuple (term / estimate / se /
 # lower / upper) with the two standard regression-table columns — the Wald z
 # statistic `z = estimate / se` and its two-sided normal p-value
-# `2·(1 − Φ(|z|))` — and packs everything into a `GllvmCoefTable` with a
+# `2·(1 − Φ(|z|))` (both `NaN` for positive log-scale parameters) — and packs everything into a `GllvmCoefTable` with a
 # pretty `show`. All extra keyword arguments (`X`, `parm`, `N`, …) flow straight
 # through to `confint`, so subsetting and covariate/Binomial designs work
 # unchanged.
@@ -24,11 +24,15 @@ summary conventionally reports:
                                     dispersion `r`/`phi`/`alpha`, …; the formula's own
                                     names for the fixed effects of a formula fit)
   - `estimate::Vector{Float64}`  — MLE on its natural (reported) scale
-  - `std_error::Vector{Float64}` — Wald standard error (`NaN` if the
+  - `std_error::Vector{Float64}` — Wald standard error, on the same scale as
+                                    `estimate` (`NaN` if the
                                     observed-information Hessian was not
                                     invertible for that term)
-  - `z::Vector{Float64}`         — Wald statistic `estimate / std_error`
-  - `pvalue::Vector{Float64}`    — two-sided normal p-value `2·(1 − Φ(|z|))`
+  - `z::Vector{Float64}`         — Wald statistic `estimate / std_error` (`NaN` for a
+                                    positive parameter estimated on the log scale, see
+                                    [`coef_table`](@ref))
+  - `pvalue::Vector{Float64}`    — two-sided normal p-value `2·(1 − Φ(|z|))` (`NaN`
+                                    where `z` is)
   - `lower::Vector{Float64}`,
     `upper::Vector{Float64}`     — Wald confidence-interval bounds
 
@@ -54,6 +58,13 @@ errors, and confidence bounds, then adds the two standard regression columns:
 
   - the Wald statistic `z = estimate / std_error`, and
   - the two-sided normal p-value `pvalue = 2·(1 − Φ(|z|))`.
+
+A positive parameter that is estimated on the log scale (a dispersion `r`, `phi`,
+`alpha`, a standard deviation `sigma`, …) has its standard error carried to the natural
+scale by the delta method, `std_error = estimate * se(log estimate)`. `confint` and
+`stderror` keep reporting the log-scale value for these entries. Zero is outside the
+range of such a parameter, so a test against zero has no meaning and its `z` and `pvalue`
+are `NaN`; `lower` and `upper` (formed on the log scale) give its uncertainty.
 
 Where a standard error is `NaN` or non-finite (the observed-information Hessian
 was not invertible for that term) the corresponding `z` and `pvalue` are `NaN`.
@@ -97,11 +108,15 @@ function _coef_table_from_ci(ci)
     est = collect(Float64, ci.estimate)
     se  = collect(Float64, ci.se)
     m   = length(est)
+    # `ci.se` is on the log scale where `log_scale` is true, but `estimate` is not. Those
+    # parameters are positive, so there is no test against zero: `z` and `p` stay `NaN`.
+    logsc = haskey(ci, :log_scale) ? ci.log_scale : falses(m)
+    se[logsc] .*= est[logsc]
     z   = Vector{Float64}(undef, m)
     pv  = Vector{Float64}(undef, m)
     nd  = Normal()
     @inbounds for i in 1:m
-        if isfinite(se[i]) && se[i] > 0
+        if !logsc[i] && isfinite(se[i]) && se[i] > 0
             zi = est[i] / se[i]
             z[i]  = zi
             # Upper tail directly: 1 - cdf(|z|) cancels to exactly 0 once |z| > 8.3.

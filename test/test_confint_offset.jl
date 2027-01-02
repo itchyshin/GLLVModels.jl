@@ -599,7 +599,9 @@ function _same_as_main(fit, Y; kw...)
     V = vcov(fit, Y; kw...)
     ok &= isequal(V, _unguarded_wald(fit, Y; covariance = true, kw...).covariance)
     ct = coef_table(fit, Y; kw...)
-    ok &= ct.term == ci.term && isequal(ct.std_error, ci.se)
+    # log-scale rows are reported on the natural scale by coef_table (#2336)
+    ok &= ct.term == ci.term &&
+          isequal(ct.std_error, ifelse.(ci.log_scale, ci.estimate .* ci.se, ci.se))
     return ok
 end
 

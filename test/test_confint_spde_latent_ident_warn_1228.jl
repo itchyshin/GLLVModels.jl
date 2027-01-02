@@ -69,6 +69,15 @@ end
         t = confint_spde_latent(fit, Y, locs; parm = "tau")
         @test t.term == ["tau"] && isnan(t.se[1]) && t.estimate[1] ≈ fit.τ
         ct = coef_table(fit, Y, locs)
-        @test ct.term == ci.term && isequal(ct.std_error, ci.se)
+        @test ct.term == ci.term
+        # kappa, tau and the dispersion are estimated on the log scale: coef_table carries
+        # their standard errors to the natural scale and gives no test against zero (#2336).
+        @test ci.term[ci.log_scale] == ["kappa", "tau", "dispersion"]
+        @test isequal(ct.std_error, ifelse.(ci.log_scale, ci.estimate .* ci.se, ci.se))
+        @test all(isnan, ct.z[ci.log_scale]) && all(isnan, ct.pvalue[ci.log_scale])
+        pos = ci.log_scale .& .!blank
+        @test count(pos) == 2 && all(isfinite, ct.std_error[pos])
+        other = .!ci.log_scale .& .!blank
+        @test ct.z[other] ≈ ci.estimate[other] ./ ci.se[other]
     end
 end
