@@ -155,11 +155,15 @@ jobs:
             .unlazy/r-build/library/gllvmTMB/CORE070_SOURCE_PIN.toml
             .unlazy/ci-parity-receipts/
 
+  # Chooses the tests of a ready PR and runs them when only related files are needed.
+  # The full suite runs in `pr-full`, and `tests-pass` reports for both.
   pr-tests:
-    name: tests-pass
+    name: PR tests (related files)
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
     runs-on: ${{ vars.USE_TOTORO == 'true' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
-    timeout-minutes: 360
+    timeout-minutes: 60
+    outputs:
+      mode: ${{ steps.changed-files.outputs.mode }}
     env:
       JULIA_NUM_THREADS: "4"
       GLLVM_TEST_REQUIRE_THREADS: "4"
@@ -181,13 +185,13 @@ jobs:
         run: |
           echo "Documentation-only change; tests skipped."
       - uses: julia-actions/setup-julia@v3
-        if: steps.changed-files.outputs.mode != 'skip' && steps.changed-files.outputs.mode != ''
+        if: steps.changed-files.outputs.mode == 'selected'
         with:
           version: "1"
       - uses: julia-actions/cache@v2
-        if: steps.changed-files.outputs.mode != 'skip' && steps.changed-files.outputs.mode != ''
+        if: steps.changed-files.outputs.mode == 'selected'
       - uses: julia-actions/julia-buildpkg@v1
-        if: steps.changed-files.outputs.mode != 'skip' && steps.changed-files.outputs.mode != ''
+        if: steps.changed-files.outputs.mode == 'selected'
       - name: Run tests related to changed files
         if: steps.changed-files.outputs.mode == 'selected'
         timeout-minutes: 30
@@ -196,28 +200,60 @@ jobs:
           TEST_FILES: ${{ steps.changed-files.outputs.test_files }}
         with:
           coverage: "false"
-      - name: Run full suite (fallback)
-        if: steps.changed-files.outputs.mode == 'full'
-        uses: julia-actions/julia-runtest@v1
+
+  # The full suite of a ready PR, in the same eight parts as on main. In one job it can take
+  # longer than the six-hour limit.
+  pr-full:
+    name: PR full suite ${{ matrix.shard }}/8
+    needs: [pr-tests]
+    if: ${{ needs.pr-tests.outputs.mode == 'full' }}
+    runs-on: ${{ vars.USE_TOTORO == 'true' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      GLLVM_TEST_SHARD: ${{ matrix.shard }}/8
+      JULIA_NUM_THREADS: "4"
+      GLLVM_TEST_REQUIRE_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1"
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
         with:
           coverage: "false"
 
+  # The required check. A skipped job counts as passed, so on a draft it must not be called
+  # `tests-pass`: that would let the PR merge while the tests of its ready version still run.
   tests-pass:
-    name: ${{ github.event_name == 'pull_request' && 'tests-pass (non-PR)' || 'tests-pass' }}
-    needs: [test]
-    if: ${{ (always() && github.event_name != 'pull_request') && (!(github.event_name == 'pull_request' && github.event.pull_request.draft)) }}
-    runs-on: ubuntu-latest
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'tests-pass (draft)' || 'tests-pass' }}
+    needs: [test, pr-tests, pr-full]
+    if: ${{ always() && !(github.event_name == 'pull_request' && github.event.pull_request.draft) }}
+    runs-on: ${{ vars.USE_TOTORO == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","totoro"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Require every test job to succeed
         shell: bash
         env:
+          EVENT: ${{ github.event_name }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PY'
           import json, os, sys
-          results = json.loads(os.environ["RESULTS"])
-          for name, value in results.items():
-              print(name, value["result"])
-          sys.exit(0 if results and all(v["result"] == "success" for v in results.values()) else 1)
+          needs = json.loads(os.environ["RESULTS"])
+          result = {name: value["result"] for name, value in needs.items()}
+          print(result)
+          if os.environ["EVENT"] == "pull_request":
+              mode = needs["pr-tests"]["outputs"].get("mode")
+              print("mode:", mode)
+              full = {"full": "success", "selected": "skipped", "skip": "skipped"}.get(mode)
+              ok = result["pr-tests"] == "success" and result["pr-full"] == full
+          else:
+              ok = result["test"] == "success"
+          sys.exit(0 if ok else 1)
           PY
