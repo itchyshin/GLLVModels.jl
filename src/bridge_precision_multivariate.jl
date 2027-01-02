@@ -15,6 +15,7 @@ function _bridge_pmv_option_dict(options)
         raw_key isa Union{AbstractString,Symbol} || throw(ArgumentError(
             "multivariate precision bridge: option keys must be strings or symbols"))
         key = String(raw_key)
+        key != "phylo_model" && _bridge_noop_option(key, value) && continue
         key in _PMV_BRIDGE_OPTION_KEYS || throw(ArgumentError(
             "multivariate precision bridge: unsupported option \"$(key)\""))
         haskey(parsed, key) && throw(ArgumentError(

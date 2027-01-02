@@ -125,6 +125,66 @@ function _bridge_get(options, key::AbstractString, default)
     return default
 end
 
+const _BRIDGE_CI_OPTION_KEYS = (
+    "ci_method", "ci_level", "ci_nboot", "ci_seed",
+)
+const _BRIDGE_COEF_FIXED_OPTION_KEYS = (
+    "coef_fixed", "xcoef_fixed", "beta_fixed", "gamma_fixed",
+)
+
+function _bridge_option_key_string(k)
+    return k isa Symbol ? String(k) : String(k)
+end
+
+# A value that asks for nothing is accepted on every route, whether or not the route
+# reads the key: the default `phylo_model`, `reml = false` (or 0 / "false"), and
+# `coef_fixed` or an alias set to `nothing`.
+function _bridge_noop_option(key::AbstractString, value)
+    key == "phylo_model" &&
+        return value isa Union{AbstractString,Symbol} && String(value) == "diagnostic"
+    key == "reml" && return isequal(value, false) ||
+        (value isa AbstractString && lowercase(strip(value)) == "false")
+    return key in _BRIDGE_COEF_FIXED_OPTION_KEYS && value === nothing
+end
+
+function _bridge_assert_options_allowed(options, allowed::AbstractSet{String},
+                                        route::AbstractString)
+    options === nothing && return nothing
+    options isa AbstractDict || return nothing
+    for (raw_key, value) in pairs(options)
+        key = _bridge_option_key_string(raw_key)
+        (key in allowed || _bridge_noop_option(key, value)) && continue
+        throw(ArgumentError(
+            "bridge_fit ($(route)): unsupported option \"$(key)\""))
+    end
+    return nothing
+end
+
+function _bridge_ci_options_allowlist()
+    return Set(string(k) for k in _BRIDGE_CI_OPTION_KEYS)
+end
+
+function _bridge_onepart_route_name(key::AbstractString, X, X_lv, offset)
+    if key == "gaussian"
+        offset !== nothing && return "one-part gaussian (offset)"
+        X !== nothing && return "one-part gaussian (fixed-effect X)"
+        X_lv !== nothing && return "one-part gaussian (predictor X_lv)"
+        return "one-part gaussian"
+    end
+    X_lv !== nothing && return "one-part $(key) (predictor X_lv)"
+    return "one-part $(key)"
+end
+
+function _bridge_onepart_options_allowlist(key::AbstractString, X, X_lv, offset)
+    allowed = _bridge_ci_options_allowlist()
+    if X !== nothing
+        key == "gaussian" && union!(allowed, _BRIDGE_COEF_FIXED_OPTION_KEYS)
+    elseif key == "gaussian" && X_lv === nothing
+        push!(allowed, "reml")
+    end
+    return allowed
+end
+
 # `options` must be a dictionary (or absent). `_bridge_get` returns the default for any
 # other container, which would silently drop every option the caller supplied.
 function _bridge_check_options_container(options)
@@ -644,6 +704,12 @@ function bridge_fit(; y,
         end
         _bridge_reject_ignored_phylo_diagnostic(; d = d, X = X, X_lv = X_lv, mask = mask,
             N = N, trait_names = trait_names, unit_names = unit_names, options = options)
+        # After the check above, so a CI request gets its "not computed" message
+        # rather than a complaint about `ci_level`. ci_method, reml and coef_fixed
+        # are known keys here: that check refuses the values that ask for something.
+        _bridge_assert_options_allowed(options,
+            Set(["phylo_model", "ci_method", "reml", _BRIDGE_COEF_FIXED_OPTION_KEYS...]),
+            "phylo precision (diagnostic)")
         return _bridge_fit_phylo_precision(y, phylo; family = family, options = options)
     end
     family === nothing && throw(ArgumentError("bridge_fit: family is required"))
@@ -1017,6 +1083,12 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
     p, n = size(Yf)
     traits = _bridge_names(trait_names, p, "trait")
     units = _bridge_names(unit_names, n, "unit")
+    if !(X !== nothing && key != "gaussian")
+        _bridge_assert_options_allowed(
+            options,
+            _bridge_onepart_options_allowlist(key, X, X_lv, offset),
+            _bridge_onepart_route_name(key, X, X_lv, offset))
+    end
     M = _bridge_mask(mask, p, n)
     O = nothing
     if offset !== nothing
@@ -1798,6 +1870,10 @@ function _bridge_fit_onepart_cov(Yf::AbstractMatrix{Float64}, key::AbstractStrin
                                  K::Integer, N, traits, units, X,
                                  ci_method::AbstractString, ci_level::Real,
                                  ci_nboot::Integer, ci_seed::Integer, options)
+    allowed = _bridge_ci_options_allowlist()
+    union!(allowed, _BRIDGE_COEF_FIXED_OPTION_KEYS)
+    _bridge_assert_options_allowed(options, allowed,
+        "one-part $(key) (fixed-effect X)")
     p, n = size(Yf)
     Xarr = Array{Float64,3}(X)
     size(Xarr, 1) == p && size(Xarr, 2) == n || throw(ArgumentError(
@@ -2113,6 +2189,8 @@ end
 # (gaussian/gamma/beta) pass through as Float64.
 function _bridge_fit_mixed(y, family_strs::AbstractVector, K::Integer, N,
                            trait_names, unit_names, options)
+    _bridge_assert_options_allowed(
+        options, Set(["ci_method", "ci_level"]), "mixed-family")
     Yf = Matrix{Float64}(y)
     p, n = size(Yf)
     length(family_strs) == p || throw(ArgumentError(
@@ -2341,6 +2419,8 @@ function _bridge_fit_sources(y, family, K::Integer, sources;
     ci_method == "none" || throw(ArgumentError(
         "bridge_fit: sources support ci_method = \"none\" only " *
         "(fit_gaussian_sources has no bridge CI engine yet)"))
+    _bridge_assert_options_allowed(
+        options, Set(["ci_method", "g_tol", "iterations"]), "gaussian sources")
     specs = collect(sources)
     isempty(specs) && throw(ArgumentError("bridge_fit: sources is empty"))
     length(specs) == 1 || throw(ArgumentError(
