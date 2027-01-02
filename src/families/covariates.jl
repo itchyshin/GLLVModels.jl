@@ -774,6 +774,7 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
     _check_finite_covariates(X, "fit_gllvm_cov"; obs = msk)
     _refuse_identity_link("fit_gllvm_cov", family, link)
     _check_family_response_support(family, Y, msk; caller = "fit_gllvm_cov", N = N)
+    _check_covariate_design_rank(X_fit, "fit_gllvm_cov"; obs = msk, mode = :shared)
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
 
     Zemp = _cov_zemp(family, Yc, Nm, lk)

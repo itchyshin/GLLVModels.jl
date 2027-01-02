@@ -191,6 +191,7 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     _check_finite_covariates(X, "fit_gllvm_speciescov"; obs = msk)
     _refuse_identity_link("fit_gllvm_speciescov", family, link)
     _check_family_response_support(family, Y, msk; caller = "fit_gllvm_speciescov", N = N)
+    _check_covariate_design_rank(X, "fit_gllvm_speciescov"; obs = msk, mode = :per_trait)
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
 
     # Warm start: link-scale row means for β, zero species-specific slopes, SVD
