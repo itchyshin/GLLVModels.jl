@@ -32,7 +32,7 @@ requested block produces non-finite entries.
 """
 function extract_Gamma(fit::GllvmFit; row_traits::AbstractVector{<:Integer},
                        col_traits::AbstractVector{<:Integer})
-    L = fit.pars.Λ_phy
+    L = hasproperty(fit.pars, :Λ_phy) ? fit.pars.Λ_phy : nothing
     L === nothing && throw(ArgumentError(
         "fit has no phylogenetic loadings (Λ_phy === nothing); refit with " *
         "K_phy > 0 and Σ_phy = K* before calling `extract_Gamma`."))
