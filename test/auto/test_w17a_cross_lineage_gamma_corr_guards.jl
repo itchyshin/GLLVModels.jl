@@ -247,12 +247,22 @@ end
         for badnames in (nothing, "abcd", [:host, :other],
                          ["host", "host", "b", "c"],
                          Any[:host, "host", :b, :c],
-                         Any[:host, :a, missing, :c],
-                         Any[:host, :a, 2, :c],
-                         ["host", "a", "", "c"],
                          reshape(names, 2, 2))
             @test_throws ArgumentError GLLVModels._cross_lineage_traits(
                 [:host], "col_traits", 4, badnames)
+        end
+        # Names are compared after `string`, whatever their type or container, and
+        # only a selected name has to be unambiguous.
+        for (selector, given) in (
+                (["1"], [1, 2, 3, 4]),
+                (["a"], ['a', 'b', 'c', 'd']),
+                ([:host], (n for n in names)),
+                ([:host], ["host", "b", "b", "c"]),
+                ([:host], ["host", "a", "", "c"]),
+                ([:host], Any[:host, :a, missing, :c]),
+                ([:host], Any[:host, :a, 2, :c]))
+            @test GLLVModels._cross_lineage_traits(
+                selector, "row_traits", 4, given) == ([1], [string(only(selector))])
         end
         # Keep useful context in failed name lookups.
         err = try

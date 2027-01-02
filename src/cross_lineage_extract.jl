@@ -54,22 +54,20 @@ function _cross_lineage_traits(x, arg::AbstractString, p::Integer, trait_names)
         throw(ArgumentError("`$arg` must be all integers or all trait names."))
     trait_names === nothing && throw(ArgumentError(
         "`$arg` gives trait names; pass `trait_names` (the names of the rows of Y, in order)."))
-    (trait_names isa AbstractVector || trait_names isa Tuple) || throw(ArgumentError(
-        "`trait_names` must be a vector or tuple of trait names in row order."))
     length(trait_names) == p ||
         throw(ArgumentError("`trait_names` must have length $p (one per row of Y)."))
-    all(t -> t isa AbstractString || t isa Symbol, trait_names) || throw(ArgumentError(
-        "`trait_names` must contain only strings or symbols."))
-    names = [string(t) for t in trait_names]
+    names = string.(trait_names)
+    # A matrix of names gives no row index; it was a `MethodError` further down.
+    names isa AbstractMatrix && throw(ArgumentError(
+        "`trait_names` must list the trait names in row order, not as a matrix."))
     labels = [string(t) for t in x]
-    all(!isempty, names) || throw(ArgumentError(
-        "`trait_names` must not contain empty names."))
-    allunique(names) || throw(ArgumentError(
-        "`trait_names` must not contain duplicate trait names."))
     all(!isempty, labels) || throw(ArgumentError(
         "`$arg` must not contain empty trait names."))
     allunique(labels) || throw(ArgumentError(
         "`$arg` must not contain duplicate traits."))
+    # Only a selected name has to be unambiguous.
+    all(t -> count(==(t), names) <= 1, labels) || throw(ArgumentError(
+        "`trait_names` must not repeat a trait name selected in `$arg`."))
     idx = [findfirst(==(t), names) for t in labels]
     missing_names = labels[idx .=== nothing]
     isempty(missing_names) || throw(ArgumentError(
@@ -101,8 +99,8 @@ name = "cross")`). The source's shared trait covariance `Lambda Lambdaᵀ` (R's
 columns `col_traits`, in the order given; either set may contain any trait. Traits
 are positional indices into the rows of `Y`, or names when `trait_names` (the names
 of the rows of `Y`, in order) is given. Duplicates and unknown traits are errors.
-Name lookup treats symbols and strings with the same spelling as the same name;
-`trait_names` must therefore be non-empty and unique after normalization.
+Names are compared after `string`, so symbols and strings with the same spelling
+are the same name; each selected name must occur exactly once in `trait_names`.
 
 The source must be a latent tier with `unique = false` (or the full-rank tier that
 `fit_kernel_latent_gllvm` builds when `d` equals the number of traits). `scale` must be
