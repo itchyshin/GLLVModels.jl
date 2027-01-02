@@ -902,9 +902,10 @@ end
 # ---------------------------------------------------------------------------
 
 # Fits that `rotate_loadings` / `extract_rotated_loadings_table` accept: the Gaussian
-# `GllvmFit` and the one-part non-Gaussian fits (the six that have `sigma_y_site(fit, Y)`
-# in src/link_residual.jl). Their loadings and `getLV` scores need nothing family-specific.
-const _RotatableFit = Union{GllvmFit, PoissonFit, NBFit, BinomialFit, GammaFit, BetaFit, OrdinalFit}
+# `GllvmFit` and the one-part non-Gaussian fits that have `sigma_y_site(fit, Y)` in
+# src/link_residual.jl (`GammaGroupedFit` among them, #2332). Their loadings and `getLV` scores need nothing family-specific.
+const _RotatableFit = Union{GllvmFit, PoissonFit, NBFit, BinomialFit, GammaFit, GammaGroupedFit,
+                            BetaFit, OrdinalFit}
 
 # What the scores need besides `Y`, as keywords for this fit's `getLV`: only those the
 # caller gave, and by name when the fit has no use for one, so nothing is dropped silently.
@@ -990,7 +991,7 @@ skips sign-fixing. Permutation and sign are folded into the returned `T` so
 (`scores ≈ getLV(fit, Y) * inv(T)'` for the oblique `:promax` case).
 
 Current scope: `fit` is a `GllvmFit` or a one-part non-Gaussian fit (`PoissonFit`,
-`NBFit`, `BinomialFit`, `GammaFit`, `BetaFit`, `OrdinalFit`), at `level = :unit` only — the
+`NBFit`, `BinomialFit`, `GammaFit`, `GammaGroupedFit`, `BetaFit`, `OrdinalFit`), at `level = :unit` only — the
 R contract's `TwoLevelFit`-level mapping (`:unit`/`:unit_obs`) is not built.
 `Y` must match what was passed to the fit (as everywhere else in
 `GLLVModels.jl` — the fit does not store its data). For a fit made with fixed

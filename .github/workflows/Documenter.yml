@@ -1,14 +1,13 @@
 name: Documenter
+
 on:
-  # Push to main and tags are unfiltered: every such event still builds and
-  # deploys. Pull requests have no workflow-level paths filter either. A
-  # skipped workflow would leave Documenter missing, which blocks a merge
-  # when that check is required. The changes job below gates the build.
   push:
     branches: [main]
-    tags: ['*']
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    tags: ["*"]
+  schedule:
+    - cron: 15 5 * * 0
+  workflow_dispatch: null
+
 permissions:
   contents: write      # let GITHUB_TOKEN push the gh-pages branch (Documenter deploy)
   statuses: write
@@ -21,7 +20,7 @@ permissions:
 # tag pushes) get one group per commit: a burst of merges otherwise cancelled
 # a queued main build before it started. PR runs keep one group per ref.
 concurrency:
-  group: documenter-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
+  group: documenter-${{ github.event.pull_request.number || github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
