@@ -34,7 +34,8 @@ end
     end
 
     @testset "fit_roweffect_gllvm with family = NB1()" begin
-        fit = fit_roweffect_gllvm(Y; family = NB1(), K = K, iterations = 60)
+        fit = fit_roweffect_gllvm(Y; family = NB1(), K = K, iterations = 500)
+        @test fit.converged
         @test fit isa RowEffectFit
         @test fit.family isa NB1
         @test fit.link isa LogLink
@@ -90,7 +91,8 @@ end
     end
 
     @testset "fit_row_random_gllvm with family = NB1()" begin
-        fit = fit_row_random_gllvm(Y; family = NB1(), K = K, iterations = 60)
+        fit = fit_row_random_gllvm(Y; family = NB1(), K = K, iterations = 500)
+        @test fit.converged
         @test fit isa RowRandomFit
         @test fit.family isa NB1
         @test fit.link isa LogLink
