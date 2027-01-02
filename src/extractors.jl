@@ -482,6 +482,10 @@ Forwards to [`getLoadings`](@ref) (`gllvm`-style spelling), mirroring
 `gllvmTMB::extract_loadings()`'s forwarding to `getLoadings()`.
 
 `rotate` and `level` are those of [`getLoadings`](@ref).
+
+Differs from gllvmTMB: the default is `rotate = true` (loading SVD, via
+[`getLoadings`](@ref)); gllvmTMB's `extract_loadings` defaults to
+`rotate = "none"`. Pass `rotate = false` for the unrotated R default.
 """
 extract_loadings(fit; rotate::Union{Bool, Symbol, AbstractString} = true,
                  level::Union{Symbol, AbstractString} = :unit) =
@@ -711,6 +715,11 @@ depends on the starting values; see [`extract_Sigma(::GllvmFit)`](@ref).
 `tier` is R's name for `level`; give one of the two. `tier = :all` returns a `NamedTuple` with
 one matrix per tier the fit has. In R, `level` is a confidence level: a number is refused here,
 because this function returns no intervals (see [`bootstrap_ci_derived`](@ref)).
+
+Differs from gllvmTMB: the default is `level = :unit` and returns one `p×p`
+matrix for that tier. gllvmTMB defaults to `tier = "all"` and returns a table
+of every tier present. In R, `level` names the confidence level for intervals,
+not the tier scope; use `level = :unit` or `:unit_obs` here to pick a tier.
 """
 function extract_correlations(fit::GllvmFit; level = nothing, tier = nothing)
     sym = _resolve_corr_tier(level, tier)
@@ -909,7 +918,12 @@ getResidualCor(fit::_GllvmOrTwoLevel; level::Symbol = :unit) = extract_residual_
     extract_ordination(fit, Y; rotate::Bool = true, kwargs...) -> (sites, species, rotation)
 
 Canonical `snake_case` accessor forwarding to [`ordination`](@ref), mirroring
-`gllvmTMB::extract_ordination()`. Other keywords (`X`, `N`, ...) are forwarded too.
+`gllvmTMB::extract_ordination()`. The `rotate` keyword and any other keywords
+(`X`, `N`, ...) are forwarded to [`ordination`](@ref); the default
+`rotate = true` applies principal rotation of site scores and loadings (see
+[`ordination`](@ref)). gllvmTMB's `extract_ordination()` has no `rotate`
+argument; pass `rotate = false` here for coordinates in the unrotated
+orientation that R's `ordiplot()` / `getLV()` return by default.
 """
 extract_ordination(fit, Y::AbstractMatrix; rotate::Bool = true, kwargs...) =
     ordination(fit, Y; rotate = rotate, kwargs...)

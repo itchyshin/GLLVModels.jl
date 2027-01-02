@@ -97,20 +97,15 @@ native (unrotated) orientation. The seven `component`-aware types are the
 every other fit type this method supports has no such mean layer, so its
 plain (no-`component`) `getLV` call already returns the zero-mean score.
 
-This package's own [`extract_ordination`](@ref) (`src/extractors.jl`) already
-exists and forwards to [`ordination`](@ref), whose `sites` field is
-`getLV(fit, Y; rotate = false)` called with `getLV`'s *default* `component`
-(`:total` on the seven `X_lv`-capable types, not `:innovation`) and, notably,
-with no fixed-effect `X` forwarded at all — `ordination()` always evaluates
-`getLV` as if `X = nothing`. So `extract_ordination(fit, Y; rotate =
-false).sites == extract_latent_scores(fit, Y)` holds exactly only on a fit
-with **neither** a fixed-effect `X` **nor** an `X_lv` (both `:mean` layers
-zero, so `:total` and `:innovation` coincide and the omitted `X` costs
-nothing); on a fit with either, the two differ and `extract_ordination`'s
-result is not a meaningful ordination for that fit. This mirrors R's own
-`extract_ordination(x, component = "innovation")` identity, restricted here
-to the fits `extract_ordination`'s (fixed-effect-blind) call to `getLV`
-already supports correctly.
+[`extract_ordination`](@ref) forwards to [`ordination`](@ref), which calls
+[`getLV`](@ref) with `rotate = false` and forwards other keywords (`X`, `N`,
+`X_lv`, `mask`, …) unchanged. Its `sites` scores therefore use `getLV`'s default
+`component = :total` (not `:innovation`). `extract_latent_scores` matches
+`extract_ordination(...; rotate = false).sites` only when `:total` and
+`:innovation` coincide (no `X_lv` mean layer) and when the same `kwargs...` are
+passed (including `X` for fixed-effect fits). With `X_lv` or fixed effects, compare
+scores via explicit [`getLV`](@ref) / `component` choices rather than assuming
+equality with `extract_ordination`.
 
 `level = :unit_obs` always returns `nothing`. R's `unit_obs` (`z_W`) tier is
 the within-unit block of gllvmTMB's two-tier `latent(0 + trait | site, d)`

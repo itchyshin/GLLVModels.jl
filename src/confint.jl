@@ -604,13 +604,18 @@ stable.
 `method` is `:wald` (the default), `:profile` or `:bootstrap`, and the call
 either runs that method or throws an `ArgumentError` that names the methods
 available for the fit and `parm`. It never returns a Wald interval for a profile
-or bootstrap request, and a keyword the route does not use is refused by name
-rather than ignored. For the model parameters, `method = :wald` is also refused, with
+or bootstrap request. A keyword the route does not use is refused by name (not
+silently ignored). For the model parameters, `method = :wald` is also refused, with
 an `ArgumentError` that says the fit did not converge, when `fit.converged` is
 `false`; `:profile` and `:bootstrap` are not refused for that reason.
 
 `r_defaults = true` makes `:profile` the default, as in gllvmTMB's `confint()`; a
 `method` that is given still decides.
+
+Differs from gllvmTMB: the default is `method = :wald`; gllvmTMB defaults to
+profile likelihood for most parameters. Parametric bootstrap replicate count
+defaults to `n_boot = 200` here versus `nsim = 500` in gllvmTMB (see
+`docs/src/gllvmtmb-parity.md`).
 
 | `method`     | route                                           | extra fields |
 |--------------|-------------------------------------------------|--------------|

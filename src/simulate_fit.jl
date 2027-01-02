@@ -67,6 +67,13 @@ training site count; any other `n` on an offset fit throws an `ArgumentError` as
 
 The `ExponentialFit` method takes `offset` as the other Laplace methods do (see below).
 
+Returns a `p×n` matrix (`p` traits, `n` sites). Differs from gllvmTMB: `n` is the
+number of sites (columns); gllvmTMB's `simulate(object, nsim = 1)` draws `nsim`
+replicate responses with replicates as columns at the training layout.
+
+The [`simulate(::GllvmFit, n)`](@ref) method documents the same `n` convention for
+ordinary Gaussian fits.
+
 A `GammaGroupedFit` takes the same `rng` and `offset` keywords, and draws trait `t` with
 its own shape `α[group[t]]`.
 """

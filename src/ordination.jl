@@ -53,6 +53,12 @@ design the fit used: a `GllvmFit` with fixed effects needs `X = X`, a binomial f
 trials needs `N = N`. An argument that varies by site must have the sites of `Y`. A `GllvmFit` that
 estimated `β` but does not retain its design throws when `X` is omitted, rather
 than returning scores computed at a zero mean.
+
+Differs from gllvmTMB: the default is `rotate = true` (principal rotation of
+centred site scores); gllvmTMB's `ordiplot` defaults to `rotate = "none"`. Pass
+`rotate = false` for the unrotated R default. For the
+loading SVD used by [`getLV`](@ref) / [`getLoadings`](@ref) at default
+`rotate = true`, see those docstrings.
 """
 function ordination(fit, Y; rotate::Bool = true, kwargs...)
     S = getLV(fit, Y; rotate = false, kwargs...)      # n×K site scores
