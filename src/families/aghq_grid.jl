@@ -334,7 +334,7 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
     all(isfinite, z) || throw(ArgumentError("AGHQ: nonfinite site mode"))
     Λz = Λ * z
     η = _clamp_eta.(Ref(link), β .+ off .+ Λz)
-    μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+    μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
     me = mu_eta.(Ref(link), η)
     # Role separation (2026-08-25 contract, extended here): (a) the mode search
     # above stays Fisher-scored via `_laplace_mode`; (b) only this adaptation
@@ -375,11 +375,11 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
         zj = z + (R \ view(grid.nodes, j, :))
         Λzj = Λ * zj
         ηj = _clamp_eta.(Ref(link), β .+ off .+ Λzj)
-        μj = _clamp_mu.(Ref(family), linkinv.(Ref(link), ηj))
+        μj = _clamp_mu.(Ref(family), linkinv.(Ref(link), ηj), Ref(link))
         ℓj = 0.0
         for t in 1:p
             (mask === nothing || mask[t]) || continue
-            ℓj += _glm_logpdf(family, μj[t], n[t], y[t])
+            ℓj += _glm_logpdf_eta(family, μj[t], n[t], y[t], link, ηj[t])
         end
         inner_ll = ℓj - 0.5 * dot(zj, zj) - half_log2π
         terms[j] = grid.logw[j] + inner_ll
