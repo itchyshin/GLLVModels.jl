@@ -1910,6 +1910,11 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (as at fit time: a p×n matrix, a scalar or a length-p vector).
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
+
+`Y` may be any real matrix (an `Int`, `Float64` or `Float32` matrix of whole numbers gives the
+same scores). A value at an observed cell that is not a finite whole number >= 0 is refused
+with an `ArgumentError` naming the cell. [`predict`](@ref) and [`residuals`](@ref) take the
+same `Y`.
 """
 function getLV(fit::NBFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix} = nothing,
@@ -1918,6 +1923,8 @@ function getLV(fit::NBFit, Y::AbstractMatrix;
                rotate::Bool = true, mask = nothing, offset = nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
+    Y, mask = _postfit_Y_mask(Y, mask, 0)
+    _check_response_support(:count, Y, mask; caller = "getLV")
     _require_integer_responses(Y, "Laplace NB getLV")
     _require_int_range(Y, "Laplace NB getLV"; mask = mask)
     p, n = size(Y)
@@ -2050,10 +2057,20 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (as at fit time: a p×n matrix, a scalar or a length-p vector).
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
+
+`Y` may be any real matrix (an `Int`, `Float64` or `Float32` matrix of whole numbers gives the
+same scores). A value at an observed cell that is not a finite whole number >= 0 is refused
+with an `ArgumentError` naming the cell. [`predict`](@ref) and [`residuals`](@ref) take the
+same `Y`.
 """
-function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Union{Missing, Real}};
                N::Union{Nothing, AbstractMatrix} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _postfit_Y_mask(Y, mask, 0)
+    _check_response_support(:count, Y, mask; caller = "getLV")
+    _require_int_range(Y, "Laplace NB1 getLV"; mask = mask)
+    # The mode search converts every cell to Int before masking; unobserved cells must not be read.
+    Y = _sanitize_unobserved(Y, mask, 0)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
@@ -2088,7 +2105,7 @@ be the training response. The default `modes = :refit` re-solves the modes (see 
 keeps unobserved cells out of the latent-mode search, as in [`getLV`](@ref). `Y` may hold
 `missing`; those cells are read as unobserved. Fitted values are still returned at every cell.
 """
-function predict(fit::NB1Fit, Y::AbstractMatrix{<:Union{Missing, Integer}};
+function predict(fit::NB1Fit, Y::AbstractMatrix{<:Union{Missing, Real}};
                  type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
                  modes::Symbol = :refit, mask = nothing)
@@ -2114,7 +2131,7 @@ quantile residuals under `NegativeBinomial(μ/φ, 1/(1+φ))`; `:pearson` returns
 
 `mask` and `missing` cells of `Y` follow [`predict`](@ref); residuals at unobserved cells are `NaN`.
 """
-function residuals(fit::NB1Fit, Y::AbstractMatrix{<:Union{Missing, Integer}};
+function residuals(fit::NB1Fit, Y::AbstractMatrix{<:Union{Missing, Real}};
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(), offset = nothing, mask = nothing)
     type in (:dunnsmyth, :pearson) ||

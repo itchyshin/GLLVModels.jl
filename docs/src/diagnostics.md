@@ -89,6 +89,81 @@ against the observed data. Fit types with no `simulate` method raise
 `confint_inspect` reports per-term profile-likelihood diagnostics; it does
 not wire in bootstrap CIs or render R's comparison plot.
 
+## Residual and PIT diagnostics by family
+
+`GLLVModels.jl` has no unified `check_fit` wrapper, standalone probability
+integral transform (PIT) function, or residual plotting helpers
+(`plot_Sigma_table`, `plot_Sigma_heatmap`, and `plot_correlations` return
+covariance and correlation data only). Residual and PIT checks live on
+`residuals(fit, Y; ...)`, alongside `predictive_check` and `check_auto_residual`.
+
+### Supported (`:dunnsmyth` PIT-based residuals and `:pearson`)
+
+Where `type = :dunnsmyth` is available, `residuals` returns normal-scale
+quantile residuals `Φ⁻¹(u)` that are approximately `N(0, 1)` under a correct
+model:
+
+- **Continuous families (deterministic PIT, no RNG draw)**: `GllvmFit`
+  (Gaussian; `:dunnsmyth` and `:pearson` both equal `(y - μ) / sd`, where `sd` is the
+  conditional standard deviation given the latent scores: `σ_eps` for a plain fit,
+  larger for a fit with a diagonal tier or a within-unit tier),
+  `BetaFit`, `BetaGroupedFit`, `GammaFit`, `GammaGroupedFit`, `LognormalFit`,
+  `ExponentialFit`, and `StudentTFit`.
+- **Discrete count and binomial families (randomized PIT, reproducible with a
+  seeded `rng`)**: `PoissonFit`, `BinomialFit` (`type = :dunnsmyth` by default,
+  as for every family that accepts `type` except `OrderedBetaFit`; pass `N` when trial counts are not
+  stored on the fit — otherwise omitted `N` uses `fit.trials` or all-ones
+  trials), `NBFit`, `NB1Fit`, `GP1Fit`, `NBGroupedFit`,
+  `NB1GroupedFit`, `NBGroupedCovFit` (requires `X`), `BetaBinomialFit`,
+  `BetaBinomialGroupedFit`, `BetaBinomialGroupedCovFit` (requires `X`), and
+  zero-truncated counts (`TruncatedPoissonFit`, `TruncatedNegBin2Fit`,
+  `TruncatedNegBin2PerTraitFit`).
+- **Mixed-atom, covariate, mixed-family, and row-effect fits**: `TweedieFit`,
+  `TweedieGroupedFit`, and `TweediePerTraitPowerFit` (randomized at `y = 0`,
+  deterministic for `y > 0`),
+  `GllvmCovFit` (requires `X`; Poisson, NB2, NB1, Binomial, Beta, Gamma,
+  Exponential), `MixedFamilyFit` (per-trait rule across Normal, Poisson,
+  Binomial, NB2, Gamma, Beta), and `RowEffectFit` / `RowRandomFit`.
+
+### Restricted support
+
+- **`:dunnsmyth` only**: `OrdinalFit`, `OrdinalPerTraitFit`, and
+  `MultinomialFit` raise `ArgumentError` for other `type` values.
+  `CensoredPoissonFit` also accepts only `type = :dunnsmyth` (Pearson needs the
+  uncensored count). Two-part and
+  zero-inflated fits (`DeltaLogNormalFit`, `DeltaGammaFit`, `BetaHurdleFit`,
+  `HurdlePoissonFit`, `HurdleNBFit`, `ZIPFit`, `ZINBFit`, `ZIBFit`, `ZiFit`)
+  return Dunn-Smyth residuals only and take no `type` keyword.
+- **`:pearson` only (no PIT)**: `OrderedBetaFit` supports `type = :pearson`
+  only and raises `ArgumentError` for `:dunnsmyth`.
+- **Raw population-mean residuals only**: `GroupedGaussianFit`,
+  `PrecisionMultivariateFit`, `GroupedNonGaussianFit`, and
+  `JointPhyloGroupedGaussianFit` define `residuals(fit)` as unstandardized
+  `response - fitted(fit)` with random effects set to zero.
+- **Tail clamping**: `TweedieFit`, `TweedieGroupedFit`,
+  `TweediePerTraitPowerFit`, and `StudentTFit` clamp `u` to `[1e-12, 1 - 1e-12]`
+  (`|z| <= 7.034`), unlike the tail-safe
+  path used by Poisson, Binomial, NB2, Beta, Gamma, and two-part fits.
+
+### Unsupported fit types (no `residuals` method)
+
+No `residuals` method exists for `GaussianPerVarFit`, `GaussianREMLFit`,
+`TwoLevelFit`, phylogenetic/spatial/temporal fits (`PhyloGaussianFit`,
+`EMPhyloFit`, `BranchREFit`, `PhyloGLMFit`, `PhyloLatentPoissonFit`,
+`SPDEGaussianFit`, `SPDELatentFit`, `TemporalGaussianFit`,
+`GaussianSourcesFit`, `GaussianColumnCoefFit`), `COMPoissonFit`,
+`GenGammaFit`, `TruncatedNegBin1Fit`, `MultinomialLatentFit`,
+covariate/ordination fits
+(`BetaGroupedCovFit`, `GammaGroupedCovFit`, `NB1GroupedCovFit`,
+`OrdinalPerTraitCovFit`, `ZIPCovFit`, `ZINBCovFit`, `ZIBCovFit`,
+`GllvmSpeciesCovFit`, `ConstrainedOrdinationFit`, `FourthCornerFit`, `RRRFit`,
+`QuadraticFit`), random-slope fits (`GaussianRandomSlopeFit`,
+`PoissonRandomSlopeFit`, `PerTraitRandomSlopeFit`), `CoevolutionGLMFit`,
+`RelaxedClockFit`, `IsdmFit`, `MiDiscreteFit`, `LognormalSourcesFit`,
+`PenalizedGaussianSourcesFit`, `SPDEIndepFit`, `UnitTierGaussianFit`,
+`UnitLatentUniqueGaussianFit`, standalone AGHQ fits, or structured rank-selection
+fits.
+
 ## Comparing two fits
 
 `compare_fits_Sigma_table` and `compare_loadings` compare the implied

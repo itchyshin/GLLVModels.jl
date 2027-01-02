@@ -29,6 +29,16 @@
 @inline _tp_observed_Wc_at(family, t, y, ηc, Wc) = _tp_observed_Wc(family, y, ηc, Wc)
 @inline _tp_observed_Wc_at(fams::AbstractVector, t, y, ηc, Wc) = _tp_observed_Wc(fams[t], y, ηc, Wc)
 
+# log(1 − π) for π = logistic(η), i.e. −log(1 + e^η). `log1p(-π)` forms 1 − π first, and
+# that difference carries the rounding of π (about 1e-16 absolute), so its error is about
+# eps·e^η: 1e-7 at η = 20 and 2e-3 at the η clamp. A site log-posterior that noisy fails
+# the mode search's `q1 >= q0` step check, and the site's Laplace value becomes -Inf where
+# gllvmTMB returns a finite number. Up to `_TP_LOG1M_STABLE_FROM` the old form is accurate
+# to 3e-13 and is kept unchanged, so ordinary fits are bit-identical (the convention of
+# `_GAMMA_STIRLING_FROM`); above it the term is −η − log(1 + e^{−η}).
+const _TP_LOG1M_STABLE_FROM = 8.0
+@inline _tp_log1m_logistic(η, π) = η > _TP_LOG1M_STABLE_FROM ? -(η + log1p(exp(-η))) : log1p(-π)
+
 # Clamp on the positive-part predictor η^c. The ±30 cap suits log/logit links; the
 # DeltaLogNormal η^c is an identity-scale meanlog (log y reaches -690 at y = 1e-300), so a
 # cap there makes the clamped score unable to vanish at the exact mode and the search
@@ -570,7 +580,7 @@ function _tp_pieces(f::DeltaLogNormal, y, ηz, ηc)
         return (one(π) - π, sc, Wz, inv(σ^2),
                 log(π) + logpdf(LogNormal(ηc, σ), y))
     else
-        return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
+        return (-π, zero(ηc), Wz, zero(ηc), _tp_log1m_logistic(ηz, π))
     end
 end
 
@@ -689,6 +699,35 @@ function _check_twopart_support(fname::AbstractString, Y::AbstractMatrix, ok,
             "($support). NaN is not a missing-value marker."))
     end
     return nothing
+end
+
+# Stalled-line-search check for the delta fitters' verdict. Where a site's mode search fails
+# the objective is the 1e12 sentinel; a backtracking line search that runs into it takes a
+# zero step, and Optim then reports `converged = true` (zero change in x) whatever the
+# gradient is. On positive data in large units (values near 1e7, `predictor = :shared`) that
+# happened after 1 to 3 iterations, with a gradient of 1e4 to 1e5 and a log-likelihood 3e5
+# below gllvmTMB's `delta_gamma()` optimum.
+#
+# The test is on the gradient Optim holds at the last iterate, relative to
+# max(1, |objective|) (the scaling of `_fit_convergence` in fit_verdict.jl). The cut is
+# 1e-3, not that contract's 1e-5, because this is a stall detector and not a convergence
+# certificate: measured on 132 delta fits (both families, both predictor modes, unit-scale
+# and large-unit data), every fit that reached an optimum had a relative gradient of at
+# most 5.2e-5 (2.2e-6 without the two that stopped at the noise level of a Gamma shape
+# near 1e7), and every stalled fit had at least 2.7e-2. A cut at 1e-5 would also have
+# flagged the two noise-limited fits, which have no downhill step left.
+const _TP_STALL_RELATIVE_GRADIENT = 1e-3
+
+function _tp_stall_verdict(conv::Bool, res; caller::AbstractString)
+    conv || return false
+    g = Optim.g_residual(res)
+    scale = max(1.0, abs(Optim.minimum(res)))
+    (isfinite(g) && g <= _TP_STALL_RELATIVE_GRADIENT * scale) && return true
+    @warn "$caller: the optimiser stopped on a zero step with a gradient of " *
+          "$(round(g; sigdigits = 3)) (log-likelihood $(round(-Optim.minimum(res); sigdigits = 7))); " *
+          "this is a stalled line search, not an optimum, and converged is false. " *
+          "Rescaling the positive responses to order 1 usually removes it." maxlog = 1
+    return false
 end
 
 # Support check of the count fitters: non-negative, then whole numbers. The second message
@@ -1027,7 +1066,9 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     end
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_delta_lognormal_gllvm")
-    return DeltaLogNormalFit(βz, βc, Λc, σ, ll, conv && !unbounded, iters, predictor, disp_group,
+    # A species with no finite maximum is already reported; only the remaining fits can stall.
+    conv = !unbounded && _tp_stall_verdict(conv, res; caller = "fit_delta_lognormal_gllvm")
+    return DeltaLogNormalFit(βz, βc, Λc, σ, ll, conv, iters, predictor, disp_group,
                              _stored_offset(offset))
 end
 
@@ -1060,7 +1101,7 @@ function _tp_pieces(::HurdlePoisson, y, ηz, ηc)
         logf = log(π) + logpdf(Poisson(μ), Int(y)) - log(nz)
         return (one(π) - π, y - μtr, Wz, Wc, logf)
     else
-        return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
+        return (-π, zero(ηc), Wz, zero(ηc), _tp_log1m_logistic(ηz, π))
     end
 end
 
@@ -1242,7 +1283,7 @@ function _tp_pieces(f::HurdleNB, y, ηz, ηc)
         logf = log(π) + _glm_logpdf(TruncatedNegBin2(r), μ, 1, y)
         return (one(π) - π, a * (y - μtr), Wz, Wc, logf)
     else
-        return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
+        return (-π, zero(ηc), Wz, zero(ηc), _tp_log1m_logistic(ηz, π))
     end
 end
 
@@ -1424,7 +1465,7 @@ function _tp_pieces(f::DeltaGamma, y, ηz, ηc)
         return (one(π) - π, sc, Wz, α,
                 log(π) + logpdf(Gamma(α, μ / α), y))
     else
-        return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
+        return (-π, zero(ηc), Wz, zero(ηc), _tp_log1m_logistic(ηz, π))
     end
 end
 
@@ -1699,6 +1740,7 @@ function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
     end
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_delta_gamma_gllvm")
+    conv = _tp_stall_verdict(conv, res; caller = "fit_delta_gamma_gllvm")
     return DeltaGammaFit(βz, βc, Λc, α, ll, conv, iters, predictor, disp_group,
                          _stored_offset(offset), hessian)
 end
@@ -1805,7 +1847,7 @@ function _tp_pieces(::ZIPoisson, y, ηz, ηc)
     Wz = π * (one(π) - π)                     # zero-inflation Fisher weight (unused: Λ_z = 0)
     Wcc = _zi_Icc_pois(π, μ)
     if y > 0
-        return (-π, y - μ, Wz, Wcc, log1p(-π) + logpdf(Poisson(μ), Int(y)))
+        return (-π, y - μ, Wz, Wcc, _tp_log1m_logistic(ηz, π) + logpdf(Poisson(μ), Int(y)))
     else
         e = exp(-μ)
         P0 = π + (one(π) - π) * e
@@ -2309,7 +2351,7 @@ function _tp_pieces(f::ZINB, y, ηz, ηc)
     Wcc = _zi_Icc_nb(π, μ, r)
     if y > 0
         sc = r * (y - μ) / (r + μ)
-        logf = log1p(-π) + _nb2_mean_log_pmf(μ, r, Int(y))
+        logf = _tp_log1m_logistic(ηz, π) + _nb2_mean_log_pmf(μ, r, Int(y))
         return (-π, sc, Wz, Wcc, logf)
     else
         p0 = exp(_nb2_mean_log_p0(μ, r))
@@ -2728,7 +2770,7 @@ function _tp_pieces(f::ZIB, y, ηz, ηc)
     Wcc = _zi_Icc_binom(π, μ, N)
     if y > 0
         sc = y - N * μ
-        logf = log1p(-π) + logpdf(Binomial(N, μ), Int(y))
+        logf = _tp_log1m_logistic(ηz, π) + logpdf(Binomial(N, μ), Int(y))
         return (-π, sc, Wz, Wcc, logf)
     else
         p0 = (one(μ) - μ)^N

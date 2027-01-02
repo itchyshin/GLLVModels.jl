@@ -68,7 +68,10 @@ function _tp_pieces(f::BetaHurdle, y, ηz, ηc)
         μ  = inv(one(ηc) + exp(-ηc))            # logistic(η^c) ∈ (0,1)
         μ  = clamp(μ, 1e-6, 1 - 1e-6)
         me = μ * (one(μ) - μ)                   # dμ/dη = μ(1−μ)  (logit link)
-        yc = clamp(float(y), 1e-6, 1 - 1e-6)   # guard against exact 0/1 data
+        # Boundary guard against exact 0/1 data only: the plain Beta kernel's clamp
+        # (`_clamp_y(::Beta, y)`, [1e-12, 1 − 1e-12]). The former [1e-6, 1 − 1e-6] also
+        # moved in-support responses: y = 1e-8 was scored as 1e-6.
+        yc = _clamp_y(Beta(), float(y))
         ystar = log(yc) - log1p(-yc)            # logit(y)
         μstar = digamma(μ * φ) - digamma((one(μ) - μ) * φ)
         sc    = φ * (ystar - μstar) * me        # ∂logf/∂η^c
@@ -77,7 +80,7 @@ function _tp_pieces(f::BetaHurdle, y, ηz, ηc)
         logf  = log(π) + _beta_logpdf(μ * φ, (one(μ) - μ) * φ, yc)
         return (one(π) - π, sc, Wz, Wc, logf)
     else
-        return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
+        return (-π, zero(ηc), Wz, zero(ηc), _tp_log1m_logistic(ηz, π))
     end
 end
 
@@ -228,7 +231,7 @@ function residuals(fit::BetaHurdleFit, Y::AbstractMatrix{<:Real};
             μ = inv(1 + exp(-ηc[t, s]))
             μ = clamp(μ, 1e-6, 1 - 1e-6)
             d = Beta(μ * φ, (1 - μ) * φ)
-            yc = clamp(float(Y[t, s]), 1e-6, 1 - 1e-6)
+            yc = _clamp_y(Beta(), float(Y[t, s]))     # same boundary guard as the density
             u  = (1 - πt) + πt * cdf(d, yc)
             cu = πt * ccdf(d, yc)
             R[t, s] = _ds_z(u, u, cu, cu, 1.0)

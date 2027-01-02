@@ -357,6 +357,33 @@ function _grouped_getLV_mode(fams, y, n, Λ, β, link; mask = nothing, offset = 
     return ok ? z : _grouped_laplace_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
 end
 
+# As `_grouped_getLV_mode`, with a convergence flag for `getLV`'s warning.
+function _grouped_getLV_mode_status(fams, y, n, Λ, β, link; mask = nothing, offset = nothing)
+    size(Λ, 2) == 0 && return zeros(Float64, 0), true
+    z, ok = _grouped_site_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
+    ok && return z, true
+    z = _grouped_laplace_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
+    return z, _grouped_getLV_stationary(fams, y, n, Λ, β, link, z; mask = mask, offset = offset)
+end
+
+# The generic mode search returns its last z without a convergence flag. A unit counts as
+# converged when the score is finite and the gradient of the per-site log-posterior at z is
+# small against its own terms (1e-6 relative). A response that is valid but extreme (a Gamma
+# 1e30) leaves the search at its start, where this gradient is huge or not finite.
+function _grouped_getLV_stationary(fams, y, n, Λ, β, link, z; mask = nothing, offset = nothing)
+    all(isfinite, z) || return false
+    off = offset === nothing ? false : offset
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
+    μ  = _clamp_mu.(fams, linkinv.(Ref(link), η))
+    me = mu_eta.(Ref(link), η)
+    s  = _glm_score.(fams, μ, n, me, y)
+    mask === nothing || (s = ifelse.(mask, s, 0.0))
+    g = Λ' * s .- z
+    all(isfinite, g) || return false
+    scale = 1 + maximum(abs, z) + maximum(abs, Λ' * abs.(s))
+    return maximum(abs, g) <= 1e-6 * scale
+end
+
 # Post-fit calls accept the `Y` with `missing` that the fitter accepted: the mask is derived
 # from `missing` (combined with an explicit `mask`, as `_resolve_obs_mask_cells` does for the
 # fitters), and each `missing` cell is replaced by `placeholder`, a value inside the family's
@@ -374,8 +401,9 @@ function _postfit_counts(Y::AbstractMatrix, mask, caller::AbstractString)
     Y, mask = _postfit_observed(Y, mask, 0)
     eltype(Y) <: Integer && return Y, mask
     Yobs = _sanitize_unobserved(Y, mask, 0)
-    all(isinteger, Yobs) ||
-        throw(ArgumentError("$caller: the counts in `Y` must be whole numbers"))
+    bad = findfirst(!isinteger, Yobs)
+    bad === nothing || throw(ArgumentError("$caller: Y[$(join(Tuple(bad), ", "))] = $(Yobs[bad]); " *
+        "the counts in `Y` must be whole numbers"))
     return Integer.(Yobs), mask
 end
 
@@ -389,14 +417,46 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
     _check_grouped_shapes("getLV", Y, Λ, β; mask = mask, offset = offset)
     K = size(Λ, 2)
     Z = Matrix{Float64}(undef, K, n)
+    _check_grouped_getLV_values(fams, Y, mask, offset)
+    unconverged = Int[]
     @inbounds for s in 1:n
         mi = mask === nothing ? nothing : view(mask, :, s)
         oi = offset === nothing ? nothing : view(offset, :, s)
-        Z[:, s] = _grouped_getLV_mode(fams, view(Y, :, s), view(Nm, :, s),
-                                      Λ, β, link; mask = mi, offset = oi)
+        Z[:, s], ok = _grouped_getLV_mode_status(fams, view(Y, :, s), view(Nm, :, s),
+                                          Λ, β, link; mask = mi, offset = oi)
+        ok || push!(unconverged, s)
     end
+    isempty(unconverged) || @warn string(
+        "getLV: the mode search did not converge for ", length(unconverged), " of ", n,
+        " units (unit ", join(first(unconverged, 10), ", "),
+        length(unconverged) > 10 ? ", ..." : "",
+        "). Their scores are returned as the search left them and may not be the posterior mode.")
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(Λ) : Zt
+end
+
+# A unit is scored from its observed responses, so a response outside the family's support
+# (NaN, a negative count, a negative Gamma response, 0 or 1 for Beta) has no score, and neither has a
+# unit whose linear predictor is not finite (NaN or Inf in the offset, or in X on a covariate
+# fit, where the offset is Xγ). The mode search returned a finite number for these: exactly 0
+# where it stopped at its start (NaN), a shifted score elsewhere. Refused here with the
+# fitters' own message. A Gamma response of exactly 0 is the one exception: the fitters refuse
+# it, but its score is the limit of y -> 0+, and a rounded copy of small positive data holds
+# such zeros, so `getLV` keeps accepting it. Cells the mask marks unobserved are not read.
+# Shapes are checked before this by `_check_grouped_shapes`.
+function _check_grouped_getLV_values(fams::AbstractVector, Y::AbstractMatrix, mask, offset)
+    kind = isempty(fams) ? nothing : _family_support_kind(first(fams))
+    kind === :positive && (kind = :nonneg_real)
+    kind === nothing || _check_response_support(kind, Y, mask; caller = "getLV")
+    (offset === nothing || size(offset) != size(Y)) && return nothing
+    @inbounds for i in axes(Y, 2), t in axes(Y, 1)
+        (mask === nothing || mask[t, i]) || continue
+        isfinite(offset[t, i]) || throw(ArgumentError(
+            "getLV: the offset term of the linear predictor (the offset, or Xγ on a covariate " *
+            "fit) is $(offset[t, i]) at trait $t, unit $i. It must be finite at every observed " *
+            "cell: fix the offset or X there, or mark the cell unobserved (mask = false)."))
+    end
+    return nothing
 end
 
 # The offset `getLV` / `predict` add for a grouped fit that keeps its training offset in
@@ -2570,13 +2630,11 @@ end
 
 Keyword form of the three-argument `predict(fit, Y, X)`. Omitting `X` (or
 passing `X = nothing`) throws `ArgumentError`: this fit estimated fixed
-effects β; provide the same `X` to `getLV`, `predict`, `fitted`, or
-`residuals`. When `X` is supplied, delegates to `predict(fit, Y, X; kwargs...)`.
+effects β; provide the same `X`, as in `getLV(fit, Y, X)`,
+`predict(fit, Y, X)` or `fitted(fit, Y, X)`. When `X` is supplied, delegates to `predict(fit, Y, X; kwargs...)`.
 """
 function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}; X = nothing, kwargs...)
-    X === nothing && throw(ArgumentError(
-        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
-    return predict(fit, Y, X; kwargs...)
+    return predict(fit, Y, _grouped_cov_require_X(X); kwargs...)
 end
 
 """
@@ -3312,7 +3370,8 @@ function fit_nb1_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3
     # NB1's Poisson limit is φ → 0: a non-converged fit crawling there is refit with those
     # groups fixed at φ = 1e-10 (the NB2 polish mirrored; #615 NB1 follow-up).
     θ̂, nll, conv0, iters0 = _nb_poisson_ridge_polish(negll, res, ls, opts, p + q + rr + 1;
-        at_limit = <(1e-3), limit_log = log(1e-10))
+        at_limit = <(1e-3), limit_log = log(1e-10),
+        conv_test = r -> Optim.converged(r) && _nb1_grouped_g_met(r, g_tol))
     β̂ = θ̂[1:p]
     γ̂_free = θ̂[(p + 1):(p + q)]
     γ̂ = collect(Float64, _expand_fixed_zero(γ̂_free, γ_fixed_mask))

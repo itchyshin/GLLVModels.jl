@@ -222,3 +222,41 @@ using GLLVModels, Test, Random, Distributions, Statistics
         @test ll_symmetric ≈ f_shift.loglik atol = 1e-8
     end
 end
+
+# A delta fit that L-BFGS abandoned on a zero step was reported `converged = true`. Where a
+# site's mode search fails the objective is the 1e12 sentinel, the backtracking line search
+# cannot step, and Optim's verdict is "converged" whatever the gradient is. Positive data in
+# large units (here about e^16) under `predictor = :shared` reach that state after two
+# iterations: log-likelihood −672667.6 against gllvmTMB 0.9.0 `delta_gamma()` −4018.69 on
+# the same 4 × 60 data.
+@testset "delta fitters: a stalled line search is not reported converged" begin
+    # Deterministic pseudo-uniform draws (no RNG, so the data are the same on every Julia).
+    u01(i) = (x = sin(12.9898 * i) * 43758.5453; x - floor(x))
+    function mk(p, n, lsc)
+        Y = zeros(p, n)
+        for t in 1:p, s in 1:n
+            i = (t - 1) * n + s
+            z = 2 * (u01(1000 + s) + u01(2000 + s) + u01(3000 + s)) - 3     # site score
+            e = (u01(7i) + u01(7i + 1) + u01(7i + 2) + u01(7i + 3)) - 2      # noise
+            u01(5i + 11) < 0.55 + 0.08t && (Y[t, s] = exp(lsc + 0.2t + 0.5 * (t - 2.5) * z + 0.8e))
+        end
+        return Y
+    end
+    Ybig = mk(4, 60, 16.0)
+    fit = fit_delta_gamma_gllvm(Ybig; K = 1, predictor = :shared)   # warns on the branch
+    # Either the fit is flagged, or it really is near the optimum gllvmTMB reports (−4018.69).
+    @test !fit.converged || fit.loglik > -4100
+    # The same data in units of order 1: ordinary fits keep their verdict, and the two
+    # shared-predictor values are gllvmTMB's (−394.441463 and −394.185496).
+    Y1 = mk(4, 60, 0.0)
+    for pred in (:shared, :separate)
+        fg = fit_delta_gamma_gllvm(Y1; K = 1, predictor = pred)
+        fl = fit_delta_lognormal_gllvm(Y1; K = 1, predictor = pred)
+        @test fg.converged
+        @test fl.converged
+        pred === :shared && @test fg.loglik ≈ -394.441463 atol = 1e-3
+        pred === :shared && @test fl.loglik ≈ -394.185496 atol = 1e-3
+    end
+    # The helper itself: a verdict that is already false stays false.
+    @test GLLVModels._tp_stall_verdict(false, nothing; caller = "x") === false
+end
