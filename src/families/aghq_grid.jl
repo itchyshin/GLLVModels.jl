@@ -239,10 +239,14 @@ end
 
 # The Newton kernel broadcasts before applying the mask. Supply numeric
 # placeholders there so even a masked missing value cannot enter arithmetic.
-function _aghq_site_values(x, mask, name, placeholder)
+# `zero_count` is the response when `x` is an offset: `-Inf` (zero exposure) is
+# accepted where the response is zero.
+function _aghq_site_values(x, mask, name, placeholder; zero_count = nothing)
     for t in eachindex(x)
         mask === nothing || mask[t] || continue
-        _aghq_finite(x[t]) || throw(ArgumentError("AGHQ: $name[$t] must be finite and real"))
+        _aghq_finite(x[t]) ||
+            (zero_count !== nothing && isequal(x[t], -Inf) && iszero(zero_count[t])) ||
+            throw(ArgumentError("AGHQ: $name[$t] must be finite and real"))
     end
     mask === nothing && return x
     T = Base.nonmissingtype(eltype(x))
@@ -312,7 +316,7 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
         n = [mask[t] ? n[t] : 1 for t in eachindex(n)]
     end
     if offset isa AbstractArray
-        offset = _aghq_site_values(offset, mask, "offset", 0.0)
+        offset = _aghq_site_values(offset, mask, "offset", 0.0; zero_count = y)
     end
     p = size(Λ, 1)
     # Both count kernels convert to Int in _glm_logpdf, after mode finding.

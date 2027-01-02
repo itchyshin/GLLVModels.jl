@@ -143,6 +143,13 @@ import GLLVModels as G
         @test_throws ArgumentError marginal(Y, N[:, 1:2], Λ, β)
         @test_throws ArgumentError marginal(Y, N, Λ, [0.0])
         # correct calls that stay accepted
+        # zero exposure with a zero count contributes nothing, like a masked cell
+        for k in (1, 15)
+            zero_exposure = site([1, 0], n, Λ, β; k, offset = [0.1, -Inf])
+            @test zero_exposure ≈ site([1, 0], n, Λ, β; k, offset = [0.1, 0.0],
+                                       mask = [true, false])
+        end
+        @test_throws ArgumentError site([1, 2], n, Λ, β; offset = [0.1, -Inf])
         @test marginal(zeros(2, 0), zeros(2, 0), Λ, β) == 0.0
         @test site(y, n, Λ, β; offset = 0.1) ≈ site(y, n, Λ, β; offset = [0.1, 0.1])
         @test site(y, [NaN, NaN], Λ, β) ≈ site(y, n, Λ, β)
