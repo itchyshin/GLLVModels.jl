@@ -41,7 +41,8 @@ EXPERIMENTAL: missing-data policy for a modelled predictor, matching gllvmTMB's
     are reserved names and raise `ArgumentError`.
 
 `estimator` is not an argument. Passing it raises `ArgumentError` (use a REML
-fitter for the Gaussian REML pilot). Values must be the full strings above.
+fitter for the Gaussian REML pilot). Use full names as strings or
+symbols, for example `miss_control(predictor = :model)`. Fields store strings.
 
 The Gaussian fixed-effect path is
 
@@ -61,13 +62,14 @@ miss_control()
 miss_control(response = "include", predictor = "model")
 ```
 """
-function miss_control(; response::AbstractString = "drop",
-                      predictor::AbstractString = "fail",
-                      engine::AbstractString = "laplace",
+function miss_control(; response::Union{AbstractString, Symbol} = "drop",
+                      predictor::Union{AbstractString, Symbol} = "fail",
+                      engine::Union{AbstractString, Symbol} = "laplace",
                       estimator = nothing)
     estimator === nothing || throw(ArgumentError(
         "estimator is not a miss_control argument. Use a REML fitter for the " *
         "Gaussian REML pilot, and remove estimator from the miss_control call."))
+    response, predictor, engine = String(response), String(predictor), String(engine)
     response in ("drop", "include") || throw(ArgumentError(
         "response must be \"drop\" or \"include\"; got \"$response\"."))
     predictor in ("fail", "model") || throw(ArgumentError(
@@ -82,7 +84,7 @@ function miss_control(; response::AbstractString = "drop",
             "Unknown engine: \"$engine\". Omit engine or pass engine = \"laplace\" " *
             "(em and profile are reserved names)."))
     end
-    return MissControl(String(response), String(predictor), String(engine))
+    return MissControl(response, predictor, engine)
 end
 
 """
@@ -102,15 +104,14 @@ struct ImputeModel
 end
 
 function _impute_family(family)
-    if family isa Normal
+    if family isa Normal || family === Normal || family === :gaussian ||
+       (family isa AbstractString && family == "gaussian")
         return :gaussian
     end
-    label = sprint(show, typeof(family))
+    label = family isa Union{Symbol, AbstractString, Type} ? repr(family) : string(typeof(family))
     throw(ArgumentError(
-        "Unsupported missing-predictor family $label. This version fits the " *
-        "Gaussian predictor model (Normal(), the default, or a bare " *
-        "@formula(x ~ z)). Binary, ordered, and unordered predictor families " *
-        "are not in this front end."))
+        "Unsupported missing-predictor family $label. Use Normal(), Normal, :gaussian, " *
+        "or \"gaussian\". Binary, ordered, and unordered predictor models are unsupported."))
 end
 
 # Walk a StatsModels RHS. `+` is stored as a tuple. Implicit intercept matches
@@ -145,8 +146,12 @@ EXPERIMENTAL: covariate model for one missing predictor, matching gllvmTMB's `im
 
 `formula` is a two-sided StatsModels formula. The left-hand side names the
 missing predictor (`@formula(x ~ z)`, `@formula(x ~ 1)`). A bare `+` of terms
-is accepted. The default family is Gaussian (`Normal()`), which is also what a
-bare formula means in gllvmTMB. Other families raise `ArgumentError`.
+is accepted. Use distinct covariates and omit the missing predictor from the
+right-hand side. StatsModels can collapse repeated terms before this check.
+Use `~ 1` for an intercept alone. A right-hand side of `~ 0` is empty and invalid.
+
+The Gaussian family accepts `Normal()` (the default), `Normal`, `:gaussian`,
+or `"gaussian"`. Other families raise `ArgumentError`.
 
 The intercept is included unless the formula says `~ 0 + ...`.
 [`fit_gaussian_mi_fiml`](@ref) accepts the intercept form and reads `Z` columns
@@ -165,6 +170,12 @@ function impute_model(formula::StatsModels.FormulaTerm; family = Normal())
         "formula must be two-sided with one variable on the left, such as @formula(x ~ z)."))
     terms = Symbol[]
     intercept = _impute_rhs!(formula.rhs, terms, true)
+    lhs.sym in terms && throw(ArgumentError(
+        "Cannot impute $(lhs.sym) using itself. Remove $(lhs.sym) from the right-hand side."))
+    allunique(terms) || throw(ArgumentError(
+        "Duplicate covariates in impute formula. Include each covariate only once."))
+    intercept || !isempty(terms) || throw(ArgumentError(
+        "Impute formula needs an intercept or a covariate. Use ~ 1 for an intercept alone."))
     return ImputeModel(lhs.sym, terms, intercept, _impute_family(family))
 end
 
