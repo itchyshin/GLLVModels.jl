@@ -1,0 +1,1 @@
+- **`fit_quadratic_gllvm`: also starts from the nested linear fit (Refs #1244).** The fit keeps the better of this start and the existing starting point, so estimates can change.
