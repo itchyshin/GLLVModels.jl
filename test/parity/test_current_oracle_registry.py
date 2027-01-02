@@ -66,6 +66,31 @@ class CurrentOracleRegistry(unittest.TestCase):
         self.assertEqual(build["gllvmTMB_version"], pin["version"])
         self.assertNotEqual(build["installed_tree_sha256"], json.loads(old.read_text())["installed_tree_sha256"])
 
+    def test_20261215_rebuild_registered_with_version(self):
+        new = ORACLE / "build-totoro-20261215.json"
+        rel = str(new.relative_to(ROOT))
+        self.assertIn(rel, MODULE["ORACLE_BUILDS"])
+        build = json.loads(new.read_text())
+        pin = MODULE["PINS"]["P1"]
+        for key in ("reference_commit", "source_tree_sha256", "archive_sha256"):
+            self.assertEqual(build[key], pin[key])
+        self.assertEqual(build["gllvmTMB_version"], pin["version"])
+        self.assertEqual(build["exit_code"], 0)
+        self.assertTrue(build["original_source_unchanged"])
+        names = ("build.json", "build-totoro.json", "build-totoro-20261104.json", "build-totoro-20261215.json")
+        trees = {json.loads((ORACLE / name).read_text())["installed_tree_sha256"] for name in names}
+        self.assertEqual(len(trees), len(names))
+        source = {
+            "oracle_build_receipt_sha256": hashlib.sha256(new.read_bytes()).hexdigest(),
+            "installed_tree_sha256": build["installed_tree_sha256"],
+            "source_marker_sha256": build["marker_sha256"],
+        }
+        check = MODULE["matches_registered_oracle_build"]
+        self.assertTrue(check(source))
+        for key in source:
+            with self.subTest(key=key):
+                self.assertFalse(check(source | {key: "0" * 64}))
+
     def test_build_identity_requires_matching_receipt_tree_and_marker(self):
         new = ORACLE / "build-totoro-20261104.json"
         build = json.loads(new.read_text())

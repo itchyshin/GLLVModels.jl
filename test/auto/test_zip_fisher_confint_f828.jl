@@ -9,8 +9,8 @@
 # on such a fit was refused, with a message about an offset, `N`, `X` or a mask; and the
 # bootstrap refits it would have run were `:observed` fits, another estimator.
 #
-# The adapter now reads the curvature off the fit (the one whose marginal reproduces
-# `fit.loglik` at the fitted values). The standard errors are checked against a Hessian of
+# The adapter now reads the curvature off the fit (the one whose marginal comes closer to
+# `fit.loglik` at the fitted values, among those that reproduce it). The standard errors are checked against a Hessian of
 # the Fisher-curvature objective built here, independently of the adapter.
 
 using Test, GLLVModels, LinearAlgebra
@@ -103,6 +103,29 @@ _zf828_se(Y, fit, hessian; offset = nothing) =
         @test bt.n_converged >= 20
         @test all(isfinite, bt.lower) && all(isfinite, bt.upper)
         @test all(bt.lower .< bt.upper)
+    end
+
+    @testset "12 traits by 1500 sites: both curvatures pass the tolerance, the closer one is taken" begin
+        # The tolerance is relative (about 0.31 here), so on large data it does not tell the two
+        # curvatures apart. No refit (a fit of this size takes minutes): a `ZIPFit` that holds the
+        # Fisher-curvature marginal at its own parameters is all the helper reads.
+        rl = StableRNG(2); pl, nl = 12, 1500
+        Λl = reshape(0.05 .* repeat([0.6, -0.4, 0.5, 0.3], 3), pl, 1); βl = repeat([1.0, 0.8, 1.2, 0.6], 3)
+        βzl = fill(log(0.3 / 0.7), pl); zl = randn(rl, nl)
+        Yl = [rand(rl) < 0.3 ? 0 : rand(rl, Poisson(exp(βl[t] + Λl[t] * zl[s]))) for t in 1:pl, s in 1:nl]
+        ll(h) = _ZF828.zip_marginal_loglik_laplace(Yl, Λl, βzl, βl; hessian = h)
+        @test _ZF828._ci_reproduces(ll(:observed), ll(:fisher))
+        @test abs(ll(:observed) - ll(:fisher)) > 1e-3
+        for h in (:fisher, :observed)
+            fl = _ZF828.ZIPFit(βzl, βl, Λl, ll(h), true, 0)
+            @test _ZF828._zip_fit_curvature(fl, Yl, nothing, 100, 1e-9) === h
+        end
+    end
+
+    @testset "no loadings: a tie goes to :observed" begin
+        f0 = _ZF828.ZIPFit(fo.βz, fo.βc, zeros(p, 1),
+                           _ZF828.zip_marginal_loglik_laplace(Y, zeros(p, 1), fo.βz, fo.βc), true, 0)
+        @test _ZF828._zip_fit_curvature(f0, Y, nothing, 100, 1e-9) === :observed
     end
 
     @testset "a call whose data are not the fit's is still refused" begin

@@ -63,7 +63,8 @@ function _safe_chol(M)
     all(isfinite, M) || return nothing
     return try
         cholesky(Symmetric(M))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         nothing
     end
 end
@@ -114,9 +115,24 @@ function _mi_cond_block(Σx, μ, b, xvals, obs::Vector{Int}, mis::Vector{Int})
 end
 
 # --- Primal augmented (z, x_m) Newton mode (Float64) --------------------------
+# As `_mode_xs`: a Beta site that meets a negative observed weight is searched from other starts.
 function _mode_mi(family, y, n, Λ, β, link, b_m::AbstractVector, off_pred::Real,
                   m_cond::AbstractVector, Pm::AbstractMatrix;
                   maxiter::Integer = 100, tol::Real = 1e-9)
+    z, x, negative = _mode_mi_first(family, y, n, Λ, β, link, b_m, off_pred, m_cond, Pm;
+                                    maxiter = maxiter, tol = tol)
+    (family isa Beta && negative) || return z, x
+    K = size(Λ, 2); qm = length(b_m)
+    u = _mi_beta_restarts(family, y, n, hcat(Λ, repeat(b_m', length(β))), β .+ off_pred, link,
+                          vcat(zeros(K), m_cond),
+                          [Matrix(I, K, K) zeros(K, qm); zeros(qm, K) Pm], vcat(z, x))
+    return u[1:K], u[(K + 1):(K + qm)]
+end
+
+# The search from the prior mean; `negative` as in `_mode_xs_first`.
+function _mode_mi_first(family, y, n, Λ, β, link, b_m::AbstractVector, off_pred::Real,
+                        m_cond::AbstractVector, Pm::AbstractMatrix;
+                        maxiter::Integer = 100, tol::Real = 1e-9)
     K = size(Λ, 2)
     qm = length(b_m)
     z = zeros(K)
@@ -148,15 +164,15 @@ function _mode_mi(family, y, n, Λ, β, link, b_m::AbstractVector, off_pred::Rea
         z = z .+ step .* Δz
         x = x .+ step .* Δx
         if maximum(abs, Δ) < tol
-            (!negative || _mi_isposdef(H)) && return z, x
+            (!negative || _mi_isposdef(H)) && return z, x, negative
             break                                            # a stationary point, not a mode
         end
     end
-    negative || return z, x
+    negative || return z, x, false
     P = [Matrix(I, K, K) zeros(K, qm); zeros(qm, K) Pm]
     u = _mi_mode_rescue(family, y, n, hcat(Λ, repeat(b_m', length(β))), β .+ off_pred, link,
                         vcat(zeros(K), m_cond), P)
-    return u[1:K], u[(K + 1):(K + qm)]
+    return u[1:K], u[(K + 1):(K + qm)], true
 end
 
 # --- Differentiable per-site marginal -----------------------------------------
@@ -369,6 +385,8 @@ function fit_gllvm_mi_multi(family, Y::AbstractMatrix, X::AbstractMatrix; K::Int
                             link = _mi_canonical_link(family),
                             g_tol::Real = 1e-8, iterations::Integer = 1000)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_gllvm_mi_multi")
     size(X, 1) == n || throw(ArgumentError("size(X, 1) = $(size(X, 1)) must equal n = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
     # The warm start takes the K leading eigenvectors of a p × p matrix, and a p × K
@@ -387,6 +405,9 @@ function fit_gllvm_mi_multi(family, Y::AbstractMatrix, X::AbstractMatrix; K::Int
     isobs = [!(ismissing(X[s, j]) || (X[s, j] isa Real && isnan(X[s, j])))
              for s in 1:n, j in 1:q]
     any(isobs) || throw(ArgumentError("X has no observed values."))
+    for j in 1:q
+        _check_mi_x_values("fit_gllvm_mi_multi", view(X, :, j), s -> "X[$s, $j]")
+    end
     μ0 = Vector{Float64}(undef, q)
     for j in 1:q
         col = Float64[Float64(X[s, j]) for s in 1:n if isobs[s, j]]
