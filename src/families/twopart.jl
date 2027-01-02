@@ -1056,8 +1056,9 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     end
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_delta_lognormal_gllvm")
-    conv = _tp_stall_verdict(conv, res; caller = "fit_delta_lognormal_gllvm")
-    return DeltaLogNormalFit(βz, βc, Λc, σ, ll, conv && !unbounded, iters, predictor, disp_group,
+    # A species with no finite maximum is already reported; only the remaining fits can stall.
+    conv = !unbounded && _tp_stall_verdict(conv, res; caller = "fit_delta_lognormal_gllvm")
+    return DeltaLogNormalFit(βz, βc, Λc, σ, ll, conv, iters, predictor, disp_group,
                              _stored_offset(offset))
 end
 
