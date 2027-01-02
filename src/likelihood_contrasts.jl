@@ -52,18 +52,18 @@ GLLVM with a Brownian-motion phylogenetic block, computed on the
 Felsenstein-contrast scale.
 
 The model is the same as the J3 dense path in `likelihood.jl`:
-    y[t, s] = (Λ_B η_s)[t] + Σ_k Λ_phy[t, k] η_phy[k, t] + σ_phy[t] φ[t]
+    `y[t, s] = (Λ_B η_s)[t] + Σ_k Λ_phy[t, k] η_phy[k, t] + σ_phy[t] φ[t]`
             + X[t,s,:]' β + ε[t, s]
-with η_s ~ N(0, I_K_B), ε ~ N(0, σ²_eps), and the species-level phy
-vectors η_phy[k, :] and φ ~ MVN(0, σ²_phy · V_tree) (independent across
+with `η_s` ~ N(0, `I_K_B`), ε ~ N(0, `σ²_eps`), and the species-level phy
+vectors `η_phy[k, :]` and φ ~ MVN(0, `σ²_phy` · `V_tree`) (independent across
 the K_phy axes and across φ).
 
-Σ_phy is NOT supplied as an argument — only the tree. The phylogenetic
+`Σ_phy` is NOT supplied as an argument — only the tree. The phylogenetic
 covariance is taken to be `σ²_phy · V_tree` where `V_tree` is the BM
 covariance implied by the tree (V_tree[i,j] = path length from root to
 MRCA(i, j)). This is the standard BM assumption.
 
-For BM, U Σ_phy U' = σ²_phy diag(weights). For non-BM rate models the
+For BM, U `Σ_phy` U' = `σ²_phy` diag(weights). For non-BM rate models the
 contrast diagonalisation no longer holds — use `Σ_phy = ...` with the
 dense `gaussian_marginal_loglik` in that case.
 
@@ -94,6 +94,13 @@ function gaussian_marginal_loglik_contrasts(y::AbstractMatrix,
     p == tree.n_leaves ||
         throw(ArgumentError("y first dim ($p) must equal tree.n_leaves " *
                             "($(tree.n_leaves))"))
+    n > 0 ||
+        throw(ArgumentError("y must have at least one site (size(y, 2) == 0)"))
+    # Same check as the dense `gaussian_marginal_loglik`. `Λ_B[t, k]` is read for
+    # `t in 1:p` under `@inbounds` below, so a `Λ_B` with too few rows was read out
+    # of bounds, and one with no columns and the wrong row count was accepted.
+    size(Λ_B, 1) == p ||
+        throw(ArgumentError("Λ_B first dim ($(size(Λ_B, 1))) must equal p ($p)"))
 
     # Promote AD-aware element type.
     T_el = promote_type(eltype(y), eltype(Λ_B), typeof(σ²), typeof(float(σ²_phy)))

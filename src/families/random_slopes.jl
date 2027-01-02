@@ -196,7 +196,8 @@ function fit_poisson_random_slope(Y::AbstractMatrix{<:Real}, grouping::AbstractV
             _, Lb = _unpack_chol_cov(θ[(p + rr + 1):(p + rr + nc)], q)
             -random_slope_marginal_loglik_laplace(Poisson(), Yc, N1, Zf, Λ, β, Lb, group_idx;
                                                   link = link, maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

@@ -2,7 +2,7 @@
 # Narrow rule: Optim accepted no iteration, or returned the start vector. A `g_tol` far above the
 # gradient scale makes Optim stop at iteration 0 at the start point, the smallest way to show it.
 # Nothing else changes: a fit that moves keeps converged = true and its estimates.
-using GLLVModels, Test, Random
+using GLLVModels, Test, Random, Statistics
 
 @testset "#1220 SPDE fits that end at their start report converged = false" begin
     m = 4
@@ -24,12 +24,19 @@ using GLLVModels, Test, Random
     locs = 0.1 .+ 0.8 .* rand(rng, M, 2)
     Y = [0.3 * i + sin(5 * locs[j, 1]) + 0.2 * randn(rng) for i in 1:p, j in 1:M]
 
-    # Gaussian SPDE fitter: ends at its start vector (kappa = tau = 1 are the defaults).
+    # Gaussian SPDE fitter: ends at its start vector (defaults: kappa = 1 and the tau whose
+    # field variance is half of var(y)).
     g0 = fit_spde_gaussian(Y[1, :], nodes, tris, locs; g_tol = 1e8)
     @test g0.iterations == 0
-    @test g0.κ == 1.0 && g0.τ == 1.0
+    @test g0.κ == 1.0 && g0.τ ≈ 1 / sqrt(2π * var(Y[1, :]))
     @test isfinite(g0.loglik)
     @test !g0.converged
+    # The same with an explicit start, which is taken as an absolute value.
+    e0 = fit_spde_gaussian(Y[1, :], nodes, tris, locs; τ_init = 1.0, g_tol = 1e8)
+    @test e0.iterations == 0
+    @test e0.κ == 1.0 && e0.τ == 1.0
+    @test isfinite(e0.loglik)
+    @test !e0.converged
 
     # SPDE-latent fitter.
     l0 = fit_spde_latent_gllvm(Y, nodes, tris, locs; family = GLLVModels.Normal(), K = 1, g_tol = 1e8)

@@ -51,7 +51,7 @@ function _spde_latent_rebuild(fit::SPDELatentFit,
     A        = spde_projector(fit.nodes, fit.tris, locs)
 
     # Reconstruct the family marker (re-attach dispersion where relevant).
-    fam = _spde_make_family(fit.family,
+    fam = _spde_latent_make_family(fit.family,
                             isnan(fit.dispersion) ? Float64[] :
                             [log(fit.dispersion)])
 
@@ -99,6 +99,8 @@ predictor `η = β .+ Λ*(A·Û)'` (p×M); `type=:response` applies the inverse 
 give the fitted means (p×M).
 
 `Y` (p×M) and `locs` (M×2) must match the fit.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix;
                  type::Symbol = :response, α::Integer = 2,
@@ -109,7 +111,7 @@ function predict(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix;
     Z  = A * U                             # M×K
     η  = fit.β .+ fit.Λ * Z'              # p×M
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """
@@ -130,6 +132,8 @@ machine precision, because the same projector rows are produced.
 This is the headline "go beyond gllvm" capability: predictions at arbitrary
 spatial locations within (or near) the mesh by barycentric interpolation of the
 fitted Matérn field.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict_spatial(fit::SPDELatentFit,
                          Y::AbstractMatrix,
@@ -149,14 +153,15 @@ function predict_spatial(fit::SPDELatentFit,
     Z_new = A_new * U                     # M′×K
     η_new = fit.β .+ fit.Λ * Z_new'      # p×M′
     type === :link && return η_new
-    return linkinv.(Ref(fit.link), _clamp_eta.(η_new))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η_new))
 end
 
 # ---------------------------------------------------------------------------
 # Information criteria: parameter count and log-likelihood accessors so the
 # generic `aic` / `bic` (src/postfit.jl) work for the SPDE-latent model.
 # Free parameters: β (p) + reduced lower-triangular loadings Λ + κ +
-# a dispersion parameter for the dispersion families (Gaussian σ², NB r).
+# a dispersion parameter for the dispersion families (Gaussian σ², NB r,
+# Gamma shape α, Beta precision φ).
 # τ is not counted: the likelihood is invariant under (Λ, τ) → (cΛ, cτ), so τ is
 # not separately identified from Λ (gllvmTMB maps log_tau_spde off the same way).
 # ---------------------------------------------------------------------------
