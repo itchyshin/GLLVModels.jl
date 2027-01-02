@@ -1,18 +1,18 @@
 using GLLVModels, Test, TOML, SHA
 const GM = GLLVModels
 
-# Gamma grouped fits: an upper shape-boundary flag that only warns (#864).
+# Gamma grouped fits: an upper shape-boundary flag (#864). The flag itself (above 1e5) only warns;
+# from 1e8, the limit gllvmTMB uses, the fit is also not converged.
 # On per-trait USairpollution (K = 1) the `manu` shape stopped at about 3.7e5 with the
 # cancelling Gamma density (it ends near 1e10 with the stable density, #1175) where
 # gllvmTMB reaches 2.8e8, with loglik within 1e-4 of TMB: the likelihood is flat in
 # that direction. Maintainer decision 2026-10-25: tell the user, change nothing else.
 # `dispersion_upper` (per group, shape above 1e5) is informational; it is separate from
-# `dispersion_boundary` (lower end only for Gamma since 2026-09-29) and `converged` is
-# left as the optimizer verdict. Literal data: test/fixtures/usairpollution_gamma.toml.
+# `dispersion_boundary` (lower end only for Gamma since 2026-09-29). Literal data: test/fixtures/usairpollution_gamma.toml.
 
 _gsuw_sha(A) = bytes2hex(sha256(reinterpret(UInt8, vec(Float64.(A)))))
 
-@testset "Gamma grouped: upper shape flag is warn-only (#864)" begin
+@testset "Gamma grouped: upper shape flag (#864)" begin
     fx = TOML.parsefile(joinpath(@__DIR__, "fixtures", "usairpollution_gamma.toml"))
     Y = reshape(Float64.(fx["Y_column_major"]), fx["p"], fx["n"])
     g = collect(1:fx["p"])
@@ -28,16 +28,17 @@ _gsuw_sha(A) = bytes2hex(sha256(reinterpret(UInt8, vec(Float64.(A)))))
         @test GM._dispersion_group_lower_boundary(d) == [true, false, false, false, false]
     end
 
-    @testset "per-trait USairpollution: manu is flagged, nothing else changes" begin
+    @testset "per-trait USairpollution: manu is flagged and past the 1e8 limit" begin
         fit = GM.fit_gamma_gllvm_grouped(Y; K = fx["K"], group = g)
         @test fit.α[manu] > 1e5
         @test fit.dispersion_upper[manu]
         @test fit.dispersion_upper == (fit.α .> 1e5)     # the rule, whatever else stops high
         @test !any(fit.dispersion_boundary)              # the lower-end flag is untouched
-        @test fit.converged                              # warn-only: the optimizer verdict stands
+        @test fit.α[manu] >= 1e8
+        @test !fit.converged                             # as gllvmTMB (it reaches 2.8e8 here)
         @test fit.loglik ≈ -1297.33495 atol = 1e-3       # TMB: -1297.334874
         @test occursin("shape above 1e5", sprint(show, fit))
-        @test_logs (:warn, r"shape α above 1e5.*converged is not affected") match_mode = :any GM.fit_gamma_gllvm_grouped(Y; K = fx["K"], group = g)
+        @test_logs (:warn, r"shape α is at or above") match_mode = :any GM.fit_gamma_gllvm_grouped(Y; K = fx["K"], group = g)
     end
 
     @testset "no warning and no flag on the healthy Gamma fixtures" begin
@@ -71,9 +72,10 @@ _gsuw_sha(A) = bytes2hex(sha256(reinterpret(UInt8, vec(Float64.(A)))))
         @test all(>(1e6), fit.α)
         @test fit.dispersion_upper == fill(true, length(fit.α))
         @test !any(fit.dispersion_boundary)              # a large Gamma alpha is still not a boundary
-        @test fit.converged                              # unchanged since 2026-09-29
+        @test maximum(fit.α) >= 1e8
+        @test !fit.converged                             # the 1e8 limit
         @test occursin("shape above 1e5", sprint(show, fit))
-        @test_logs (:warn, r"shape α above 1e5.*converged is not affected") match_mode = :any GM.fit_gamma_gllvm_grouped_cov(Yc; X = Xc, K = bf["K"], group = gc)
+        @test_logs (:warn, r"shape α is at or above") match_mode = :any GM.fit_gamma_gllvm_grouped_cov(Yc; X = Xc, K = bf["K"], group = gc)
     end
 
     @testset "positional constructors derive the flag" begin
