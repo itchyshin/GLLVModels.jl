@@ -92,3 +92,25 @@ end
     @test summary(plain, 3 .+ y).se_status === :ok
     @test !haskey(sanity_multi(plain; y = 3 .+ y), :max_se_reason)
 end
+
+# convergence_status(fit; y = Y) ran the curvature check on the unpenalised Hessian, which is
+# refused for a prior fit and was wrong for a strong prior. It returns the fit's own verdict.
+@testset "Gaussian prior-table fit: convergence_status with data returns the verdict" begin
+    rng = MersenneTwister(1214)
+    Y = 3 .+ randn(rng, 3, 25)
+    table(sd) = (; prior = ["normal(0, $sd)"], class = ["fixef"], coef = ["all"],
+                 dpar = ["mu"], scale = ["link"])
+
+    for sd in (100.0, 0.5, 0.01)
+        fit = fit_gllvm(Y; family = Normal(), K = 0, priors = table(sd))
+        @test convergence_status(fit) === :converged
+        @test convergence_status(fit; y = Y) === :converged
+        # a matrix with the wrong number of traits is still refused
+        @test_throws ArgumentError convergence_status(fit; y = Y[1:2, :])
+    end
+
+    stopped = fit_gllvm(Y; family = Normal(), K = 0, priors = table(0.5), iterations = 1)
+    @test !stopped.converged
+    @test convergence_status(stopped) === :not_converged
+    @test convergence_status(stopped; y = Y) === :not_converged
+end
