@@ -854,6 +854,153 @@ function simulate(fit::ZIBFit, n::Integer; rng::AbstractRNG = default_rng())
     return Y
 end
 
+# Recover the right-censoring rule stored in `fit.Nc` (`0` = exact count, `C ≥ 1`
+# = right-censored at `C`), with `fit.Yc` holding the exact counts. A limit is a
+# threshold of its trait only when every exact count of that trait is below it;
+# otherwise the limits belong to single cells. A single positive limit is applied
+# to every trait, unless some trait without a censored cell has an exact count at
+# or above it. Distinct per-trait limits are kept per trait; a trait with no
+# censored training cell then stays uncensored. Per-cell limits cannot be mapped
+# onto a new site count.
+function _censpois_recover_limits(Nc::AbstractMatrix{<:Integer}, Yc::AbstractMatrix{<:Integer})
+    p, ntrain = size(Nc)
+    Ct = zeros(Int, p)
+    mixed_trait = false
+    positives = Int[]
+    @inbounds for t in 1:p
+        seen = 0
+        for s in 1:ntrain
+            C = Int(Nc[t, s])
+            C == 0 && continue
+            C ≥ 1 || throw(ArgumentError(
+                "simulate: stored censoring limit must be 0 or C ≥ 1; got $C at trait $t"))
+            push!(positives, C)
+            if seen == 0
+                seen = C
+            elseif seen != C
+                mixed_trait = true
+            end
+        end
+        Ct[t] = seen
+        seen == 0 && continue
+        for s in 1:ntrain
+            Nc[t, s] == 0 && Yc[t, s] ≥ seen && (mixed_trait = true)
+        end
+    end
+    isempty(positives) && return (:none, Ct)
+    mixed_trait && return (:cell, Ct)
+    uniq = unique(positives)
+    if length(uniq) == 1 && all(s -> Nc[s] != 0 || Yc[s] < uniq[1], eachindex(Nc, Yc))
+        fill!(Ct, uniq[1])
+        return (:scalar, Ct)
+    end
+    return (:trait, Ct)
+end
+
+function _censpois_check_N(N::AbstractMatrix, p::Integer, n::Integer)
+    size(N) == (p, n) || throw(DimensionMismatch(
+        "simulate: N must be $(p)×$(n); got $(size(N))"))
+    Nm = Matrix{Int}(N)
+    @inbounds for s in 1:n, t in 1:p
+        ni = Nm[t, s]
+        (ni == 0 || ni ≥ 1) || throw(ArgumentError(
+            "simulate: N must be 0 (uncensored) or C ≥ 1 (right-censored); got $ni at ($t,$s)"))
+    end
+    return Nm
+end
+
+function _censpois_sim_design(fit::CensoredPoissonFit, n::Integer; N = nothing, censored = nothing)
+    p = size(fit.Λ, 1)
+    ntrain = size(fit.Nc, 2)
+    N !== nothing && censored !== nothing && throw(ArgumentError(
+        "simulate: pass either N or censored, not both"))
+    N !== nothing && return _censpois_check_N(N, p, n)
+
+    kind, Ct = _censpois_recover_limits(fit.Nc, fit.Yc)
+    if censored !== nothing
+        size(censored) == (p, n) || throw(DimensionMismatch(
+            "simulate: censored must be $(p)×$(n); got $(size(censored))"))
+        if kind === :cell && n != ntrain
+            throw(ArgumentError(
+                "simulate: this fit has per-site censoring limits that cannot be mapped " *
+                "onto $n sites (training site count is $ntrain). Pass N = a $(p)×$(n) " *
+                "matrix of limits (0 = uncensored, C ≥ 1 = right-censored at C)."))
+        end
+        out = zeros(Int, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            censored[t, s] || continue
+            C = (kind === :cell) ? Int(fit.Nc[t, s]) : Ct[t]
+            C < 1 && throw(ArgumentError(
+                "simulate: right-censored C ≥ 1 required; got C=$C at ($t,$s)"))
+            out[t, s] = C
+        end
+        return out
+    end
+
+    kind === :none && return zeros(Int, p, n)
+    if kind === :cell
+        n == ntrain && return copy(fit.Nc)
+        throw(ArgumentError(
+            "simulate: this fit has per-site censoring limits that cannot be mapped " *
+            "onto $n sites (training site count is $ntrain). Pass N = a $(p)×$(n) " *
+            "matrix of limits (0 = uncensored, C ≥ 1 = right-censored at C)."))
+    end
+    Nm = Matrix{Int}(undef, p, n)
+    @inbounds for s in 1:n, t in 1:p
+        Nm[t, s] = Ct[t]
+    end
+    return Nm
+end
+
+"""
+    simulate(fit::CensoredPoissonFit, n; rng=Random.default_rng(), offset=nothing,
+             N=nothing, censored=nothing) -> p×n matrix
+
+Draw a fresh `p×n` count matrix from a fitted right-censored Poisson GLLVM.
+A new latent `z_s ~ N(0, I_K)` is drawn per site, `η = β + offset + Λ z`, and
+each trait is drawn from `Poisson(exp(η))`. A latent count at or above the
+censoring limit `C` is recorded as `C`.
+
+The limits come from `N` (`0` = uncensored, `C ≥ 1` = right-censored at `C`),
+from a Boolean `censored` matrix together with the recovered training limits,
+or from the fit itself:
+
+- a limit counts as a threshold only when every exact training count of the
+  trait is below it;
+- one shared threshold in `fit.Nc` is applied to every trait and every
+  requested site, including when `n` differs from the training site count;
+- otherwise a trait with one threshold keeps it at any `n`; a trait with no
+  censored training cell stays uncensored;
+- otherwise (mixed limits within a trait, or exact counts at or above the
+  limit) the limits are per-site. At the training site count the stored
+  `fit.Nc` is reused. Any other `n` throws an `ArgumentError` unless `N` is
+  given: those limits cannot be mapped onto new sites, and the draw is not
+  silently left uncensored.
+
+`offset` follows the other Laplace simulators: an explicit p×n matrix wins;
+with none given, a fit made with an offset is simulated at its training site
+count only. Pass a fixed `rng` to reproduce.
+"""
+function simulate(fit::CensoredPoissonFit, n::Integer; rng::AbstractRNG = default_rng(),
+                  offset = nothing, N = nothing, censored = nothing)
+    n ≥ 1 || throw(ArgumentError("simulate: n must be a positive integer; got n=$n"))
+    p, K = size(fit.Λ)
+    Nm = _censpois_sim_design(fit, n; N = N, censored = censored)
+    off = _sim_offset(fit, n, offset)
+    Y = Matrix{Int}(undef, p, n)
+    @inbounds for s in 1:n
+        η = fit.β .+ fit.Λ * randn(rng, K)
+        off === nothing || (η .+= view(off, :, s))
+        for t in 1:p
+            μ = linkinv(fit.link, _clamp_eta(fit.link, η[t]))
+            y_latent = rand(rng, Poisson(μ))
+            C = Nm[t, s]
+            Y[t, s] = (C ≥ 1 && y_latent ≥ C) ? C : y_latent
+        end
+    end
+    return Y
+end
+
 """
     simulate(fit::GllvmCovFit, X; N=nothing, rng=Random.default_rng()) -> p×n matrix
 
