@@ -157,7 +157,12 @@ covariate/ordination fits
 (`BetaGroupedCovFit`, `GammaGroupedCovFit`, `NB1GroupedCovFit`,
 `OrdinalPerTraitCovFit`, `ZIPCovFit`, `ZINBCovFit`, `ZIBCovFit`,
 `GllvmSpeciesCovFit`, `ConstrainedOrdinationFit`, `FourthCornerFit`, `RRRFit`,
-`QuadraticFit`), standalone AGHQ fits, or structured rank-selection fits.
+`QuadraticFit`), random-slope fits (`GaussianRandomSlopeFit`,
+`PoissonRandomSlopeFit`, `PerTraitRandomSlopeFit`), `CoevolutionGLMFit`,
+`RelaxedClockFit`, `IsdmFit`, `MiDiscreteFit`, `LognormalSourcesFit`,
+`PenalizedGaussianSourcesFit`, `SPDEIndepFit`, `UnitTierGaussianFit`,
+`UnitLatentUniqueGaussianFit`, standalone AGHQ fits, or structured rank-selection
+fits.
 
 ## Comparing two fits
 
