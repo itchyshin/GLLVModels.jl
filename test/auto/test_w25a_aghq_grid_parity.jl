@@ -150,6 +150,8 @@ import GLLVModels as G
                                        mask = [true, false])
         end
         @test_throws ArgumentError site([1, 2], n, Λ, β; offset = [0.1, -Inf])
+        @test site([0, 0], n, Λ, β; offset = -Inf) ≈ 0 atol = 1e-8
+        @test_throws ArgumentError site([1, 0], n, Λ, β; offset = -Inf)
         @test marginal(zeros(2, 0), zeros(2, 0), Λ, β) == 0.0
         @test site(y, n, Λ, β; offset = 0.1) ≈ site(y, n, Λ, β; offset = [0.1, 0.1])
         @test site(y, [NaN, NaN], Λ, β) ≈ site(y, n, Λ, β)

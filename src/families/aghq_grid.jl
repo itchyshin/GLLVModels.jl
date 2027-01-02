@@ -228,7 +228,8 @@ function _aghq_check_layout(y, n, Λ, β, mask, offset)
         Base.require_one_based_indexing(mask)
     end
     if offset isa Number
-        y isa AbstractVector && _aghq_finite(offset) ||
+        y isa AbstractVector && (_aghq_finite(offset) || (isequal(offset, -Inf) &&
+            all(t -> (mask !== nothing && !mask[t]) || isequal(y[t], 0), eachindex(y)))) ||
             throw(ArgumentError("AGHQ: a scalar offset must be finite, one site at a time"))
     elseif offset !== nothing
         offset isa AbstractArray && size(offset) == size(y) ||
