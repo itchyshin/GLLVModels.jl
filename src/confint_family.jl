@@ -107,19 +107,48 @@ _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, grad) =
 # InterruptException (Ctrl-C) and gave NaN intervals with no trace of the cause (#774).
 # `_ci_swallowed(e)` is called first in every such `catch`: it rethrows an interrupt and
 # otherwise records the error, so the public `confint*` entry points can report
-# `first_error` and warn once. The log is module-level (the adapter closures have nowhere
-# to carry it), so two `confint` calls running concurrently in different tasks share it.
+# `first_error` and warn once. The log lives in `task_local_storage` (the adapter closures
+# have nowhere to carry it), so two `confint` calls running concurrently in different tasks
+# keep separate logs. `Threads.@threads` workers start with empty task-local storage, so
+# the parallel bootstrap loop reinstalls the caller's log on each worker. Writes to a
+# shared `_CIErrorLog` stay under `_CI_ERRLOCK`.
 mutable struct _CIErrorLog
     first::Union{Nothing, String}
     n::Int
 end
 
-const _CI_ERRLOG = Ref{Union{Nothing, _CIErrorLog}}(nothing)
+const _CI_ERRLOG_KEY = :GLLVModels_CI_ERRLOG
 const _CI_ERRLOCK = ReentrantLock()
+
+# Current task's error log, or `nothing` when no `confint*` call is collecting.
+@inline function _ci_errlog()
+    log = get(Base.task_local_storage(), _CI_ERRLOG_KEY, nothing)
+    return log isa _CIErrorLog ? log : nothing
+end
+
+# Install `log` (`_CIErrorLog` or `nothing`) on the current task.
+@inline function _ci_errlog!(log)
+    Base.task_local_storage(_CI_ERRLOG_KEY, log)
+    return nothing
+end
+
+# Drop the current task's error-log key.
+@inline function _ci_clear_errlog!()
+    delete!(Base.task_local_storage(), _CI_ERRLOG_KEY)
+    return nothing
+end
+
+# Run `f` with `log` installed on this task, then restore the previous log.
+# Argument order is `f, log` so a `do` block binds to `f`.
+function _ci_with_errlog(f, log)
+    prev = _ci_errlog()
+    log === prev && return f()
+    return Base.task_local_storage(f, _CI_ERRLOG_KEY, log)
+end
 
 @inline function _ci_swallowed(e)
     e isa InterruptException && rethrow()
-    log = _CI_ERRLOG[]
+    log = _ci_errlog()
     log === nothing && return nothing
     lock(_CI_ERRLOCK) do
         log.n += 1
@@ -132,12 +161,10 @@ end
 # enclosing log, so a `confint*` entry point that calls another still reports every error.
 function _ci_collect(f)
     log = _CIErrorLog(nothing, 0)
-    prev = _CI_ERRLOG[]
-    _CI_ERRLOG[] = log
+    prev = _ci_errlog()
     res = try
-        f()
+        Base.task_local_storage(f, _CI_ERRLOG_KEY, log)
     finally
-        _CI_ERRLOG[] = prev
         if prev !== nothing && log.n > 0
             lock(_CI_ERRLOCK) do
                 prev.n += log.n
@@ -4360,8 +4387,10 @@ function _family_bootstrap(ad::_FamilyCI, sel::Vector{Int}, level::Real,
         return nothing
     end
     if parallel
+        parent_log = _ci_errlog()
         Threads.@threads for b in 1:n_boot
-            work(b)
+            # `@threads` workers do not inherit task-local storage.
+            _ci_with_errlog(() -> work(b), parent_log)
         end
     else
         for b in 1:n_boot
