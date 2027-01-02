@@ -379,18 +379,92 @@ diagnostics. A positive Hessian does not prove identification or recovery;
 near-zero curvature for the retained unique-`Ψ` case is specifically why no
 uncertainty interpretation should be attached to this result.
 
-This layer requires complete finite Gaussian responses, at least two units and
+With maximum likelihood, this layer requires complete finite Gaussian responses
+([REML](@ref reml-relatedness) allows missing cells). It needs at least two units and
 a nonzero residual after fitting the mean when residual noise is estimated.
 With default trait intercepts, this requires variation in at least one trait.
 With positive fixed residual noise, constant responses are also admitted. It uses dense factorization over **all response
 cells**: quadratic memory and cubic factorization cost. Keep initial examples
 small. It does not parse trees, pedigrees or meshes; estimate source kernels;
 fit random source slopes or loading masks; handle missing or non-Gaussian
-responses; parse R random-effect grammar; or provide bridge routes, new-unit
+responses (except missing cells under REML); parse R random-effect grammar; or provide bridge routes, new-unit
 prediction or confidence intervals. For a
 new analysis, first decide whether the covariance belongs to rows or source
 groups, then start with a small fixed, complete Gaussian example and inspect
 the convergence and gradient diagnostics before extending the model.
+
+### [REML with a relatedness matrix](@id reml-relatedness)
+
+Use `reml = true` when traits are measured on related lines, families or species (the columns of
+`Y`), you supply their relatedness matrix, and there are few of them. Maximum likelihood takes no
+account of the means that were estimated, so its variances tend to be too small. It is experimental,
+and Gaussian only. Maximum likelihood stays the default.
+
+In this example, 40 lines from 10 full-sib families are each measured on two plants for three traits.
+`Y` is traits × plants, `line[i]` is the row of `K` for plant `i`, and one value is missing.
+
+```@example reml_relatedness
+using GLLVModels, LinearAlgebra, Random
+rng = Xoshiro(2172)
+K = kron(Matrix(1.0I, 10, 10), [0.5 + 0.5(i == j) for i in 1:4, j in 1:4])   # relatedness
+line = repeat(1:40; inner=2)
+genetic = cholesky(K).L * randn(rng, 40)             # one shared genetic axis
+Y = [1.0, 2.0, 0.5] .+ [0.8, 0.6, -0.5] .* genetic[line]' .+ 0.6 .* randn(rng, 3, 80)
+Y = Matrix{Union{Missing,Float64}}(Y)
+Y[2, 5] = missing                                    # one trait not measured on one plant
+
+fit = fit_kernel_latent_gllvm(Y, K, line, 1; name=:genetic, reml=true)
+println(fit.status)
+G = extract_Sigma(fit; level=:genetic).Sigma         # genetic covariance between traits
+display(round.(G; digits=3))
+display(round.(fit.se_Σ[1]; digits=3))               # its standard errors
+println("residual variance: ", round(fit.sigma_eps^2; digits=3))
+round.(confint(fit); digits=3)                       # trait means
+```
+
+Read the result as follows.
+
+- `fit.status` is `:interior` for an ordinary fit. Check it first.
+- The source name (`:genetic`) picks its covariance in `extract_Sigma`. A fit with several sources
+  has one covariance for each.
+- `fit.sigma_eps` is one residual SD shared by all traits, so put traits on comparable scales first.
+- `loglikelihood`, `aic` and `bic` use the restricted likelihood. Compare them only between REML fits
+  with the same means and the same observed cells, never with a maximum likelihood fit.
+
+Missing responses are allowed with `reml = true`; give them as `missing`. The result is a
+[`GaussianREMLTermsFit`](@ref), so intervals written for maximum likelihood fits do not accept it.
+
+The same keyword works in [`fit_gaussian_sources`](@ref), [`fit_gaussian_structured`](@ref),
+[`fit_kernel_latent_gllvm`](@ref), [`fit_kernel_dep_gllvm`](@ref),
+[`fit_kernel_indep_gllvm`](@ref) and the [`gllvm`](@ref) formula routes to these sources. Automatic
+rank selection does not take it. `algorithm` is `:ai_reml` (the default) or `:lbfgs`.
+
+**A variance at zero.** With `fit.status == :boundary`, the restricted likelihood is highest with some
+variance at zero (or a trait covariance of lower rank), and `fit.boundary` names it. This says that
+these data give no sign of that variation, not that it is absent in nature. `fit.converged` is
+`false`, the other estimates are usable, and the standard errors hold the named variances at zero.
+
+**What REML refuses.**
+
+- A tree or pedigree across the traits (the rows of `Y`) with one effect shared by all sites, as in
+  [`fit_phylo_dep_gllvm`](@ref), [`fit_animal_dep_gllvm`](@ref) and
+  [`fit_animal_latent_gllvm`](@ref). The trait means explain that effect completely, so nothing is
+  left to estimate its variance from. The same applies to `has_phy_unique` and `K_phy` in
+  [`fit_gaussian_gllvm`](@ref).
+- A model whose variances cannot be told apart. An example is an identity `K` with one column per
+  line next to a free residual SD. The error names the terms.
+- An exactly singular `K`, for example two clones entered as two rows. Give clones the same index in
+  `line` and keep one row for them. Maximum likelihood refuses such a `K` too.
+
+**Speed.** With complete data and one relatedness matrix (any number of sources may share it), a fit
+of 10 traits on 120 lines takes seconds. Several different matrices, or missing cells, use a slower
+route. Two different matrices at that size took longer than five minutes, and 5 traits on 60 lines took 10 to 40 seconds.
+
+**Comparing with R.** gllvmTMB adds `1e-8` to the diagonal of `K`, and GLLVModels does not. Expect
+very small differences, and add `1e-8I` to `K` yourself for a closer comparison.
+
+**Coevolution.** [`fit_coevolution_gaussian`](@ref) also takes `reml = true`. Its variances are then
+the maximum likelihood ones times `n / (n - 1)` for `n` species, so correlations do not change.
 
 ### Post-fit (`fit_phylo_dep_gllvm` pilot)
 

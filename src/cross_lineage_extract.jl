@@ -34,6 +34,24 @@ function _sources_shared_covariance(fit::GaussianSourcesFit, level)
     return Matrix{Float64}(fit.trait_covariances[k])
 end
 
+# The same for a REML fit. Loadings alone or an unstructured covariance are all shared.
+function _sources_shared_covariance(fit::GaussianREMLTermsFit, level)
+    fit.model === :sources || throw(ArgumentError(
+        "this function needs a fit of sources; got a :$(fit.model) fit"))
+    (level isa Symbol || level isa AbstractString) && !isempty(string(level)) ||
+        throw(ArgumentError("`level` must be one non-empty source name (Symbol or String)."))
+    name = Symbol(level)
+    k = findfirst(==(name), fit.term_names)
+    k === nothing && throw(ArgumentError("no source named `$(name)` in the fit; available: " *
+        join(string.(fit.term_names), ", ") * "."))
+    isempty(fit.ψ²[k]) || throw(ArgumentError(
+        "source `$(name)` has no separable shared covariance; refit it as a latent tier with " *
+        "unique = false (for example `fit_kernel_latent_gllvm`)."))
+    return copy(fit.Σ[k])
+end
+
+const _SourceTierFit = Union{GaussianSourcesFit, GaussianREMLTermsFit}
+
 # Resolve trait selectors (positional integers, or names looked up in `trait_names`)
 # to row indices of the p x p shared covariance. Returns (indices, labels).
 function _cross_lineage_traits(x, arg::AbstractString, p::Integer, trait_names)
@@ -89,7 +107,7 @@ The source must be a latent tier with `unique = false` (or the full-rank tier th
 `fit_kernel_latent_gllvm` builds when `d` equals the number of traits). `scale` must be
 `:shape`; R's `scale = "effect"` multiplies by the `rho` it records on the fitted kernel,
 which a `GaussianSourcesFit` does not record, so `:effect` raises an `ArgumentError`.
-Point estimates only: no intervals.
+Point estimates only: no intervals. A REML fit of the same model (`reml = true`) works the same way.
 
 ```julia
 fit = fit_kernel_latent_gllvm(Y, K, groups, 3; name = :cross)
@@ -98,7 +116,7 @@ Gamma = extract_Gamma(fit; level = :cross, row_traits = ["h_size", "h_defence"],
                       trait_names = ["h_size", "h_defence", "p_size", "p_attack"])
 ```
 """
-function extract_Gamma(fit::GaussianSourcesFit; level, row_traits, col_traits,
+function extract_Gamma(fit::_SourceTierFit; level, row_traits, col_traits,
                        trait_names = nothing, scale = :shape)
     _cross_lineage_scale(scale)
     Sigma = _sources_shared_covariance(fit, level)
@@ -132,7 +150,7 @@ already carries its fixed `rho` inside `K`.
 Throws `ArgumentError` for a missing or unknown `level`, trait selectors
 rejected by [`extract_Gamma`](@ref), or level indices outside `K`.
 """
-function predict_cross_covariance(fit::GaussianSourcesFit, K::AbstractMatrix;
+function predict_cross_covariance(fit::_SourceTierFit, K::AbstractMatrix;
                                   level = nothing,
                                   row_levels::AbstractVector{<:Integer},
                                   col_levels::AbstractVector{<:Integer},
@@ -210,7 +228,7 @@ multiple-R on the unit tier only.
 Traits are positional indices into the rows of `Y`, or names when `trait_names`
 is supplied (same rules as [`extract_Gamma`](@ref)).
 """
-function extract_cross_correlations(fit::GaussianSourcesFit; level,
+function extract_cross_correlations(fit::_SourceTierFit; level,
                                     traits_i::AbstractVector,
                                     traits_j::AbstractVector,
                                     trait_names = nothing)
@@ -269,7 +287,7 @@ varying fastest, from `U` and `V`. `n_modules` keeps only the first axes. The si
 each pair of axes (`U[:, k]`, `V[:, k]`) is not identified, as in R. Traits are given as
 in [`extract_Gamma`](@ref); `scale` must be `:shape`.
 """
-function extract_coevolution_modules(fit::GaussianSourcesFit; level, row_traits, col_traits,
+function extract_coevolution_modules(fit::_SourceTierFit; level, row_traits, col_traits,
                                      trait_names = nothing, scale = :shape,
                                      n_modules = nothing, tol::Real = sqrt(eps(Float64)))
     _cross_lineage_scale(scale)

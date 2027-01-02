@@ -59,6 +59,17 @@ function SourceCovariance(C::AbstractMatrix; groups, kwargs...)
     return SourceCovariance(C,P;kwargs...)
 end
 
+# Revalidate mutable array contents and keep snapshots independent of the caller.
+function _source_snapshots(sources,n::Integer)
+    all(s->s isa SourceCovariance,sources) || throw(ArgumentError("sources must contain SourceCovariance objects"))
+    length(unique(s.name for s in sources))==length(sources) || throw(ArgumentError("source names must be unique"))
+    snapshots=[SourceCovariance(s.covariance,s.projection;name=s.name,mode=s.mode,
+        rank=s.mode===:latent ? s.rank : nothing,unique=s.unique,common=s.common) for s in sources]
+    ss=SourceCovariance[snapshots...]
+    all(s->size(s.projection,1)==n,ss) || throw(DimensionMismatch("source projection rows must equal Y's unit count"))
+    return ss
+end
+
 function _source_nparams(s::SourceCovariance,p::Integer)
     if s.mode===:latent
         s.rank<=p || throw(ArgumentError("source $(s.name) rank exceeds the number of traits"))
@@ -263,9 +274,9 @@ GaussianSourcesFit(beta,sigma_eps,trait_covariances,sources,parameters,loglik,
                          start=nothing, sigma_eps_fixed=nothing,
                          g_tol=1e-6, iterations=500, optimizer=nothing,
                          psi_sd_priors=nothing, priors=nothing,
-                         trait_names=nothing)
+                         trait_names=nothing, reml=false, algorithm=nothing)
 
-Fit finite complete Gaussian data `Y` (traits × units) with independent
+Fit finite Gaussian data `Y` (traits × units; complete unless `reml = true`) with independent
 residual noise and additive [`SourceCovariance`](@ref) blocks. The covariance
 of `vec(Y)` is `sigma_eps² I + sum(kron(P*C*P', B))`. `X=nothing` preserves the
 default trait-intercept mean model, with coefficients named `trait1`, `trait2`,
@@ -312,19 +323,35 @@ fixed-only, Psi-only, and mixed tables. An absent or empty table returns the
 ordinary `GaussianSourcesFit` unchanged. `priors` and `psi_sd_priors` cannot be
 combined in one call.
 
+With `reml = true` (experimental) the variances are estimated by restricted maximum likelihood and
+the result is a [`GaussianREMLTermsFit`](@ref), with one term per source under its own name.
+`algorithm` is `:ai_reml` (the default) or `:lbfgs`. `Y` may then have `missing` cells, and
+`trait_names` names the rows of the covariances. `start`, `g_tol`, `optimizer` and the priors belong
+to the maximum likelihood search and are refused. REML refuses a model whose variances it cannot
+separate and says which, for example an identity relatedness with one unit per level next to a
+free residual SD. With complete data and one relatedness matrix (any number of sources may share it) a
+fit takes seconds for 10 traits and 120 levels. Several different matrices, or missing cells, use a
+slower route: two matrices at that size took more than five minutes. A variance at zero gives `status = :boundary` and
+`converged = false`, with the other estimates usable. Compare `loglikelihood`, `aic` and `bic` only
+between REML fits with the same mean model and observed cells.
+
 This development interface is limited to fixed Gaussian source matrices. Its
 dense covariance has quadratic memory and cubic factorization cost in the
 number of observed cells. Fixed slopes and explicit-source Gaussian formula
 models use this complete mean-design route. It does not implement random source
 slopes, R source-term grammar, the R/Julia bridge, tree/pedigree/mesh parsing,
-estimated source kernels, missing responses, loading masks, non-Gaussian
+estimated source kernels, missing responses (except under REML), loading masks, non-Gaussian
 families or intervals. These remain required programme work; this API is not a
 full R-parity claim.
 """
 function fit_gaussian_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
         coefficient_names=nothing,start=nothing,sigma_eps_fixed=nothing,
         g_tol::Real=1e-6,iterations::Integer=500,optimizer=nothing,
-        psi_sd_priors=nothing,priors=nothing,trait_names=nothing)
+        psi_sd_priors=nothing,priors=nothing,trait_names=nothing,
+        reml::Bool=false,algorithm::Union{Nothing,Symbol}=nothing)
+    reml && return _fit_sources_reml(Y;sources,X,coefficient_names,start,sigma_eps_fixed,g_tol,
+        iterations,optimizer,psi_sd_priors,priors,trait_names,algorithm)
+    _reml_controls("fit_gaussian_sources",reml,algorithm)
     selected_optimizer = _optimizer_method(optimizer, Optim.LBFGS(); route = "fit_gaussian_sources")
     _refuse_na_response("fit_gaussian_sources", Y; nan = true)
     p,n=size(Y)
@@ -332,15 +359,9 @@ function fit_gaussian_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
     all(isfinite,Y) || throw(ArgumentError("source fitting requires finite complete responses"))
     isfinite(g_tol) && g_tol>0 || throw(ArgumentError("g_tol must be finite and positive"))
     iterations>=0 || throw(ArgumentError("iterations must be non-negative"))
-    all(s->s isa SourceCovariance,sources) || throw(ArgumentError("sources must contain SourceCovariance objects"))
-    length(unique(s.name for s in sources))==length(sources) || throw(ArgumentError("source names must be unique"))
+    ss=_source_snapshots(sources,n)
     fixed_sigma=sigma_eps_fixed===nothing ? nothing : _source_fixed_sigma(sigma_eps_fixed)
     residual_fixed=fixed_sigma!==nothing
-    # Revalidate mutable array contents and keep snapshots independent of the caller.
-    snapshots=[SourceCovariance(s.covariance,s.projection;name=s.name,mode=s.mode,
-        rank=s.mode===:latent ? s.rank : nothing,unique=s.unique,common=s.common) for s in sources]
-    ss=SourceCovariance[snapshots...]
-    all(s->size(s.projection,1)==n,ss) || throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     source_coordinates=sum(s->_source_nparams(s,p),ss;init=0)
     data=Matrix{Float64}(Y);all(isfinite,data) || throw(ArgumentError("responses exceed Float64 range"))
     default_means=X===nothing

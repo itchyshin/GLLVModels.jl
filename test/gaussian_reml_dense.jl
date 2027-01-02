@@ -12,7 +12,7 @@ function term(name, level, W; C = nothing, K = size(W, 1), shape = :lower)
 end
 function design(y, X, terms; resid = ones(Int, length(y)), known = zeros(length(y)))
     return (; y = Vector{Float64}(y), X = Matrix{Float64}(X), terms = collect(terms),
-        resid = collect(Int, resid), known = Vector{Float64}(known))
+        resid = collect(Int, resid), known = Float64.(known))
 end
 without_X(D) = merge(D, (; X = zeros(length(D.y), 0)))
 
@@ -63,7 +63,7 @@ function term_S(θ, D)
     end
 end
 
-# V[i,j] = Σ_k C_k[g_k(i), g_k(j)] w_k(i)' S_k w_k(j) + δ_ij (known_i + σ²_r(i))
+# V[i,j] = Σ_k C_k[g_k(i), g_k(j)] w_k(i)' S_k w_k(j) + δ_ij (known_i + σ²_r(i)), or + known_ij for a matrix
 function covariance_S(Ss, logσ, D)
     N = length(D.y)
     V = zeros(promote_type(eltype(logσ), map(eltype, Ss)...), N, N)
@@ -71,8 +71,9 @@ function covariance_S(Ss, logσ, D)
         C = [t.C === nothing ? Float64(g == h) : t.C[g, h] for g in t.level, h in t.level]
         V .+= C .* (t.W' * S * t.W)
     end
+    D.known isa Matrix && (V .+= D.known)
     for i in 1:N
-        V[i, i] += D.known[i]
+        D.known isa Vector && (V[i, i] += D.known[i])
         D.resid[i] > 0 && (V[i, i] += exp(2logσ[D.resid[i]]))   # 0: known variance only
     end
     return V

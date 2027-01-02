@@ -109,11 +109,17 @@ end
 
 # For functions that pass their keywords on to a Gaussian fitter but then need its maximum
 # likelihood fit.
-function _refuse_reml_route(caller::AbstractString, kwargs)
-    get(kwargs, :reml, false) === false || throw(ArgumentError(
+function _refuse_reml_route(caller::AbstractString, kwargs; shared_effect::Bool = false)
+    get(kwargs, :reml, false) === false && return nothing
+    # REML removes what the means can explain, and here that is the whole effect.
+    shared_effect && throw(ArgumentError(
+        "$caller: reml = true is not available here. The relatedness is between the rows of Y and " *
+        "one effect per row is shared by all sites, so an intercept per row explains it completely and " *
+        "leaves nothing to estimate its variance from. For relatedness between the columns of Y " *
+        "use fit_kernel_latent_gllvm, fit_kernel_dep_gllvm or fit_kernel_indep_gllvm."))
+    throw(ArgumentError(
         "$caller: reml = true is not available here. Call a Gaussian fitter that has it, for " *
         "example fit_gaussian_gllvm(Y; K, X, reml = true)."))
-    return nothing
 end
 
 # (Y as Float64 with zeros in unobserved cells, observed cells as a Bool matrix).

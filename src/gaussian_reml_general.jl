@@ -4,16 +4,15 @@
 # For N observed cells, y = X b + Σ_k Z_k u_k + e. Term k has a level g(i) and a weight
 # vector w(i) (length m) per row, and Cov(u_k) = C_k ⊗ S_k with S_k = L_k L_kᵀ. So term k
 # adds C[g(i), g(j)] · w(i)ᵀ S w(j) to V[i, j]. The residual is independent with variance
-# known[i] + σ[resid[i]]² (known[i] alone where resid[i] = 0, a fixed residual).
+# known[i] + σ[resid[i]]² (known[i] alone where resid[i] = 0, a fixed residual). A known
+# sampling covariance between rows, D + F Fᵀ with D diagonal, adds D to `known` and F to M.
 # θ = (packed L of term 1, term 2, …, log σ of each residual group).
 #
 # Mixed-model form, never an N×N matrix: with C = F Fᵀ, u = (F ⊗ L) v and v ~ N(0, I),
-# V = R + M Mᵀ, M = [Zt_k (I ⊗ L_k)], H = I + Mᵀ R⁻¹ M. Neither S nor C is inverted, so
+# V = R + M Mᵀ, M = [Zt_k (I ⊗ L_k)  F], H = I + Mᵀ R⁻¹ M. Neither S nor C is inverted, so
 # zero loadings, zero SDs and a singular C are ordinary points.
 #
 # Limits of this form, and the pull request of the #2172 plan that takes each:
-# - the known sampling variance is one number per row; a correlated sampling covariance
-#   (`meta_V` with a matrix, `block_V`) cannot be written (PR 6);
 # - loadings cannot be pinned (`lambda_constraint`) (PR 4);
 # - C is a covariance matrix, factored once here. A precision or sparse-factor input, as
 #   large trees and meshes need, is not taken (PR 7).
@@ -68,6 +67,7 @@ struct _REMLModel
     terms::Vector{_REMLTerm}
     resid::Vector{Int}
     known::Vector{Float64}
+    fixed::SparseMatrixCSC{Float64, Int}            # F, N×r (r = 0 without a known covariance)
     nresid::Int
     Zt::Vector{SparseMatrixCSC{Float64, Int}}       # Z_k (F_k ⊗ I_m), N×(r_k m_k)
     cdiag::Vector{Vector{Float64}}                  # C_k[g(i), g(i)] for each row
@@ -75,8 +75,8 @@ struct _REMLModel
     denseH::Bool                                    # H is factored dense
 end
 
-# C = F Fᵀ with F n×rank. Blocks of C are factored separately, so F keeps their zeros.
-function _reml_factor(C::Matrix{Float64}, label::String)
+# The sets of indices that nonzero entries of C connect.
+function _reml_blocks(C::Matrix{Float64})
     n = size(C, 1)
     parent = collect(1:n)
     root(i) = (while parent[i] != i; parent[i] = parent[parent[i]]; i = parent[i]; end; i)
@@ -87,10 +87,15 @@ function _reml_factor(C::Matrix{Float64}, label::String)
     for i in 1:n
         push!(get!(blocks, root(i), Int[]), i)
     end
+    return [blocks[key] for key in sort!(collect(keys(blocks)))]
+end
+
+# C = F Fᵀ with F n×rank. Blocks of C are factored separately, so F keeps their zeros.
+function _reml_factor(C::Matrix{Float64}, label::String)
+    n = size(C, 1)
     I_, J_, V_ = Int[], Int[], Float64[]
     r = 0
-    for key in sort!(collect(keys(blocks)))
-        idx = blocks[key]
+    for idx in _reml_blocks(C)
         B = C[idx, idx]
         top = maximum(abs, B)
         top == 0 && continue
@@ -118,6 +123,24 @@ function _reml_factor(C::Matrix{Float64}, label::String)
     end
     return sparse(I_, J_, V_, n, r)
 end
+
+# A known sampling covariance as Diagonal(d) + F Fᵀ. Almost all of the smallest eigenvalue of
+# each block goes into d, which keeps H well conditioned; a row on its own is all in d.
+function _reml_known(V::AbstractMatrix{<:Real}, N::Int)
+    size(V) == (N, N) || throw(ArgumentError("known needs one row and column per response"))
+    A = Matrix{Float64}(_symmetric_admit(V, "known"))
+    d = zeros(N)
+    for idx in _reml_blocks(A)
+        low = length(idx) == 1 ? A[idx[1], idx[1]] : 0.999 * eigmin(Symmetric(A[idx, idx]))
+        length(idx) > 1 && (low = max(low, 0.0))
+        d[idx] .= low
+        for i in idx
+            A[i, i] -= low
+        end
+    end
+    return d, _reml_factor(A, "known")
+end
+_reml_known(v::AbstractVector{<:Real}, N::Int) = Vector{Float64}(v), spzeros(N, 0)
 
 # Z (F ⊗ I_m): row i is kron(F[g(i), :], w(i)).
 function _reml_design(t::_REMLTerm)
@@ -169,13 +192,14 @@ function _reml_ranges(terms::Vector{_REMLTerm})
     return out
 end
 
-function _reml_assemble(terms, Zt, Ls, N::Int)
+function _reml_assemble(terms, Zt, Ls, fixed)
     Ms = SparseMatrixCSC{Float64, Int}[]
     for k in eachindex(terms)
         r = size(Zt[k], 2) ÷ size(terms[k].W, 1)
         push!(Ms, Zt[k] * kron(sparse(1.0I, r, r), Ls[k]))
     end
-    return reduce(hcat, Ms; init = spzeros(N, 0))
+    push!(Ms, fixed)
+    return reduce(hcat, Ms)
 end
 
 # (M dense?, H factored dense?). M is dense when it is small or mostly filled. A sparse M
@@ -183,10 +207,10 @@ end
 # selected inverse is then far slower than dense linear algebra. Σ (column counts of L)²
 # measures the sparse work, h³ the dense work. A dense H costs memory: value and gradient for
 # two crossed groupings of 3000 levels peak at 1.4 GB.
-function _reml_use_dense(terms, Zt, N::Int)
+function _reml_use_dense(terms, Zt, fixed)
     Ls = [_reml_sparse_L(t, ones(_reml_term_npar(t))) for t in terms]
-    M = _reml_assemble(terms, Zt, Ls, N)
-    h = size(M, 2)
+    M = _reml_assemble(terms, Zt, Ls, fixed)
+    N, h = size(M)
     (h <= 64 || nnz(M) > 0.2 * N * h) && return true, true
     h <= 10_000 || return false, false                  # a dense H would pass 800 MB
     A = copy(M)
@@ -199,22 +223,23 @@ end
 #
 # Data of one Gaussian REML problem: responses `y`, fixed-effect design `X` (N×q, q may be
 # 0; then the criterion is ML), random `terms`, residual group `resid[i]` and known sampling
-# variance `known[i]`. `resid[i] = 0` estimates no residual SD for row i; `known[i]` must
-# then be positive.
+# variance `known[i]`, or the N×N sampling covariance `known`. `resid[i] = 0` estimates no
+# residual SD for row i; `known[i]` must then be positive (and a covariance not singular there).
 function _REMLModel(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Real},
         terms::AbstractVector{_REMLTerm};
         resid::AbstractVector{<:Integer} = ones(Int, length(y)),
-        known::AbstractVector{<:Real} = zeros(length(y)))
+        known::AbstractVecOrMat{<:Real} = zeros(length(y)))
     N = length(y)
     q = size(X, 2)
     size(X, 1) == N || throw(ArgumentError("X has $(size(X, 1)) rows but y has $N"))
     length(resid) == N || throw(ArgumentError("resid needs one group per response"))
-    length(known) == N || throw(ArgumentError("known needs one variance per response"))
+    size(known, 1) == N || throw(ArgumentError("known needs one variance per response"))
     all(isfinite, y) || throw(ArgumentError("y must be finite (leave missing cells out)"))
     all(isfinite, X) || throw(ArgumentError("X must be finite"))
     all(>=(0), resid) || throw(ArgumentError("resid groups must be 0, 1, 2, …"))
-    all(v -> isfinite(v) && v >= 0, known) || throw(ArgumentError(
-        "known variances must be finite and not negative"))
+    all(isfinite, known) || throw(ArgumentError("known variances must be finite and not negative"))
+    known, fixed = _reml_known(known, N)
+    all(>=(0), known) || throw(ArgumentError("known variances must be finite and not negative"))
     all(i -> resid[i] > 0 || known[i] > 0, 1:N) || throw(ArgumentError(
         "a row with resid = 0 needs a positive known variance"))
     for t in terms
@@ -235,9 +260,12 @@ function _REMLModel(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Real},
     designs = [_reml_design(t) for t in terms]
     Zt = SparseMatrixCSC{Float64, Int}[d[1] for d in designs]
     ts = Vector{_REMLTerm}(terms)
-    return _REMLModel(Vector{Float64}(y), Xm, ts, Vector{Int}(resid), Vector{Float64}(known),
-        maximum(resid), Zt, Vector{Float64}[d[2] for d in designs], _reml_use_dense(ts, Zt, N)...)
+    return _REMLModel(Vector{Float64}(y), Xm, ts, Vector{Int}(resid), known, fixed,
+        maximum(resid), Zt, Vector{Float64}[d[2] for d in designs], _reml_use_dense(ts, Zt, fixed)...)
 end
+
+# The known variance of each row, with its part in F.
+_reml_known_variance(M::_REMLModel) = M.known .+ _reml_row_ss(M.fixed)
 
 _reml_npar(M::_REMLModel) = sum(_reml_term_npar, M.terms; init = 0) + M.nresid
 
@@ -311,7 +339,7 @@ function _reml_state(θ::AbstractVector, M::_REMLModel)
     all(v -> 0 < v < Inf && 1 / v < Inf, d) || return nothing
     ranges = _reml_ranges(M.terms)
     Ls = [_reml_sparse_L(M.terms[k], θ[ranges[k]]) for k in eachindex(M.terms)]
-    Msp = _reml_assemble(M.terms, M.Zt, Ls, N)
+    Msp = _reml_assemble(M.terms, M.Zt, Ls, M.fixed)
     Mm = M.dense ? Matrix(Msp) : Msp
     # Below this residual share of a cell's variance, H is too ill-conditioned to trust.
     all(d .>= 1e-10 .* _reml_row_ss(Msp)) || return nothing
@@ -564,7 +592,7 @@ function _reml_rebase(M::_REMLModel, Bs, s::Real)
         r = size(M.Zt[k], 2) ÷ size(t.W, 1)
         push!(Zt, M.Zt[k] * kron(sparse(1.0I, r, r), sparse(Bs[k]')))
     end
-    return _REMLModel(M.y ./ s, M.X, terms, M.resid, M.known ./ s^2, M.nresid, Zt,
+    return _REMLModel(M.y ./ s, M.X, terms, M.resid, M.known ./ s^2, M.fixed ./ s, M.nresid, Zt,
         M.cdiag, M.dense, M.denseH)
 end
 
@@ -971,7 +999,7 @@ function _reml_lost(M::_REMLModel; draws::Integer = 3,
     Zt = SparseMatrixCSC{Float64, Int}[first(c) === t ? Z : _reml_design(first(c))[1]
                                        for (c, t, Z) in zip(centred, M.terms, M.Zt)]
     Mc = _REMLModel(M.y, M.X, _REMLTerm[first(c) for c in centred], M.resid, M.known,
-        M.nresid, Zt, M.cdiag, M.dense, M.denseH)
+        M.fixed, M.nresid, Zt, M.cdiag, M.dense, M.denseH)
     given = Zt == M.Zt ? nothing : M
     Bs = [_reml_basis(first(c), M.cdiag[k], last(c)) for (k, c) in enumerate(centred)]
     Mb = _reml_rebase(Mc, Bs, 1.0)

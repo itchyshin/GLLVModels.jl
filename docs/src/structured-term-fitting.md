@@ -28,6 +28,9 @@ Step-4 mutual-exclusion violation, a non-PD kernel matrix — surfaces
 unchanged through this public wrapper; it is a thin, documented pass-through,
 not a re-implementation.
 
+`reml = true` (experimental) is passed on too and allows `missing` cells; see
+[REML with a relatedness matrix](@ref reml-relatedness).
+
 ## A first structured fit
 
 This small Gaussian example adds one independent grouped term. `Y` has traits

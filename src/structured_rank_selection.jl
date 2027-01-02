@@ -921,6 +921,7 @@ densities are valid. A failed required fold withholds the winner.
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:_RankSourceSpec};
                    ranks=nothing, criterion=:bic, max_candidates=nothing,
                    site_groups=nothing, kwargs...)
+    _refuse_reml_route("select_lv", kwargs)
     criterion = _structured_rank_criterion(criterion)
     new_interface = ranks === nothing || ranks isa Tuple || ranks isa AbstractVector ||
         any(s -> s isa _AutoRankSource, sources)
@@ -1478,6 +1479,7 @@ finds no eligible rank combination or the full-data refit fails, return
 """
 function fit_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:_RankSourceSpec};
                    ranks=nothing, criterion=:bic, return_selection::Bool=false, kwargs...)
+    _refuse_reml_route("fit_gllvm", kwargs)
     selection = select_lv(Y, sources; ranks, criterion, kwargs...)
     criterion = selection.criterion
     best = selection.best

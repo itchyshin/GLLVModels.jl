@@ -19,7 +19,8 @@ exact solution when each trait has its own coefficients on the same site
 design, or when there are no fixed effects. `reml = true` in the per-trait-variance, repeated-unit
 and two-level Gaussian fitters is experimental; it returns a [`GaussianREMLModelFit`](@ref). It is also
 experimental for Gaussian groupings, per-trait random slopes and column coefficients, which return a
-[`GaussianREMLTermsFit`](@ref).
+[`GaussianREMLTermsFit`](@ref), as do the
+[fixed-source and relatedness-matrix fitters](@ref reml-relatedness).
 
 ## Phase → release map
 

@@ -126,7 +126,7 @@ _rg_error(f) =
         f = _RGP._reml_value_grad!(G, θ, M)
         # B is 600 × 12 000, 58 MB if stored dense.
         @test @allocated(_RGP._reml_value_grad!(G, θ, M)) < 60_000_000
-        sparse_H = _RGP._REMLModel(M.y, M.X, M.terms, M.resid, M.known, M.nresid, M.Zt,
+        sparse_H = _RGP._REMLModel(M.y, M.X, M.terms, M.resid, M.known, M.fixed, M.nresid, M.Zt,
             M.cdiag, false, false)
         @test _RGP._reml_value_grad!(H, θ, sparse_H) ≈ f rtol = 1e-10
         @test H ≈ G rtol = 1e-9
