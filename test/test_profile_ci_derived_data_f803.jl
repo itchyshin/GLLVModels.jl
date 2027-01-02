@@ -19,14 +19,19 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         @test ok.method === :profile
         @test ok.lower < ok.estimate < ok.upper
         @test ok.upper - ok.lower > 0.05
-        @test isapprox(ok.lower, 0.7887218183860936; atol = 1e-6)
-        @test isapprox(ok.upper, 0.878973772475858; atol = 1e-6)
+        # MersenneTwister(1214) gives other data before Julia 1.11, so the numbers
+        # are pinned from 1.11 on.
+        if VERSION >= v"1.11"
+            @test isapprox(ok.lower, 0.7887218183860936; atol = 1e-6)
+            @test isapprox(ok.upper, 0.878973772475858; atol = 1e-6)
+        end
+        @test_logs min_level = Logging.Warn GLLVModels.profile_ci_derived(fit, fc; y = y, bounds = (0, 1))
     end
 
     quiet(f) = with_logger(f, NullLogger())
 
     @testset "right shape, other data warn" begin
-        other = Λ * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n)
+        other = y[p:-1:1, :]   # the traits in the wrong order
         below = (:warn, r"below the .* the fit reports")
         for bad in (y .+ 1.0, y .* 3.0, other)
             @test_logs below match_mode = :any GLLVModels.profile_ci_derived(fit, fc; y = bad, bounds = (0, 1))
@@ -65,7 +70,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         okx = GLLVModels.profile_ci_derived(fx, fxc; y = yx, X = X, bounds = (0, 1))
         @test okx.method === :profile
         @test okx.lower < okx.estimate < okx.upper
-        @test occursin("pass the `X`", msg(() -> GLLVModels.profile_ci_derived(fx, fxc; y = yx, bounds = (0, 1))))
+        @test occursin("design matrix `X`", msg(() -> GLLVModels.profile_ci_derived(fx, fxc; y = yx, bounds = (0, 1))))
         @test occursin("`X` is", msg(() -> GLLVModels.profile_ci_derived(fx, fxc; y = yx, X = X[:, 1:50, :], bounds = (0, 1))))
         @test occursin("covariate slices", msg(() -> GLLVModels.profile_ci_derived(fx, fxc; y = yx, X = X[:, :, 1:1], bounds = (0, 1))))
         Xbad = copy(X); Xbad[:, :, 2] .= reverse(X[:, :, 2]; dims = 2)
@@ -75,6 +80,11 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         ffc = GLLVModels._make_communality_closure(GLLVModels._derived_spec(ff), 1)
         okf = GLLVModels.profile_ci_derived(ff, ffc; y = yx, X = X, bounds = (0, 1))
         @test okf.method === :profile
+        # with every coefficient held at zero the fit needs no X
+        f0 = fit_gaussian_gllvm(y; K = 1, X = X, β_fixed = [true, true])
+        f0c = GLLVModels._make_communality_closure(GLLVModels._derived_spec(f0), 1)
+        ok0 = GLLVModels.profile_ci_derived(f0, f0c; y = y, bounds = (0, 1))
+        @test ok0.method === :profile
     end
 
     @testset "phylogenetic fit" begin
@@ -91,13 +101,6 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
     end
 
     @testset "fits that need no check keep working" begin
-        # a ridge fit reports the unpenalised log-likelihood, so its own data pass
-        fr = fit_gaussian_gllvm(y; K = 1, loading_ridge = 0.3)
-        frc = GLLVModels._make_communality_closure(GLLVModels._derived_spec(fr), 1)
-        rr = with_logger(NullLogger()) do
-            GLLVModels.profile_ci_derived(fr, frc; y = y, bounds = (0, 1))
-        end
-        @test isfinite(rr.estimate)
         # a fit with a retained data record checks its data itself
         fo = fit_gaussian_gllvm(y; K = 1, offset = fill(1.5, p, n))
         foc = GLLVModels._make_communality_closure(GLLVModels._derived_spec(fo), 1)

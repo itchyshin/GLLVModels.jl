@@ -1405,10 +1405,9 @@ function _derived_check_data(fit::GllvmFit, y::AbstractMatrix,
         "$caller: `y` has $(size(y, 1)) rows but the fit has p = $p traits; pass the " *
         "data matrix the fit was made on (traits in rows, sites in columns)"))
     q_full = fit.pars.β === nothing ? 0 : length(fit.pars.β)
-    if X === nothing
-        q_full == 0 || throw(ArgumentError(
-            "$caller: the fit has q = $q_full fixed effects; pass the `X` it was made with"))
-    else
+    # An omitted `X` is refused by `_confint_mean_X` before this, unless every
+    # coefficient was held at zero, and then the fit needs none.
+    if X !== nothing
         (size(X, 1), size(X, 2)) == size(y) || throw(ArgumentError(
             "$caller: `X` is $(size(X, 1)) × $(size(X, 2)) × $(size(X, 3)) but `y` is " *
             "$(size(y, 1)) × $(size(y, 2)); pass the `X` the fit was made with"))
