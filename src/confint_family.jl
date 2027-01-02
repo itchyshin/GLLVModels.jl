@@ -972,7 +972,7 @@ function _family_ci(fit::GammaFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_gamma_gllvm(Yb; K = K, link = link, mask = M, offset = offset, hessian = fit.hessian) catch e; _ci_swallowed(e); return nothing end
+        fb = try fit_gamma_gllvm(Yb; K = K, link = link, mask = M, offset = offset, hessian = fit.hessian, _shape_limit = false) catch e; _ci_swallowed(e); return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.α)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -4165,17 +4165,41 @@ function _family_profile(ad::_FamilyCI, sel::Vector{Int}, level::Real;
         sei = (isnan(se_all[i]) || se_all[i] ≤ 0) ? max(abs(θi) / 2, 0.1) : se_all[i]
         warm_lo = vcat(ad.θ[1:(i - 1)], ad.θ[(i + 1):m])
         warm_hi = copy(warm_lo)
-        function dev_lo(c)
-            ll, ok, sol = _family_profile_refit(ad, i, c, warm_lo;
+        cold = copy(warm_lo)                       # the fitted values, never updated
+        # One profile-deviance evaluation. The refit starts from the previous solution on this
+        # side (`warm`). That start can sit in another local optimum: the outer bracket point is
+        # far from θ̂, its solution can be a different basin (runaway loadings on binary, Beta
+        # and ordinal fits), and every later refit started from it stayed there and reported a
+        # deviance above the cutoff all the way back to the inner end. The root search then
+        # collapsed onto that end, which is the Wald bound, and returned it as a profile bound
+        # (Bernoulli probit, p = 4, n = 60: upper bound 0.7371 where the profile deviance is
+        # 2.99; the crossing is near 0.812). The profile deviance is a minimum over the other
+        # parameters, so a value below the cutoff is safe as it stands, and a value at or above
+        # it (or a failed refit) is checked by a second refit from the fitted values; the better
+        # optimum is kept. A start that gains less than rounding level changes nothing, so a
+        # search that never leaves the basin of θ̂ takes the same path as before.
+        function profile_dev(c, warm)
+            ll, ok, sol = _family_profile_refit(ad, i, c, warm;
                                                 g_tol = profile_g_tol,
                                                 iterations = profile_iterations)
-            ok ? (warm_lo = sol; _profile_deviance(ll_full, ll, "confint(method = :profile)", warned_better)) : NaN
+            if !(ok && 2 * (ll_full - ll) < cutoff)
+                ll2, ok2, sol2 = _family_profile_refit(ad, i, c, cold;
+                                                       g_tol = profile_g_tol,
+                                                       iterations = profile_iterations)
+                if ok2 && (!ok || ll2 > ll + 1e-8 * max(1.0, abs(ll)))
+                    ll, ok, sol = ll2, true, sol2
+                end
+            end
+            ok || return NaN, warm
+            return _profile_deviance(ll_full, ll, "confint(method = :profile)", warned_better), sol
+        end
+        function dev_lo(c)
+            dv, warm_lo = profile_dev(c, warm_lo)
+            return dv
         end
         function dev_hi(c)
-            ll, ok, sol = _family_profile_refit(ad, i, c, warm_hi;
-                                                g_tol = profile_g_tol,
-                                                iterations = profile_iterations)
-            ok ? (warm_hi = sol; _profile_deviance(ll_full, ll, "confint(method = :profile)", warned_better)) : NaN
+            dv, warm_hi = profile_dev(c, warm_hi)
+            return dv
         end
         # Seed the first candidate near the Wald bound (θ̂ ± √cutoff·SE) so the
         # bracket is found in ~1 refit; false-position root-finding does the rest.
@@ -4798,14 +4822,14 @@ function confint_spde_latent(fit::SPDELatentFit, Y::AbstractMatrix, locs::Abstra
             throw(ArgumentError("Binomial SPDE-latent fit with Y > 1 needs the trial counts: pass N (p×M) to confint_spde_latent"))
         Ntr = ones(eltype(Y), size(Y))
     end
-    nd = _spde_disp_len(fit.family)
+    nd = _spde_latent_disp_len(fit.family)
     dbase = p + rr + 2
     θ = vcat(fit.β, pack_lambda(fit.Λ), log(fit.κ), log(fit.τ),
              nd == 0 ? Float64[] : [log(fit.dispersion)])
     nll = function (θv)
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         κ = exp(θv[p + rr + 1]); τ = exp(θv[p + rr + 2])
-        fam = _spde_make_family(fit.family, view(θv, (dbase + 1):(dbase + nd)))
+        fam = _spde_latent_make_family(fit.family, view(θv, (dbase + 1):(dbase + nd)))
         v = try
             Q = spde_precision(Cdiag, G, κ, τ; α = αv)
             -spde_latent_marginal_loglik(fam, Y, Ntr, Λ, β, fit.link, A, Q;
@@ -5497,7 +5521,7 @@ function _lv_boot_fns(fit::GammaFit, Y, X_lv, N,
     boot_kwargs = _lv_boot_kwargs(bootstrap_iterations)
     return (rng -> simulate(fit, n; X_lv = X_lv, rng = rng),
             Yb -> (try fit_gamma_gllvm(Yb; K = K, link = link, X_lv = X_lv,
-                                       boot_kwargs...) catch e; _ci_swallowed(e); nothing end))
+                                       boot_kwargs..., _shape_limit = false) catch e; _ci_swallowed(e); nothing end))
 end
 function _lv_boot_fns(fit::BetaFit, Y, X_lv, N,
                       bootstrap_iterations::Union{Nothing, Integer})

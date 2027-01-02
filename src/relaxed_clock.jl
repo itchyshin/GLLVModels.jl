@@ -266,7 +266,8 @@ function estep_edge_moments(phy::EdgePhy, σ²_e::AbstractVector, σ²_eps::Real
     # Use shift / positive-definite check with regularisation fallback for near-singular edge cases
     cP = try
         cholesky(Psym)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         cholesky(Psym + 1e-12 * I)
     end
 

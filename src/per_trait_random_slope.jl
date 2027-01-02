@@ -241,6 +241,27 @@ function _per_trait_rs_residual_identified(groups::Vector{_PerTraitRSGroup}, n::
     return 1 - explained / n > 1e-9
 end
 
+# A second unit of `Y` for the fit and the intervals: 1 for data of ordinary size, and otherwise
+# a power of two (division by it is exact) near the median within-trait residual SD after least
+# squares on [1 X]. The start floors, the optimiser's gradient tolerance and the floor on a
+# collapsed SD are absolute numbers, so without it they depend on the units of `Y` (#2335).
+# The fixed effects are taken out first: a large X*beta says nothing about the scale of the
+# random effects and the residual.
+function _per_trait_rs_unit(Y::AbstractMatrix, X::AbstractMatrix)
+    F = hcat(ones(size(Y, 2)), X)
+    qrF = qr(F, ColumnNorm())
+    sds = Float64[]
+    for t in axes(Y, 1)
+        y = Y[t, :]
+        sd = std(y - F * (qrF \ y); corrected = false)
+        # a trait that [1 X] fits exactly leaves only rounding error, which is no scale
+        isfinite(sd) && sd > 1e-10 * sqrt(mean(abs2, y)) && push!(sds, sd)
+    end
+    isempty(sds) && return 1.0
+    e = round(Int, log2(median(sds)))
+    return abs(e) <= 6 ? 1.0 : exp2(e)
+end
+
 # Moment start: OLS fixed effects, then the covariance of within-group
 # coefficients on Z. Used only as a warm start; the reported fit is the MLE.
 function _per_trait_rs_start(obj::_PerTraitRSObjective)
@@ -286,6 +307,24 @@ function _per_trait_rs_start(obj::_PerTraitRSObjective)
     end
     σe2 = df > 0 ? sse / df : mean(abs2, R)
     return intercepts, beta, sigma, sqrt(max(σe2, 1e-4))
+end
+
+# Refuse a fixed-effect design whose columns, with the intercept, are linearly dependent
+# (#2333, #2334). With the default tolerance of `rank`, two identical columns of ones can
+# count as independent when there are many rows, so the columns are also scaled to unit
+# length and compared with a tolerance that grows with the number of rows.
+function _check_intercept_design_rank(caller::AbstractString, X::AbstractMatrix{Float64})
+    n = size(X, 1)
+    D = [ones(n) X]
+    k = size(D, 2)
+    r = rank(D)
+    scales = [norm(c) for c in eachcol(D)]
+    scales[scales .== 0] .= 1.0
+    r = min(r, rank(D ./ scales'; rtol = max(n, k) * eps(Float64)))
+    r == k || throw(ArgumentError(
+        "$caller: intercept plus X has rank $r, less than $k columns. " *
+        "Drop a column of ones or any other column in the intercept span."))
+    return nothing
 end
 
 function _per_trait_rs_prepare(caller::AbstractString, Y::AbstractMatrix,
@@ -361,6 +400,37 @@ function per_trait_random_slope_marginal_loglik(Y::AbstractMatrix,
     return _per_trait_rs_loglik(obj, intercepts, β, sigma, sigma_eps)
 end
 
+_per_trait_rs_pos(x) = x > 0 ? x : 1.0      # a constant trait or an all-zero column
+
+# The best of the three optimiser runs on `obj`.
+function _per_trait_rs_optimise(obj::_PerTraitRSObjective, Z::AbstractMatrix,
+        g_tol::Real, iterations::Integer)
+    intercepts0, beta0, sigma0, σe0 = _per_trait_rs_start(obj)
+    θ0 = Vector{Float64}(undef, obj.p + obj.p * obj.r + obj.p * obj.q + 1)
+    θ0[1:obj.p] = intercepts0
+    θ0[(obj.p + 1):(obj.p + obj.p * obj.r)] = vec(beta0)
+    θ0[(obj.p + obj.p * obj.r + 1):(length(θ0) - 1)] = vec(log.(sigma0))
+    θ0[end] = log(σe0)
+    # The likelihood can have more than one maximum in small data sets (one with σ_eps = 0
+    # beside one with σ_eps > 0, for example), and the moment start is poor when a group has
+    # nearly equal rows of `Z`. So the fit also runs from each trait's SD, spread evenly over
+    # the columns of `Z`, with a larger and a smaller σ_eps, and keeps the best.
+    sdY = [_per_trait_rs_pos(std(@view obj.Y[t, :]; corrected = false)) for t in 1:obj.p]
+    sdZ = [_per_trait_rs_pos(sqrt(mean(abs2, @view Z[:, k]))) for k in 1:obj.q]
+    logσ1 = vec(log.(sdY ./ (sqrt(obj.q) .* sdZ')))
+    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+    opts = Optim.Options(g_tol = float(g_tol), iterations = Int(iterations))
+    res = Optim.optimize(obj, θ0, ls, opts; autodiff = :forward)
+    for share in (0.3, 0.03)
+        θ1 = copy(θ0)
+        θ1[(obj.p + obj.p * obj.r + 1):end] = [logσ1; log(share * mean(sdY))]
+        res1 = Optim.optimize(obj, θ1, ls, opts; autodiff = :forward)
+        gain = Optim.minimum(res) - Optim.minimum(res1)
+        (gain > 1e-7 || (gain >= 0 && !Optim.converged(res) && Optim.converged(res1))) && (res = res1)
+    end
+    return res
+end
+
 """
     fit_per_trait_random_slope_gaussian(Y, grouping, Z; X=nothing,
         terms=nothing, trait_names=nothing, g_tol=1e-6, iterations=500)
@@ -380,7 +450,8 @@ Maximum likelihood for the per-trait diagonal Gaussian random-slope model.
 `n × q` random-effect design (column 1 is the random intercept when it is a
 column of ones; further columns are slope covariates). `X` is an optional
 `n × r` fixed-effect design with a separate coefficient row per trait, on top
-of the per-trait intercept.
+of the per-trait intercept. The intercept together with the columns of `X` must have full
+column rank; a column of ones or linearly dependent columns throw an `ArgumentError`.
 
 Random effects are independent across traits, groups, and columns of `Z`,
 with standard deviations `σ_{t,k} = exp(θ_{t,k})`. The residual standard
@@ -389,6 +460,13 @@ exact Gaussian likelihood of the `G · p` blocks
 `V_{t,g} = σ_eps^2 I + Z_g Diagonal(σ_t.^2) Z_g'`, evaluated with a factor of size
 `min(m_g, q)` for a group of `m_g` observations. The optimiser is LBFGS on
 `[intercepts; vec(beta); vec(log σ); log σ_eps]`, run from three starts; the best is kept.
+
+When the median within-trait residual SD of `Y` (after `[1 X]`) is far from unit size (below
+about 1/90 or above about 90), a second set of three starts is run in a power-of-two unit, and
+that fit is returned if it is better. Such fits take longer. This does not make the fit
+independent of the units of `Y`: with a very small random-intercept SD and a large slope SD,
+different units can still end at different log-likelihoods, some reported as
+`converged = true`.
 
 A design in which `σ_eps` cannot be separated from the random effects, such as a random
 intercept with one observation in every group, throws an `ArgumentError`. When the residual
@@ -406,35 +484,28 @@ function fit_per_trait_random_slope_gaussian(Y::AbstractMatrix,
         "fit_per_trait_random_slope_gaussian: iterations must be ≥ 1; got $iterations"))
     g_tol > 0 || throw(ArgumentError(
         "fit_per_trait_random_slope_gaussian: g_tol must be positive; got $g_tol"))
+    obj.r > 0 && _check_intercept_design_rank("fit_per_trait_random_slope_gaussian", obj.X)
     _per_trait_rs_residual_identified(obj.groups, size(obj.Y, 2), obj.q) || throw(ArgumentError(
         "fit_per_trait_random_slope_gaussian: the residual SD cannot be separated from the " *
         "random-effect SDs with this `grouping` and `Z`, because the random effects alone can give " *
         "the same covariance. This happens, for example, with a random intercept and one " *
         "observation in every group. Provide groups with more observations, or drop a column of `Z`."))
-    intercepts0, beta0, sigma0, σe0 = _per_trait_rs_start(obj)
-    θ0 = Vector{Float64}(undef, obj.p + obj.p * obj.r + obj.p * obj.q + 1)
-    θ0[1:obj.p] = intercepts0
-    θ0[(obj.p + 1):(obj.p + obj.p * obj.r)] = vec(beta0)
-    θ0[(obj.p + obj.p * obj.r + 1):(length(θ0) - 1)] = vec(log.(sigma0))
-    θ0[end] = log(σe0)
-    # The likelihood can have more than one maximum in small data sets (one with σ_eps = 0
-    # beside one with σ_eps > 0, for example), and the moment start is poor when a group has
-    # nearly equal rows of `Z`. So the fit also runs from each trait's SD, spread evenly over
-    # the columns of `Z`, with a larger and a smaller σ_eps, and keeps the best.
-    pos(x) = x > 0 ? x : 1.0            # a constant trait or an all-zero column
-    sdY = [pos(std(@view obj.Y[t, :]; corrected = false)) for t in 1:obj.p]
-    sdZ = [pos(sqrt(mean(abs2, @view Z[:, k]))) for k in 1:obj.q]
-    logσ1 = vec(log.(sdY ./ (sqrt(obj.q) .* sdZ')))
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    opts = Optim.Options(g_tol = float(g_tol), iterations = Int(iterations))
-    res = Optim.optimize(obj, θ0, ls, opts; autodiff = :forward)
-    for share in (0.3, 0.03)
-        θ1 = copy(θ0)
-        θ1[(obj.p + obj.p * obj.r + 1):end] = [logσ1; log(share * mean(sdY))]
-        res1 = Optim.optimize(obj, θ1, ls, opts; autodiff = :forward)
-        gain = Optim.minimum(res) - Optim.minimum(res1)
-        (gain > 1e-7 || (gain >= 0 && !Optim.converged(res) && Optim.converged(res1))) && (res = res1)
+    res = _per_trait_rs_optimise(obj, Z, g_tol, iterations)
+    # In very small or very large units, fit again in units of `unit` and take that fit only if
+    # it is better: a higher likelihood, or the same likelihood and converged where the first is
+    # not. Every estimate is returned in the units of `Y`.
+    Yfull = obj.Y
+    unit = _per_trait_rs_unit(Yfull, obj.X)
+    used = 1.0
+    if unit != 1
+        sobj = _PerTraitRSObjective(Yfull ./ unit, obj.groups, obj.X, obj.p, obj.r, obj.q)
+        sres = _per_trait_rs_optimise(sobj, Z, g_tol, iterations)
+        gain = Optim.minimum(res) - (Optim.minimum(sres) + length(Yfull) * log(unit))
+        if gain > 1e-4 || (gain > -1e-6 && !Optim.converged(res) && Optim.converged(sres))
+            obj, res, used = sobj, sres, unit
+        end
     end
+    sdY = [_per_trait_rs_pos(std(@view obj.Y[t, :]; corrected = false)) for t in 1:obj.p]
     θhat = Optim.minimizer(res)
     nll_hat = try
         _per_trait_rs_nll(θhat, obj)
@@ -453,17 +524,18 @@ function fit_per_trait_random_slope_gaussian(Y::AbstractMatrix,
         if exp(θhat[end]) <= 1e-8 * minimum(sdY) || obj(θlow) <= nll_hat + 1e-6
             converged = false
             @warn "fit_per_trait_random_slope_gaussian: the residual SD ran to zero " *
-                  "(sigma_eps = $(exp(θhat[end]))), so these data give no usable estimate of it; " *
+                  "(sigma_eps = $(used * exp(θhat[end]))), so these data give no usable estimate of it; " *
                   "the fit is flagged as not converged. More observations per group would help."
         end
     end
     p, r, q = obj.p, obj.r, obj.q
-    intercepts = Vector{Float64}(θhat[1:p])
-    beta = reshape(Vector{Float64}(θhat[(p + 1):(p + p * r)]), p, r)
-    sigma = exp.(reshape(Vector{Float64}(θhat[(p + p * r + 1):(length(θhat) - 1)]), p, q))
-    sigma_eps = exp(θhat[end])
+    intercepts = used .* Vector{Float64}(θhat[1:p])
+    beta = used .* reshape(Vector{Float64}(θhat[(p + 1):(p + p * r)]), p, r)
+    sigma = used .* exp.(reshape(Vector{Float64}(θhat[(p + p * r + 1):(length(θhat) - 1)]), p, q))
+    sigma_eps = used * exp(θhat[end])
     return PerTraitRandomSlopeFit(intercepts, beta, sigma, sigma_eps, nlevels, q,
-        loglik, converged, iters, obj.Y, codes, Matrix{Float64}(Z), obj.X, tnames, trnames)
+        loglik - length(Yfull) * log(used), converged, iters, Yfull, codes, Matrix{Float64}(Z),
+        obj.X, tnames, trnames)
 end
 
 const _PER_TRAIT_RS_SD_FLOOR = 1e-8
@@ -515,7 +587,8 @@ The one-argument method uses the `Y`, `grouping`, `Z`, and `X` stored on
 pass (the same contract as `slope_sd_ci(::GaussianRandomSlopeFit, ...)`).
 Pass `X` when the fit has fixed-effect columns.
 
-A random-effect SD at or below `1e-8`, a non-finite residual SD, or an
+A random-effect SD at or below `1e-8` (for data in very small units, `1e-8` times that
+unit), a non-finite residual SD, or an
 observed Hessian that is not positive definite returns finite point estimates
 where the SD is positive, with `NaN` bounds, `pd_hessian = false`, and
 `method = :failed`.
@@ -570,23 +643,33 @@ function slope_sd_ci(fit::PerTraitRandomSlopeFit, Y::AbstractMatrix,
     L = maximum(codes)
     L == fit.nlevels || throw(ArgumentError(
         "slope_sd_ci: grouping has $L groups but fit.nlevels = $(fit.nlevels)"))
-    collapsed = !isfinite(fit.sigma_eps) || fit.sigma_eps <= _PER_TRAIT_RS_SD_FLOOR ||
-        any(s -> !isfinite(s) || s <= _PER_TRAIT_RS_SD_FLOOR, fit.sigma)
+    # The floor on a collapsed SD shrinks with data in small units. It never grows with large
+    # units, where a small SD beside large ones must not blank the whole table.
+    unit = _per_trait_rs_unit(Yf, Xf)
+    floor_sd = min(unit, 1.0) * _PER_TRAIT_RS_SD_FLOOR
+    collapsed = !isfinite(fit.sigma_eps) || fit.sigma_eps <= floor_sd ||
+        any(s -> !isfinite(s) || s <= floor_sd, fit.sigma)
     collapsed && return _per_trait_rs_failed_rows(fit, scale)
 
-    obj = _PerTraitRSObjective(Yf, _per_trait_rs_groups(Zf, codes, L), Xf, p, r, q)
-    θhat = Vector{Float64}(undef, p + p * r + p * q + 1)
-    θhat[1:p] = fit.intercepts
-    θhat[(p + 1):(p + p * r)] = vec(fit.beta)
-    θhat[(p + p * r + 1):(length(θhat) - 1)] = vec(log.(fit.sigma))
-    θhat[end] = log(fit.sigma_eps)
-    H = try
-        ForwardDiff.hessian(θ -> _per_trait_rs_nll(θ, obj), θhat)
-    catch e
-        e isa InterruptException && rethrow()
-        return _per_trait_rs_failed_rows(fit, scale)
+    groups = _per_trait_rs_groups(Zf, codes, L)
+    # The Hessian is taken in units of `unit`, and in the units of `Y` if that fails.
+    Σ, pd = nothing, false
+    for u in (unit == 1 ? (1.0,) : (unit, 1.0))
+        obj = _PerTraitRSObjective(Yf ./ u, groups, Xf, p, r, q)
+        θhat = Vector{Float64}(undef, p + p * r + p * q + 1)
+        θhat[1:p] = fit.intercepts ./ u
+        θhat[(p + 1):(p + p * r)] = vec(fit.beta ./ u)
+        θhat[(p + p * r + 1):(length(θhat) - 1)] = vec(log.(fit.sigma ./ u))
+        θhat[end] = log(fit.sigma_eps / u)
+        H = try
+            ForwardDiff.hessian(θ -> _per_trait_rs_nll(θ, obj), θhat)
+        catch e
+            e isa InterruptException && rethrow()
+            continue
+        end
+        Σ, pd = _tw_sigma_from_hessian_matrix(H)
+        pd && break
     end
-    Σ, pd = _tw_sigma_from_hessian_matrix(H)
     pd || return _per_trait_rs_failed_rows(fit, scale)
 
     z = quantile(Normal(), 0.5 + level / 2)
