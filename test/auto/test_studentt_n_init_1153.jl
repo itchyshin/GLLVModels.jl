@@ -99,17 +99,19 @@ end
     @test sort(collect(GLLVModels._STUDENTT_KEYWORDS)) == sort(filter(!=(:K), Base.kwarg_decl(start)))
 end
 
-# One start converges (about -75.60). Another, unconverged, has a higher log-likelihood (about
-# -71.12) with one trait's σ at about 0.004 of its spread, above the run-away threshold. The
-# converged one must be kept. (Table drawn with `MersenneTwister(4)` on Julia 1.10.)
+# A converged start must be kept over an unconverged one with a higher log-likelihood whose σ is
+# small but above the run-away threshold. The fits are made up: on a real table, whether a start
+# converges depends on rounding (Julia version, --check-bounds).
 @testset "Student-t n_init keeps a converged start over a higher unconverged one" begin
-    Y = [-1.72 -1.15 -0.34 1.59 0.9 0.6 0.0 -2.04 0.02 -0.08 -1.65 0.0 0.83 -1.4 0.0 -1.38
-         0.92 -0.68 0.0 0.0 -0.03 1.3 -0.38 0.59 0.0 0.6 -1.43 0.73 0.0 0.93 0.1 0.0
-         -0.7 0.4 0.0 0.0 0.0 -0.57 -1.04 1.4 0.11 -2.35 0.82 -0.03 0.96 0.0 -0.1 0.0
-         0.0 -0.99 0.38 1.48 0.0 0.0 -0.43 -1.9 -2.29 0.0 -0.6 -0.59 -1.73 0.0 0.0 -0.24]
-    one = fit_studentt_gllvm(Y; K = 1, disp_group = :species)
-    six = fit_studentt_gllvm(Y; K = 1, disp_group = :species, n_init = 6)
-    @test one.converged
-    @test six.converged
-    @test six.loglik >= one.loglik
+    Y = [1.0 2.0 4.0 3.0; 10.0 30.0 20.0 40.0]
+    fit(ll, converged, σ) = (; loglik = ll, converged, nu_boundary = false, σ)
+    low, high = fit(-75.6, true, [0.6, 6.0]), fit(-71.1, false, [4e-3, 6.0])
+    @test !GLLVModels._studentt_runaway(high, Y)
+    for made_up in ([low, high, high], [high, low, high], [high, high, low])
+        queue = copy(made_up)
+        kept = GLLVModels._best_of_starts((Y; kwargs...) -> popfirst!(queue), Y, 1, 3, (;);
+            better = (a, b) -> GLLVModels._studentt_better_start(a, b, Y))
+        @test isempty(queue)
+        @test kept === low
+    end
 end
