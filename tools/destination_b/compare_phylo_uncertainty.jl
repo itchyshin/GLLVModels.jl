@@ -10,6 +10,19 @@ function compare_phylo_uncertainty(r, reference, j)
     return _db_compare_checked_uncertainty(r,j,checked)
 end
 
+# Later versions of a retained source file, each reviewed as (recorded hash => current hash).
+# PR 2213 changed only keyword names, accepted input types and input checks of
+# `precision_multivariate_fit.jl`. On the retained tree and pedigree data its fits and intervals
+# were identical to the last bit to those of the recorded version, in both modes and both residual
+# modes, on Julia 1.10.14 and 1.13.5. Any other change is still refused.
+const _DB_REVIEWED_SOURCES = Dict(
+    "precision_multivariate_fit.jl" =>
+        "1eae35fd119aa7747a71608686feb2dfd784b91c0384817a01943bdfcb2d0efb" =>
+        "f9a097438b2155411f6e002db38f391ebc06288f10fdc104f44bf1ab47e3389d")
+
+_db_source_accepted(name,recorded,current) = recorded == current ||
+    get(_DB_REVIEWED_SOURCES,name,nothing) == (recorded => current)
+
 function _db_compare_checked_uncertainty(r,j,checked)
     require(ok,msg) = ok || throw(ArgumentError(msg))
     require(r["fitted"]["convergence"] == 0 && j["fit"]["converged"] === true,
@@ -19,7 +32,8 @@ function _db_compare_checked_uncertainty(r,j,checked)
     require(r["data_sha256"] == j["data_sha256"] && j["initialization"]["r_fitted_coordinates_used"] === false,
         "data or independent initialization mismatch")
     for name in ("precision_multivariate_fit.jl", "precision_multivariate.jl", "marginal_target_intervals.jl")
-        require(j["invoked_source_sha256"][name] == _db_gllvm_source_hash(name), "retained Julia source changed")
+        require(_db_source_accepted(name,j["invoked_source_sha256"][name],_db_gllvm_source_hash(name)),
+            "retained Julia source changed")
     end
     u = r["uncertainty"]
     require(u["method"] == "frozen production sdreport cov.fixed" && u["pd_hessian"] === true,
