@@ -51,6 +51,7 @@ LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, conve
     LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
                           gradient, attempts, diagnostics, sizes, shapes, Float64[])
 
+coef(fit::LaplaceRankSourcesFit) = fit.beta
 loglikelihood(fit::LaplaceRankSourcesFit) = fit.loglik
 nobs(fit::LaplaceRankSourcesFit) = fit.observations
 dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
