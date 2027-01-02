@@ -541,3 +541,39 @@ function communality(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing)
 end
 correlation(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing) =
     _latent_correlation(sigma_y_site(fit, Y; mask = mask))
+
+# `NBGroupedCovFit` (#1497): the NB2-log link residual `trigamma(r)` does not depend on the
+# fitted mean, so the design `X` is not needed. When `X` is given, its size is checked.
+_fit_family(::NBGroupedCovFit) = NegativeBinomial(1.0, 0.5)
+
+function link_residual(fit::NBGroupedCovFit, Y::AbstractMatrix;
+                       X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, mask = nothing)
+    p = size(fit.Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "Y has $(size(Y, 1)) rows; fit has p = $p traits"))
+    X === nothing || size(X) == (p, size(Y, 2), length(fit.γ)) || throw(DimensionMismatch(
+        "X must have size ($p, $(size(Y, 2)), $(length(fit.γ))); got $(size(X))"))
+    _resolve_obs_mask_cells(mask, Y)
+    fam = _fit_family(fit)
+    return [Float64(_link_residual_one(fam, fit.link, 0.0, fit.r_group[g])) for g in fit.group]
+end
+link_residual(fit::NBGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3};
+              mask = nothing) = link_residual(fit, Y; X = X, mask = mask)
+
+sigma_y_site(fit::NBGroupedCovFit, Y::AbstractMatrix; X = nothing, mask = nothing) =
+    _latent_sigma(fit.Λ, link_residual(fit, Y; X = X, mask = mask))
+sigma_y_site(fit::NBGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3};
+             mask = nothing) = sigma_y_site(fit, Y; X = X, mask = mask)
+
+function communality(fit::NBGroupedCovFit, Y::AbstractMatrix; X = nothing, mask = nothing)
+    ΛΛt = fit.Λ * fit.Λ'
+    Σ = sigma_y_site(fit, Y; X = X, mask = mask)
+    return [_safe_ratio(ΛΛt[t, t], Σ[t, t]) for t in 1:size(fit.Λ, 1)]
+end
+communality(fit::NBGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3};
+            mask = nothing) = communality(fit, Y; X = X, mask = mask)
+
+correlation(fit::NBGroupedCovFit, Y::AbstractMatrix; X = nothing, mask = nothing) =
+    _latent_correlation(sigma_y_site(fit, Y; X = X, mask = mask))
+correlation(fit::NBGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3};
+            mask = nothing) = correlation(fit, Y; X = X, mask = mask)
