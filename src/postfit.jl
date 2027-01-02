@@ -1559,6 +1559,9 @@ function StatsAPI.coeftable(fit::GllvmFit; y = nothing, kwargs...)
     return StatsAPI.coeftable(fit, y_mat; kwargs...)
 end
 
+coef_table(fit::GllvmFit; kwargs...) = throw(ArgumentError(
+    "response matrix `Y` must be supplied to compute coef_table for GllvmFit: coef_table(fit, Y)"))
+
 """
     coeftable(fit, Y; kwargs...) -> GllvmCoefTable
 

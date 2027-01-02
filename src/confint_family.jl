@@ -4678,6 +4678,7 @@ confint(fit, Y; method = :bootstrap, n_boot = 500, parallel = true)
 confint(fit::_CIFit; kwargs...) = _family_inference_requires_y("confint", kwargs)
 StatsAPI.vcov(fit::_CIFit; kwargs...) = _family_inference_requires_y("vcov", kwargs)
 StatsAPI.coeftable(fit::_CIFit; kwargs...) = _family_inference_requires_y("coeftable", kwargs)
+coef_table(fit::_CIFit; kwargs...) = _family_inference_requires_y("coef_table", kwargs)
 
 function confint(fit::_CIFit, Y::AbstractMatrix;
                  method::Symbol = :wald,
