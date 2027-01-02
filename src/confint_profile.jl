@@ -176,6 +176,52 @@ function _profile_free_X(fit::GllvmFit, X::Union{Nothing, AbstractArray{<:Real, 
     return Array{Float64,3}(X[:, :, β_free])
 end
 
+# A profile (or a Wald interval) is about the data the fit was made on. Shapes
+# that cannot be the fit's data, and a missing `Σ_phy` on a phylogenetic fit, are
+# refused: they gave (NaN, NaN, :failed) with no message. A `y`, `X` or `Σ_phy` of
+# the right shape that does not reproduce `fit.logLik` at θ̂ only warns, because a
+# copy of the fit's data that was rounded after the fit differs a little too and
+# its intervals are fine (the same rule as `_ci_check_missing_cells` for
+# continuous responses). A fit whose `logLik` is not finite is left alone.
+const _PROFILE_DATA_RTOL = 1e-6
+function _check_data_loglik(fit::GllvmFit, y::AbstractMatrix,
+                            X::Union{Nothing, AbstractArray{<:Real, 3}},
+                            Σ_phy::Union{Nothing, AbstractMatrix},
+                            caller::AbstractString)
+    ll = fit.logLik
+    isfinite(ll) || return nothing
+    nll_hat = _confint_reconstruct_nll(fit, y, X, Σ_phy)(fit.pars.θ_packed)
+    if !(isfinite(nll_hat) && abs(-nll_hat - ll) ≤ _PROFILE_DATA_RTOL * max(1.0, abs(ll)))
+        @warn "$caller: the supplied `y`, `X` and `Σ_phy` do not reproduce the fit's " *
+              "log-likelihood ($(-nll_hat) against $(ll)). A small difference is expected if " *
+              "the data were rounded after the fit. If they are other data, the intervals are " *
+              "wrong: pass the `y` (and `X`, `Σ_phy`) of the fit call."
+    end
+    return nothing
+end
+
+function _profile_check_data(fit::GllvmFit, y::AbstractMatrix,
+                             X::Union{Nothing, AbstractArray{<:Real, 3}},
+                             Σ_phy::Union{Nothing, AbstractMatrix},
+                             caller::AbstractString)
+    p = fit.model.p
+    size(y, 1) == p || throw(ArgumentError(
+        "$caller: `y` has $(size(y, 1)) rows but the fit has p = $p traits; pass the " *
+        "data matrix the fit was made on (traits in rows, sites in columns)"))
+    if X !== nothing
+        (size(X, 1), size(X, 2)) == size(y) || throw(ArgumentError(
+            "$caller: `X` is $(size(X, 1)) × $(size(X, 2)) × $(size(X, 3)) but `y` is " *
+            "$(size(y, 1)) × $(size(y, 2)); pass the `X` the fit was made with"))
+    end
+    if fit.model.K_phy > 0 || fit.model.has_phy_unique
+        Σ_phy === nothing && throw(ArgumentError(
+            "$caller: the fit has a phylogenetic block; pass the `Σ_phy` it was fitted with"))
+        size(Σ_phy) == (p, p) || throw(ArgumentError(
+            "$caller: `Σ_phy` must be $p × $p; got $(size(Σ_phy, 1)) × $(size(Σ_phy, 2))"))
+    end
+    return _check_data_loglik(fit, y, X, Σ_phy, caller)
+end
+
 # Wald SE at θ̂_i via the observed information matrix. Returns NaN if
 # the Hessian is non-finite or the i-th diagonal of inv(H) is ≤ 0. On a
 # `lambda_constraint` fit the pinned loadings are not parameters: only the
@@ -641,6 +687,7 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
     N = length(θ̂)
     1 ≤ param_index ≤ N ||
         throw(ArgumentError("param_index $param_index out of range 1:$N"))
+    _profile_check_data(fit, y, X, Σ_phy, "profile_ci")
 
     cutoff = quantile(Chisq(1), level)
     θ̂_i = float(θ̂[param_index])
@@ -794,6 +841,7 @@ function _tmbprofile_curve(fit::GllvmFit, param_index::Integer;
     N = length(θ̂)
     1 ≤ param_index ≤ N ||
         throw(ArgumentError("param_index $param_index out of range 1:$N"))
+    _profile_check_data(fit, y, _mean_X(fit, X, size(y, 2)), Σ_phy, "tmbprofile_wrapper")
 
     θ̂_i = float(θ̂[param_index])
     ll_full = fit.logLik

@@ -535,6 +535,10 @@ function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
             end
         end
     end
+    # A finite interval is about to be returned: warn if the supplied data do not
+    # reproduce the fit's log-likelihood. Retained-record fits check their own data.
+    pd && !_has_gaussian_record(fit) && y isa AbstractMatrix &&
+        _check_data_loglik(fit, y, X, Σ_phy, "confint")
     return θ̂, terms, kinds, V, se_all, pd
 end
 
