@@ -25,6 +25,10 @@ _clamp_eta(η) = clamp(η, -_ETA_CLAMP, _ETA_CLAMP)
 _clamp_eta(::IdentityLink, η) = η
 _clamp_eta(::Link, η) = _clamp_eta(η)
 
+# The Laplace core's μ clamp, with the link in hand. A family may skip the clamp for a link
+# whose μ cannot leave the domain once η is clamped (Binomial logit).
+_clamp_mu(family, μ, ::Link) = _clamp_mu(family, μ)
+
 # log det of the K×K Laplace curvature `Λ'WΛ + I`. With K = 0 the matrix is 0×0 and its log
 # det is 0, but Julia 1.12's `logdet(::Symmetric)` throws on an empty matrix (1.10 returns
 # 0.0); the fitters' `catch` then turned every K = 0 evaluation into the failure sentinel.
@@ -168,16 +172,22 @@ _laplace_mode_step_weight(family, μ, n, me, y, link, η) = _glm_weight(family, 
 
 function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, β::AbstractVector, link::Link, z::AbstractVector;
-        mask = nothing, offset = nothing, weights = nothing)
+        mask = nothing, offset = nothing, weights = nothing, link_clamp::Bool = true)
     p = size(Λ, 1)
     off = offset === nothing ? false : offset
     η = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
-    μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+    # `link_clamp = false`: the caller takes its score and value from the two-argument
+    # `_clamp_mu` (covariates.jl), so under logit the merit must use that clamp as well.
+    plain = !link_clamp && link isa LogitLink
+    μ = plain ? _clamp_mu.(Ref(family), linkinv.(Ref(link), η)) :
+                _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
+    term(t) = plain ? _laplace_mode_merit_term(family, μ[t], n[t], y[t]) :
+                      _laplace_mode_merit_term_eta(family, μ[t], n[t], y[t], link, η[t])
     q = -0.5 * dot(z, z)
     if weights === nothing
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
-            q += _laplace_mode_merit_term_eta(family, μ[t], n[t], y[t], link, η[t])
+            q += term(t)
         end
     else
         # Observation weights (see `_laplace_mode`): each cell's term scaled by its weight; a
@@ -185,7 +195,7 @@ function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
             iszero(weights[t]) && continue
-            q += weights[t] * _laplace_mode_merit_term_eta(family, μ[t], n[t], y[t], link, η[t])
+            q += weights[t] * term(t)
         end
     end
     return q
@@ -249,7 +259,7 @@ LaplaceModeWorkspace(::Type{T}, p::Integer, K::Integer) where {T} =
 function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, β::AbstractVector, link::Link;
         mask = nothing, offset = nothing, weights = nothing, maxiter::Integer = 100, tol::Real = 1e-9,
-        ws = nothing, z0 = nothing, alt_starts::Bool = true)
+        ws = nothing, z0 = nothing, alt_starts::Bool = true, link_clamp::Bool = true)
     p = size(Λ, 1)
     K = size(Λ, 2)
     off = offset === nothing ? false : offset    # additive identity ⇒ no-offset path unchanged
@@ -268,13 +278,22 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
             Vector{T}(undef, p), Vector{T}(undef, p), Vector{T}(undef, p),
             Matrix{T}(undef, p, K), Matrix{T}(undef, K, K), Vector{T}(undef, K)
         end
+    plain = !link_clamp && link isa LogitLink   # see `_laplace_mode_logpost`
     restarted = false
     for _ in 1:maxiter
         mul!(Λz, Λ, z)
         η  .= _clamp_eta.(Ref(link), β .+ off .+ Λz)
-        μ  .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+        if plain
+            μ .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+        else
+            μ .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))
+        end
         me .= mu_eta.(Ref(link), η)
-        s  .= _glm_score_eta.(Ref(family), μ, n, me, y, Ref(link), η)
+        if plain
+            s .= _glm_score.(Ref(family), μ, n, me, y)
+        else
+            s .= _glm_score_eta.(Ref(family), μ, n, me, y, Ref(link), η)
+        end
         W  .= _laplace_mode_step_weight.(Ref(family), μ, n, me, y, Ref(link), η)
         if mask !== nothing
             s .= ifelse.(mask, s, zero(T))        # masked ⇒ no contribution (NaN safe)
@@ -311,7 +330,8 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
             z = z .+ Δ
         else
             q0 = _laplace_mode_logpost(family, y, n, Λ, β, link, z;
-                                       mask = mask, offset = offset, weights = weights)
+                                       mask = mask, offset = offset, weights = weights,
+                                       link_clamp = link_clamp)
             if isfinite(q0)
                 accepted = false
                 step = 1.0
@@ -323,7 +343,8 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
                 @inbounds for _half in 1:30
                     ztrial = z .+ step .* Δ
                     q1 = _laplace_mode_logpost(family, y, n, Λ, β, link, ztrial;
-                                               mask = mask, offset = offset, weights = weights)
+                                               mask = mask, offset = offset, weights = weights,
+                                               link_clamp = link_clamp)
                     if isfinite(q1) && q1 >= q0 - slack
                         z = ztrial
                         step_taken = step
@@ -338,7 +359,8 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
                             @inbounds for _dbl in 1:10
                                 zx = z .+ step_taken .* Δ   # z + 2^k Δ from the start
                                 qx = _laplace_mode_logpost(family, y, n, Λ, β, link, zx;
-                                                           mask = mask, offset = offset, weights = weights)
+                                                           mask = mask, offset = offset, weights = weights,
+                                                           link_clamp = link_clamp)
                                 (isfinite(qx) && qx > q1 + 1e-10 * (1 + abs(q1))) || break
                                 z = zx; q1 = qx; step_taken *= 2
                             end
@@ -486,7 +508,7 @@ function laplace_loglik_site(family, y::AbstractVector, n::AbstractVector,
     # as before ⇒ bit-identical values and FP-operation order).
     Λz = Λ * z                                # Λ*z (one-shot; result reused below)
     η  = _clamp_eta.(Ref(link), β .+ off .+ Λz)         # clamped linear predictor
-    μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))  # clamped mean
+    μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η), Ref(link))  # clamped mean
     me = mu_eta.(Ref(link), η)                # dμ/dη
     # Role (b): the log-det weight. The `:fisher` arm is the ORIGINAL expression,
     # verbatim, so the default path is bit-for-bit unchanged. Trait-true families
