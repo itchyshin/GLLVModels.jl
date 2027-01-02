@@ -1,0 +1,1 @@
+- **Internal AGHQ grid, adaptation and Stage 1a evaluator check their inputs (refs #2207).** Wrong layouts, a non-square Hessian, non-finite parameters or data, and counts that are not whole numbers now stop with an `ArgumentError` that names the input. No public fitter changes.
