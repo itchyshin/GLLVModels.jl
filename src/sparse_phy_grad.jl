@@ -140,6 +140,10 @@ function build_sparse_phy_state(y::AbstractMatrix,
     K_B = size(Λ_B, 2)
     p == phy.n_leaves ||
         throw(ArgumentError("y first dim ($p) must equal phy.n_leaves ($(phy.n_leaves))"))
+    n > 0 ||
+        throw(ArgumentError("y must have at least one site (size(y, 2) == 0)"))
+    σ²_phy >= 0 ||
+        throw(ArgumentError("σ²_phy must be non-negative and not NaN; got $σ²_phy"))
     (Λ_phy === nothing && σ_phy === nothing) &&
         throw(ArgumentError("supply Λ_phy and/or σ_phy"))
     # Dimension checks, as in the dense `gaussian_marginal_loglik`. `Λ_aug` is
@@ -343,7 +347,7 @@ end
 """
     leaf_block_inv(st::SparsePhyState) -> (LB_leaf, cols)
 
-Dense (K_aug·p) × (K_aug·p) leaf-row × leaf-col block of `M_sad⁻¹`. `cols`
+Dense (`K_aug`·p) × (`K_aug`·p) leaf-row × leaf-col block of `M_sad⁻¹`. `cols`
 are the augmented-state column indices corresponding to each column of
 `LB_leaf` (= the leaf positions, axis-stacked). Computed via the Woodbury
 form `M_sad⁻¹ = Q_eff⁻¹ + α · X_G · S_K⁻¹ · X_G'`, restricted to leaf rows
