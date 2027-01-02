@@ -23,18 +23,19 @@ function _grouped_profile_gradient(objective, theta::AbstractVector{<:Real})
 end
 
 function _grouped_profile_drop_coordinate(full::AbstractVector{<:Real}, index::Integer)
-    1 <= index <= length(full) || throw(BoundsError(full, index))
-    return vcat(Float64.(full[1:(index - 1)]), Float64.(full[(index + 1):end]))
+    !(index isa Bool) && 1 <= index <= length(full) || throw(BoundsError(full, index))
+    return deleteat!(collect(Float64, full), Int(index))
 end
 
 function _grouped_profile_evaluator_vector(reduced::AbstractVector{<:Real},
         full_length::Integer, selected_index::Integer, fixed_variance::Float64)
-    length(reduced) == full_length - 1 || return nothing
-    full = Vector{Float64}(undef, full_length)
-    full[1:(selected_index - 1)] .= reduced[1:(selected_index - 1)]
-    full[selected_index] = iszero(fixed_variance) ? 0.0 : log(fixed_variance) / 2
-    full[(selected_index + 1):end] .= reduced[selected_index:end]
-    return full
+    full_length == length(reduced) + 1 || return nothing
+    !(selected_index isa Bool) && 1 <= selected_index <= full_length || return nothing
+    isfinite(fixed_variance) && fixed_variance >= 0 || return nothing
+    placeholder = iszero(fixed_variance) ? 0.0 : log(fixed_variance) / 2
+    layout = (full_length=Int(full_length), reduced_length=length(reduced),
+        selected_full_index=Int(selected_index), evaluator_placeholder=placeholder)
+    return _grouped_indep_profile_expand(layout, reduced)
 end
 
 function _grouped_profile_attempt(objective, start, kind::Symbol, iterations::Int,
@@ -154,13 +155,7 @@ function _grouped_profile_refitter(fit::GroupedGaussianFit, Y::AbstractMatrix;
     parameters = copy(fit.parameters)
     p, n = fit.response_shape
     size(response) == (p, n) || throw(ArgumentError("fit response provenance is inconsistent"))
-    selected isa Tuple && length(selected) == 2 ||
-        throw(ArgumentError("selected must be a (term_index, trait_index) tuple"))
-    selected_term, selected_trait = selected
-    selected_term isa Integer && selected_trait isa Integer ||
-        throw(ArgumentError("selected indices must be integers"))
-    1 <= selected_term <= length(terms) && 1 <= selected_trait <= p ||
-        throw(ArgumentError("selected coordinate is out of range"))
+    selected_term, selected_trait = _grouped_profile_selection(selected, terms, p)
     all(term -> term.mode === :indep && !term.common, terms) ||
         throw(ArgumentError("profile refitter supports only all-:indep, common=false terms"))
 
@@ -169,13 +164,22 @@ function _grouped_profile_refitter(fit::GroupedGaussianFit, Y::AbstractMatrix;
     length(parameters) == q + source_coordinates + 1 ||
         throw(ArgumentError("fit packed parameter length is inconsistent with its eligible grouped terms"))
     all(isfinite, parameters) || throw(ArgumentError("fit packed parameters must be finite"))
+    # Replaying the packed objective alone cannot detect a changed target
+    # label or a stale covariance reported alongside the parameter vector.
+    length(fit.coefficient_names) == q &&
+        fit.parameter_labels == _grouped_parameter_labels(fit.coefficient_names, p, terms) ||
+        throw(ArgumentError("grouped profile labels disagree with the fitted design and terms"))
+    _, _, covariances, _ = _grouped_term_unpack(view(parameters, q+1:length(parameters)-1), p, terms)
+    fit.beta == view(parameters, 1:q) && fit.sigma_eps == exp(parameters[end]) &&
+        fit.term_covariances == covariances ||
+        throw(ArgumentError("grouped fit estimates disagree with the packed parameters"))
     selected_full_index = q + (selected_term - 1) * p + selected_trait
     vhat = exp(2 * parameters[selected_full_index])
     isfinite(vhat) && vhat > 0 || throw(ArgumentError("selected fitted variance must be finite and positive"))
 
     # Constructing this adapter applies the approved rank/design/one-hot gates.
     reference = _grouped_indep_variance_profile_objective(response, design, terms,
-        incidences; selected=(Int(selected_term), Int(selected_trait)), fixed_variance=vhat,
+        incidences; selected=(selected_term, selected_trait), fixed_variance=vhat,
         evaluator_placeholder=parameters[selected_full_index])
     full_objective = _grouped_gaussian_objective(response, design, terms, incidences)
     full_value = full_objective(parameters)
@@ -211,7 +215,7 @@ function _grouped_profile_refitter(fit::GroupedGaussianFit, Y::AbstractMatrix;
         warm = side === :lower ? warm_lower[] : side === :upper ? warm_upper[] : nothing
         selected_coordinate = iszero(fixed) ? missing : log(fixed) / 2
         adapter = _grouped_indep_variance_profile_objective(response, design, terms,
-            incidences; selected=(Int(selected_term), Int(selected_trait)),
+            incidences; selected=(selected_term, selected_trait),
             fixed_variance=fixed, evaluator_placeholder=iszero(fixed) ? 0.0 : selected_coordinate)
         attempts = NamedTuple[]
         push!(attempts, _grouped_profile_attempt(adapter.objective, warm, :warm,
@@ -222,7 +226,7 @@ function _grouped_profile_refitter(fit::GroupedGaussianFit, Y::AbstractMatrix;
             Int(iterations), tolerance, selected_coordinate))
         accepted_indices = findall(attempt -> attempt.accepted, attempts)
         provenance = _grouped_profile_refit_provenance(stage, fixed, side,
-            Int(selected_term), Int(selected_trait), selected_full_index,
+            selected_term, selected_trait, selected_full_index,
             selected_label, response, design, terms, incidences)
         if isempty(accepted_indices)
             return (accepted=false, objective_nll=Inf, status=:no_accepted_attempt,
@@ -251,10 +255,10 @@ function _grouped_profile_refitter(fit::GroupedGaussianFit, Y::AbstractMatrix;
             fixed_variance=fixed, selected_coordinate=selected_coordinate)
     end
     baseline_provenance = _grouped_profile_refit_provenance(:reference, vhat, :center,
-        Int(selected_term), Int(selected_trait), selected_full_index,
+        selected_term, selected_trait, selected_full_index,
         selected_label, response, design, terms, incidences)
     return (refit=refit, baseline_nll=full_value, vhat=vhat, selected_full_index=selected_full_index,
         selected_label=selected_label, full_gradient=full_gradient,
-        full_projection=full_projection,
+        full_projection=copy(full_projection),
         provenance=baseline_provenance)
 end
