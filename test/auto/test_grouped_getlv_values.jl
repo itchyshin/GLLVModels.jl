@@ -2,10 +2,11 @@ using GLLVModels, Test, Random
 import Distributions
 
 # `getLV` on a grouped-dispersion fit scored responses that the fitters refuse. A NaN gave a
-# score of exactly 0 (the mode search stops at its start), a negative count, a non-positive
+# score of exactly 0 (the mode search stops at its start), a negative count, a negative
 # Gamma response or a Beta response of 0 or 1 gave a shifted finite score, and a NaN in `X`
 # at an observed cell of a covariate fit gave 0 as well. They are now ArgumentErrors with the
-# fitters' message. Cells the mask marks unobserved are still not read.
+# fitters' message. Cells the mask marks unobserved are still not read. A Gamma response of
+# exactly 0 (a rounded small value) stays accepted and gives the limit of y -> 0+.
 @testset "getLV on grouped fits refuses out-of-support responses and a non-finite Xγ" begin
     rng = MersenneTwister(20261215)
     p, n = 4, 40
@@ -34,7 +35,7 @@ import Distributions
 
     nox = (("NB2", fit_nb_gllvm_grouped(Yc; kw...), Yc, (-4,)),
            ("NB1", GLLVModels.fit_nb1_gllvm_grouped(Yc; kw...), Yc, (-4,)),
-           ("Gamma", fit_gamma_gllvm_grouped(Yg; kw...), Yg, (-1.0, 0.0, NaN, Inf)),
+           ("Gamma", fit_gamma_gllvm_grouped(Yg; kw...), Yg, (-1.0, NaN, Inf)),
            ("Beta", fit_beta_gllvm_grouped(Yb; kw...), Yb, (0.0, 1.0, 1.7, NaN)))
     for (name, fit, Y, bads) in nox
         @testset "$name" begin
@@ -49,6 +50,15 @@ import Distributions
             for v in bads
                 @test getLV(fit, put(Y, v); mask = m) == Zm
             end
+        end
+    end
+
+    @testset "Gamma: a zero from rounding is scored as the limit" begin
+        for (fit, args) in ((fit_gamma_gllvm_grouped(Yg; kw...), ()),
+                            (fit_gamma_gllvm_grouped_cov(Yg; X = X, kw...), (X,)))
+            Z0 = getLV(fit, put(Yg, 0.0), args...)
+            @test all(isfinite, Z0)
+            @test Z0 ≈ getLV(fit, put(Yg, 1e-10), args...) atol = 1e-6
         end
     end
 

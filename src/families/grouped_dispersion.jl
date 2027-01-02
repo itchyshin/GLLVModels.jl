@@ -436,14 +436,17 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
 end
 
 # A unit is scored from its observed responses, so a response outside the family's support
-# (NaN, a negative count, y <= 0 for Gamma, 0 or 1 for Beta) has no score, and neither has a
+# (NaN, a negative count, a negative Gamma response, 0 or 1 for Beta) has no score, and neither has a
 # unit whose linear predictor is not finite (NaN or Inf in the offset, or in X on a covariate
 # fit, where the offset is Xγ). The mode search returned a finite number for these: exactly 0
 # where it stopped at its start (NaN), a shifted score elsewhere. Refused here with the
-# fitters' own message. Cells the mask marks unobserved are not read. Shapes are checked
-# before this by `_check_grouped_shapes`.
+# fitters' own message. A Gamma response of exactly 0 is the one exception: the fitters refuse
+# it, but its score is the limit of y -> 0+, and a rounded copy of small positive data holds
+# such zeros, so `getLV` keeps accepting it. Cells the mask marks unobserved are not read.
+# Shapes are checked before this by `_check_grouped_shapes`.
 function _check_grouped_getLV_values(fams::AbstractVector, Y::AbstractMatrix, mask, offset)
     kind = isempty(fams) ? nothing : _family_support_kind(first(fams))
+    kind === :positive && (kind = :nonneg_real)
     kind === nothing || _check_response_support(kind, Y, mask; caller = "getLV")
     (offset === nothing || size(offset) != size(Y)) && return nothing
     @inbounds for i in axes(Y, 2), t in axes(Y, 1)
