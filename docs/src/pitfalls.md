@@ -43,6 +43,15 @@ For the **per-species residual** Gaussian model
 condition; requiring `K < p` there is a warm-start limit, not this identifiability
 bound. `fit_gaussian_pervar_gllvm` rejects inadmissible `K` before fitting.
 
+**`K = p` in the shared-residual model.** `fit_gaussian_gllvm` accepts `K = p`, but
+`Λ` and `σ_eps` are then not separately identified. With `p` factors `Λ Λᵀ` can take
+up any part of `σ_eps² I`, so every `σ_eps` from 0 up to the square root of the
+smallest eigenvalue of the fitted `Σ = Λ Λᵀ + σ_eps² I` gives the same
+log-likelihood, and `converged = true` does not say otherwise. Do not interpret
+`σ_eps`, the loadings or a split of variance into shared and residual parts from
+such a fit. `K = p − 1` already fits any positive-definite `Σ`, with `σ_eps²` equal
+to its smallest eigenvalue.
+
 ## Check convergence
 
 `fit_gaussian_gllvm` warm-starts from PPCA and usually converges in a step or
@@ -125,10 +134,13 @@ to ±∞ (complete separation). `fit_binomial_gllvm` clamps the linear predictor
 for numerical safety, but a non-convergence flag or an extreme intercept is a
 sign to inspect that response.
 
-The Binomial Laplace path bounds `μ` to `[1e-12, 1 − 1e-12]` and `η` to `±30`. Beyond
-`|η| = 30` the objective is flat, and each saturated misfit cell contributes at
-least `log(1e-12) ≈ −27.6` to the log-likelihood instead of its true, more negative
-value. A fit that sits on these bounds therefore reports an optimistic
+The Binomial Laplace path bounds `η` to `±30`, and beyond that the objective is
+flat. With the logit link, the shared Laplace core puts no further bound on `μ`
+inside that range. Some routes that have their own likelihood code (for example
+the covariate, constrained-ordination, mixed-family and phylogenetic fits) still
+bound `μ` to `[1e-12, 1 − 1e-12]`; there each saturated misfit cell contributes
+at least `log(1e-12) ≈ −27.6` to the log-likelihood instead of its true, more
+negative value. A fit that sits on these bounds reports an optimistic
 log-likelihood; check `fit.saturation` and `converged`.
 
 ### Quasi-separation: the two engines flag it differently
