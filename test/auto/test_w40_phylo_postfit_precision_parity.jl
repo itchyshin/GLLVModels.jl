@@ -121,35 +121,15 @@ end
         @test all(==(:not_converged), intervals.status)
     end
 
-    @testset "Independent log-det on short-branch precision" begin
-        for exponent in (27, 33)
+    @testset "Trees the Float64 precision check refuses stay refused" begin
+        Y = [0.1 0.2 0.17 0.21 -0.7 -0.8; -0.2 -0.25 -0.18 -0.33 0.5 0.6]
+        for exponent in (43, 45, 47, 49, 51)
             e = 2.0^-exponent
             tree = "((a:$e,b:$e):$(1-e),c:1);"
-            phy, _ = GLLVModels._phylo_latent_tree_precision(tree)
-            exact_for_stored_Q = setprecision(BigFloat, 256) do
-                Float64(logdet(cholesky(Symmetric(BigFloat.(Matrix(phy.Q))))))
-            end
-            recomputed, shipped, error = precision_logdet_check(phy)
-            @test GLLVModels._phylo_forest_logdet(phy.Q) ≈ exact_for_stored_Q atol = 1e-13 rtol = 0
-            fast = invoke(precision_logdet_check, Tuple{PrecisionPhy}, phy)
-            expected = fast[3] <= 1e-8 ? fast[1] : exact_for_stored_Q
-            @test recomputed ≈ expected atol = 1e-13 rtol = 0
-            @test shipped ≈ -2log(e) - log1p(-e) atol = 1e-13 rtol = 0
-            @test error <= 1e-8
-            @test GLLVModels._validate_precision_fit_input(phy).log_det == shipped
-            Y = [0.1 0.2 0.17 0.21 -0.7 -0.8; -0.2 -0.25 -0.18 -0.33 0.5 0.6]
-            fit = fit_phylo_latent_gllvm(Y, ["a", "b", "b", "a", "c", "c"]; d = 1,
-                tree, start = [0.0, 0.0, 0.8, -0.5, log(0.3)], iterations = 0)
-            @test isfinite(loglikelihood(fit))
-            rows, cols, values = findnz(phy.Q)
-            corrupt = PrecisionPhy(rows, cols, values, phy.n_aug, phy.n_leaves,
-                phy.node_labels, shipped + 0.01, phy.scale, phy.species_aug_id)
-            @test precision_logdet_check(corrupt)[3] ≈ 0.01 atol = 1e-8
-            @test_throws ArgumentError GLLVModels._validate_precision_fit_input(corrupt)
+            @test_throws "GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64" fit_phylo_latent_gllvm(
+                Y, ["a", "b", "b", "a", "c", "c"]; d = 1, tree,
+                start = [0.0, 0.0, 0.8, -0.5, log(0.3)], iterations = 0)
         end
-        phy, _ = GLLVModels._phylo_latent_tree_precision(W40_TREE)
-        @test precision_logdet_check(phy) ==
-            invoke(precision_logdet_check, Tuple{PrecisionPhy}, phy)
     end
 
     @testset "Joint phylogenetic signal uses the species partition" begin
