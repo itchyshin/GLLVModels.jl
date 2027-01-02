@@ -1,6 +1,6 @@
 # R and Julia function map page
 
-**Scope.** Documentation only: `docs/src/r-julia-api-map.md`, its Vue table and JSON data, and one navigation line.
+**Scope.** Documentation only: `docs/src/r-julia-api-map.md`, its Vue table and JSON data. The navigation line is left out for now, because changing `docs/make.jl` starts the full test suite; it is to be added with the main parity merge.
 
 **Source.** The map was built from the development commit `ca8db3c1b` (not merged) against gllvmTMB `217a2e6b3408`.
 
