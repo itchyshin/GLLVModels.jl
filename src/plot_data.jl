@@ -158,7 +158,8 @@ function _plot_trait_names(names, p::Int)
     out = v === nothing ? nothing : map(_plot_name, v)
     out !== nothing && length(out) == p && all(!isnothing, out) ||
         throw(ArgumentError("`trait_names` must have one name per trait ($p)"))
-    return String[x for x in out]
+    # `vec`: a 1×p matrix of names must index as a vector (`findfirst` in `pair`).
+    return String[x for x in vec(out)]
 end
 
 function _plot_levels(fit, fname, arg, level)

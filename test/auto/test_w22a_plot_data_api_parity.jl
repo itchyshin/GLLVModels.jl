@@ -90,6 +90,10 @@ Base.convert(::Type{String}, x::_W22aCategory) = x.name
     @test only(plot_correlations(fit; trait_names = wrapped, pair).data).pair_label ==
           only(plot_correlations(fit; trait_names = plain, pair = ("a", "b")).data).pair_label
 
+    row_matrix = permutedims(plain)
+    @test only(plot_correlations(fit; trait_names = row_matrix, pair = ("a", "c")).data).pair_label ==
+          only(plot_correlations(fit; trait_names = plain, pair = ("a", "c")).data).pair_label
+
     rows = [(tier = "unit", trait_i = "a", trait_j = "b", correlation = 0.4, lower = 0.1,
              upper = 0.6, method = "given")]
     cat = [merge(rows[1], (tier = _W22aCategory("unit"),))]
