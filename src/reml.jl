@@ -389,5 +389,25 @@ function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask 
     Λ̂ = unpack_lambda(θ̂[1:rr], p, K)
     σ̂ = exp(θ̂[rr + 1])
     β̂, _ = _gaussian_gls(y, X, Λ̂, σ̂)
-    return GaussianREMLFit(collect(Float64, β̂), Λ̂, σ̂, verdict...)
+    rll, conv, iters = verdict
+    if conv && _log_scale_collapsed(nll, θ̂, rr + 1, p * n; floor = 1e-6 * std(vec(y)))
+        @warn "fit_gaussian_reml: the residual scale σ_eps ran towards zero (σ_eps = $(σ̂)) and the REML log-likelihood was still rising when the optimiser stopped. The responses leave no residual for σ_eps to describe (for example one site), so the likelihood has no maximum and the reported reml_loglik is not one. The fit is reported as not converged."
+        conv = false
+    end
+    return GaussianREMLFit(collect(Float64, β̂), Λ̂, σ̂, rll, conv, iters)
+end
+
+# Is the `:lbfgs` search on the σ → 0 ray rather than at a stationary point? On that ray
+# ∂(−log f)/∂ log σ is about one per cell, and it is zero at a real optimum; half a unit per
+# cell (`ncell` cells) is the cut. The score is not readable once σ is at the edge of what
+# the objective can represent, so σ below `floor` counts as collapsed without it. A
+# neighbour the objective cannot evaluate leaves the verdict alone.
+function _log_scale_collapsed(negll, θ̂::AbstractVector, i::Integer, ncell::Integer;
+                              h::Real = 1e-4, floor::Real = 0.0)
+    exp(θ̂[i]) < floor && return true
+    θp = copy(θ̂); θp[i] += h
+    θm = copy(θ̂); θm[i] -= h
+    fp = negll(θp); fm = negll(θm)
+    (isfinite(fp) && isfinite(fm)) || return false
+    return (fp - fm) / (2h) > 0.5 * ncell
 end
