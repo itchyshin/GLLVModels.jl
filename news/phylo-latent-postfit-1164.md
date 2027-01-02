@@ -1,0 +1,1 @@
+- **`phylo_latent` fits now have post-fit methods (refs #1164).** `predict`, `fitted`, `residuals`, `getLV`, `confint` and `simulate` work on the Gaussian (`PrecisionMultivariateFit`) and Poisson (`PhyloLatentPoissonFit`) fits; the Poisson methods take the training counts and `tree` where they need them. The tree admission check is unchanged. Fits that ran before are unchanged.
