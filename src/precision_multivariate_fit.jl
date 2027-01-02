@@ -10,16 +10,27 @@ using Optim
 const _PMV_PENALTY = _NLL_SENTINEL
 _pmv_valid_objective(value) = !_fd_failed(value)
 
-@inline function _pmv_mode(mode::Symbol)
-    mode in (:barelowrank, :explicitunique) ||
-        throw(ArgumentError("mode must be :barelowrank or :explicitunique"))
-    return mode
+@inline function _pmv_mode(mode)
+    (mode === :barelowrank || (mode isa AbstractString && mode == "barelowrank")) && return :barelowrank
+    (mode === :explicitunique || (mode isa AbstractString && mode == "explicitunique")) && return :explicitunique
+    throw(ArgumentError("mode must be :barelowrank or :explicitunique"))
 end
 
-@inline function _pmv_residual_mode(residual_mode::Symbol)
-    residual_mode in (:trait, :shared) ||
-        throw(ArgumentError("residual_mode must be :trait or :shared"))
-    return residual_mode
+@inline function _pmv_residual_mode(residual_mode)
+    (residual_mode === :trait || (residual_mode isa AbstractString && residual_mode == "trait")) && return :trait
+    (residual_mode === :shared || (residual_mode isa AbstractString && residual_mode == "shared")) && return :shared
+    throw(ArgumentError("residual_mode must be :trait or :shared"))
+end
+
+function _pmv_rank(rank, num_lv, d)
+    for (name, value) in ((:rank, rank), (:num_lv, num_lv))
+        value === nothing && continue
+        value isa Integer && !(value isa Bool) && 1 <= value <= d ||
+            throw(ArgumentError("$name must be an integer in 1:$d"))
+    end
+    rank === nothing || num_lv === nothing || rank == num_lv ||
+        throw(ArgumentError("rank and num_lv must agree when both are supplied"))
+    return Int(something(rank, num_lv, 1))
 end
 
 @inline function _pmv_layout(d::Integer, rank::Integer, mode::Symbol, q::Integer;
@@ -182,7 +193,7 @@ function PrecisionMultivariateFit(beta, loading, unique, residual, mode, rank,
 end
 
 """
-    fit_precision_multivariate(Y, phy; rank=1, mode=:barelowrank,
+    fit_precision_multivariate(Y, phy; rank=nothing, num_lv=nothing, mode=:barelowrank,
                                residual_mode=:trait,
                                species_id=collect(1:phy.n_leaves), X=nothing,
                                coefficient_names=nothing, start=nothing,
@@ -191,6 +202,10 @@ end
 Fit the candidate complete Gaussian multivariate phylogenetic model with
 fixed `sigma2_phy=1`. `Y` is traits x observations. `X`, when supplied, uses
 the existing complete trait-major `p*n x q` / `p x n x q` mean-design helper.
+The latent rank defaults to one. Supply `rank` or its alias `num_lv` as an
+integer from one to the number of traits. If supplied together they must agree.
+Both modes accept symbols or their exact string spellings. Choose
+`:barelowrank` or `:explicitunique` for `mode`.
 `residual_mode=:trait` estimates one observation residual variance per trait;
 `:shared` estimates one common variance, using a single log-SD coordinate.
 The latter matches the residual layout of the simplest frozen-R phylogenetic
@@ -199,23 +214,25 @@ The optimizer and post-fit diagnostics use finite differences because CHOLMOD
 does not accept automatic-differentiation numbers.
 """
 function fit_precision_multivariate(Y::AbstractMatrix{<:Real}, phy::PrecisionPhy;
-        rank::Integer = 1, mode::Symbol = :barelowrank,
-        residual_mode::Symbol = :trait,
+        rank = nothing, num_lv = nothing, mode = :barelowrank,
+        residual_mode = :trait,
         species_id::AbstractVector{<:Integer} = collect(1:phy.n_leaves),
         X = nothing, coefficient_names = nothing, start = nothing,
-        g_tol::Real = 1e-5, iterations::Integer = 400)
+        g_tol = 1e-5, iterations = 400)
     phy = _validate_precision_fit_input(phy)
     d, m = size(Y)
     d > 0 && m >= 2 || throw(ArgumentError("fitting needs at least one trait and two observations"))
-    1 <= rank <= d || throw(ArgumentError("rank must lie in 1:d"))
-    _pmv_mode(mode)
-    _pmv_residual_mode(residual_mode)
-    all(isfinite, Y) || throw(ArgumentError("Y must be finite and complete"))
+    rank = _pmv_rank(rank, num_lv, d)
+    mode = _pmv_mode(mode)
+    residual_mode = _pmv_residual_mode(residual_mode)
     length(species_id) == m && all(i -> 1 <= i <= phy.n_leaves, species_id) ||
         throw(ArgumentError("species_id must map every observation to a valid tip"))
-    isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("g_tol must be finite and positive"))
-    iterations >= 0 || throw(ArgumentError("iterations must be nonnegative"))
+    g_tol isa Real && !(g_tol isa Bool) && 0 < Float64(g_tol) < Inf ||
+        throw(ArgumentError("g_tol must be finite and positive in Float64"))
+    iterations isa Integer && !(iterations isa Bool) && 0 <= iterations <= typemax(Int) ||
+        throw(ArgumentError("iterations must be a nonnegative integer representable as Int"))
     data = Matrix{Float64}(Y)
+    all(isfinite, data) || throw(ArgumentError("Y must be finite and complete in Float64"))
     default_means = X === nothing
     D = default_means ? _trait_mean_design(d, m) : _source_mean_design(X, d, m)
     q = size(D, 2)
@@ -333,7 +350,12 @@ explicit diagnostics. This supplies neither a profile fallback nor an admitted
 phylogenetic-signal estimate, R parity, or nominal coverage certification.
 """
 function precision_multivariate_intervals(fit::PrecisionMultivariateFit;
-        level::Real = .95, gradient_tolerance::Real = 1e-4)
+        level = .95, gradient_tolerance = 1e-4)
+    level isa Real && isfinite(level) && 0 < level < 1 ||
+        throw(ArgumentError("level must be finite and strictly between 0 and 1"))
+    gradient_tolerance isa Real && !(gradient_tolerance isa Bool) &&
+        isfinite(gradient_tolerance) && gradient_tolerance > 0 ||
+        throw(ArgumentError("gradient_tolerance must be finite and positive"))
     p = size(fit.response, 1)
     redundant = rr_theta_len(p, fit.rank) + (fit.mode === :explicitunique ? p : 0) > p * (p + 1) ÷ 2
     objective = theta -> _precision_multivariate_nll(fit.response, fit.phy, theta;
@@ -349,3 +371,6 @@ coef(fit::PrecisionMultivariateFit) = copy(fit.beta)
 loglikelihood(fit::PrecisionMultivariateFit) = fit.loglik
 nobs(fit::PrecisionMultivariateFit) = length(fit.response)
 dof(fit::PrecisionMultivariateFit) = length(fit.parameters)
+StatsAPI.coefnames(fit::PrecisionMultivariateFit) = String.(fit.coefficient_names)
+# A completed fit can still have failed the convergence checks.
+StatsAPI.isfitted(::PrecisionMultivariateFit) = true
