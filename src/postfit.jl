@@ -3374,8 +3374,8 @@ function getLV(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true,
         Z[:, s] = fams === nothing ?
             _laplace_mode(TruncatedPoisson(), view(Y, :, s), n1, fit.Λ, fit.β, fit.link;
                           mask = mi, offset = oi) :
-            _grouped_laplace_mode(fams, view(Y, :, s), n1, fit.Λ, fit.β, fit.link;
-                                  mask = mi, offset = oi)
+            _truncnb2_site_mode(fams, view(Y, :, s), n1, fit.Λ, fit.β, fit.link;
+                                mask = mi, offset = oi)
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
