@@ -979,7 +979,7 @@ function _family_ci(fit::GammaFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_gamma_gllvm(Yb; K = K, link = link, mask = M, offset = offset, hessian = fit.hessian) catch e; _ci_swallowed(e); return nothing end
+        fb = try fit_gamma_gllvm(Yb; K = K, link = link, mask = M, offset = offset, hessian = fit.hessian, _shape_limit = false) catch e; _ci_swallowed(e); return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.α)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -4864,14 +4864,14 @@ function confint_spde_latent(fit::SPDELatentFit, Y::AbstractMatrix, locs::Abstra
             throw(ArgumentError("Binomial SPDE-latent fit with Y > 1 needs the trial counts: pass N (p×M) to confint_spde_latent"))
         Ntr = ones(eltype(Y), size(Y))
     end
-    nd = _spde_disp_len(fit.family)
+    nd = _spde_latent_disp_len(fit.family)
     dbase = p + rr + 2
     θ = vcat(fit.β, pack_lambda(fit.Λ), log(fit.κ), log(fit.τ),
              nd == 0 ? Float64[] : [log(fit.dispersion)])
     nll = function (θv)
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         κ = exp(θv[p + rr + 1]); τ = exp(θv[p + rr + 2])
-        fam = _spde_make_family(fit.family, view(θv, (dbase + 1):(dbase + nd)))
+        fam = _spde_latent_make_family(fit.family, view(θv, (dbase + 1):(dbase + nd)))
         v = try
             Q = spde_precision(Cdiag, G, κ, τ; α = αv)
             -spde_latent_marginal_loglik(fam, Y, Ntr, Λ, β, fit.link, A, Q;
@@ -5563,7 +5563,7 @@ function _lv_boot_fns(fit::GammaFit, Y, X_lv, N,
     boot_kwargs = _lv_boot_kwargs(bootstrap_iterations)
     return (rng -> simulate(fit, n; X_lv = X_lv, rng = rng),
             Yb -> (try fit_gamma_gllvm(Yb; K = K, link = link, X_lv = X_lv,
-                                       boot_kwargs...) catch e; _ci_swallowed(e); nothing end))
+                                       boot_kwargs..., _shape_limit = false) catch e; _ci_swallowed(e); nothing end))
 end
 function _lv_boot_fns(fit::BetaFit, Y, X_lv, N,
                       bootstrap_iterations::Union{Nothing, Integer})
