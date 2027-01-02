@@ -18,8 +18,24 @@ import Printf
 const _PLOT_LEVEL_CANONICAL = Dict("B" => "unit", "B_slope" => "unit_slope", "W" => "unit_obs",
                                    "spde" => "spatial", "total" => "Omega")
 const _PlotName = Union{Symbol, AbstractString}
-_plot_pretty_level(x::_PlotName) = get(_PLOT_LEVEL_CANONICAL, String(x), String(x))
-_plot_pretty_level(x) = throw(ArgumentError("plot level or tier must be a Symbol or String"))
+
+# A Symbol, or anything that converts to String (a string, or a categorical
+# value from a table column); `nothing` otherwise.
+function _plot_name(x)
+    x isa Union{Symbol, AbstractString} && return String(x)
+    try
+        return convert(String, x)::String
+    catch err
+        err isa MethodError || rethrow()
+        return nothing
+    end
+end
+
+function _plot_pretty_level(x)
+    name = _plot_name(x)
+    name === nothing && throw(ArgumentError("plot level or tier must be a Symbol or String"))
+    return get(_PLOT_LEVEL_CANONICAL, name, name)
+end
 
 function _plot_choice(fname::AbstractString, arg::Symbol, value, choices::Tuple)
     v = value isa AbstractString ? Symbol(value) : value
@@ -139,9 +155,10 @@ _plot_interval_state(v::AbstractVector{Bool}) = !any(v) ? "none" : all(v) ? "pro
 function _plot_trait_names(names, p::Int)
     names === nothing && return ["trait_$i" for i in 1:p]
     v = names isa _PlotName ? nothing : collect(names)
-    v !== nothing && length(v) == p && all(x -> x isa _PlotName, v) ||
+    out = v === nothing ? nothing : map(_plot_name, v)
+    out !== nothing && length(out) == p && all(!isnothing, out) ||
         throw(ArgumentError("`trait_names` must have one name per trait ($p)"))
-    return String[String(x) for x in v]
+    return String[x for x in out]
 end
 
 function _plot_levels(fit, fname, arg, level)
@@ -201,8 +218,8 @@ function _plot_sigma_source(x, fname; level, part, measure, entries, trait_names
     return _plot_input_rows(x, required, fname, (:estimate, :lower, :upper))
 end
 
-_plot_is_correlation(rows) = any(r -> r.matrix isa _PlotName && String(r.matrix) == "R", rows) ||
-    (!isempty(rows) && hasproperty(rows[1], :scale) && any(r -> r.scale isa _PlotName && String(r.scale) == "correlation", rows))
+_plot_is_correlation(rows) = any(r -> _plot_name(r.matrix) == "R", rows) ||
+    (!isempty(rows) && hasproperty(rows[1], :scale) && any(r -> _plot_name(r.scale) == "correlation", rows))
 
 function _plot_drop_diagonal(rows, include_diagonal::Bool, fname)
     include_diagonal || (rows = filter(r -> r.diagonal !== true, rows))
@@ -361,8 +378,9 @@ function _plot_pair_indices(pair, names, fname)
     pair === nothing && return nothing
     pair isa Union{Tuple, AbstractVector} && length(pair) == 2 ||
         throw(ArgumentError("$fname: `pair` must contain two trait names or indices"))
-    if all(x -> x isa _PlotName, pair)
-        i, j = map(x -> findfirst(==(String(x)), names), pair)
+    wanted = map(_plot_name, pair)
+    if all(!isnothing, wanted)
+        i, j = map(x -> findfirst(==(x), names), wanted)
         (i === nothing || j === nothing) &&
             throw(ArgumentError("$fname: `pair` entries not found in trait names"))
     else

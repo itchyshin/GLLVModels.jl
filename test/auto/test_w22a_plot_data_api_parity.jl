@@ -70,4 +70,38 @@ using Test, Random, GLLVModels
     @test first(z.data).lower ≈ tanh(atanh(first(z.data).correlation) - 1.959963984540054 / sqrt(57))
     @test getproperty.(plot_correlations(fit; method=:wald, n_eff=60).data, :upper) == getproperty.(z.data, :upper)
 end
+
+# A categorical column or vector is not an AbstractString but converts to String.
+struct _W22aCategory
+    name::String
 end
+Base.convert(::Type{String}, x::_W22aCategory) = x.name
+
+@testset "plot data: names that convert to String (2190)" begin
+    y = reshape([1.0, 0.8, -0.6, 0.4], 4, 1) * randn(MersenneTwister(2190), 1, 60) .+
+        0.5 .* randn(MersenneTwister(2191), 4, 60)
+    fit = fit_gaussian_gllvm(y; K = 1)
+    plain = ["a", "b", "c", "d"]
+    wrapped = _W22aCategory.(plain)
+    ref = plot_Sigma_table(fit; trait_names = plain)
+    got = plot_Sigma_table(fit; trait_names = wrapped)
+    @test [r.pair_label for r in got.data] == [r.pair_label for r in ref.data]
+    pair = (_W22aCategory("a"), _W22aCategory("b"))
+    @test only(plot_correlations(fit; trait_names = wrapped, pair).data).pair_label ==
+          only(plot_correlations(fit; trait_names = plain, pair = ("a", "b")).data).pair_label
+
+    rows = [(tier = "unit", trait_i = "a", trait_j = "b", correlation = 0.4, lower = 0.1,
+             upper = 0.6, method = "given")]
+    cat = [merge(rows[1], (tier = _W22aCategory("unit"),))]
+    @test plot_correlations(cat).meta.level == plot_correlations(rows).meta.level
+
+    sigma = [(level = "unit", trait_i = "a", trait_j = "b", estimate = 0.4, matrix = "R",
+              component = "total", diagonal = false, triangle = "upper")]
+    catsigma = [merge(sigma[1], (level = _W22aCategory("unit"), matrix = _W22aCategory("R")))]
+    @test plot_Sigma_heatmap(catsigma).meta.is_correlation
+    @test plot_Sigma_heatmap(catsigma).meta.level == plot_Sigma_heatmap(sigma).meta.level
+
+    @test_throws ArgumentError plot_Sigma_table(fit; trait_names = [1, 2, 3, 4])
+    @test_throws ArgumentError plot_Sigma_table(fit; trait_names = "abcd")
+end
+end # module
