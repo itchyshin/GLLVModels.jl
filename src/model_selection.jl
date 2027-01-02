@@ -46,14 +46,16 @@ Fields:
 - `converged::Vector{Bool}` — whether the optimiser reported convergence for each
   accepted fit (R's `conv`). A fit that did not converge is still accepted and
   stays in the table, but cannot win `best_k` (#759). The exception is a finished fit at a
-  limit of the model, for example a trait without residual variance or a species with only
-  zeros: it also says `false`, with a warning that names the limit, but it can win `best_k`,
-  and `best.converged` is then `false`. Its `message` in `attempts` says so.
+  limit of the model, for example a trait without residual variance, a Gamma shape of `1e8`
+  or more, or a species with only zeros: it also says `false`, with a warning that names the
+  limit, but it can win `best_k`, and `best.converged` is then `false`. Its `message` in
+  `attempts` says so.
 - `pd_hessian::Vector{Union{Missing,Bool}}` — R's `pdHess`: `true` when the Wald
   observed information at the optimum is usable (finite, factorisable, positive
   variances; the flag [`confint`](@ref) reports as `pd_hessian`), `false` when it
   is not, `missing` (R's `NA`, "not determined") when it was not computed, the
-  fit did not converge, or the fit type has no Wald route. A Student-t fit with an
+  fit did not converge, or the fit type has no Wald route. A finished Gamma fit that is not
+  converged only because its shape is `1e8` or more still gets the flag. A Student-t fit with an
   estimated `ν` above 1e6 (`nu_boundary`) gets `false`, although its `converged` is `false`.
   Computed only with `select_lv(...; pd_hessian = true)`.
   A rank with `false` is still accepted and can still be chosen.
@@ -489,7 +491,7 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
         push!(aiccs, _lv_aicc(aics[end], nps[end], _lv_nobs(fit, Y, mask)))
         push!(convs, _lv_converged(fit))
         push!(finishes, finished)
-        push!(pds, pd_hessian ? _lv_pd_hessian(fit, Y, kwargs) : missing)
+        push!(pds, pd_hessian ? _lv_pd_hessian(_before_shape_limit(fit, finished), Y, kwargs) : missing)
         push!(fits, fit)
     end
 
