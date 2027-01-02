@@ -1,0 +1,1 @@
+- **Documented: at `K = p` the Gaussian residual SD is not identified (refs #2326).** `fit_gaussian_gllvm` accepts as many factors as traits, but then every residual SD from 0 to the square root of the smallest eigenvalue of the fitted covariance gives the same log-likelihood. The docstring and the pitfalls page now say so. No behaviour changes.
