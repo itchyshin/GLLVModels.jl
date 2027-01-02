@@ -311,6 +311,8 @@ function convergence_status(fit::GllvmFit; y::Union{Nothing, AbstractMatrix} = n
     data = y !== nothing ? y :
            _has_gaussian_record(fit) ? fit.integration.data.responses : nothing
     (data === nothing || _has_lv_predictor(fit)) && return :converged
+    # The curvature below is that of the unpenalised likelihood, not of a prior-table fit.
+    _prior_refusal(fit, "convergence_status") === nothing || return :converged
     ci = confint(fit, data; X = X, Σ_phy = Σ_phy)
     return ci.pd_hessian && all(isfinite, ci.se) ? :converged : :degenerate
 end

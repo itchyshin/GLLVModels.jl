@@ -202,7 +202,8 @@ names and in R's order, followed by the Julia composite verdict:
   - `max_se`: the largest Wald standard error of the fixed-effect
     coefficients (`confint(fit, y; parm = "beta")`; R: largest `b_fix` SE
     from `sdreport()`), non-finite SEs dropped as R's `na.rm = TRUE` does;
-    `missing` (R: `NA`) when no SE is available.
+    `missing` (R: `NA`) when no SE is available. On a fit made with `priors` it
+    is `missing` and `max_se_reason` follows with the reason.
   - `rr_B_min_loading`: `min |diag(Λ[1:K, 1:K])|` of the unit-tier
     loadings, present only when the fit has a latent term (`K ≥ 1`; R:
     only when `use\$rr_B`).
@@ -258,6 +259,7 @@ function sanity_multi(fit; y = nothing, X = nothing, Σ_phy = nothing, grad_tol:
     max_gradient = missing
     sdreport_ok = missing
     max_se = missing
+    max_se_reason = nothing
     if fit isa GllvmFit && y !== nothing
         θ̂ = fit.pars.θ_packed
         nll = _confint_reconstruct_nll(fit, y, X, Σ_phy)
@@ -282,7 +284,8 @@ function sanity_multi(fit; y = nothing, X = nothing, Σ_phy = nothing, grad_tol:
         sdreport_ok = H !== nothing && all(isfinite, H)
         pd_hessian = sdreport_ok ? isposdef((H .+ H') ./ 2) : false
         pd_hessian === false && push!(messages, "observed-information Hessian is not positive definite")
-        if sdreport_ok
+        max_se_reason = _prior_refusal(fit, "A standard error or interval")
+        if sdreport_ok && max_se_reason === nothing
             ci_kw = Σ_phy === nothing ? (; X = X) : (; X = X, Σ_phy = Σ_phy)
             se = try
                 confint(fit, y; method = :wald, parm = "beta", ci_kw...).se
@@ -300,6 +303,7 @@ function sanity_multi(fit; y = nothing, X = nothing, Σ_phy = nothing, grad_tol:
                              :sdreport_ok => sdreport_ok]
     sdreport_ok === false && push!(flags, :sdreport_error => "observed-information Hessian unavailable or non-finite")
     push!(flags, :pd_hessian => pd_hessian, :max_se => max_se)
+    max_se_reason === nothing || push!(flags, :max_se_reason => max_se_reason)
     K = size(Λ, 2)
     if K >= 1
         push!(flags, :rr_B_min_loading => minimum(abs, diag(Λ[1:K, 1:K])))
@@ -334,6 +338,7 @@ function _print_sanity_multi(io::IO, r::NamedTuple, gradient_thresh::Real, se_th
     r.sdreport_ok === false && _sanity_line(io, "sdreport available:", "WARN ($(r.sdreport_error))")
     selabel = "Max fixed-effect SE < $(Printf.@sprintf("%g", se_thresh)):"
     _sanity_line(io, selabel, r.sdreport_ok === missing ? "NOT CHECKED" :
+                 haskey(r, :max_se_reason) ? "NOT CHECKED ($(r.max_se_reason))" :
                  (r.max_se !== missing && r.max_se < se_thresh ? "PASS" : "WARN") * " (max SE = $(_sanity_g3(r.max_se)))")
     if haskey(r, :rr_B_min_loading)
         _sanity_line(io, "latent(unit, d=B) diag loadings non-zero:",
