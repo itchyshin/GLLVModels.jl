@@ -265,6 +265,7 @@ include("temporal.jl")                   # temporal source: constructors, pre-pa
 include("temporal_likelihood.jl")        # exact Gaussian marginal NLL, K_blockdiag ⊗ Sigma_T (+ unit/unit_obs blocks) + sigma_eps² I
 include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussianFit (separate door; no formula.jl hook)
 include("temporal_methods.jl")           # extract_temporal and the temporal helper routes
+include("update_gllvm.jl")               # update(fit::GllvmFit, ...): prior-table replay and explicit-Y refit
 include("formula.jl")                    # @formula front-end (v1: fixed effects → engine)
 include("column_coef.jl")                # column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef
 include("gllvm_tmb_wide.jl")             # gllvm_tmb_wide (not exported): Gaussian default of R's gllvmTMB_wide

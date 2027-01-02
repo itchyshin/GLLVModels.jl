@@ -47,8 +47,9 @@
 # (R/gllvmTMB.R:1467-1472). Every other ML/REML gllvmTMB fit has no stored call, so
 # R's own `update()` errors on it ("need an object with a call component").
 # GLLVModels.jl's ordinary fit structs (`GllvmFit` and the other `AnyGllvmFit`
-# members, src/postfit.jl:9) keep no call either, so there is nothing to replay and
-# no `update` method for them. The temporal case DOES have a Julia twin:
+# members, src/postfit.jl:9) keep no call either, so there is nothing to replay.
+# (`update(::GllvmFit)` in src/update_gllvm.jl replays prior-table fits and refits an
+# ordinary `GllvmFit` only when `Y` is supplied.) The temporal case DOES have a Julia twin:
 # `update(::TemporalGaussianFit; ...)` in src/temporal_methods.jl replays the saved
 # term, formula and data with named overrides, and
 # test/test_c1_behaviour_p1.jl compares its behaviour with R's. Only the variational
@@ -277,8 +278,7 @@ not a per-row note) when:
 
 It does NOT verify identical data (GLLVModels.jl fit structs do not retain
 the number of sites/rows `n`, or the response `Y` itself; see the file-level
-note in `src/model_comparison.jl` for why gllvmTMB's `update()` has no twin
-here, for the same underlying reason) or that a fixed-effect step's design is
+note in `src/model_comparison.jl`) or that a fixed-effect step's design is
 actually nested (fit structs do not retain the design at all). **Those two
 remain assumptions about the caller, not checks.** A rank step's `q` IS
 checked, not assumed: it is trusted only when the observed free-parameter

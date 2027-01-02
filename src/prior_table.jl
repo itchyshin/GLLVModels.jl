@@ -23,6 +23,19 @@ struct GLLVMResolvedPrior
     args::Vector{Float64}
 end
 
+function Base.:(==)(a::GLLVMResolvedPrior, b::GLLVMResolvedPrior)
+    return a.kind === b.kind &&
+           a.class === b.class &&
+           a.target == b.target &&
+           a.index == b.index &&
+           a.scale == b.scale &&
+           a.args == b.args
+end
+
+function Base.hash(a::GLLVMResolvedPrior, h::UInt)
+    return hash(a.args, hash(a.scale, hash(a.index, hash(a.target, hash(a.class, hash(a.kind, h))))))
+end
+
 struct GLLVMPriorResolution
     rows::Vector{GLLVMResolvedPrior}
     response_names::Vector{String}
@@ -476,6 +489,38 @@ function _gllvm_prior_target_names(resolution::GLLVMPriorResolution)
     return [row.target for row in resolution.rows]
 end
 
+function _prior_table_from_resolution(resolution::GLLVMPriorResolution)
+    prior = String[]
+    class = String[]
+    coef = String[]
+    dpar = String[]
+    scale = String[]
+    for row in resolution.rows
+        expr = if row.kind === :normal
+            "normal($(row.args[1]), $(row.args[2]))"
+        elseif row.kind === :student_t
+            "student_t($(row.args[1]), $(row.args[2]), $(row.args[3]))"
+        elseif row.kind === :gamma
+            "gamma($(row.args[1]), $(row.args[2]))"
+        elseif row.kind === :ridge
+            "ridge($(row.args[1]))"
+        else
+            throw(ArgumentError("unsupported resolved prior kind: $(row.kind)"))
+        end
+        push!(prior, expr)
+        push!(class, String(row.class))
+        if row.class === :residual_sd
+            push!(coef, "(Intercept)")
+            push!(dpar, "sigma")
+        else
+            push!(coef, row.target)
+            push!(dpar, "mu")
+        end
+        push!(scale, row.scale)
+    end
+    return (; prior, class, coef, dpar, scale)
+end
+
 function _fit_gaussian_intercept_prior_table(Y::AbstractMatrix, resolution::GLLVMPriorResolution;
         g_tol::Real = 1e-6, iterations::Integer = 500, optimizer = nothing)
     p, n = size(Y)
@@ -528,6 +573,16 @@ function _fit_gaussian_intercept_prior_table(Y::AbstractMatrix, resolution::GLLV
         prior_targets = _gllvm_prior_target_names(resolution),
         boundary_params = boundary, boundary_check_available = true,
         relative_gradient_tol = g_tol)
+    update_call = (
+        Y = copy(data),
+        family = Normal(),
+        K = 0,
+        priors = _prior_table_from_resolution(resolution),
+        response_names = copy(resolution.response_names),
+        g_tol = Float64(g_tol),
+        iterations = Int(iterations),
+        optimizer = optimizer,
+    )
     pars = (σ_eps = sigma, Λ = zeros(Float64, p, 0), β = collect(Float64, theta[1:p]),
         β_fixed = falses(p), alpha_lv = nothing, Λ_W = nothing, σ²_B = nothing,
         σ²_W = nothing, Λ_phy = nothing, σ_phy = nothing, Σ_phy = nothing,
@@ -538,7 +593,8 @@ function _fit_gaussian_intercept_prior_table(Y::AbstractMatrix, resolution::GLLV
             residual_sd_penalty = Float64(prior_components.residual_sd),
             total_penalty = Float64(prior_value),
             logLik = -Float64(data_value), log_prior = -Float64(prior_value),
-            objective = -Float64(objective(theta))))
+            objective = -Float64(objective(theta))),
+        update_call = update_call)
     return GllvmFit(GllvmModel(p, 0, 0, false, 0, false), pars, -Float64(data_value),
         Optim.iterations(result), diagnostics.status === :converged, result, elapsed,
         nothing, nothing, diagnostics)
