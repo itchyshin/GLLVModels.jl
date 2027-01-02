@@ -4,6 +4,7 @@ All notable changes to GLLVModels.jl are documented here.
 
 ## GLLVModels.jl v0.3.0
 
+- **The missing-`X` error of the Beta, Gamma and ordinal covariate fits names only calls that exist (refs #2339).** The message and the keyword `predict` docstrings of `BetaGroupedCovFit`, `GammaGroupedCovFit` and `OrdinalPerTraitCovFit` pointed to `residuals`, which has no method for these types, and to `getLV` with `X` as if it took a keyword. They now read `getLV(fit, Y, X)`, `predict(fit, Y, X)` or `fitted(fit, Y, X)`. Text only; no method is added. <!-- slop-ok: GLLVModels NEWS fragments require a bold first-line label -->
 - **`simulate(::BinomialFit, n; N)` and `simulate(::GllvmCovFit, X; N)` refuse a trials matrix `N` that is not `p x n` (refs #1198).** The sampling loop reads `N[t, s]` under `@inbounds` and nothing checked the size, so a too-small `N` was read past the array: garbage binomial counts in a default build (or a `DomainError` from a negative garbage trial count), and a `BoundsError` under `--check-bounds=yes`. Both methods now throw `DimensionMismatch("N must be p×n")`, the wording of the fitters. A correctly sized `N` gives identical draws. An `N` larger than `p x n`, which was accepted and silently truncated, now throws as well, as it does in the fitters and the AGHQ route.
 - **Gaussian source-model priors:** the prior table accepts Gamma priors for
   named source-specific unique SDs (`Psi`). The density is on the natural SD
