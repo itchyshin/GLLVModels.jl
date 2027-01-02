@@ -77,12 +77,14 @@ function _joint_phylo_grouped_ordinary_design(n::Integer, p::Integer,
             "ordinary trait variances must have one entry per trait"))
         incidence64 = try
             sparse(Float64.(incidence))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             throw(ArgumentError("GJL-GATE-JOINT-PHYLO-GROUP: ordinary incidence must convert to Float64"))
         end
         variance64 = try
             Vector{Float64}(variance)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             throw(ArgumentError("GJL-GATE-JOINT-PHYLO-GROUP: ordinary trait variances must convert to Float64"))
         end
         all(isfinite, incidence64) || throw(ArgumentError(
@@ -131,17 +133,20 @@ function joint_phylo_grouped_gaussian_loglik(residualizedY::AbstractMatrix,
     length(psi) == p || throw(DimensionMismatch("psi length must equal response traits"))
     y64 = try
         Matrix{Float64}(residualizedY)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         throw(ArgumentError("GJL-GATE-JOINT-PHYLO-NONFINITE: residualizedY must convert to Float64"))
     end
     L64 = try
         Matrix{Float64}(L)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         throw(ArgumentError("GJL-GATE-JOINT-PHYLO-NONFINITE: L must convert to Float64"))
     end
     psi64 = try
         Vector{Float64}(psi)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         throw(ArgumentError("GJL-GATE-JOINT-PHYLO-RESIDUAL: psi must convert to Float64"))
     end
     _joint_phylo_grouped_gate(all(isfinite, y64) && all(isfinite, L64), "NONFINITE",
@@ -155,7 +160,8 @@ function joint_phylo_grouped_gaussian_loglik(residualizedY::AbstractMatrix,
     else
         try
             Vector{Float64}(phylo_unique_variance)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             throw(ArgumentError("GJL-GATE-JOINT-PHYLO-UNIQUE: phylo_unique_variance must convert to Float64"))
         end
     end

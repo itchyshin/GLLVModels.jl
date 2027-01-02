@@ -45,7 +45,7 @@ function _laplace_mode_off_pass(family, y::AbstractVector, n::AbstractVector,
     p, K = size(Λ)
     z = zeros(K)
     for _ in 1:maxiter
-        η  = _clamp_eta.(η0 .+ Λ * z)
+        η  = _clamp_eta.(Ref(link), η0 .+ Λ * z)
         μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         s  = _glm_score.(Ref(family), μ, n, me, y)
@@ -70,13 +70,15 @@ function _laplace_mode_off_pass(family, y::AbstractVector, n::AbstractVector,
         if norm(Δ) <= 1e-3 * (1 + norm(z))
             z = z .+ Δ
         else
-            q0 = _laplace_mode_logpost(family, y, n, Λ, η0, link, z; mask = mask)
+            q0 = _laplace_mode_logpost(family, y, n, Λ, η0, link, z; mask = mask,
+                                       link_clamp = false)
             if isfinite(q0)
                 accepted = false
                 step = 1.0
                 for _half in 1:30
                     ztrial = z .+ step .* Δ
-                    q1 = _laplace_mode_logpost(family, y, n, Λ, η0, link, ztrial; mask = mask)
+                    q1 = _laplace_mode_logpost(family, y, n, Λ, η0, link, ztrial; mask = mask,
+                                               link_clamp = false)
                     if isfinite(q1) && q1 >= q0
                         z = ztrial
                         accepted = true
@@ -137,7 +139,7 @@ function _laplace_site_off(family, y::AbstractVector, n::AbstractVector,
     # returns its 1e12 sentinel instead of a garbage surface.
     z, ok = _laplace_mode_off_conv(family, y, n, Λ, η0, link; mask = mask, maxiter = maxiter, tol = tol)
     ok || return -Inf
-    η  = _clamp_eta.(η0 .+ Λ * z)
+    η  = _clamp_eta.(Ref(link), η0 .+ Λ * z)
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     # This kernel builds its OWN Λ'WΛ + I and its own logdet, so the generic
@@ -219,7 +221,7 @@ function _cov_site_diffable(fams, y::AbstractVector, n::AbstractVector, Λ::Abst
         η0::AbstractVector, link::Link, ẑ::AbstractVector, logdet_w; mask = nothing)
     p = size(Λ, 1)
     obs(t) = mask === nothing || mask[t]
-    η  = _clamp_eta.(η0 .+ Λ * ẑ)
+    η  = _clamp_eta.(Ref(link), η0 .+ Λ * ẑ)
     μ  = [_clamp_mu(fams[t], linkinv(link, η[t])) for t in 1:p]
     me = mu_eta.(Ref(link), η)
     T  = eltype(μ)
@@ -229,7 +231,7 @@ function _cov_site_diffable(fams, y::AbstractVector, n::AbstractVector, Λ::Abst
     H  = Λ' * (Wo .* Λ) + I
     z  = ẑ .+ (Matrix(H) \ (Λ' * s .- ẑ))
 
-    ηz  = _clamp_eta.(η0 .+ Λ * z)
+    ηz  = _clamp_eta.(Ref(link), η0 .+ Λ * z)
     μz  = [_clamp_mu(fams[t], linkinv(link, ηz[t])) for t in 1:p]
     mez = mu_eta.(Ref(link), ηz)
     Tz  = eltype(μz)
@@ -300,7 +302,8 @@ function _cov_negll_grad(family, Yc, Nm, X_fit, θ, p, q, K, rr, has_disp, lk, m
         g = -ForwardDiff.gradient(marg, θ)
         prior_nll === nothing || (g .+= ForwardDiff.gradient(prior_nll, θ))
         return all(isfinite, g) ? g : nothing
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return nothing
     end
 end
@@ -310,6 +313,17 @@ function _build_offset(X::AbstractArray{<:Real, 3}, γ::AbstractVector)
     p, n, q = size(X)
     length(γ) == q || throw(DimensionMismatch("γ has length $(length(γ)) but X has q = $q covariates"))
     return reshape(reshape(X, p * n, q) * γ, p, n)
+end
+
+# The shared-dispersion covariate and row-effect routes do not support an identity link yet:
+# such calls returned loglik = -Inf and converged = false with no message. Refuse up front
+# (refs #2044). The grouped-dispersion fitters have their own check in links.jl.
+function _refuse_identity_route(link, caller::AbstractString, family)
+    link isa IdentityLink && throw(ArgumentError(
+        "$caller: $(nameof(typeof(family))) with link = IdentityLink() is not supported on this " *
+        "route yet; omit `link` to use the family's default (LogitLink for Binomial and Beta, " *
+        "LogLink for the other families)."))
+    return nothing
 end
 
 # --- family-specific bits (isolated so the fitter stays generic) ---
@@ -376,6 +390,23 @@ _cov_family(::Beta, d)             = Beta(d, 1.0)
 _cov_family(::Gamma, d)            = Gamma(d, 1.0)
 _cov_family(::Exponential, d)      = Exponential(1.0)
 
+# Upper boundary of the NB2 size r (the Poisson limit, r > 1e6): the likelihood is flat in
+# r there, so r is not identified. The fitters that never flagged it (constrained,
+# species-covariate, fourth-corner, row-effect, row-random) report `converged = false` and
+# warn once, naming r, as `fit_gllvm_cov` flags the lower end (`r:boundary`). The numbers
+# are kept. NB2 only: the Gamma shape and Beta precision upper ends are identified, and for
+# NB1 the Poisson limit is the lower end. The interval code uses the same test and gives such an
+# `r` no standard error.
+_cov_nb2_at_poisson_limit(family, disp::Real) = family isa NegativeBinomial && disp > 1e6
+
+function _cov_disp_upper_verdict(conv::Bool, family, disp::Real;
+                                 caller::AbstractString = "fit")
+    (conv && _cov_nb2_at_poisson_limit(family, disp)) || return conv
+    @warn "$caller: the NB2 size r ended at $(disp), above 1e6 (the Poisson limit), where the likelihood is flat in r and r is not identified; converged is false. A Poisson fit describes these data."
+    _note_fit_at_limit()       # a finished fit at a limit: `select_lv` can still choose it
+    return false
+end
+
 # CI term name for the dispersion parameter (if any).
 _cov_dispname(::NegativeBinomial) = "r"
 _cov_dispname(::NB1)              = "phi"
@@ -386,11 +417,29 @@ _cov_dispname(f)                  = "disp"
 # the Binomial trial count (ignored otherwise). Used by predict-side simulation
 # and the bootstrap CI.
 _cov_sample(::Poisson, μ, nt, rng)          = rand(rng, Poisson(max(μ, 1e-12)))
-_cov_sample(f::NegativeBinomial, μ, nt, rng) = (m = max(μ, 1e-12); rand(rng, NegativeBinomial(f.r, f.r / (f.r + m))))
-_cov_sample(f::NB1, μ, nt, rng) = begin
-    m = max(μ, 1e-12)
-    rand(rng, NegativeBinomial(m / f.φ, 1 / (1 + f.φ)))
-end
+# Sampling distribution of an NB2 count with mean `μ` and size `r` (Var = μ + μ²/r), and of
+# an NB1 count with mean `μ` and `φ` (Var = μ(1 + φ)). Both are drawn through
+# `NegativeBinomial(size, p)`, whose sampler uses (1 - p) / p. For NB2, p = r / (r + μ)
+# loses the mean as r grows: 1 - p has relative error eps·r / μ, the drawn mean is 10% off
+# near r = 1e16·μ, and above that p rounds to 1 and every draw is 0. Fits on counts with no
+# overdispersion do stop there (per-species r up to 1e38 has been seen), so a simulated or
+# bootstrap data set from such a fit was all zeros. NB1 does the same as φ falls below 1e-16.
+# The draw is Poisson(μ) once r >= 1e12·max(μ, 1) (NB1: φ <= 1e-12): there the variance exceeds
+# μ by a factor of at most 1 + 1e-12, below what any sample can show. Below that size the call
+# is the one used before, so seeded draws of those fits do not change. For a mean well under 1
+# the old draw loses accuracy earlier (its error grows with r / μ, not r); those cells are left
+# as they were.
+# `_nb_grouped_dist` (families/nb_grouped_postfit.jl) switches at 1e6, not 1e12, because it
+# serves residuals: no seeded draw depends on it.
+# The zero-inflated NB2 fits draw through `_nb2_sampler` (families/twopart.jl), which switches
+# at 1e8·max(μ, 1), where the mean of the NB2 draw is still right to about 1e-8.
+_nb2_draw_dist(r::Real, μ::Real) =
+    r >= 1e12 * max(μ, 1.0) ? Poisson(μ) : NegativeBinomial(r, r / (r + μ))
+_nb1_draw_dist(φ::Real, μ::Real) =
+    φ <= 1e-12 ? Poisson(μ) : NegativeBinomial(μ / φ, 1 / (1 + φ))
+
+_cov_sample(f::NegativeBinomial, μ, nt, rng) = rand(rng, _nb2_draw_dist(f.r, max(μ, 1e-12)))
+_cov_sample(f::NB1, μ, nt, rng) = rand(rng, _nb1_draw_dist(f.φ, max(μ, 1e-12)))
 _cov_sample(::Binomial, μ, nt, rng)         = rand(rng, Binomial(nt, clamp(μ, 1e-12, 1 - 1e-12)))
 function _cov_sample(f::Beta, μ, nt, rng)
     m = clamp(μ, 1e-6, 1 - 1e-6)
@@ -462,7 +511,14 @@ struct GllvmCovFit
     prior_metadata::Any
     convergence::FitConvergence
     N::Union{Nothing, Matrix{Int}}   # Binomial training trials (p×n); `nothing` = none
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
+            prior_metadata, convergence, N) =
+    GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
+                prior_metadata, convergence, N, String[], String[])
 # Pre-N compat tier (12 positional args): no stored trials.
 GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
             prior_metadata, convergence) =
@@ -597,6 +653,8 @@ fit_trait  = fit_gamma_gllvm_grouped_cov(Yp; X = X, K = 1)       # length(fit_tr
 Missing data: pass a `mask` (p×n Bool, `false` = unobserved) or simply include
 `missing` entries in `Y` — either way the masked cells are dropped from the
 marginal *and* from the warm start, so the fit depends only on the observed cells.
+
+`link = IdentityLink()` is not supported on this route and gives an `ArgumentError` (refs #2044).
 """
 function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         K::Integer, link::Union{Nothing, Link} = nothing,
@@ -606,7 +664,10 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_fit_gllvm_cov_family(family)
+    _refuse_identity_route(link, "fit_gllvm_cov", family)
+    Y = _ordinary_response(Y; caller = "fit_gllvm_cov")
     p, n = size(Y)
+    family isa Binomial && _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "fit_gllvm_cov")
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     q_full = size(X, 3)
@@ -703,12 +764,15 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
     q = size(X_fit, 3)
     rr = rr_theta_len(p, K)
     lk = link === nothing ? _cov_default_link(family) : link
+    N === nothing || size(N) == (p, n) || throw(DimensionMismatch(
+        "N must be (p, n) = ($p, $n), the shape of Y; got $(size(N))"))
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
 
     # NA handling: derive the observation mask and a sanitized response matrix.
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_gllvm_cov"; obs = msk)
+    _refuse_identity_link("fit_gllvm_cov", family, link)
     _check_family_response_support(family, Y, msk; caller = "fit_gllvm_cov", N = N)
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
 
@@ -740,7 +804,8 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
             fam = _cov_family(family, disp)
             -_marginal_loglik_offset(fam, Yc, Nm, Λ, β, O, lk;
                                      mask = msk, maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -842,4 +907,45 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
     return GllvmCovFit(family, β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, disp̂,
         lk, loglik, conv, iters, prior_metadata, diagnostics,
         family isa Binomial ? _cov_stored_trials(Nm) : nothing)
+end
+
+# Post-fit response check for the getLV / predict methods of the fit types built on the
+# offset-aware Laplace kernel (row-effect, random-row, species-covariate, fourth-corner,
+# constrained-ordination, quadratic). The latent scores are conditional modes GIVEN `Y`,
+# and the mode search has no error path: a NaN cell makes the first step non-finite and
+# the whole site is returned at z = 0, and a Binomial count above the trial count (what
+# an omitted `N` gives after an `N > 1` fit) yields a finite, wrong mode. Both are
+# refused here, with the fitters' own support table (`_family_support_kind`).
+# `N` may have more columns than `Y` (only the first `size(Y, 2)` are read). A method with a
+# `mask` keyword passes its resolved observation mask as `mask` (`false` cells are not read, so
+# they are not checked) and `takes_mask = true`, which changes the advice in the message.
+function _check_postfit_response(family, Y::AbstractMatrix, N, caller::AbstractString;
+        mask = nothing, takes_mask::Bool = false)
+    p, n = size(Y)
+    N === nothing || (size(N, 1) == p && size(N, 2) >= n) || throw(DimensionMismatch(
+        "$caller: N must have a row for each row and a column for each column of Y, " *
+        "$(size(Y)); got $(size(N))"))
+    kind = _family_support_kind(family)
+    kind === nothing && return nothing
+    for s in 1:n, t in 1:p
+        (mask === nothing || mask[t, s]) || continue
+        y = Y[t, s]
+        nt = N === nothing ? 1 : N[t, s]
+        _in_support(kind, y, nt) && continue
+        trials = kind === :binomial ? " with N[$t, $s] = $nt" : ""
+        hint = if kind === :binomial && N === nothing && isfinite(y) && y > nt
+            " `N` was not given, so one trial per cell is assumed: pass the trial counts the " *
+            "model was fitted with."
+        elseif takes_mask
+            " If this cell was masked or missing in the fit, mark it `missing` in Y or pass " *
+            "the observation mask as `mask` (true = observed)."
+        else
+            " If this cell was masked or missing in the fit, put a valid value there: this " *
+            "method takes no mask, so it uses that value as an observed response."
+        end
+        throw(ArgumentError("$caller: Y[$t, $s] = $y is outside the " *
+            _support_text(kind) * trials * ". The latent scores are conditional modes " *
+            "given Y, so every observed cell must hold a valid response." * hint))
+    end
+    return nothing
 end

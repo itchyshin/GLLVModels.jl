@@ -6,6 +6,49 @@ admitted non-Gaussian CI rows. They quantify different approximations to
 uncertainty; none by itself guarantees calibrated coverage for a particular fit
 or data set.
 
+## Interval availability summary
+
+The table below summarises current method availability across the Gaussian
+engine and selected non-Gaussian routes. Availability means a route is
+implemented and callable; none of the methods guarantees calibrated coverage
+for a specific fit or data set.
+
+| Family or route | Wald (`:wald`) | Profile (`:profile`) | Bootstrap (`:bootstrap`) | Key notes and limits |
+|---|---|---|---|---|
+| Gaussian (`GllvmFit`, packed parameters) | Available (`confint`, observed info) | Available (`confint` or `profile_ci`) | Available (`confint` or `bootstrap_ci`) | Applies to unpenalised, unpinned fits; `lambda_constraint` pins allow `:wald` only (free loadings via `loading_profile`); non-PD Hessian returns all `NaN`. |
+| Gaussian (`GllvmFit`, derived targets) | Available (`communality`, `icc`, `rho`, `proportion`, `phylo_signal`) | `phylo_signal` only; others withdrawn (refused) | Available (`bootstrap_ci_derived`) | Matches `confint` derived `parm` rules; `calibrated_confset` is experimental and opt-in. |
+| Gaussian per-response (`GaussianPerVarFit`) | Unavailable | Unavailable | Unavailable | Not in the `confint` dispatch; no public interval method. |
+| Standard non-Gaussian (Poisson, Binomial, NB2/NB1, Gamma, Beta, Exponential, Ordinal) | Available (`confint(fit, Y)`) | Available (`confint(fit, Y)`) | Available (`confint(fit, Y)`) | Uses the Laplace marginal likelihood; Wald refuses unconverged fits (`ArgumentError`); grouped NB2/NB1/Beta/Gamma condition out boundary dispersions. |
+| Tweedie (`TweedieFit`, `TweedieGroupedFit`, `TweediePerTraitPowerFit`) | Partial (power `p` held fixed) | Partial (power `p` held fixed) | Available (re-estimates `p` unless fixed) | No interval for power `p`; Wald and profile intervals can be narrower than `gllvmTMB` when `p` is estimated. |
+| Student-t (`StudentTFit`) | Available (pinned `nu`; `nu` excluded when estimated) | Available for pinned `nu`; unavailable when `nu` estimated | Available for pinned `nu`; unavailable when `nu` estimated | Estimated `nu` has no reported interval; `nu > 1e6` (`nu_boundary`) is conditioned out of the Wald Hessian. |
+| Restricted routes (`CensoredPoissonFit`, `QuadraticFit`, `RowEffectFit`, `X_lv` effects) | Available (`CensoredPoissonFit` requires `LogLink`) | Available | Unavailable for `CensoredPoissonFit`, `QuadraticFit`, `RowEffectFit`; diagnostic for admitted `X_lv` fits | `confint_lv_effects` admits ordinary Gaussian, Poisson, Binomial, NB2, Gamma, Beta, and shared-cutpoint Ordinal fits; its bootstrap refuses `offset`. |
+
+## Experimental calibrated confidence sets
+
+Use [`calibrated_confset`](@ref) for a complete Gaussian response matrix `Y`
+with rows for units and columns for traits. Supply a fixed-effect design `X`
+with the same unit order, a known unit kernel `K`, known observation
+variances `noise`, and the two model ranks. This method is opt-in.
+
+For example, if the first trait is body mass and your analysis supplies ranks
+`(2, 1)`, request its repeatability at unit kernel diagonal:
+
+```julia
+cs = calibrated_confset(Y, X, K, noise, 1;
+                        ranks = (2, 1), target = :repeatability,
+                        grid = range(0.0, 1.0; length = 41), seed = 1)
+cs.status
+cs.components
+```
+
+At each candidate, the method simulates from the constrained fit and calibrates
+the likelihood-ratio cutoff using the simulated refits. The result reports the
+retained grid components and candidate-level diagnostics. Repeatability is
+undefined when total variance is zero, and positive known noise makes one
+infeasible. Related targets include structured variance, communality, and
+correlation. Coverage after rank selection and coverage between grid points
+require separate validation.
+
 ## Non-Gaussian families — one entry point
 
 For a fitted non-Gaussian model, all three methods are reached through a single
@@ -28,9 +71,15 @@ marginal likelihood. The call returns a `NamedTuple` with `term`, `estimate`,
 
 If you fitted a `Y` with `missing` cells and the fit type takes a `mask` here, pass that
 same `Y`. The `missing` cells are treated as unobserved, as in the fitter, and the
-intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. The fit
-types that do not take a `mask` are listed in [`confint`](@ref); for those, a `Y` with
-`missing` cells gives `NaN` standard errors, so intervals are not available.
+intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. Six
+fit types take no `mask` here but do read the `missing` cells of `Y` in the same way:
+`TweedieFit`, `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit` and
+`OrdinalPerTraitCovFit`. If you gave their fitter a `mask`, put `missing` in the cells it left
+out and pass that `Y`. The bootstrap refits leave the same cells out. For these six, `confint`
+and `vcov` refuse a `Y` that does not reproduce the fit's log-likelihood, for example a complete
+`Y` with a fit made with `mask`. When `Y` is complete and the response is continuous you get a
+warning instead, because a `Y` that was rounded after the fit also differs a little.
+The other fit types without a `mask` are listed in [`confint`](@ref).
 
 A fit made with an `offset` (the known additive term in `η = β + offset + Λz`, such
 as log-exposure or effort) is inferred on that offset: pass the same one,
@@ -40,8 +89,8 @@ offset, so `confint` checks that the objective it rebuilds reproduces the fit's 
 log-likelihood and refuses (with an `ArgumentError`) when it does not, for example
 when the offset is left out, instead of returning the intervals of an offset-free
 model. The check compares like with like, so offset-free fits from the variational
-fitters (`fit_*_gllvm_va`) and `hessian = :fisher` fits of the delta-gamma and
-truncated NB2 families are not refused. It cannot see a wrong offset at cells that
+fitters (`fit_*_gllvm_va`) and `hessian = :fisher` fits of the delta-gamma,
+truncated NB2 and ZIP (without covariates) families are not refused. It cannot see a wrong offset at cells that
 do not enter the likelihood (masked cells; the `y = 0` cells of hurdle and
 separate-predictor delta fits, where the offset sits on the positive part only), and
 the bootstrap draws do use the offset there. AGHQ Poisson and binomial fits keep
@@ -70,9 +119,10 @@ public CI method.
 | Family group | Names |
 |--------------|-------|
 | GLM families | `beta[t]`, `Lambda[i,k]`, and a dispersion `r` / `phi` / `alpha` |
-| Grouped NB2/NB1/Beta/Gamma | `beta[t]`, `Lambda[i,k]`, and group-level dispersion `r[g]` / `phi[g]` / `alpha[g]` |
+| Grouped NB2/NB1/Beta/Gamma/Tweedie | `beta[t]`, `Lambda[i,k]`, and group-level dispersion `r[g]` / `phi[g]` / `alpha[g]` |
 | Two-part families | `betaz[t]` (occurrence / zero-inflation logits), `betac[t]` (value / count intercepts), `Lambda[i,k]`, and `sigma` / `alpha` / `r` |
 | Ordinal (`OrdinalFit`, shared cutpoints) | `Lambda[i,k]`, `tau[c]` (cutpoints) |
+| Ordinal (`OrdinalPerTraitFit` / `OrdinalPerTraitCovFit`, per-trait cutpoints) | `beta[t]`, `Lambda[i,k]`, `tau[t,c]` for `c ≥ 2` (`tau[t,1] = 0` fixed); with covariates also `gamma[k]` |
 
 Dispersion parameters are estimated on the log scale internally; their interval
 **bounds are reported on the natural (positive) scale**.
@@ -90,7 +140,13 @@ friendly, matching how the fitters themselves are optimised), then inverted for
 the asymptotic covariance; `lower/upper = θ̂ ± z·SE`. Returns an extra
 `pd_hessian::Bool` flagging whether the FULL joint observed information was
 positive definite. Cheapest method; assumes approximate normality on the
-working scale.
+working scale. For the model parameters, `confint(fit, Y; method = :wald)` and
+`vcov(fit, Y)` throw an `ArgumentError` when `fit.converged` is `false`. The exception is a
+Student-t fit with an estimated `ν` above 1e6 (`fit.nu_boundary` is `true`). That limit
+always sets `converged = false`, and the Wald route conditions such a `ν` out. The flag then
+does not show whether the optimiser also failed for another reason. A second exception is a
+zero-inflated NB2, hurdle NB2 or row-effect fit whose only fault is a flagged NB2 size
+(`fit.size_flagged`): only `r` loses its standard error (see below).
 
 **Per-parameter degradation at a boundary (T14 F1, 2026-09-02).** If the fit flags a
 grouped NB2/NB1/Beta/Gamma dispersion parameter at its `dispersion_boundary` (the
@@ -104,7 +160,15 @@ positive-definiteness check) are conditioned out; the rest of the parameters
 Hessian's inverse. The extra `boundary_terms::Vector{String}` names exactly
 which terms were conditioned out (empty when `pd_hessian == true`). This
 mirrors R's `sdreport()`, which NaNs only the degenerate block rather than the
-whole covariance matrix. Note this boundary conditioning applies to the
+whole covariance matrix. The same holds for an NB2 size `r` that the data cannot
+estimate, which these fits also report as `converged = false`: the zero-inflated and
+hurdle NB2 fits, and the constrained, species-covariate, fourth-corner and row-effect
+fits. For the zero-inflated, hurdle and row-effect fits, the Wald call is still made when
+that flagged size is the only fault of the fit; otherwise it is refused, as for any
+unconverged fit. At another limit that sets `fit.converged = false` (NB2 `r`, Beta `phi` or
+Gamma `alpha` below 1e-6, NB1 `phi` above 1e6) it is refused too. `confint_constrained`,
+`confint_speciescov` and `confint_fourthcorner` do not check `converged`: they always make
+the call, and only leave a flagged size without a standard error. Note this boundary conditioning applies to the
 family/grouped-dispersion route (`confint(fit::_CIFit, Y; ...)`,
 `src/confint_family.jl`). The Gaussian path (`confint(fit::GllvmFit; ...)`,
 `src/confint.jl`) does not condition out boundary terms. It reports every
@@ -126,7 +190,9 @@ likelihood-ratio approximation; it is not an exact or coverage-guaranteed
 interval. Returns a per-term `status` (`:profile` / `:partial` / `:failed`).
 Use `profile_iterations`, `profile_g_tol`, `profile_max_expand`, and
 `profile_max_bisect` to tune the constrained-refit and bracketing budget when a
-profile canary needs tighter or cheaper refits.
+profile canary needs tighter or cheaper refits. On a Gaussian `GllvmFit` the
+constrained refits also continue from a stop that still has log-likelihood to
+gain, so loading intervals do not depend on the units of `y`.
 
 ### Parametric bootstrap — `method = :bootstrap`
 
@@ -146,6 +212,36 @@ thread scheduling — multi-core and single-core give identical bounds. Returns 
 extra `n_converged::Int` (replicates whose refit failed or changed dimension are
 dropped). Inspect it before interpreting the percentile bounds. Start Julia
 with `julia -t auto` to use multiple threads.
+
+### Tweedie: Wald and profile intervals hold the power fixed
+
+The Tweedie fitters estimate the power `p` unless you fix it, but the Hessian and
+the profile treat it as known. The interval terms are `beta`, `Lambda` and `phi`;
+there is no interval for the power. This is so for `fit_tweedie_gllvm` and for every
+form of `fit_tweedie_gllvm_grouped`.
+
+gllvmTMB estimates one `phi` and one power per trait. Its model with trait intercepts and
+`latent(0 + trait | site, d = K, unique = FALSE)` is
+`fit_tweedie_gllvm_grouped(Y; K, power_group = :species)` here. For that pair the estimates
+and the log-likelihood agree, but the Wald intervals are narrower than gllvmTMB's, which
+includes the power in its standard errors. (Without `unique = FALSE`, gllvmTMB adds a
+variance per trait, so that is another model.)
+
+For that pair `phi` is affected most. In small simulated data sets (60 or 150 sites)
+the standard error of `log(phi)` was between 0 and 59 % smaller than in
+gllvmTMB, with large differences between data sets; those of the intercepts and the
+loadings were mostly within 3 %, and at most about 20 % smaller. Taking the power out of
+gllvmTMB's own information matrix gave the Julia values. How often the narrower
+intervals miss the true value has not been studied.
+
+`fit_tweedie_gllvm` and the default `fit_tweedie_gllvm_grouped` share one estimated power
+across traits. That is a different model, so do not compare its estimates or its interval
+widths with a gllvmTMB fit that has one power per trait: its intervals can be narrower or
+wider. See
+[Tweedie power contracts](tweedie-power.md).
+
+`method = :bootstrap` estimates the power again in every replicate (unless you fixed
+it in the fit), so its intervals do include that uncertainty.
 
 ## Gaussian engine
 
@@ -174,7 +270,7 @@ record (for example Gaussian fits with missing responses), non-converged refits 
 get `NaN` rows, so `NaN` there does not mean the refit errored. Only the percentile bounds, `n_used` and `n_dropped` apply
 the exclusion.
 
-and derived-quantity CIs (Σ_y entries, communality, correlation, phylogenetic
+and derived-quantity CIs (`Σ_y` entries, communality, correlation, phylogenetic
 signal H²) via [`confint_derived`-family helpers](covariance-correlation.md).
 
 ### One call for the Gaussian fit: `method` and derived `parm`
