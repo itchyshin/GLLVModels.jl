@@ -29,6 +29,11 @@ Result of [`fit_mi_discrete_gllvm`](@ref). Fields: `loglik`, `converged`, `itera
 `:categorical`), `coefficients` (named `Dict{String,Float64}`), `missing_units` (indices of
 units with missing `x`) and `state_probs` (`length(missing_units) x K`, posterior
 `Pr(x_u = k | y_u, Xx_u)`; rows follow `missing_units`, columns follow `levels`).
+`nobs(fit)` counts observed response cells. `coef(fit)` returns a copy of the named
+coefficients. Use `GLLVModels.isconverged(fit)` for the optimizer verdict.
+`imputed(fit; rows = :missing)` returns the modal category index (categorical)
+or expected category index (ordered), with no standard error. Use `rows = :all`
+to include observed category indices in the original unit order.
 """
 struct MiDiscreteFit
     loglik::Float64
@@ -46,6 +51,61 @@ struct MiDiscreteFit
     coefficients::Dict{String,Float64}
     missing_units::Vector{Int}
     state_probs::Matrix{Float64}
+    observed_cells::Union{Nothing,Int}
+    unit_codes::Union{Nothing,Vector{Int}}
+end
+
+# Older positional constructors carry neither the response mask nor the observed codes.
+MiDiscreteFit(loglik, converged, iterations, predictor, levels, traits, intercepts,
+              slopes, gamma, sigma, beta_x, cutpoints, coefficients, missing_units, state_probs) =
+    MiDiscreteFit(loglik, converged, iterations, predictor, levels, traits, intercepts,
+                  slopes, gamma, sigma, beta_x, cutpoints, coefficients, missing_units,
+                  state_probs, nothing, nothing)
+
+loglikelihood(f::MiDiscreteFit) = f.loglik
+coef(f::MiDiscreteFit) = copy(f.coefficients)
+dof(f::MiDiscreteFit) = length(f.intercepts) + length(f.slopes) + length(f.gamma) +
+                        1 + length(f.beta_x) + length(f.cutpoints)
+function nobs(f::MiDiscreteFit)
+    isnothing(f.observed_cells) && throw(ArgumentError("observed response count unavailable; refit the model."))
+    return f.observed_cells
+end
+aic(f::MiDiscreteFit) = -2 * loglikelihood(f) + 2 * dof(f)
+bic(f::MiDiscreteFit) = -2 * loglikelihood(f) + log(nobs(f)) * dof(f)
+isconverged(f::MiDiscreteFit) = f.converged
+
+function Base.show(io::IO, f::MiDiscreteFit)
+    print(io, "MiDiscreteFit(predictor=:", f.predictor, ", levels=", length(f.levels),
+          ", missing_units=", length(f.missing_units), ", loglik=", f.loglik,
+          ", converged=", f.converged, ")")
+end
+
+# R/missing-predictor.R: gll_finalize_mi and imputed.gllvmTMB.
+function imputed(f::MiDiscreteFit; rows = :missing)
+    rows in (:missing, "missing", :all, "all") ||
+        throw(ArgumentError("rows must be :missing or :all."))
+    include_all = rows in (:all, "all")
+    codes = f.unit_codes
+    include_all && isnothing(codes) &&
+        throw(ArgumentError("observed category codes unavailable; refit the model."))
+    units = include_all ? collect(eachindex(codes)) : copy(f.missing_units)
+    n = length(units)
+    estimate = include_all ? Float64.(codes) : zeros(n)
+    observed = include_all ? codes .!= 0 : falses(n)
+    source = fill(:observed, n)
+    for (r, u) in enumerate(f.missing_units)
+        i = include_all ? u : r
+        probs = view(f.state_probs, r, :)
+        if f.predictor === :categorical
+            estimate[i] = argmax(probs)
+            source[i] = :conditional_modal_category
+        else
+            estimate[i] = dot(eachindex(probs), probs)
+            source[i] = :conditional_expected_score
+        end
+    end
+    return (variable = fill(:x, n), level = units, estimate = estimate, observed = observed,
+            std_error = fill(NaN, n), source = source, uncertainty_status = fill(:discrete_no_se, n))
 end
 
 # Duck-typed check for an ordered categorical vector (CategoricalArrays.jl `isordered`), so no
@@ -192,22 +252,33 @@ function fit_mi_discrete_gllvm(Y::AbstractMatrix, x::AbstractVector,
         throw(ArgumentError("only family = Normal() is implemented for a missing discrete predictor."))
     predictor in (:categorical, :cumulative_logit) ||
         throw(ArgumentError("predictor must be :categorical or :cumulative_logit; got :$predictor."))
+    iterations >= 0 || throw(ArgumentError("iterations must be nonnegative."))
+    isfinite(g_tol) && g_tol >= 0 || throw(ArgumentError("g_tol must be finite and nonnegative."))
     T, n = size(Y)
+    T > 0 || throw(ArgumentError("Y must contain at least one trait."))
     length(x) == n || throw(ArgumentError("length(x) = $(length(x)) must equal the number of units $n."))
     if predictor === :categorical && _mi_discrete_is_ordered(x)
         throw(ArgumentError("x is an ordered factor: use predictor = :cumulative_logit; :categorical is the unordered baseline-softmax model."))
+    end
+    for (name, design) in (("Z", Z), ("Xx", Xx))
+        isnothing(design) && continue
+        any(ismissing, design) && throw(ArgumentError("$name must be fully observed."))
     end
     Zm = Z === nothing ? zeros(n, 0) : Matrix{Float64}(Z)
     size(Zm, 1) == n || throw(ArgumentError("Z must have $n rows; got $(size(Zm, 1))."))
     Xm = Xx === nothing ? (predictor === :categorical ? ones(n, 1) : zeros(n, 0)) : Matrix{Float64}(Xx)
     size(Xm, 1) == n || throw(ArgumentError("Xx must have $n rows; got $(size(Xm, 1))."))
-    (any(ismissing, Zm) || any(isnan, Zm) || any(isnan, Xm)) &&
-        throw(ArgumentError("Z and Xx must be fully observed."))
+    all(isfinite, Zm) && all(isfinite, Xm) ||
+        throw(ArgumentError("Z and Xx must be fully observed and finite."))
     q, p = size(Zm, 2), size(Xm, 2)
 
     xobs_vals = [v for v in x if !_mi_discrete_ismissing(v)]
     isempty(xobs_vals) && throw(ArgumentError("x has no observed values."))
+    any(v -> v isa Real && !isfinite(v), xobs_vals) &&
+        throw(ArgumentError("observed numeric x categories must be finite."))
     lev = levels === nothing ? sort(unique(xobs_vals)) : collect(levels)
+    allunique(lev) || throw(ArgumentError("levels must be distinct."))
+    any(_mi_discrete_ismissing, lev) && throw(ArgumentError("levels cannot contain missing or NaN."))
     K = length(lev)
     K ≥ 3 || throw(ArgumentError("a discrete predictor needs at least three levels (K ≥ 3); got K = $K. Use the binary missing-predictor route for two levels."))
     xi = zeros(Int, n)
@@ -223,6 +294,7 @@ function fit_mi_discrete_gllvm(Y::AbstractMatrix, x::AbstractVector,
 
     yobs = [!(ismissing(v) || (v isa AbstractFloat && isnan(v))) for v in Y]
     Yf = [yobs[t, u] ? Float64(Y[t, u]) : 0.0 for t in 1:T, u in 1:n]
+    all(isfinite, Yf) || throw(ArgumentError("observed Y values must be finite."))
     tnames = traits === nothing ? ["t$t" for t in 1:T] : String[string(v) for v in traits]
     length(tnames) == T || throw(ArgumentError("traits must have length $T."))
     for t in 1:T
@@ -311,5 +383,5 @@ function fit_mi_discrete_gllvm(Y::AbstractMatrix, x::AbstractVector,
     end
     return MiDiscreteFit(_ll, _cv, _it, predictor, collect(Any, lev), tnames, Vector{Float64}(a),
                          Matrix{Float64}(B), Vector{Float64}(γ), Float64(σ), βshape,
-                         Vector{Float64}(cuts), coefs, mis, probs)
+                         Vector{Float64}(cuts), coefs, mis, probs, count(yobs), xi)
 end
