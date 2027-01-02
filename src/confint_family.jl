@@ -4117,6 +4117,12 @@ function _family_profile_refit(ad::_FamilyCI, i::Integer, c::Real, θ_red_warm::
         return θf
     end
     nll_red = θr -> ad.nll(full(θr))
+    # One parameter in all (masked Gaussian K = 0 with a zero mean, #1146): nothing is left
+    # to optimise.
+    if m == 1
+        nll_c = nll_red(Float64[])
+        return _nll_failed(nll_c) ? (NaN, false, Float64[]) : (-nll_c, true, Float64[])
+    end
     res = try
         Optim.optimize(nll_red, collect(Float64, θ_red_warm),
                        Optim.LBFGS(), Optim.Options(g_tol = g_tol, iterations = iterations);

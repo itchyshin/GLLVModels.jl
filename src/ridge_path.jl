@@ -95,6 +95,9 @@ function ridge_path(y::AbstractMatrix; K::Integer,
     for τ_i in τ_sorted
         ridge = isinf(τ_i) ? Inf : τ_i
         try
+            # The Gaussian fitter accepts K = 0 (#1146), but there is no loading to penalise.
+            K == 0 && throw(ArgumentError(
+                "K must lie in 1:p (got K = 0, p = $p): ridge_path needs a latent factor"))
             # `convergence` is the optimiser's code, as in R, so a Heywood case is not flagged here;
             # the `communality` column shows it.
             fit = fit_gaussian_gllvm(y; K = K, loading_ridge = ridge, _flag_limits = false,

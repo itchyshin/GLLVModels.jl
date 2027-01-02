@@ -324,6 +324,12 @@ function _profile_refit_with_fixed(fit::GllvmFit, i::Integer, c::Real,
     nll_red = θ_red -> gaussian_nll_packed(_full_from_red(θ_red, c_float), y;
                                            spec = spec, X = X_free, Σ_phy = Σ_phy)
 
+    # One parameter in all (K = 0 with a zero mean, #1146): nothing is left to optimise.
+    if isempty(θ_red0)
+        nll_c = nll_red(θ_red0)
+        return _nll_failed(nll_c) ? (NaN, false, θ_red0) : (-nll_c, true, θ_red0)
+    end
+
     opts = Optim.Options(
         x_abstol = x_tol,
         f_reltol = f_tol,

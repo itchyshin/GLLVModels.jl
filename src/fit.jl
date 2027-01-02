@@ -486,6 +486,11 @@ Under the hood the optimisation runs on the profile NLL (σ²_eps and
 optionally β profiled out analytically, MixedModels.jl-style). The
 public API and parameter recovery semantics are unchanged.
 
+`K = 0` fits the model without a latent factor (`Λ` is `p × 0`): `y ~ N(Xβ, σ²_eps I)`
+plus any other block requested, as gllvmTMB does for a formula without `latent()`. With a
+zero mean and no other block the fit is a closed form and no optimizer runs
+(`optim_result` is `nothing`). `X_lv` needs `K ≥ 1`.
+
 J1 behaviour (`K_W = 0`, `has_diag = false`, `X = nothing`,
 `K_phy = 0`, `has_phy_unique = false`, `Σ_phy = nothing`) is preserved
 unchanged.
@@ -636,7 +641,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     stages = OptimizerStage[]
     controls = (x_abstol = x_tol, f_reltol = f_tol, g_tol = g_tol,
                 iterations = iterations, show_trace = false)
-    1 <= K <= p || throw(ArgumentError("K must lie in 1:p (got K = $K, p = $p)"))
+    0 <= K <= p || throw(ArgumentError("K must lie in 0:p (got K = $K, p = $p)"))
     @assert K_W ≥ 0
     @assert K_phy ≥ 0
     n ≥ p || throw(ArgumentError(
@@ -700,6 +705,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     q_lv = 0
     X_lv_fit = X_lv
     if X_lv !== nothing
+        K > 0 || throw(ArgumentError("X_lv requires a positive latent dimension K"))
         K_W == 0 || throw(ArgumentError(
             "X_lv predictor-informed latent scores do not yet support K_W > 0"))
         !has_diag || throw(ArgumentError(
@@ -789,7 +795,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                 end
                 y_resid[t, s] = y[t, s] - μ
             end
-            Λ_ppca, σ_ppca = ppca_init(y_resid, K)
+            Λ_ppca, σ_ppca = _loading_start(y_resid, K)
             σ_e₀ = σ_ppca
             λ_init = Λ_ppca
             if isnothing(β_init)
@@ -807,7 +813,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
             # σ_eps_init = 1.0), which was the root cause of a ~1e-7
             # divergence in σ_eps / Λ / predict between the two routes
             # despite matching logLik (2026-08-31, S4a).
-            Λ_ppca, σ_ppca = ppca_init(y, K)
+            Λ_ppca, σ_ppca = _loading_start(y, K)
             σ_e₀ = σ_ppca
             λ_init = Λ_ppca
         end
@@ -1059,6 +1065,25 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         vcat(β₀, log_τ_B₀, log_τ_W₀, θ_B₀, θ_W₀, ρ_phy₀, θ_phy₀)
     else
         vcat(log_τ_B₀, log_τ_W₀, θ_B₀, θ_W₀, ρ_phy₀, θ_phy₀)
+    end
+
+    # K = 0 with a zero mean and no other block (#1146): σ_eps is the only parameter and it
+    # is profiled out, so there is nothing to optimise (Optim refuses an empty vector). The
+    # recovery step alone is the exact maximum. No optimizer ran: `optim_result = nothing`
+    # and the record has no stages.
+    if isempty(params₀)
+        t0 = time()
+        rec = profile_recover(params₀, y; spec = spec, profile_beta = false)
+        return GllvmFit(
+            GllvmModel(Int(p), 0),
+            (σ_eps = rec.σ_eps, Λ = rec.Λ_B, β = zeros(Float64, q_full),
+             β_fixed = collect(Bool, β_fixed_mask), alpha_lv = nothing, Λ_W = nothing,
+             σ²_B = nothing, σ²_W = nothing, Λ_phy = nothing, σ_phy = nothing,
+             θ_packed = [log(rec.σ_eps)], n_sites = n),
+            rec.logLik, 0, isfinite(rec.logLik), nothing, time() - t0, nothing,
+            _optimizer_record(optimizer, stages; controls = controls,
+                              derivative = :forwarddiff, actual = outer_optimizer),
+        )
     end
 
     suff_ss = (_sufficient_stat && !has_phy_block && !do_profile_beta) ? _gaussian_suff(y, X_fit, q) : nothing

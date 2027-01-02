@@ -59,6 +59,10 @@ intercept, its loadings go to about zero and it lowers the shared residual SD; w
 intercept, any other value goes into the loadings and the residual SD. The fit itself is
 unchanged.
 
+`K = 0` fits the model without a latent factor (`Λ` is `p × 0`), also with a mask,
+`missing` responses or an offset. It has no latent score to integrate or predict, so
+`aghq` and `X_lv` are refused.
+
 `K` may be at most `p`. At `K = p` the loadings and the residual SD `σ_eps` are not
 separately identified: `σ_eps` can be anywhere from 0 to the square root of the smallest
 eigenvalue of `Λ Λᵀ + σ_eps² I` with the same log-likelihood (refs #2326). `K = p - 1`
@@ -192,6 +196,7 @@ A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds r
 function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
         mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,
         _flag_limits::Bool=true,kwargs...)
+    _check_K_argument(K, "fit_gaussian_gllvm"; family = Normal())
     kwargs = _peel_gaussian_link(kwargs)
     Y = _ordinary_response(Y; caller = "fit_gaussian_gllvm")
     Y = _narrow_loose_response(Y, "fit_gaussian_gllvm"; allow_missing = true)
@@ -202,6 +207,9 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     lambda_constraint === nothing || _refuse_optimizer(requested_optimizer,
         "fit_gaussian_gllvm", "the lambda_constraint confirmatory refit")
     request=_aghq_request(aghq)
+    request === :off || K != 0 || throw(ArgumentError(
+        "fit_gaussian_gllvm: aghq needs a latent factor (K ≥ 1); with K = 0 there is nothing " *
+        "to integrate and the default fit is exact"))
     request === :off || _refuse_optimizer(requested_optimizer, "fit_gaussian_gllvm",
         "AGHQ/adaptive integration (fixed internal outer solver)")
     hessian===:observed || throw(ArgumentError("Gaussian integration uses observed curvature"))
@@ -242,7 +250,7 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     if request===:off && mask===nothing && offset===nothing
         return _fit_gaussian_gllvm_exact(Y;K=K,_flag_limits=_flag_limits,kwargs...)
     end
-    p,n=size(Y);1<=K<=p || throw(ArgumentError("K must lie in 1:p"))
+    p,n=size(Y);0<=K<=p || throw(ArgumentError("K must lie in 0:p (got K = $K, p = $p)"))
     structured=get(kwargs,:K_W,0)>0 || get(kwargs,:has_diag,false) ||
         get(kwargs,:K_phy,0)>0 || get(kwargs,:has_phy_unique,false) || get(kwargs,:Σ_phy,nothing)!==nothing
     predictor=get(kwargs,:X_lv,nothing)!==nothing

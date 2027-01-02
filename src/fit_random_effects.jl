@@ -175,7 +175,7 @@ syndromes random-regression model: a correlated random intercept + slopes per gr
 is the `n×q` site design (col 1 conventionally all-ones for the random intercept; further
 cols are covariates). Optimises `[vec(Λ); log σ_eps; logCholesky(Σ_b)]` on the per-group
 block-Woodbury marginal (direct ForwardDiff; guarded BackTracking line search). Groups
-are iid.
+are iid. `K = 0` fits the random effects without a latent factor (`Λ` is `p × 0`).
 
 At q=1 with `Z = ones(n, 1)` the marginal reduces (rtol 1e-8) to
 [`gaussian_grouped_intercept_loglik`](@ref). Random-SLOPE variances at q≥2 are
@@ -190,7 +190,7 @@ function fit_gaussian_random_slope(y::AbstractMatrix, grouping::AbstractVector,
     p, n = size(y); q = size(Z, 2)
     (length(grouping) == n && size(Z, 1) == n) ||
         throw(DimensionMismatch("grouping and Z rows must be n=$n"))
-    K ≥ 1 || throw(ArgumentError("K must be ≥ 1; got $K"))
+    _check_K_argument(K, "fit_gaussian_random_slope")
     # A NaN / Inf in `Z` made the guarded objective 1e12 everywhere: `loglik = -Inf`,
     # `converged = false`, no message.
     _check_finite_covariates(Z, "fit_gaussian_random_slope"; name = "Z")
@@ -199,7 +199,7 @@ function fit_gaussian_random_slope(y::AbstractMatrix, grouping::AbstractVector,
     group_idx = [findall(==(g), codes) for g in 1:L]
     rr = rr_theta_len(p, K)
     yf = Matrix{Float64}(y); Zf = Matrix{Float64}(Z)
-    Λ0, σ0 = ppca_init(yf, K)
+    Λ0, σ0 = _loading_start(yf, K)
     chol0 = zeros(_chol_cov_npar(q))                 # log-Cholesky init: diag = log σ_b_init
     let idx = 1
         for j in 1:q

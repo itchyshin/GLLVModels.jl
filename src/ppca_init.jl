@@ -81,6 +81,15 @@ function ppca_init(y::AbstractMatrix, K::Integer; lower_tri::Bool = true)
     end
 end
 
+# Start values (Λ, σ_eps) of the Gaussian fitters: PPCA for K ≥ 1. PPCA has no K = 0 form;
+# without a latent factor the zero-mean model is y ~ N(0, σ² I), whose ML estimate of σ² is
+# the mean square (#1146).
+function _loading_start(y::AbstractMatrix, K::Integer)
+    K == 0 || return ppca_init(y, K)
+    σ² = sum(abs2, _float_moment_input(y)) / length(y)
+    return zeros(size(y, 1), 0), sqrt(max(σ², eps()))
+end
+
 """
     rotate_to_lower_triangular(Λ::AbstractMatrix) -> Matrix
 

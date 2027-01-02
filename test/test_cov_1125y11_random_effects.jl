@@ -77,6 +77,6 @@ using GLLVModels, Test, LinearAlgebra, Random
         p, n = 2, 4
         Y = randn(p, n)
         @test_throws DimensionMismatch fit_gaussian_random_slope(Y, 1:3, ones(4, 1); K = 1)
-        @test_throws ArgumentError fit_gaussian_random_slope(Y, 1:n, ones(n, 1); K = 0)
+        @test_throws ArgumentError fit_gaussian_random_slope(Y, 1:n, ones(n, 1); K = -1)
     end
 end

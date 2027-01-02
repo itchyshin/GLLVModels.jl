@@ -37,7 +37,7 @@ using Test, GLLVModels, Random, Distributions
 
     @testset "Gaussian keeps its own range message" begin
         e = thrown(() -> fit_gllvm(Float64.(Yc); K = -1))
-        @test e isa ArgumentError && occursin("K must lie in 1:p", e.msg)
+        @test e isa ArgumentError && occursin("K must lie in 0:p", e.msg)
         @test isK(thrown(() -> fit_gllvm(Float64.(Yc); K = 1.0)), "fit_gllvm")
     end
 
