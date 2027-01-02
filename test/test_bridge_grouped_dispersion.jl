@@ -30,8 +30,9 @@ using GLLVModels
         ),
         (
             family = "gamma",
-            y = [0.8 1.0 1.4 1.7 2.2 2.6 3.0 3.4 3.9 4.3
-                 4.2 3.7 3.2 2.8 2.4 2.0 1.6 1.3 1.1 0.9],
+            y = [0.8 1.6 1.1 2.0 1.9 3.1 2.4 3.9 3.2 4.8
+                 1.0 1.2 1.9 1.6 2.9 2.2 3.6 2.8 4.4 3.7
+                 1.4 0.9 1.3 2.4 1.7 2.1 3.5 3.0 3.1 4.6],
             parameter = "alpha",
             engine = "mu^2 / alpha",
             public = "1 / sqrt(alpha)",
@@ -76,6 +77,17 @@ using GLLVModels
         end
     end
 
+    @testset "gamma shape past 1e8: not converged, Wald refused" begin
+        # Two mirrored traits with K = 1: the latent variable fits one of them exactly.
+        Y = [0.8 1.0 1.4 1.7 2.2 2.6 3.0 3.4 3.9 4.3
+             4.2 3.7 3.2 2.8 2.4 2.0 1.6 1.3 1.1 0.9]
+        br = bridge_fit(; y = Y, family = "gamma", d = K)
+        @test maximum(br.dispersion) >= 1e8
+        @test !br.converged
+        @test_throws "did not converge" bridge_fit(; y = Y, family = "gamma", d = K,
+                                                   options = Dict("ci_method" => "wald"))
+    end
+
     @testset "masked no-X Gamma bridge fits one shape per trait (Q-F16B-1)" begin
         Y = [0.8 1.0 1.4 1.7 2.2 2.6 3.0 3.4 3.9 4.3
              4.2 3.7 3.2 2.8 2.4 2.0 1.6 1.3 1.1 0.9
@@ -100,8 +112,17 @@ using GLLVModels
         @test br.dispersion_parameter == "phi"
         @test br.dispersion_group_id == collect(1:p)
         @test !(:ci_method in keys(br))
+        # These counts are close to binomial, so both phi run off to the binomial limit (about
+        # 1e10): the fit is correctly not converged, and a Wald request is refused.
+        @test !br.converged
+        @test_throws "did not converge" bridge_fit(; y = Y, family = "betabinomial", d = K, N = N,
+                                                   options = Dict("ci_method" => "wald"))
+        # Overdispersed counts: both phi are finite and the Wald table is defined.
+        Y = Float64.([0 6 1 5 3 0 6 2 4 1 6 0
+                      2 6 0 1 5 4 6 0 3 1 0 6])
         br_ci = bridge_fit(; y = Y, family = "betabinomial", d = K, N = N,
                            options = Dict("ci_method" => "wald"))
+        @test br_ci.converged
         @test br_ci.ci_method == "wald"
         @test any(startswith(name, "phi[") for name in br_ci.ci_param_names)
         @test length(br_ci.ci_param_names) == length(br_ci.ci_estimate)
