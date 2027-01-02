@@ -88,7 +88,7 @@ end
     rng = MersenneTwister(1608)
     Y = [0.8, -0.5, 0.6, 0.4] * randn(rng, 1, 120) .+ 0.6 .* randn(rng, 4, 120)
     fit = fit_studentt_gllvm(Y; K = 1, nu = nothing, disp_group = :species)
-    @test fit.nu_boundary && !fit.converged
+    @test fit.nu_boundary && !fit.converged && fit.limit_only
     ci = confint(fit, Y; parm = "beta")
     @test length(ci.se) == 4 && all(isfinite, ci.se)
     V = vcov(fit, Y; parm = "beta")
@@ -102,4 +102,10 @@ end
         @test_throws "did not converge" vcov(stopped, Y)
         @test ismissing(GLLVModels._lv_pd_hessian(stopped, Y, (;)))
     end
+    # At the limit AND stopped at the iteration limit: a second fault, so refused.
+    capped = fit_studentt_gllvm(Y; K = 1, nu = nothing, disp_group = :species,
+                                iterations = (2 * fit.iterations) ÷ 3)
+    @test capped.nu_boundary && !capped.converged && !capped.limit_only
+    @test_throws "did not converge" confint(capped, Y)
+    @test_throws "did not converge" vcov(capped, Y)
 end
